@@ -23,6 +23,9 @@ usage:
                                 needs a new sign-in, which Proton may meet with a CAPTCHA)
   cera-dev sign-in-url <code>   the page's address for a device code
   cera-dev inbox <account>      the newest messages in the account's inbox
+  cera-dev places <account>     the account's system places, folders and labels, with their counts
+  cera-dev messages <account> <place>
+                                the newest messages in a place
   cera-dev read <account> <id>  a message's body, decrypted
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
@@ -62,6 +65,11 @@ fn main() -> ExitCode {
         ["accounts"] => run(accounts()),
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
+        ["places", account] => run(places(account)),
+        ["messages", account, place] => match place.parse() {
+            Ok(place) => run(messages(account, place)),
+            Err(_) => fail(format!("not a place ID: {place}")),
+        },
         ["reaches", account] => run(reaches(account)),
         ["diagnostics", account] => run(diagnostics(account, None)),
         ["diagnostics", account, "on"] => run(diagnostics(account, Some(true))),
@@ -203,13 +211,44 @@ async fn inbox(which: &str) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
     let rows = account.inbox(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
+    print_rows(&rows, "The inbox is empty.");
+    Ok(())
+}
+
+fn print_rows(rows: &[cera_core::mail::MessageRow], empty: &str) {
     if rows.is_empty() {
-        println!("The inbox is empty.");
+        println!("{empty}");
     }
     for row in rows {
         let unread = if row.unread { "*" } else { " " };
         println!("{unread} {:>6}  {}  {}  {}", row.id, row.time, row.from, row.subject);
     }
+}
+
+async fn places(which: &str) -> Result<(), String> {
+    fn print(places: &[cera_core::places::Place], depth: usize) {
+        for place in places {
+            let color = place.color.as_deref().unwrap_or("");
+            println!("{:>6}  {:indent$}{}  ({:?}) {} {color}", place.id, "", place.name, place.kind, place.count, indent = depth * 2);
+            print(&place.children, depth + 1);
+        }
+    }
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let places = account.places().await.map_err(|error| error.to_string())?;
+    for (heading, list) in [("System", &places.system), ("Folders", &places.folders), ("Labels", &places.labels)] {
+        println!("{heading}:");
+        print(list, 1);
+    }
+    Ok(())
+}
+
+async fn messages(which: &str, place: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    let rows = account.messages(place, INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
+    print_rows(&rows, "Nothing here.");
     Ok(())
 }
 

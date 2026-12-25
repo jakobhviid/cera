@@ -17,6 +17,7 @@ pub mod identity;
 pub mod keyring;
 pub mod mail;
 mod scroll;
+pub mod places;
 pub mod problem;
 pub mod settings;
 pub mod sign_in;

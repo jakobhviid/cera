@@ -65,6 +65,10 @@ attachments are cleared when the core opens and closes.
   Sign-out done in the core (2026-12-25): `OpenAccount::sign_out`, `cera-dev sign-out`, tested against the fake
   (not run against Proton, as signing a lab account in again costs a real sign-in).
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.
+  Folders and labels started (2026-12-25): `OpenAccount::places` (the SDK's `Sidebar`: system places, the folder
+  tree, labels, each with its count and, as the person's mail settings say, its colour; read from the store, no
+  request) and `OpenAccount::messages(place)`; tested against the fake, and listed for lab account A (its drafts
+  hold the send taken back). Left: moving and labelling messages, creating and editing folders and labels.
   Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
   `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and

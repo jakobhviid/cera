@@ -144,14 +144,20 @@ impl OpenAccount {
 
     /// The newest messages in the inbox, at most `count`, fetched from Proton when the SDK has not got them yet.
     pub async fn inbox(&self, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
-        let context = self.context();
-        let tether = context.user_stash().connection();
+        let tether = self.context().user_stash().connection();
         let label = Label::find_by_remote_id(LabelId::inbox(), &tether)
             .await
             .map_err(sdk)?
             .ok_or_else(|| MailError::Sdk("the account has no inbox label".into()))?;
+        self.messages(label.id().as_u64(), count, wait).await
+    }
+
+    /// The newest messages in a place ([`crate::places::Place::id`]), at most `count`, fetched from Proton when the
+    /// SDK has not got them yet.
+    pub async fn messages(&self, place: u64, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
+        let context = self.context();
         let (scroller, handle) =
-            MailScroller::messages(Arc::downgrade(context), label.id(), count, None).await.map_err(sdk)?;
+            MailScroller::messages(Arc::downgrade(context), place.into(), count, None).await.map_err(sdk)?;
         let messages = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
         // Dropping the scroller, on every path, ends its worker.
         drop(scroller);
