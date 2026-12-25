@@ -442,6 +442,71 @@ async fn catching_up_follows_every_page_of_events() {
     assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Second", "First", "Old"]);
 }
 
+/// Proton says to refresh, as it does when its events no longer reach back to the account's last one: the SDK starts
+/// mail over (labels, counters and settings again; the lists from Proton), and the inbox then lists what Proton has,
+/// though no event named it.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_refresh_the_inbox_is_protons_again() {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    let old = inbox_message("m-old", "Old", "a@example.com", 1_700_000_100, false);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![old.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Old"]);
+
+    let missed = inbox_message("m-missed", "Missed", "b@example.com", 1_700_000_200, true);
+    let refresh = serde_json::to_value(MailEventV6 {
+        event_id: "1".to_owned().into(),
+        labels: None,
+        conversations: None,
+        incoming_defaults: None,
+        mail_settings: None,
+        messages: None,
+        refresh: true,
+        has_more: false,
+    })
+    .expect("JSON");
+    mock_event(fake.server(), "mail", "0", refresh).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(query_param("LabelID[0]", LabelId::inbox().to_string()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            messages: vec![missed, old],
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 2,
+        }))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    counters_answer(&fake, inbox_of(2, 1)).await;
+    // Starting over fetches the mail settings, the incoming defaults and each kind of label (labels, folders, system)
+    // once more, each once.
+    let settings = json!({ "Code": 1000, "MailSettings": *DEFAULT_MAIL_SETTINGS });
+    let defaults = json!({ "Code": 1000, "IncomingDefaults": [], "Total": 0, "GlobalTotal": 0 });
+    let labels = json!({ "Code": 1000, "Labels": [] });
+    for (at, answer, times) in [
+        ("/api/mail/v4/settings", settings, 1),
+        ("/api/mail/v4/incomingdefaults", defaults, 1),
+        ("/api/core/v4/labels", labels, 3),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .up_to_n_times(times)
+            .with_priority(1)
+            .expect(times)
+            .named(format!("the refresh's {at}"))
+            .mount(fake.server())
+            .await;
+    }
+
+    account.catch_up(WAIT).await.expect("caught up");
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Missed", "Old"]);
+}
+
 /// Proton's counters after a change; how often the SDK asks is its own.
 async fn counters_answer(fake: &FakeProton, params: Params) {
     let messages = ResponseTemplate::new(200).set_body_json(GetMessagesCountResponse { counts: params.message_count });

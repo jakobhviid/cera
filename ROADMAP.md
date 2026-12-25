@@ -53,7 +53,9 @@ attachments are cleared when the core opens and closes.
    unanswered send, an event's new message, a refused poll, and since 2026-12-25 a send with undo-send's delay, which
    Proton holds so the send returns at once, a body in MIME with attachments, and events in pages, all applied by one
    catch-up): the inbox without its label (the guard for `Mailbox::with_remote_id`) cannot be set up, as the SDK
-   makes the system labels itself; an event poll with `Refresh` set is not tried yet.
+   makes the system labels itself. An event poll with `Refresh` set is tried too (2026-12-25): the SDK starts mail
+   over (settings, incoming defaults and each kind of label once more, each once; the lists from Proton on their
+   next scroll), so the inbox shows what no event named. Nothing else is left here.
 3. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 
