@@ -2,7 +2,7 @@
 //! Proton's SDK, and what Cera adds"). Cera builds on `mail-common`, under the SDK's `mail-uniffi`, and wires the
 //! session itself.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +22,7 @@ use mail_log_service::{Config as LogConfig, LogService};
 use crate::identity;
 use crate::keyring::{ForSdk, Keyring};
 use crate::sign_in::{DeviceCode, Kept, SignIn, SignInError};
+use crate::stores;
 
 /// How far the SDK's cache may grow, in bytes, before it evicts.
 const CACHE_SIZE: u64 = 512 << 20;
@@ -57,6 +58,8 @@ pub enum CoreError {
     Sdk(String),
     #[error("the account {0} has no session: it is signed out")]
     NotSignedIn(String),
+    #[error("a store could not be made ready: {0}")]
+    Store(stores::StoreError),
 }
 
 /// A kept account.
@@ -84,6 +87,24 @@ impl OpenAccount {
 /// The running core.
 pub struct Core {
     mail: Arc<MailContext>,
+    cache: PathBuf,
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        clear_attachments(&self.cache);
+    }
+}
+
+/// Removes the attachments the SDK decrypted to files for opening; the SDK fetches one again when it finds its file
+/// gone (`AttachmentCache::path_from_cache_and_update_metadata`).
+fn clear_attachments(cache: &Path) {
+    let attachments = cache.join("mail").join("attachments");
+    match std::fs::remove_dir_all(&attachments) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!("{}: {error}", attachments.display()),
+    }
 }
 
 impl Core {
@@ -108,12 +129,30 @@ impl Core {
             std::fs::set_permissions(logs, std::fs::Permissions::from_mode(0o700))
                 .map_err(|error| CoreError::Folder(logs.clone(), error))?;
         }
+        let logs = || LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
+        install_log(&LogService::new(logs()));
         // The one app-wide key the SDK encrypts every account's tokens and key passphrase with; the only item Cera
         // keeps in the keyring (ARCHITECTURE.md, "Signing in").
-        let kept = key_chain.load::<SessionEncryptionKey>().map_err(|error| CoreError::KeyRing(error.to_string()))?;
-        if kept.is_none() {
-            key_chain.store(SessionEncryptionKey::random()).map_err(|error| CoreError::KeyRing(error.to_string()))?;
+        let session_key = match key_chain.load::<SessionEncryptionKey>() {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                let key = SessionEncryptionKey::random();
+                key_chain.store(key.clone()).map_err(|error| CoreError::KeyRing(error.to_string()))?;
+                key
+            }
+            Err(error) => return Err(CoreError::KeyRing(error.to_string())),
+        };
+        // Every store is encrypted with a key derived from it (`third_party/patches/0008`); the SDK opens them so.
+        let stash_key = session_key.stash_key();
+        for folder in &folders[..2] {
+            for (store, prepared) in stores::prepare(folder, &stash_key).map_err(CoreError::Store)? {
+                if prepared != stores::Prepared::Kept {
+                    tracing::warn!("{}: {prepared:?}", store.display());
+                }
+            }
         }
+        // Opened attachments are decrypted files: kept only while Cera runs.
+        clear_attachments(&paths.cache);
         let env_id = match server {
             Server::Proton => EnvId::new_prod(),
             Server::Custom(address) => {
@@ -123,8 +162,6 @@ impl Core {
         // Written out: the SDK's `ApiConfig::default` exists only for its tests.
         let api_config =
             ApiConfig { app_details: identity::app_details(), user_agent: None, env_id, proxy: None, resolver: None };
-        let logs = || LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
-        install_log(&LogService::new(logs()));
         let mail = MailContext::new(
             Origin::App,
             tokio::runtime::Handle::current(),
@@ -146,7 +183,7 @@ impl Core {
         )
         .await
         .map_err(|error| CoreError::Sdk(error.to_string()))?;
-        Ok(Self { mail })
+        Ok(Self { mail, cache: paths.cache.clone() })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the

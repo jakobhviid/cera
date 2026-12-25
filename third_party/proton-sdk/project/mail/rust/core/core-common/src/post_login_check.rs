@@ -124,9 +124,11 @@ impl DefaultPostLoginValidator {
             warn!("User DB file does not exist: {user_db_path:?}");
             return Ok(None);
         }
+        let stash_key = ctx.stash_key();
         let user_stash = match Stash::new(StashConfiguration {
             path: Some(&user_db_path),
             read_worker_count: Some(2),
+            key: stash_key.as_ref(),
         }) {
             Ok(user_stash) => user_stash,
             Err(err) => {

@@ -556,6 +556,18 @@ impl AsRef<[u8]> for SessionEncryptionKey {
 }
 
 impl SessionEncryptionKey {
+    /// The key the databases are encrypted with, derived from this one, so the
+    /// keychain keeps one item: losing it loses the databases with the sessions
+    /// they hold, which a new sign-in makes again.
+    #[must_use]
+    pub fn stash_key(&self) -> mail_stash::stash::StashKey {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(b"proton-sdk stash key v1\0");
+        hasher.update(self.key.as_slice());
+        mail_stash::stash::StashKey::new(hasher.finalize().into())
+    }
+
     /// Create a new random encryption key.
     #[must_use]
     pub fn random() -> Self {

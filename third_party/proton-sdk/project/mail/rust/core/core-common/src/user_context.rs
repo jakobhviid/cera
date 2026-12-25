@@ -109,8 +109,13 @@ impl UserContext {
             .new_user_reporter(user_id.clone().into_inner());
         let user_issue_reporter_cloned = user_issue_reporter.clone();
         async {
-            let user_stash =
-                Self::open_db(user_stash_path, db_initializers, context.origin()).await?;
+            let user_stash = Self::open_db(
+                user_stash_path,
+                db_initializers,
+                context.origin(),
+                context.stash_key(),
+            )
+            .await?;
             let cancellation_token = context.new_child_cancellation_token();
             let queue = Queue::new(
                 user_stash.clone(),
@@ -344,6 +349,7 @@ impl UserContext {
         path: &Path,
         inits: &[Box<dyn UserDatabaseInitializer>],
         origin: Origin,
+        key: Option<mail_stash::stash::StashKey>,
     ) -> Result<Stash<UserDb>, MigratorError> {
         let path = path.to_owned();
 
@@ -354,6 +360,7 @@ impl UserContext {
                 read_worker_count: Some(4),
                 #[cfg(not(target_pointer_width = "32"))]
                 read_worker_count: None,
+                key: key.as_ref(),
             })
         })
         .await

@@ -183,6 +183,26 @@ impl FakeProton {
         (core, account)
     }
 
+    /// The files under the core's folders that hold `text` as it is, and the stores still in plain SQLite.
+    pub fn in_the_clear(&self, text: &str) -> Vec<std::path::PathBuf> {
+        fn walk(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>, text: &[u8]) {
+            for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found, text);
+                } else if let Ok(bytes) = std::fs::read(&path) {
+                    let plain_store = bytes.starts_with(b"SQLite format 3\0");
+                    if plain_store || bytes.windows(text.len()).any(|window| window == text) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(self.folder.path(), &mut found, text.as_bytes());
+        found
+    }
+
     /// The requests Proton got for `method` and a path ending in `path`.
     pub async fn requests(&self, method: &str, path: &str) -> Vec<wiremock::Request> {
         let requests = self.server().received_requests().await.expect("requests are recorded");

@@ -139,6 +139,17 @@ name), so each platform crate supplies the keyring and the core never names one.
 machine with no Secret Service, keeps the key in a file readable by its owner only (`tools/cera-dev/src/keyring.rs`);
 the app never does.
 
+**Mail on disk is encrypted** (decided 2026-12-25): every store the SDK keeps (`sessions/account.db`, and each
+account's `accounts/<user>.db` with its mail, drafts and queued actions) is SQLCipher, with a raw 256-bit key derived
+from the session key, so the keyring still holds one item, and the stores are unreadable wherever the keyring is
+locked: a machine off or logged out, a backup, a disk read elsewhere. On the Mac the Keychain also keeps the key from
+other apps; on Linux any unsandboxed program of the person's can ask the Secret Service for it, as for every secret
+there. Losing the key loses only what Proton has again: the stores it opened no longer do, so `Core::open` removes
+them and the accounts sign in again (`cera_core::stores`, which also encrypts a plain store from an older build in
+place). Linux builds SQLCipher on the system's libcrypto, which the distribution updates; the Mac on CommonCrypto.
+Opened attachments are decrypted files (the platform opens them), kept only while Cera runs: cleared when the core
+opens and when it closes. App-only settings stay plain.
+
 **Signing out** revokes the session at Proton and deletes everything the account had: its SDK cache, its entry in
 `account.db`, `cera-calendar`'s store, its notifications.
 
@@ -195,10 +206,8 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 - **It reports to Proton** (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps do, for an account only
   while its own Proton setting (`UserSettings.Telemetry`, "Collect usage diagnostics") allows. Cera keeps that and
   shows the setting in Preferences: it is the person's choice (decided 2026-12-25). Cera adds no telemetry of its own.
-- **Decrypted mail is kept on disk unencrypted** (SQLite, no SQLCipher), as in Proton's mobile apps and every
-  desktop mail client: each account's store in the data folder (subjects and bodies in plain text, so backups take
-  them), and opened attachments as plain files in the cache (checked 2026-12-25). Encrypting both is recommended
-  (ROADMAP.md, "To decide").
+- **Its stores are SQLCipher** (patch 0008), which the SDK does not test: each SDK update runs Cera's tests on the
+  encrypted stores, and `what_is_read_stays_encrypted_on_disk` checks that nothing read is on disk in the clear.
 
 **Cera's patches to the SDK,** each small and listed in `third_party/README.md`:
 1. the workspace manifest trimmed of the crates the mirror leaves out
@@ -209,6 +218,9 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
    excluded occurrence ("Calendar")
 6. a failed fork request passes Proton's answer on, rather than an invalid state ("Using the SDK")
 7. a session replaced by a new one for the same account is not taken for a sign-out ("Using the SDK")
+8. every store on disk encrypted with SQLCipher, its key derived from the keychain's session key ("Signing in", "What
+   is kept, and where")
+9. a dropped store waits until its connections are closed ("Using the SDK")
 
 **`cera-core` builds on `mail-common`,** not on the SDK's top, `mail-uniffi`. `mail-uniffi` would bring UniFFI 0.29 and
 the whole iOS surface into Cera's Mac library, call `block_on` while making the session, and install a global tracing
@@ -233,6 +245,7 @@ yet.
 | `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (tested: sent, refused, no answer in time) |
 | Listing a page also fetches the next page and every listed message's body in the background, so a read right after the listing can fetch the same body twice (seen against the fake) | *Open:* a one-shot list (`cera-dev`) pays for both; a read could wait for its message's queued prefetch. A body once read is kept (tested) |
 | Opening an account just signed in (`NewMailUserContextOptions::login`) fetches the user and their settings again, which the sign-in fetched moments before (seen against the fake) | *Open:* whether opening with the default options keeps what the sign-in stored |
+| A store's connections close on its worker threads after the store is dropped, and SQLCipher frees what a close uses at exit: a process ending just after dropping a store crashed | Patch 0009: a dropped pool waits for its workers to close (2 s at most). The tests' binaries end cleanly every run, which they did not |
 | An account keeps one session (a unique index), and the SDK replaces it as it pulls a fork, before the key passphrase is checked. Its session observer took the replaced session for a sign-out: it cleared the account's mail cache and ended every session it had, the new one too | Patch 0007 makes the observer act only when the account is left without a session. `SignIn` reads each account's session just before each poll; when the fork lands on a signed-in account, whether the sign-in then fails or not, it puts the account's session back first and then ends the forked one at Proton, once (tested). A sign-in to a signed-out account that fails ends its new session |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
 | A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |

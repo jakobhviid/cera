@@ -393,6 +393,56 @@ pub struct StashConfiguration<'a> {
     /// The single write worker is always spawned in addition to this count.
     /// If `None`, defaults to `available_parallelism() - 1` (min 1, fallback 8).
     pub read_worker_count: Option<usize>,
+    /// The key a database file is encrypted with (SQLCipher). If `None`, the
+    /// file is plain SQLite.
+    pub key: Option<&'a StashKey>,
+}
+
+/// The page size of an encrypted database, the size the SDK gives a plain one.
+pub const CIPHER_PAGE_SIZE: u32 = 8192;
+
+/// A raw 256-bit SQLCipher key: given as is, with no passphrase stretching,
+/// so each of a pool's connections opens at once. Zeroed when dropped.
+#[derive(Clone)]
+pub struct StashKey([u8; 32]);
+
+impl StashKey {
+    #[must_use]
+    pub fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The statements that open an encrypted database: the key first, then the
+    /// page size, which SQLCipher keeps per connection and every connection
+    /// must agree on.
+    #[must_use]
+    pub fn pragmas(&self) -> String {
+        format!(
+            "PRAGMA key = {};\nPRAGMA cipher_page_size = {CIPHER_PAGE_SIZE};\n",
+            self.literal()
+        )
+    }
+
+    /// The key as SQLCipher reads a raw key in SQL: `"x'<hex>'"`.
+    #[must_use]
+    pub fn literal(&self) -> String {
+        let hex: String = self.0.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("\"x'{hex}'\"")
+    }
+}
+
+impl Drop for StashKey {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        // Keeps the compiler from dropping the zeroing as a dead store.
+        std::hint::black_box(&self.0);
+    }
+}
+
+impl fmt::Debug for StashKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StashKey(..)")
+    }
 }
 
 impl<'a> StashConfiguration<'a> {
@@ -421,7 +471,6 @@ impl<'a> From<Option<&'a PathBuf>> for StashConfiguration<'a> {
 #[derive(Clone)]
 pub struct Stash<Db: DatabaseMarker> {
     watcher: Arc<Watcher>,
-    pool: Arc<StashConnectionPool>,
 
     /// Sender to the dedicated write worker. Wrapped in a mutex that doubles as
     /// the transaction lock — acquiring the mutex both serializes write
@@ -431,6 +480,10 @@ pub struct Stash<Db: DatabaseMarker> {
     /// Shared MPMC sender for read operations. All read workers receive from
     /// the other end of this channel.
     ro_sender: flume::Sender<TracedOperation>,
+
+    /// Last, so the senders above are gone when the pool, if this held the
+    /// last of it, waits for its workers to close their connections.
+    pool: Arc<StashConnectionPool>,
 
     _marker: PhantomData<Db>,
 }
@@ -479,7 +532,13 @@ impl<Db: DatabaseMarker> Stash<Db> {
         let StashConfiguration {
             path,
             read_worker_count,
+            key,
         } = config;
+        // An encrypted file is keyed before any other statement touches it.
+        let key_pragmas = match (path, key) {
+            (Some(_), Some(key)) => key.pragmas(),
+            _ => String::new(),
+        };
 
         match path {
             Some(p) => debug!("Opening {:?}", p),
@@ -519,7 +578,9 @@ impl<Db: DatabaseMarker> Stash<Db> {
 
         let init_rw = {
             let common_pragmas = common_pragmas.clone();
+            let key_pragmas = key_pragmas.clone();
             Box::new(move |c: &mut Connection| {
+                c.execute_batch(&key_pragmas)?;
                 // `page_size` MUST be set before `journal_mode = WAL`. The WAL
                 // switch writes the database header at the current page size,
                 // after which page_size becomes a no-op in WAL mode (VACUUM
@@ -538,6 +599,7 @@ impl<Db: DatabaseMarker> Stash<Db> {
         };
 
         let init_ro = Box::new(move |c: &mut Connection| {
+            c.execute_batch(&key_pragmas)?;
             c.execute_batch(&common_pragmas)?;
             ios_set_no_ckpt_on_close(c)
         });
@@ -1170,14 +1232,21 @@ pub(crate) struct WriteWorker {
     pub(crate) sender: flume::Sender<TracedOperation>,
 }
 impl WriteWorker {
-    pub(crate) fn new(connection: Connection, watcher: &Arc<Watcher>) -> Self {
+    pub(crate) fn new(
+        connection: Connection,
+        watcher: &Arc<Watcher>,
+        closed: Arc<WorkersClosed>,
+    ) -> Self {
         let (sender, receiver) = flume::bounded(2);
         let watcher_cloned = watcher.clone();
 
+        // Counted before the thread starts, so a pool dropped at once still waits.
+        let closing = closed.on_exit();
         thread::Builder::new()
             .name("Write Worker".into())
             .spawn(move || {
                 Self::thread_loop(connection, receiver, watcher_cloned.as_ref());
+                drop(closing);
             })
             .unwrap();
 
@@ -1207,9 +1276,16 @@ impl WriteWorker {
     }
 }
 
+impl WriteWorker {
+    /// Asks the worker to end, closing its connection.
+    pub(crate) fn quit(&self) {
+        let _ = self.sender.send(Operation::Quit.into());
+    }
+}
+
 impl Drop for WriteWorker {
     fn drop(&mut self) {
-        let _ = self.sender.send(Operation::Quit.into());
+        self.quit();
     }
 }
 
@@ -1217,13 +1293,56 @@ pub(crate) fn spawn_read_worker(
     connection: Connection,
     receiver: flume::Receiver<TracedOperation>,
     number: usize,
+    closed: Arc<WorkersClosed>,
 ) {
+    // Counted before the thread starts, so a pool dropped at once still waits.
+    let closing = closed.on_exit();
     thread::Builder::new()
         .name(format!("Read Worker {number:02}"))
         .spawn(move || {
             read_worker_loop(connection, receiver);
+            drop(closing);
         })
         .unwrap();
+}
+
+/// Counts a pool's workers whose connections are still open, so a dropped
+/// pool can wait for them. A connection closed on its worker while the
+/// process exits raced SQLCipher's clean-up at exit, which frees what the
+/// close uses, and the process crashed.
+#[derive(Default)]
+pub(crate) struct WorkersClosed {
+    open: std::sync::Mutex<usize>,
+    changed: std::sync::Condvar,
+}
+
+impl WorkersClosed {
+    /// Counts a worker open until the returned guard is dropped, after its
+    /// connection.
+    pub(crate) fn on_exit(self: &Arc<Self>) -> WorkerOpen {
+        *self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        WorkerOpen(Arc::clone(self))
+    }
+
+    /// Waits until every counted worker has closed, for `limit` at most.
+    pub(crate) fn wait(&self, limit: std::time::Duration) -> bool {
+        let open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (open, _) = self
+            .changed
+            .wait_timeout_while(open, limit, |open| *open > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *open == 0
+    }
+}
+
+pub(crate) struct WorkerOpen(Arc<WorkersClosed>);
+
+impl Drop for WorkerOpen {
+    fn drop(&mut self) {
+        let mut open = self.0.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *open = open.saturating_sub(1);
+        self.0.changed.notify_all();
+    }
 }
 
 fn handle_read_exec(connection: &Connection, operation: OperationExec) {

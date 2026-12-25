@@ -1,4 +1,4 @@
-use crate::stash::{TracedOperation, WriteWorker, spawn_read_worker};
+use crate::stash::{TracedOperation, WorkersClosed, WriteWorker, spawn_read_worker};
 pub use rusqlite;
 use rusqlite::{Connection, Error, OpenFlags};
 use sqlite_watcher::connection::State;
@@ -7,7 +7,7 @@ use sqlite_watcher::watcher::Watcher;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
-use tracing::{Span, debug};
+use tracing::{Span, debug, warn};
 
 const DEFAULT_READ_WORKERS: usize = 8;
 const READ_CHANNEL_CAPACITY: usize = 32;
@@ -33,6 +33,7 @@ pub struct StashConnectionPool {
     pub(crate) ro_sender: flume::Sender<TracedOperation>,
     span: Span,
     pub(crate) write_worker: WriteWorker,
+    closed: Arc<WorkersClosed>,
     /// Keeps the temp directory alive for the lifetime of the pool
     _source: Source,
 }
@@ -40,6 +41,14 @@ pub struct StashConnectionPool {
 impl Drop for StashConnectionPool {
     fn drop(&mut self) {
         let _entered = self.span.enter();
+
+        // Every sender is gone but the pool's own: drop those, so the workers
+        // end, and wait for them to close their connections (`WorkersClosed`).
+        drop(std::mem::replace(&mut self.ro_sender, flume::bounded(0).0));
+        self.write_worker.quit();
+        if !self.closed.wait(std::time::Duration::from_secs(2)) {
+            warn!("Connection pool dropped with connections still open");
+        }
 
         debug!("Connection pool dropped");
     }
@@ -93,14 +102,15 @@ impl StashConnectionPool {
         // first against a brand-new file would fail outright (no CREATE) or, in
         // theoretical edge cases where the file exists but is not yet in WAL mode,
         // lock in the wrong page size.
+        let closed = Arc::new(WorkersClosed::default());
         let write_conn = Self::create_connection(&source, &init_fns.rw, OpenFlags::default())?;
-        let write_worker = WriteWorker::new(write_conn, watcher);
+        let write_worker = WriteWorker::new(write_conn, watcher, Arc::clone(&closed));
 
         let (ro_sender, ro_receiver) = flume::bounded(READ_CHANNEL_CAPACITY);
 
         for i in 0..read_worker_count {
             let conn = Self::create_connection(&source, &init_fns.ro, RO_OPEN_FLAGS)?;
-            spawn_read_worker(conn, ro_receiver.clone(), i);
+            spawn_read_worker(conn, ro_receiver.clone(), i, Arc::clone(&closed));
         }
 
         Ok(Arc::new(Self {
@@ -108,6 +118,7 @@ impl StashConnectionPool {
             ro_sender,
             span: Span::current(),
             write_worker,
+            closed,
         }))
     }
 

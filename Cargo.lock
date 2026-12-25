@@ -563,6 +563,7 @@ dependencies = [
  "cera-calendar",
  "jiff",
  "kuchikiki",
+ "libsqlite3-sys",
  "mail-account-api",
  "mail-action-queue",
  "mail-api",

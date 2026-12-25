@@ -39,6 +39,11 @@ apart; the interval set to 20 s at 21:52:08 brought the next poll at 21:52:28 an
 is three requests (core, mail and contacts events). The SDK also posted to `data/v1/stats/multiple` 30 s after the
 account opened: its metrics reach Proton, which is the open question under "To decide".
 
+Mail on disk encrypted the same day (patches 0008 and 0009, `cera_core::stores`): every store is SQLCipher under a
+key derived from the keyring's session key; the lab's plain stores were encrypted in place and both accounts opened
+from them with no new sign-in; a message read from Proton afterwards is nowhere on disk in the clear, and opened
+attachments are cleared when the core opens and closes.
+
 1. **Signing in again to an account already kept** (Sign In Again) against Proton. Against the fake server it is
    done (2026-12-25): a failed attempt leaves each account as it was, and a sign-in to a signed-in account gives
    `SignInError::AlreadySignedIn` and keeps its session (patch 0007, `SignIn::put_back`; ARCHITECTURE.md, "Using the
@@ -129,11 +134,6 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 
 ## To decide with the maintainer
 
-- Whether decrypted mail on disk is encrypted. Found 2026-12-25: each account's store (`accounts/<user>.db`, in the
-  data folder, which backups take) holds subjects and bodies in plain text, and opened attachments sit decrypted as
-  plain files under the cache's `mail/attachments`. Recommended: encrypt the store with SQLCipher, its key in the
-  keyring beside the session key, before the first release, while no store exists to migrate; and keep attachments
-  out of plain files (encrypted, or only for as long as one is open). App-only settings stay plain.
 - Whether Cera locks itself (drops keys) when the screen locks.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - When the repository goes public on GitHub, and the remaining docs Vox Nubis has (SPEC.md, DESIGN.md, WORKFLOWS.md,

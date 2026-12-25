@@ -133,6 +133,22 @@ async fn reading_decrypts_the_body_and_keeps_it() {
     assert_eq!(fake.requests("GET", &body_path).await.len(), fetched);
 }
 
+/// The stores are encrypted (`third_party/patches/0008`): what was read is nowhere on disk as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_read_stays_encrypted_on_disk() {
+    let message = message_body_test_message_simple();
+    let fake = one_in_the_inbox(&message).await;
+    let (core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.read(inbox[0].id).await.expect("the body");
+    drop(account);
+    drop(core);
+
+    for text in [message.metadata.subject.as_str(), TEST_MESSAGE_BODY_DECRYPTED] {
+        assert_eq!(fake.in_the_clear(text), Vec::<std::path::PathBuf>::new(), "{text:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_that_does_not_decrypt_is_an_error() {
     let mut message = message_body_test_message_simple();

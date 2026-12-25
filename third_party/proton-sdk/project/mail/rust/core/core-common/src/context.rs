@@ -346,6 +346,7 @@ impl Context {
             }
 
             let account_stash_path = get_account_db_path(&account_db_path);
+            let stash_key = stash_key(&key_chain);
 
             let stash_config = StashConfiguration {
                 path: Some(&account_stash_path),
@@ -353,6 +354,7 @@ impl Context {
                 read_worker_count: Some(2),
                 #[cfg(not(target_pointer_width = "32"))]
                 read_worker_count: None,
+                key: stash_key.as_ref(),
             };
 
             let account_stash = Stash::<AccountDb>::new(stash_config)?;
@@ -955,6 +957,13 @@ impl Context {
             .await?;
 
         Ok(())
+    }
+
+    /// The key the databases are encrypted with, while the keychain holds the
+    /// session key ([`SessionEncryptionKey::stash_key`]).
+    #[must_use]
+    pub fn stash_key(&self) -> Option<mail_stash::stash::StashKey> {
+        stash_key(&self.key_chain)
     }
 
     #[tracing::instrument(err, skip(self))]
@@ -1618,4 +1627,16 @@ async fn recover_stuck_migration_sessions(ctx: Arc<Context>) -> Result<(), CoreC
     }
 
     Ok(())
+}
+
+/// The databases' key from the keychain's session key, if it holds one; a
+/// keychain that cannot be read gives none, as a missing key does.
+fn stash_key(key_chain: &Arc<dyn KeyChain>) -> Option<mail_stash::stash::StashKey> {
+    use crate::os::KeyChainExt as _;
+    key_chain
+        .load::<SessionEncryptionKey>()
+        .inspect_err(|e| error!("Could not load the session key for the databases: {e:?}"))
+        .ok()
+        .flatten()
+        .map(|key| key.stash_key())
 }

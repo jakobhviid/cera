@@ -63,7 +63,8 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 (Proton's SDK, vendored and patched: `third_party/README.md` lists the revision and the patches; change it only through them).
 
 Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
-`gcc-c++`, `cmake`, `perl` and `sqlite-devel` (the SDK links the system's SQLite); the window will also need
+`gcc-c++`, `cmake`, `perl`, `sqlite-devel` and `openssl-devel` (the SDK's SQLite is built as SQLCipher, on the
+system's libcrypto); the window will also need
 `gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. A global cargo linker the toolbox lacks is overridden with
 the environment, as in Vox Nubis:
 
