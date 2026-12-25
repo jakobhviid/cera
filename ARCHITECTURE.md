@@ -86,6 +86,15 @@ flow for exactly this, which Proton Pass's desktop app uses (the "desktop fork")
 version 1 alone. Cera carries a small SDK patch that also tries `"fork"`, and asks for `pv=3`, the version Proton's
 own desktop apps use; `pv=1` without the patch is the fallback, should Proton still serve it. *Unverified* until M0.
 
+**A sign-in that fails after the fork was pulled leaves nothing behind.** `muon` keeps the forked session the moment
+it pulls the fork, before the key passphrase is decrypted and checked, so a payload under another key or a passphrase
+that does not unlock the keys would leave an account behind. `SignIn::wait` removes the accounts the failed sign-in
+made, which also ends the forked session at Proton (`DELETE /auth/v4`); an account kept before it is left alone.
+
+The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`): the real core and SDK on one
+side, the test playing Proton's page on the other, reading the address as the page does and encrypting the passphrase
+as it does (version 3). Every request carries `external-mail-cera@<version>`.
+
 No URL scheme and no localhost listener: the app polls, so nothing needs to reach it, and a Flatpak needs only the
 OpenURI portal. Proton's page accepts redirects only to its own `proton…://` schemes, which Cera must not register, so
 Cera does not ask for one.
@@ -180,13 +189,11 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 3. the fork payload also decrypted with the associated data `"fork"` ("Signing in")
 4. the event loop's interval changeable while it runs ("Notifications and running in the background")
 
-**Which crates `cera-core` builds on is settled in M0.** `mail-uniffi` is the SDK's top: it wires the session in about
-250 lines (`mail-uniffi/src/mail/session.rs`), but brings UniFFI 0.29 and the whole iOS surface into Cera's Mac
-library, calls `block_on` while creating the session, and installs a global tracing subscriber that writes the SDK's
-debug logs to a file. Cera prefers the crates under it (`mail-common`, `mail-core-common`, `mail-account-api`, the
-calendar and contacts pieces) and copies that wiring into `cera-core`, which leaves Cera's own logging and UniFFI
-version in charge. If that copy turns out larger than it looks, `mail-uniffi` it is, with `cera-bridge` on its UniFFI
-version.
+**`cera-core` builds on `mail-common`,** not on the SDK's top, `mail-uniffi`. `mail-uniffi` would bring UniFFI 0.29 and
+the whole iOS surface into Cera's Mac library, call `block_on` while making the session, and install a global tracing
+subscriber that writes the SDK's debug logs to a file. Under it, the session is one `MailContext::new` call
+(`cera_core::core`), the sign-in is `mail-account-api`'s login flow, and Cera's own logging and UniFFI version stay in
+charge.
 
 ### What Cera adds in Rust
 

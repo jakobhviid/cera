@@ -14,6 +14,23 @@ publish = false
 [workspace.dependencies]
 cera-core = { path = "shared/cera-core" }
 regex = "1.12"
+tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "time", "sync"] }
+tempfile = "3.21.0"
+wiremock = "0.6.2"
+serde_json = "1"
+base64 = "0.22"
+# Proton's SDK, vendored (third_party/README.md).
+mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
+mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }
+mail-core-api = { path = "third_party/proton-sdk/project/mail/rust/core/core-api" }
+mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }
+mail-account-api = { path = "third_party/proton-sdk/project/mail/rust/account/account-api" }
+mail-issue-reporter-service = { path = "third_party/proton-sdk/project/mail/rust/shared/issue-reporter-service" }
+mail-log-service = { path = "third_party/proton-sdk/project/mail/rust/shared/log-service" }
+# The external platform and a product with a section (external-mail-cera) parse only with these (ARCHITECTURE.md,
+# "Signing in"); unsealed lets a test point the SDK at a mock.
+mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-platform", "other-product", "unsealed"] }
+proton-crypto-subtle = { version = "0.2.1", registry = "proton" }
 thiserror = "2"
 url = "2.5"
 

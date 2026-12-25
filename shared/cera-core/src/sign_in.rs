@@ -6,8 +6,13 @@
 //! (the code), `packages/shared/lib/authentication/fork/clientID.ts` (the client ID) and
 //! `applications/account/src/app/public-app/fork/handleDesktopFork.ts` (the address).
 
-use std::sync::LazyLock;
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
+use mail_account_api::login::LoginFlow;
+use mail_common::MailContext;
+use mail_core_api::services::proton::UserId;
 use regex::Regex;
 use url::{Url, form_urlencoded};
 
@@ -48,6 +53,97 @@ pub enum SignInError {
     NoKey,
     #[error("the client ID {0:?} is not one Proton's sign-in page accepts for Mail")]
     ClientId(String),
+    #[error("signing in failed: {0}")]
+    Flow(String),
+    #[error("nobody signed in on Proton's page in time")]
+    TimedOut,
+}
+
+/// How often Cera asks whether the person has signed in on Proton's page, as Proton's own desktop apps do.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+/// How long a sign-in waits for the person: Proton keeps a fork for 9 minutes and renews it up to 27.
+pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(27 * 60);
+
+/// A sign-in under way: the code to show, the page to open, and the wait for the person to sign in there. Dropping it
+/// stops the wait.
+pub struct SignIn {
+    flow: LoginFlow,
+    code: DeviceCode,
+    mail: Arc<MailContext>,
+    /// The accounts kept before this sign-in began, so a failed one can remove what it left.
+    accounts_before: HashSet<String>,
+}
+
+/// A signed-in account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// The account's Proton user ID.
+    pub user_id: String,
+}
+
+impl SignIn {
+    pub(crate) fn new(flow: LoginFlow, code: DeviceCode, mail: Arc<MailContext>, accounts_before: HashSet<String>) -> Self {
+        Self { flow, code, mail, accounts_before }
+    }
+
+    /// The code the person matches on Proton's page.
+    pub fn user_code(&self) -> &str {
+        &self.code.user_code
+    }
+
+    /// The page to open in the default browser.
+    pub fn url(&self) -> Url {
+        self.code.sign_in_url()
+    }
+
+    /// Waits for the person to sign in on Proton's page, asking every `every`, for `timeout` at most. When they have,
+    /// the SDK has pulled the fork once, decrypted the key passphrase with this sign-in's key, checked that it
+    /// unlocks the account's keys, and kept the account and its session, encrypted with the keyring's key.
+    ///
+    /// A sign-in that fails after the fork was pulled (a payload that does not decrypt, a passphrase that does not
+    /// unlock the keys) leaves nothing: the SDK keeps the forked session as it pulls it, so the account it made is
+    /// removed, which also ends that session at Proton.
+    pub async fn wait(mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
+        let result = self.poll(every, timeout).await;
+        if result.is_err() {
+            self.remove_what_was_left().await;
+        }
+        result
+    }
+
+    async fn poll(&mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
+        let started = tokio::time::Instant::now();
+        loop {
+            self.flow
+                .check_host_device_confirmation()
+                .await
+                .map_err(|error| SignInError::Flow(error.to_string()))?;
+            if self.flow.is_logged_in() {
+                let user_id = self.flow.user_id().map_err(|error| SignInError::Flow(error.to_string()))?;
+                return Ok(SignedIn { user_id: user_id.to_string() });
+            }
+            if !self.flow.is_awaiting_host_device_confirmation() {
+                return Err(SignInError::Flow("the sign-in left its wait without signing in".to_owned()));
+            }
+            if started.elapsed() + every > timeout {
+                return Err(SignInError::TimedOut);
+            }
+            tokio::time::sleep(every).await;
+        }
+    }
+
+    /// Removes the accounts this sign-in made, ending their sessions at Proton. An account that was kept before is
+    /// left alone (ROADMAP.md: signing in again to a kept account).
+    async fn remove_what_was_left(&self) {
+        let Ok(accounts) = self.mail.get_accounts().await else { return };
+        for account in accounts {
+            let user_id = account.remote_id.to_string();
+            if !self.accounts_before.contains(&user_id) {
+                let _ = self.mail.delete_account(UserId::from(user_id)).await;
+            }
+        }
+    }
 }
 
 /// The device code the SDK's flow made, checked.

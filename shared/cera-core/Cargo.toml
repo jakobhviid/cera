@@ -8,6 +8,24 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+mail-common = { workspace = true }
+mail-core-common = { workspace = true }
+mail-core-api = { workspace = true }
+mail-account-api = { workspace = true }
+mail-api-session = { workspace = true }
+mail-muon = { workspace = true }
+mail-issue-reporter-service = { workspace = true }
+mail-log-service = { workspace = true }
+tokio = { workspace = true }
 regex = { workspace = true }
 thiserror = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+mail-core-common = { workspace = true, features = ["test-utils"] }
+proton-crypto-subtle = { workspace = true }
+base64 = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+wiremock = { workspace = true }
 url = { workspace = true }
