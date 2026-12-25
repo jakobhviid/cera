@@ -43,6 +43,28 @@ ARCHITECTURE.md marks *unverified*.
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
 - `cera-contacts`: creating and editing.
 - `cera-dev` covering each, and contract tests against the lab accounts.
+- **One gate for every request to Proton** (PRINCIPLES.md, 13), the person's included: Proton's own limits honoured
+  for all (`429`, `Retry-After`, its "slow down" codes), and room for an agents' budget on top (below). To check
+  first: what `muon` already does with them, and where its requests can be held.
+
+## Cera for AI agents (MCP)
+
+Wanted by the maintainer (2026-12-25): Cera serves AI agents from the start of the apps, **off until switched on** in
+Settings and Preferences. The design is Verso's (`verso_core::mcp`; Verso's ARCHITECTURE.md, "Verso for AI agents"),
+widened as Vox Nubis plans (its ROADMAP.md, "Vox Nubis for AI agents"): the running app serves on a Unix socket of its
+own, `cera --mcp` is the stdio server an agent starts, and the tools' table lives in `cera-core`, so both apps offer
+the same tools.
+- **An agent never makes Cera noisier.** Read tools answer from what Cera already holds (the SDK's store, Cera's
+  views). A tool that needs Proton (a thread not fetched yet, a search the store cannot answer, a send) spends from an
+  agents' budget per account in `cera-core`'s gate, small and fixed; spent, it refuses and says when to try again,
+  never queues. The person's own use is never held back by an agent's.
+- **Tools in groups, each behind its switch,** as Vox Nubis's: Read (with the main switch), Act (off; each send,
+  move or delete confirmed in the app, since an agent that reads mail and can send is a path for prompt injection),
+  Interface (Cera's state and a picture of its window, so agents can check Cera itself).
+- **When:** the gate in M1; the server and Interface with M2's first window (it makes checking the windows easier);
+  Read with M2's Mail window; Act after.
+- To decide: the budget's numbers; whether Read may fetch at all or only answer from what is held; which accounts
+  an agent sees (all, or chosen per account); whether calendar and contacts come with mail's first tools.
 
 ## M2: GNOME
 
