@@ -571,6 +571,7 @@ dependencies = [
  "mail-muon",
  "proton-crypto-subtle",
  "regex",
+ "secrecy",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -584,6 +585,8 @@ name = "cera-dev"
 version = "0.0.0"
 dependencies = [
  "cera-core",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -2,13 +2,17 @@
 
 use mail_core_common::datatypes::AppDetails;
 
-/// The API's platform for clients that are not Proton's own.
-pub const PLATFORM: &str = "external";
+/// The platform Cera runs on. Proton refuses the `external` platform for Mail (5002, "Invalid app version", checked
+/// 2026-12-25), so Cera names its real platform, and its own section keeps it apart from Proton's `linux-mail`.
+#[cfg(target_os = "macos")]
+pub const PLATFORM: &str = "macos";
+#[cfg(not(target_os = "macos"))]
+pub const PLATFORM: &str = "linux";
 
 /// Mail, with Cera's section: one session serves Mail, Calendar and Contacts.
 pub const PRODUCT: &str = "mail-cera";
 
-/// What the SDK puts in `x-pm-appversion` (`external-mail-cera@<version>`) and the fork's client ID.
+/// What the SDK puts in `x-pm-appversion` (`linux-mail-cera@<version>`) and the fork's client ID.
 pub fn app_details() -> AppDetails {
     AppDetails {
         platform: PLATFORM.to_owned(),
@@ -17,7 +21,7 @@ pub fn app_details() -> AppDetails {
     }
 }
 
-/// The client ID Proton's sign-in page and API see: `external-mail-cera`.
+/// The client ID Proton's sign-in page and API see: `linux-mail-cera` or `macos-mail-cera`.
 pub fn client_id() -> String {
     format!("{PLATFORM}-{PRODUCT}")
 }
@@ -28,7 +32,7 @@ mod tests {
 
     #[test]
     fn the_client_id_is_one_protons_page_accepts_for_mail() {
-        assert_eq!(client_id(), "external-mail-cera");
+        assert_eq!(client_id(), format!("{PLATFORM}-mail-cera"));
         assert!(crate::sign_in::is_mail_client_id(&client_id()));
     }
 

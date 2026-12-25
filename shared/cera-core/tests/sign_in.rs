@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use base64::prelude::*;
 use cera_core::core::{Core, Paths, Server};
+use cera_core::keyring::InMemory;
 use cera_core::sign_in::SignInError;
-use mail_core_common::os::InMemoryKeyChain;
 use mail_core_common::test_utils::account::{TEST_USER_ID, testdata_user_secret};
 use mail_core_common::test_utils::users::{DEFAULT_USER, DEFAULT_USER_SETTINGS};
 use mail_core_common::test_utils::utils::mock_auth_endpoints;
@@ -105,7 +105,7 @@ async fn session_ended_at_proton(server: &MockServer) -> bool {
 
 async fn open_core(server: &MockServer, folder: &tempfile::TempDir) -> Core {
     let paths = Paths { data: folder.path().join("data"), cache: folder.path().join("cache") };
-    Core::open(&paths, Arc::new(InMemoryKeyChain::default()), Server::Custom(format!("{}/api", server.uri())))
+    Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("{}/api", server.uri())))
         .await
         .expect("the core opens")
 }
@@ -128,7 +128,7 @@ async fn signs_in_through_the_browser() {
     // The page reads the code and the key, the person signs in, and the page completes the fork.
     let (user_code, key, client_id) = page_reads(&url);
     assert_eq!(user_code, USER_CODE);
-    assert_eq!(client_id, "external-mail-cera");
+    assert_eq!(client_id, cera_core::identity::client_id());
     fork_pending(&server, 2).await;
     fork_completed(&server, page_encrypts(&key, &key_password())).await;
 
@@ -141,7 +141,7 @@ async fn signs_in_through_the_browser() {
     for request in server.received_requests().await.unwrap() {
         let version = request.headers.get("x-pm-appversion").map(|value| value.to_str().unwrap().to_owned());
         assert!(
-            version.as_deref().is_some_and(|version| version.starts_with("external-mail-cera@")),
+            version.as_deref().is_some_and(|version| version.starts_with(&format!("{}@", cera_core::identity::client_id()))),
             "{} sent {version:?}",
             request.url.path()
         );

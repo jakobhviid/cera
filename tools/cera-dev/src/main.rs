@@ -1,26 +1,113 @@
 //! A command line over `cera-core`, for checking the core end to end with no window (ARCHITECTURE.md, "What Cera
-//! adds in Rust").
+//! adds in Rust"). It keeps its own folders and sessions, never the app's, so the two never rotate one refresh
+//! token: `$CERA_DEV_HOME`, or `cera-dev` in the XDG data and cache folders.
+//!
+//! Only the lab's accounts, never a person's (AGENTS.md).
 
+mod keyring;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
-const USAGE: &str = "usage: cera-dev sign-in-url <device code>";
+use cera_core::core::{Core, Paths, Server};
+use cera_core::sign_in::{POLL_INTERVAL, SIGN_IN_TIMEOUT};
+
+const USAGE: &str = "\
+usage:
+  cera-dev sign-in              sign an account in through Proton's page in a browser, and open it
+  cera-dev accounts             list the accounts kept, and open each from its session
+  cera-dev sign-in-url <code>   the page's address for a device code";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
         ["sign-in-url", code] => match cera_core::sign_in::DeviceCode::parse(code) {
             Ok(code) => {
                 println!("{}", code.sign_in_url());
                 ExitCode::SUCCESS
             }
-            Err(error) => {
-                eprintln!("cera-dev: {error}");
-                ExitCode::FAILURE
-            }
+            Err(error) => fail(error),
         },
+        ["sign-in"] => run(sign_in()),
+        ["accounts"] => run(accounts()),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+fn fail(error: impl std::fmt::Display) -> ExitCode {
+    eprintln!("cera-dev: {error}");
+    ExitCode::FAILURE
+}
+
+fn run(work: impl Future<Output = Result<(), String>>) -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
+    match runtime.block_on(work) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => fail(error),
+    }
+}
+
+/// `cera-dev`'s own folders.
+fn paths() -> Result<Paths, String> {
+    if let Some(home) = std::env::var_os("CERA_DEV_HOME") {
+        let home = PathBuf::from(home);
+        return Ok(Paths { data: home.join("data"), cache: home.join("cache") });
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("no HOME")?;
+    let xdg = |name: &str, fallback: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| home.join(fallback));
+    Ok(Paths {
+        data: xdg("XDG_DATA_HOME", ".local/share").join("cera-dev"),
+        cache: xdg("XDG_CACHE_HOME", ".cache").join("cera-dev"),
+    })
+}
+
+async fn open() -> Result<Core, String> {
+    let paths = paths()?;
+    let keyring = keyring::LabFile::open(paths.data.join("keyring")).map_err(|error| error.to_string())?;
+    Core::open(&paths, Arc::new(keyring), Server::Proton).await.map_err(|error| error.to_string())
+}
+
+async fn sign_in() -> Result<(), String> {
+    let core = open().await?;
+    let sign_in = core.begin_sign_in().await.map_err(|error| error.to_string())?;
+    println!("Code: {}", sign_in.user_code());
+    println!("Open: {}", sign_in.url());
+    println!("Waiting for the sign-in on Proton's page ...");
+    let signed_in = sign_in.wait(POLL_INTERVAL, SIGN_IN_TIMEOUT).await.map_err(|error| error.to_string())?;
+    println!("Signed in: {}", signed_in.user_id);
+    core.open_account(&signed_in.user_id, true).await.map_err(|error| error.to_string())?;
+    let account = core
+        .accounts()
+        .await
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|account| account.user_id == signed_in.user_id)
+        .ok_or("the account is not kept")?;
+    println!("Opened: {} ({})", account.name, account.user_id);
+    Ok(())
+}
+
+async fn accounts() -> Result<(), String> {
+    let core = open().await?;
+    let accounts = core.accounts().await.map_err(|error| error.to_string())?;
+    if accounts.is_empty() {
+        println!("No accounts kept.");
+    }
+    let mut failed = false;
+    for account in accounts {
+        let name = account.display_name.as_deref().unwrap_or("");
+        match core.open_account(&account.user_id, false).await {
+            Ok(_) => println!("{} {name} ({}): opened", account.name, account.user_id),
+            Err(error) => {
+                failed = true;
+                println!("{} {name} ({}): {error}", account.name, account.user_id);
+            }
+        }
+    }
+    if failed { Err("an account did not open".into()) } else { Ok(()) }
 }

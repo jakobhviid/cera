@@ -33,11 +33,13 @@ mail-account-api = { path = "third_party/proton-sdk/project/mail/rust/account/ac
 mail-issue-reporter-service = { path = "third_party/proton-sdk/project/mail/rust/shared/issue-reporter-service" }
 mail-log-service = { path = "third_party/proton-sdk/project/mail/rust/shared/log-service" }
 mail-ical = { path = "third_party/proton-sdk/project/mail/rust/shared/ical" }
-# The external platform and a product with a section (external-mail-cera) parse only with these (ARCHITECTURE.md,
-# "Signing in"); unsealed lets a test point the SDK at a mock.
-mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-platform", "other-product", "unsealed"] }
+# A product with a section (linux-mail-cera) parses only with other-product (ARCHITECTURE.md, "Signing in");
+# unsealed lets a test point the SDK at a mock.
+mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-product", "unsealed"] }
 proton-crypto-subtle = { version = "0.2.1", registry = "proton" }
 thiserror = "2"
+# The SDK's key chain takes its secrets as these; the lock already has it.
+secrecy = "0.10.3"
 url = "2.5"
 
 # Carried over from the SDK's own root, which Cargo does not read from outside its workspace.

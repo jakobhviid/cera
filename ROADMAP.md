@@ -18,14 +18,11 @@ Left:
 The first real step: Rust that talks to Proton from end to end, with no window. Each item settles a claim
 ARCHITECTURE.md marks *unverified*.
 
-1. **`cera-dev sign-in` against Proton** with a lab account (the flow passes against a mock): the browser, the
-   session key in the keyring, the session kept and reused on the next run. Opening the account's `MailUserContext`
-   after sign-in.
-   - Signing in again to an account already kept (Sign In Again): a failed attempt must remove only its own session,
-     not the account.
-2. **The client identity:** whether Proton accepts `external-mail-cera` or `external-mail` with Cera's version
-   (`muon`'s `other-platform` and `other-product` on), and whether the session then reaches calendar and contacts
-   endpoints.
+1. **Signing in again to an account already kept** (Sign In Again) against Proton: a failed attempt must remove only
+   its own session, not the account. (The first sign-in works against Proton since 2026-12-25: browser, kept session,
+   reopened on the next run; ARCHITECTURE.md, "Signing in".)
+2. **Whether the session reaches calendar and contacts** endpoints with Cera's identity, `linux-mail-cera` (Proton
+   refuses `external-mail-cera`; ARCHITECTURE.md, "Signing in").
 3. **`cera-dev` reads and writes mail:** list the inbox of each of two accounts, open and decrypt a thread, send
    between the accounts, watch the event loop bring it in.
 4. **Calendar's ground:** list calendars and one week of events through the SDK's session and calendar crates,
@@ -102,8 +99,10 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 
 ## To decide with the maintainer
 
-- If Proton refuses every honest client identity: whether Cera may present itself as Proton's own desktop app
-  (ARCHITECTURE.md, "Signing in"; PRINCIPLES.md, 9).
+- The client identity: Proton refuses `external-mail-cera`, so Cera sends `linux-mail-cera` (the platform, Mail, and
+  Cera's section). Every request names Cera, but Proton's confirm page shows only "Proton Mail for GNU/Linux". Whether
+  that is honest enough, or Cera should ask Proton to allow `external-mail-cera` (ARCHITECTURE.md, "Signing in";
+  PRINCIPLES.md, 9).
 - Whether Cera keeps the SDK's reports to Proton (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps
   send, or turns them off with a patch.
 - Whether decrypted mail cached on disk unencrypted (as the SDK does, and Proton's mobile apps) is acceptable, or the

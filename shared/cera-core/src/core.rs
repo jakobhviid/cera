@@ -6,19 +6,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mail_common::MailContext;
+use mail_common::{MailContext, MailUserContext, NewMailUserContextOptions};
 use mail_api_session::session::EnvIdExt;
 use mail_core_api::session::EnvId;
 use mail_core_common::Origin;
 use mail_core_common::datatypes::ApiConfig;
 use mail_core_common::db::account::SessionEncryptionKey;
 use mail_core_common::event_loop::EventPollMode;
+use mail_core_api::services::proton::UserId;
 use mail_core_common::os::{KeyChain, KeyChainExt};
 use mail_core_common::services::EventPollConfigService;
 use mail_issue_reporter_service::NoopIssueReporter;
 use mail_log_service::{Config as LogConfig, LogService};
 
 use crate::identity;
+use crate::keyring::{ForSdk, Keyring};
 use crate::sign_in::{DeviceCode, SignIn, SignInError};
 
 /// How far the SDK's cache may grow, in bytes, before it evicts.
@@ -53,6 +55,25 @@ pub enum CoreError {
     KeyRing(String),
     #[error("Proton's SDK could not start: {0}")]
     Sdk(String),
+    #[error("the account {0} has no session: it is signed out")]
+    NotSignedIn(String),
+}
+
+/// A kept account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    /// Proton's user ID.
+    pub user_id: String,
+    /// The account's name or address, as Proton gave it at sign-in.
+    pub name: String,
+    pub display_name: Option<String>,
+}
+
+/// An account opened from its session.
+pub struct OpenAccount {
+    pub user_id: String,
+    #[allow(dead_code)]
+    context: Arc<MailUserContext>,
 }
 
 /// The running core.
@@ -62,7 +83,8 @@ pub struct Core {
 
 impl Core {
     /// Opens the core on the folders given, with the platform's keyring, on the tokio runtime it runs on.
-    pub async fn open(paths: &Paths, key_chain: Arc<dyn KeyChain>, server: Server) -> Result<Self, CoreError> {
+    pub async fn open(paths: &Paths, keyring: Arc<dyn Keyring>, server: Server) -> Result<Self, CoreError> {
+        let key_chain: Arc<dyn KeyChain> = Arc::new(ForSdk(keyring));
         let folders = [
             paths.data.join("sessions"),
             paths.data.join("accounts"),
@@ -85,7 +107,9 @@ impl Core {
                 EnvId::new_custom_url(&address).map_err(|error| CoreError::Sdk(format!("{address}: {error}")))?
             }
         };
-        let api_config = ApiConfig { app_details: identity::app_details(), env_id, ..ApiConfig::default() };
+        // Written out: the SDK's `ApiConfig::default` exists only for its tests.
+        let api_config =
+            ApiConfig { app_details: identity::app_details(), user_agent: None, env_id, proxy: None, resolver: None };
         let logs = LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
         let mail = MailContext::new(
             Origin::App,
@@ -138,7 +162,32 @@ impl Core {
 
     /// The accounts kept, by their Proton user ID.
     pub async fn account_ids(&self) -> Result<Vec<String>, CoreError> {
+        Ok(self.accounts().await?.into_iter().map(|account| account.user_id).collect())
+    }
+
+    /// The accounts kept, signed in or not.
+    pub async fn accounts(&self) -> Result<Vec<Account>, CoreError> {
         let accounts = self.mail.get_accounts().await.map_err(|error| CoreError::Sdk(error.to_string()))?;
-        Ok(accounts.into_iter().map(|account| account.remote_id.to_string()).collect())
+        Ok(accounts
+            .into_iter()
+            .map(|account| Account {
+                user_id: account.remote_id.to_string(),
+                name: account.name_or_addr,
+                display_name: account.display_name,
+            })
+            .collect())
+    }
+
+    /// Opens a kept account from its session: the SDK's `MailUserContext`, started as the SDK starts an account
+    /// (its keys unlocked with the kept passphrase, the user, addresses and labels, its event loop). `just_signed_in`
+    /// fetches the user again, as after a sign-in.
+    pub async fn open_account(&self, user_id: &str, just_signed_in: bool) -> Result<OpenAccount, CoreError> {
+        let sdk = |error: mail_common::MailContextError| CoreError::Sdk(error.to_string());
+        let sessions = self.mail.get_account_sessions(UserId::from(user_id.to_owned())).await.map_err(sdk)?;
+        let session = sessions.into_iter().next().ok_or_else(|| CoreError::NotSignedIn(user_id.to_owned()))?;
+        let options =
+            if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
+        let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
+        Ok(OpenAccount { user_id: user_id.to_owned(), context })
     }
 }

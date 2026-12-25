@@ -75,8 +75,12 @@ accounts, and releases, built on the maintainer's machines and uploaded to GitHu
 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace -- -D warnings
 cargo test --workspace
 ```
+
+The second clippy builds without the tests: the SDK's test features (`test-utils`) join the build only with them, so
+code that leans on one (`ApiConfig::default`) passes the first and breaks the real build.
 
 ## Reference material
 

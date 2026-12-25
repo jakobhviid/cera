@@ -12,6 +12,7 @@ this software works with, and remain the marks of their owner.";
 pub mod composer;
 pub mod core;
 pub mod identity;
+pub mod keyring;
 pub mod sign_in;
 pub mod views;
 

@@ -93,7 +93,11 @@ made, which also ends the forked session at Proton (`DELETE /auth/v4`); an accou
 
 The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`): the real core and SDK on one
 side, the test playing Proton's page on the other, reading the address as the page does and encrypting the passphrase
-as it does (version 3). Every request carries `external-mail-cera@<version>`.
+as it does (version 3). Every request carries Cera's identity, `linux-mail-cera@<version>` on Linux.
+
+**Checked against Proton** (2026-12-25, `cera-dev sign-in` with a lab account): the page accepted the payload and
+the client ID, the fork completed with `pv=3` and the SDK patch, the account opened, and the next run reopened it
+from the kept session without the browser.
 
 No URL scheme and no localhost listener: the app polls, so nothing needs to reach it, and a Flatpak needs only the
 OpenURI portal. Proton's page accepts redirects only to its own `proton…://` schemes, which Cera must not register, so
@@ -103,11 +107,14 @@ Cera does not ask for one.
 and passkeys and SSO would never work. It stays in the SDK; Cera does not use it.
 
 **The client identity** (`x-pm-appversion`, `<platform>-<product>@<version>`, and the fork's client ID) must be one
-Proton accepts. Proton's page accepts its own apps' IDs (`linux-mail`, `macos-mail`) and the pattern
-`external-<product>[-<section>]`. Cera sends an honest one, `external-mail-cera` or `external-mail`, with Cera's own
-version. `muon` parses the `external` platform and a product with a section only with its `other-platform` and
-`other-product` features, which Cera turns on (checked). *Unverified* which the API accepts, and whether the session then reaches calendar and contacts (ROADMAP.md,
-M0). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
+Proton accepts. The API refuses the `external` platform for Mail (`external-mail`, `external-mail-cera`: 5002,
+"Invalid app version"; it takes `external-drive-…`, which rclone sends for Drive), and refuses an unknown product
+(`external-cera`: 2064). It accepts the real platform with Mail and a section, so Cera sends `linux-mail-cera` or
+`macos-mail-cera` with its own version (checked 2026-12-25). The section keeps Cera apart from Proton's `linux-mail`
+in every request, so Proton can tell the two apart and refuse Cera alone. Proton's confirm page, though, names only
+the platform and product: "Proton Mail for GNU/Linux requested to sign in" (ROADMAP.md, "To decide"). `muon` parses a
+product with a section only with its `other-product` feature, which Cera turns on. *Unverified* whether the session
+reaches calendar and contacts (ROADMAP.md, M0). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
 takes on its own: if Proton refuses every honest identity, that is the maintainer's decision (ROADMAP.md). Which
 identity Cera sends is decided once, in the core.
 
@@ -125,7 +132,10 @@ comes back.
 and stores them in its own `account.db`. Only that one key goes in the platform's keyring (Secret Service on Linux,
 the Keychain on the Mac), through the SDK's `OSKeyChain` trait. One keyring item serves every account, and the
 password is never kept anywhere. Where Linux has no Secret Service, Cera says so and keeps nothing: there is no
-fallback to a file (PRINCIPLES.md, 5).
+fallback to a file (PRINCIPLES.md, 5). `cera-core` hands the SDK a `Keyring` of its own (`load`, `store`, `delete` by
+name), so each platform crate supplies the keyring and the core never names one. `cera-dev` alone, on a headless lab
+machine with no Secret Service, keeps the key in a file readable by its owner only (`tools/cera-dev/src/keyring.rs`);
+the app never does.
 
 **Signing out** revokes the session at Proton and deletes everything the account had: its SDK cache, its entry in
 `account.db`, `cera-calendar`'s store, its notifications.
@@ -212,7 +222,7 @@ Anything that is not specific to one platform lives in the core, once (PRINCIPLE
 | `cera-bridge` | the Mac | lib | The bridge the Mac's Swift calls through UniFFI: the core's views and actions as plain records ("The Mac") |
 | `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background portal |
 | `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
-| `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions, never the app's, so the two never rotate one refresh token |
+| `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions (`$CERA_DEV_HOME`, or `~/.local/share/cera-dev` and `~/.cache/cera-dev`), never the app's, so the two never rotate one refresh token |
 
 **Not chosen: handing the SDK's own UniFFI bindings to Swift.** They are shaped for Proton's iOS app, run one
 platform's logic in Swift, and would leave Calendar, the merged views and the notification rules to be written twice.

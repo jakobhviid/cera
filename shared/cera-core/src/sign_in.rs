@@ -211,7 +211,7 @@ impl DeviceCode {
 }
 
 /// Whether Proton's sign-in page would accept `client_id` for a fork to Mail: the API's client ID pattern, and Mail's
-/// product or a section of it (`external-mail-cera`), on any platform but a browser extension's.
+/// product or a section of it (`linux-mail-cera`), on any platform but a browser extension's.
 pub fn is_mail_client_id(client_id: &str) -> bool {
     if !CLIENT_ID.is_match(client_id) {
         return false;
