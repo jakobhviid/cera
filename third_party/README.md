@@ -37,6 +37,8 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 cargo run -p cera-upstream -- report sdk --to <tag or commit>    # or webclients; the newest if --to is left out
 cargo run -p cera-upstream -- todo sdk --to <tag or commit>      # the checklist the update takes
 cargo run -p cera-upstream -- diff webclients shared/cera-calendar/src/recurrence.rs --to <revision>
+cargo run -p cera-upstream -- diff webclients shared/cera-calendar/src/recurrence.rs --to <revision> --imports
+cargo run -p cera-upstream -- diff sdk shared/cera-core --to <revision> --named
 cargo run -p cera-upstream -- check --clones
 cargo run -p cera-upstream -- bump webclients <revision>
 ```
@@ -45,6 +47,12 @@ A report gives the two revisions' dates and tags (`proton-calendar@5.0.149.0`), 
 uses the source, the files changed under what it uses, tests apart and the ones Cera's patches touch marked. For the
 SDK it also applies Cera's patches to the new revision and lists the crates that moved in its `Cargo.lock`. `diff`
 shows the change under one use: what to read before changing that part of Cera.
+
+Proton moves files between packages often. A recorded file that went is paired with an added file of the same name
+(or `x/index.ts` with `x.ts`) when git finds them at least 20% alike: the report lists it as `R old → new`, its diff
+shows only what changed, and `bump` rewrites the path in the record. For a ported source the report also follows each
+recorded file's imports one step (`--imports` shows those diffs), since a port's behaviour can change through a
+helper. For a vendored crate, `--named` narrows the diff to the files defining what Cera's code names from it.
 
 `todo` turns the same comparison into the update's checklist, numbered, one item per broken or affected patch, per
 part of Cera whose upstream changed, for the dependencies and for each closing step. The `follow-proton` skill

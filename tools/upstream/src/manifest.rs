@@ -164,6 +164,16 @@ pub fn with_revision(text: &str, source: &str, revision: &str) -> Result<String,
     Ok(text.replacen(&line, &format!("revision = \"{revision}\""), 1))
 }
 
+/// The manifest's text with paths Proton moved rewritten to where they went (`old → new`), wherever the record
+/// names them in quotes: a use's paths, or what a vendored source takes. Comments and layout stay as they are.
+pub fn with_moves(text: &str, moves: &BTreeMap<String, String>) -> String {
+    let mut text = text.to_owned();
+    for (old, new) in moves {
+        text = text.replace(&format!("\"{old}\""), &format!("\"{new}\""));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

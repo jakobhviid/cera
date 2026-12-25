@@ -34,6 +34,12 @@ pub struct UseChanges {
     pub cera: String,
     pub how: String,
     pub changes: Vec<Marked>,
+    /// Files the use's own files import that changed, though no use records them (see [`imports_of`]): the
+    /// helpers a port leans on without saying so.
+    pub imported: Vec<Change>,
+    /// Of the changed files in a vendored crate, those defining what Cera's own code names from it (see
+    /// [`named_files`]): where to start reading a large change.
+    pub named: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +108,28 @@ pub fn report(root: &Path, manifest: &Manifest, source: &str, to: Option<&str>) 
         }
     }
 
-    let (uses, elsewhere) = assign(manifest, source, &changes, &patches);
+    let (mut uses, elsewhere) = assign(manifest, source, &changes, &patches);
+    if entry.vendored.is_some() {
+        for (entry, found) in manifest.uses_of(source).zip(uses.iter_mut()) {
+            if found.changes.is_empty() {
+                continue;
+            }
+            let named = named_files(root, &git, &to, &entry.cera, &entry.paths)?;
+            found.named = found
+                .changes
+                .iter()
+                .map(|marked| marked.change.moved_to.as_ref().unwrap_or(&marked.change.path))
+                .filter(|path| named.contains(*path))
+                .cloned()
+                .collect();
+        }
+    } else {
+        // A vendored source is recorded by whole crates, and what they build on shows as `elsewhere`; a ported
+        // source is recorded by file, so what those files import is followed one step.
+        for (entry, found) in manifest.uses_of(source).zip(uses.iter_mut()) {
+            found.imported = imported_changes(&git, manifest, source, &entry.paths, &changes, &from, &to)?;
+        }
+    }
     Ok(Report {
         source: source.to_owned(),
         name: entry.name.clone(),
@@ -160,6 +187,239 @@ fn clean_patch_path(path: &str, prefix: &str) -> Option<String> {
     Some(path.strip_prefix(prefix).unwrap_or(path).to_owned())
 }
 
+/// The files of the crates among `paths` that define, at `revision`, what Cera's Rust code under `cera` names from
+/// them: for `use mail_core_common::services::EventPollConfigService;` the file with `pub struct
+/// EventPollConfigService`. Items reached through a method or a re-export of another crate are not found; the
+/// build finds what no longer fits.
+pub fn named_files(
+    root: &Path,
+    git: &Git,
+    revision: &str,
+    cera: &str,
+    paths: &[String],
+) -> Result<BTreeSet<String>, Error> {
+    let texts: Vec<String> =
+        rust_files(&root.join(cera)).iter().filter_map(|path| std::fs::read_to_string(path).ok()).collect();
+    let mut found = BTreeSet::new();
+    for folder in paths {
+        let Some(manifest) = git.show(revision, &format!("{folder}/Cargo.toml")) else { continue };
+        let Some(name) = crate_name(&manifest) else { continue };
+        let names: BTreeSet<String> = texts.iter().flat_map(|text| names_from(text, &name)).collect();
+        found.extend(git.defining(revision, folder, &names)?);
+    }
+    Ok(found)
+}
+
+/// The name Rust code calls a crate by: its `[lib]` name, or its package's with `_` for `-`.
+fn crate_name(manifest: &str) -> Option<String> {
+    let document = toml_edit::Document::parse(manifest).ok()?;
+    let table = document.as_table();
+    let lib = table.get("lib").and_then(|lib| lib.get("name")).and_then(|name| name.as_str());
+    let package = table.get("package").and_then(|package| package.get("name")).and_then(|name| name.as_str());
+    lib.or(package).map(|name| name.replace('-', "_"))
+}
+
+/// The items `text` names from crate `name`, in `use` lists and paths: `name::a::{B, c::D as E}` gives `B` and
+/// `D`; modules on the way are left out.
+pub fn names_from(text: &str, name: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let needle = format!("{name}::");
+    let is_part = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    for (at, _) in text.match_indices(&needle) {
+        if text[..at].chars().next_back().is_some_and(is_part) {
+            continue;
+        }
+        let rest = &text[at + needle.len()..];
+        let mut depth = 0;
+        let mut end = rest.len();
+        for (index, character) in rest.char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    end = index;
+                    break;
+                }
+                '}' => depth -= 1,
+                ',' | ' ' | '\n' | '\t' | '\r' if depth > 0 => {}
+                character if is_part(character) || character == ':' || character == '*' => {}
+                _ => {
+                    end = index;
+                    break;
+                }
+            }
+        }
+        let path = &rest[..end];
+        let mut skip_next = false;
+        // Inside `Type::Variant` or `Type::method`, after the type.
+        let mut in_member = false;
+        let mut index = 0;
+        for word in path.split(|character: char| !is_part(character)) {
+            let start = index;
+            index += word.len() + 1;
+            if word.is_empty() || skip_next {
+                skip_next = false;
+                continue;
+            }
+            if word == "as" {
+                skip_next = true;
+                continue;
+            }
+            let then_more = path[start + word.len()..].starts_with("::");
+            if in_member && path[..start].ends_with("::") {
+                in_member = then_more;
+                continue;
+            }
+            in_member = false;
+            if word.starts_with(|character: char| character.is_ascii_uppercase()) {
+                // A type, a trait or a constant, and whatever follows it belongs to it.
+                names.insert(word.to_owned());
+                in_member = then_more;
+            } else if !then_more && !matches!(word, "self" | "super" | "crate") {
+                names.insert(word.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// The Rust files under `path` (or `path` itself), build output left out.
+fn rust_files(path: &Path) -> Vec<std::path::PathBuf> {
+    if path.is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let mut found = Vec::new();
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if entry.file_name() != "target" {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The files imported by `paths` (and by where they moved) that changed from `from` to `to` and no use of
+/// `source` records. Imports are read at both revisions, so a helper dropped or newly taken in shows too.
+fn imported_changes(
+    git: &Git,
+    manifest: &Manifest,
+    source: &str,
+    paths: &[String],
+    changes: &[Change],
+    from: &str,
+    to: &str,
+) -> Result<Vec<Change>, Error> {
+    let mut imported = BTreeSet::new();
+    for (revision, tree) in [(from, git.files(from)?), (to, git.files(to)?)] {
+        for path in paths {
+            let here = if revision == to {
+                changes.iter().find(|change| &change.path == path).and_then(|change| change.moved_to.clone())
+            } else {
+                None
+            };
+            let here = here.as_deref().unwrap_or(path);
+            if let Some(text) = git.show(revision, here) {
+                imported.extend(imports_of(here, &text, &tree));
+            }
+        }
+    }
+    // Where recorded files moved counts as recorded: moved files import each other at their new paths.
+    let moved: BTreeSet<&str> = changes.iter().filter_map(|change| change.moved_to.as_deref()).collect();
+    let recorded = |path: &str| moved.contains(path) || manifest.uses_of(source).any(|entry| entry.covers(path));
+    let imported: Vec<String> = imported
+        .into_iter()
+        .filter(|path| !recorded(path))
+        // A file that only passes on what others export says nothing of what anything does.
+        .filter(|path| ![from, to].iter().any(|revision| git.show(revision, path).is_some_and(|text| only_passes_on(&text))))
+        .collect();
+    // A helper that moved is listed once, by where it was.
+    let mut changed = git.changes(from, to, &imported)?;
+    let moved_to: BTreeSet<String> = changed.iter().filter_map(|change| change.moved_to.clone()).collect();
+    changed.retain(|change| !moved_to.contains(&change.path));
+    Ok(changed)
+}
+
+/// What a TypeScript or JavaScript file imports, as paths in the source: relative imports, and `@proton/<package>/…`
+/// as `packages/<package>/…`. Left out: outside packages (`react`, `date-fns`), `import type` (shapes, not
+/// behaviour), and what `tree` (the source's files at the revision read) has no file for.
+pub fn imports_of(file: &str, text: &str, tree: &BTreeSet<String>) -> Vec<String> {
+    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let mut found = BTreeSet::new();
+    let mut in_type_import = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("import type ") || line.starts_with("export type ") {
+            in_type_import = !line.contains(" from ");
+            continue;
+        }
+        if in_type_import {
+            in_type_import = !line.contains(" from ");
+            continue;
+        }
+        let Some(rest) = line.split_once(" from ").map(|(_, rest)| rest).or_else(|| line.strip_prefix("import ")) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(quote) = rest.chars().next().filter(|character| *character == '\'' || *character == '"') else {
+            continue;
+        };
+        let Some(specifier) = rest[1..].split(quote).next() else { continue };
+        let base = if specifier.starts_with("./") || specifier.starts_with("../") {
+            normalize(&format!("{folder}/{specifier}"))
+        } else if let Some(inside) = specifier.strip_prefix("@proton/") {
+            if !inside.contains('/') {
+                continue;
+            }
+            Some(format!("packages/{inside}"))
+        } else {
+            continue;
+        };
+        let Some(base) = base else { continue };
+        let candidates = ["", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js"];
+        if let Some(path) = candidates.iter().map(|ending| format!("{base}{ending}")).find(|path| tree.contains(path)) {
+            found.insert(path);
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Whether a file only passes on what others export (an `index.ts`): every statement an `export … from`.
+fn only_passes_on(text: &str) -> bool {
+    let mut statements = 0;
+    let mut open = false;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("//")) {
+        if !open && !["export {", "export *", "export type {"].iter().any(|start| line.starts_with(start)) {
+            return false;
+        }
+        open = !line.contains(" from ");
+        statements += 1;
+    }
+    statements > 0 && !open
+}
+
+/// A path with `.` and `..` worked out; `None` if it climbs out of the source.
+fn normalize(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// Puts each change under every use of the source that names it; what none names is returned apart.
 pub fn assign(
     manifest: &Manifest,
@@ -169,7 +429,13 @@ pub fn assign(
 ) -> (Vec<UseChanges>, Vec<Change>) {
     let mut uses: Vec<UseChanges> = manifest
         .uses_of(source)
-        .map(|entry| UseChanges { cera: entry.cera.clone(), how: entry.how.clone(), changes: Vec::new() })
+        .map(|entry| UseChanges {
+            cera: entry.cera.clone(),
+            how: entry.how.clone(),
+            changes: Vec::new(),
+            imported: Vec::new(),
+            named: Vec::new(),
+        })
         .collect();
     let mut elsewhere = Vec::new();
     for change in changes {
@@ -235,6 +501,12 @@ pub fn compare_locks(
     changes
 }
 
+/// Whether a file belongs to a build system other than Cargo (Bazel), which Cera's build does not read.
+pub fn is_other_build(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(name, "BUILD" | "BUILD.bazel" | "WORKSPACE" | "WORKSPACE.bazel" | "MODULE.bazel") || name.ends_with(".bzl")
+}
+
 /// Whether a changed file only tests or shows the source (tests, benchmarks, snapshots, examples), listed apart.
 pub fn is_test(path: &str) -> bool {
     path.split('/').any(|part| matches!(part, "tests" | "benches" | "snapshots" | "examples" | "fixtures" | "__fixtures__"))
@@ -242,6 +514,15 @@ pub fn is_test(path: &str) -> bool {
         || path.ends_with(".spec.ts")
         || path.ends_with(".spec.js")
         || path.ends_with(".test.ts")
+}
+
+/// A change as the report lists it: ``M `a.ts` ``, or ``R `old.ts` → `new.ts` `` with how alike when they differ much.
+fn listed_as(change: &Change) -> String {
+    match (&change.moved_to, change.alike) {
+        (Some(to), Some(alike)) if alike < 90 => format!("{} `{}` → `{to}` ({alike}% alike)", change.status, change.path),
+        (Some(to), _) => format!("{} `{}` → `{to}`", change.status, change.path),
+        (None, _) => format!("{} `{}`", change.status, change.path),
+    }
 }
 
 fn short(revision: &str) -> &str {
@@ -291,7 +572,7 @@ impl Report {
         }
         out.push_str("## What Cera uses that changed\n\n");
         for entry in &self.uses {
-            if entry.changes.is_empty() {
+            if entry.changes.is_empty() && entry.imported.is_empty() {
                 let _ = writeln!(out, "### `{}` ({}): unchanged\n", entry.cera, entry.how);
                 continue;
             }
@@ -312,10 +593,13 @@ impl Report {
                 } else {
                     format!(" (patched by {})", marked.patched_by.join(", "))
                 };
-                let _ = writeln!(out, "- {} `{}`{patched}", marked.change.status, marked.change.path);
+                let _ = writeln!(out, "- {}{patched}", listed_as(&marked.change));
             }
             if !all && !tests.is_empty() {
                 let _ = writeln!(out, "- and {} tests or examples (`--all` lists them)", tests.len());
+            }
+            for change in &entry.imported {
+                let _ = writeln!(out, "- imported, not recorded: {}", listed_as(change));
             }
             out.push('\n');
         }
@@ -323,7 +607,7 @@ impl Report {
             let _ = writeln!(out, "## Elsewhere in the copy: {} files\n", self.elsewhere.len());
             if all {
                 for change in &self.elsewhere {
-                    let _ = writeln!(out, "- {} `{}`", change.status, change.path);
+                    let _ = writeln!(out, "- {}", listed_as(change));
                 }
             } else {
                 let mut folders: BTreeMap<String, usize> = BTreeMap::new();
@@ -457,25 +741,74 @@ impl Report {
             }
         }
 
-        let changed_uses: Vec<&UseChanges> = self.uses.iter().filter(|entry| !entry.changes.is_empty()).collect();
+        let changed_uses: Vec<&UseChanges> =
+            self.uses.iter().filter(|entry| !entry.changes.is_empty() || !entry.imported.is_empty()).collect();
         if !changed_uses.is_empty() {
             out.push_str("## What Cera uses\n\n");
             for entry in changed_uses {
                 let (tests, code): (Vec<&Marked>, Vec<&Marked>) =
                     entry.changes.iter().partition(|marked| is_test(&marked.change.path));
-                let mut text = format!(
-                    "`{}` ({}): read `cargo run -p cera-upstream -- diff {source} {} --to {to}`.",
-                    entry.cera, entry.how, entry.cera
-                );
+                let (builds, code): (Vec<&Marked>, Vec<&Marked>) =
+                    code.into_iter().partition(|marked| is_other_build(&marked.change.path));
+                let mut text = format!("`{}` ({}):", entry.cera, entry.how);
+                if !entry.changes.is_empty() {
+                    let _ = write!(text, " read `cargo run -p cera-upstream -- diff {source} {} --to {to}`.", entry.cera);
+                }
                 if !code.is_empty() {
                     let paths: Vec<String> =
-                        code.iter().map(|marked| format!("{} {}", marked.change.status, marked.change.path)).collect();
+                        code.iter().map(|marked| marked.change.label()).collect();
                     let _ = write!(text, " Changed: {}.", code_list(&paths));
                 }
                 if !tests.is_empty() {
                     let _ = write!(text, " And {} tests or examples.", tests.len());
                 }
-                let _ = write!(text, " {}", advice(&entry.how, !tests.is_empty()));
+                if !builds.is_empty() {
+                    let _ = write!(text, " And {} files of another build system, which Cargo does not read.", builds.len());
+                }
+                if entry.changes.iter().any(|marked| marked.change.moved_to.is_some()) {
+                    text.push_str(
+                        " Proton moved files (`R old → new`): the diff follows them, `bump` rewrites the paths the \
+                         record names (a move inside a recorded folder needs nothing), and Cera's comments naming an \
+                         old path need the new one.",
+                    );
+                }
+                if entry.changes.iter().any(|marked| marked.change.status == 'D') {
+                    let _ = write!(
+                        text,
+                        " Files went (`D`) and no file of the same name came: if Cera's side relied on one, find \
+                         where its code went before deciding anything (the files added, `git -C {} diff --name-status \
+                         --diff-filter=A {} {to}`, narrowed to a folder near the old one; the clone is shallow, so \
+                         there is no log) and point the record there.",
+                        self.clone,
+                        short(&self.from),
+                    );
+                }
+                if !entry.named.is_empty() {
+                    let _ = write!(
+                        text,
+                        " Start with the {} changed files defining what Cera's code names from these crates: `cargo \
+                         run -p cera-upstream -- diff {source} {} --to {to} --named` ({}). Then build Cera on the \
+                         new copy: the compiler finds the rest of what no longer fits.",
+                        entry.named.len(),
+                        entry.cera,
+                        code_list(&entry.named),
+                    );
+                }
+                if !entry.changes.is_empty() {
+                    let _ = write!(text, " {}", advice(&entry.how, !tests.is_empty()));
+                }
+                if !entry.imported.is_empty() {
+                    let labels: Vec<String> = entry.imported.iter().map(Change::label).collect();
+                    let _ = write!(
+                        text,
+                        " Helpers its files import changed, though the record names none of them: {}. Read them \
+                         with `cargo run -p cera-upstream -- diff {source} {} --to {to} --imports`. Where one \
+                         changed what it does (not only its shape) in a way Cera's side matches, treat it as a \
+                         change to the port and add it to this use's paths in `third_party/upstream.toml`.",
+                        code_list(&labels),
+                        entry.cera,
+                    );
+                }
                 item(&mut out, text);
             }
             out.push('\n');
@@ -562,6 +895,37 @@ fn advice(how: &str, tests_changed: bool) -> &'static str {
     }
 }
 
+/// The recorded paths of `source` that Proton moved from the recorded revision to `to`: old path → new path.
+pub fn moves(root: &Path, manifest: &Manifest, source: &str, to: &str) -> Result<BTreeMap<String, String>, Error> {
+    let entry = manifest.source(source)?;
+    let mut paths: BTreeSet<String> = manifest.uses_of(source).flat_map(|entry| entry.paths.clone()).collect();
+    if let Some(vendored) = &entry.vendored {
+        paths.extend(vendored.taken.iter().cloned());
+    }
+    let git = Git::new(root.join(&entry.clone));
+    let from = git.resolve(&entry.revision)?;
+    let to = git.resolve(to)?;
+    let paths: Vec<String> = paths.into_iter().collect();
+    Ok(git
+        .changes(&from, &to, &paths)?
+        .into_iter()
+        .filter_map(|change| Some((change.path, change.moved_to?)))
+        // Only a path the record names: a file moved inside a recorded folder needs nothing.
+        .filter(|(old, _)| paths.contains(old))
+        .collect())
+}
+
+/// Which part of a use's upstream change to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Everything under the use's recorded paths.
+    Recorded,
+    /// The unrecorded helpers its files import (a ported source).
+    Imports,
+    /// The changed files defining what Cera's code names (a vendored source).
+    Named,
+}
+
 /// The upstream change under one use's paths: what to read before changing that part of Cera.
 pub fn diff_for_use(
     root: &Path,
@@ -569,6 +933,7 @@ pub fn diff_for_use(
     source: &str,
     cera: &str,
     to: Option<&str>,
+    part: Part,
 ) -> Result<String, Error> {
     let entry = manifest.source(source)?;
     let paths: Vec<String> = manifest
@@ -587,12 +952,159 @@ pub fn diff_for_use(
         Some(revision) => git.resolve(revision)?,
         None => git.newest()?,
     };
-    git.diff(&from, &to, &paths)
+    // Moved files are diffed against where they went, so the move shows only what changed in them.
+    // Files of another build system are left out: Cargo does not read them.
+    let changes = git.changes(&from, &to, &paths)?;
+    let mut shown: BTreeSet<String> = changes
+        .iter()
+        .flat_map(|change| [Some(&change.path), change.moved_to.as_ref()])
+        .flatten()
+        .filter(|path| !is_other_build(path))
+        .cloned()
+        .collect();
+    if shown.is_empty() {
+        return Ok(String::new());
+    }
+    if part == Part::Named {
+        shown.clear();
+        for entry in manifest.uses_of(source).filter(|entry| within(&entry.cera, cera) || entry.cera == cera) {
+            let named = named_files(root, &git, &to, &entry.cera, &entry.paths)?;
+            shown.extend(
+                changes
+                    .iter()
+                    .flat_map(|change| [Some(&change.path), change.moved_to.as_ref()])
+                    .flatten()
+                    .filter(|path| named.contains(*path))
+                    .cloned(),
+            );
+        }
+        if shown.is_empty() {
+            return Ok(String::new());
+        }
+    }
+    if part == Part::Imports {
+        // Only the helpers, the use's own files having their own diff without the flag. What every use records
+        // counts as recorded, moves included, as in the report.
+        shown.clear();
+        let recorded: Vec<String> =
+            manifest.uses_of(source).flat_map(|entry| entry.paths.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+        let all_changes = git.changes(&from, &to, &recorded)?;
+        for entry in manifest.uses_of(source).filter(|entry| within(&entry.cera, cera) || entry.cera == cera) {
+            for change in imported_changes(&git, manifest, source, &entry.paths, &all_changes, &from, &to)? {
+                shown.extend(change.moved_to.clone());
+                shown.insert(change.path);
+            }
+        }
+        if shown.is_empty() {
+            return Ok(String::new());
+        }
+    }
+    git.diff(&from, &to, &shown.into_iter().collect::<Vec<_>>())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_are_read_as_paths_in_the_source() {
+        let tree: BTreeSet<String> = [
+            "packages/calendar/vcal.ts",
+            "packages/calendar/alarms/trigger.ts",
+            "packages/shared/lib/date-fns-utc/index.ts",
+            "packages/shared/lib/date/timezone.ts",
+            "packages/shared/lib/interfaces/calendar/Alarm.ts",
+            "packages/calendar/helper.tsx",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let text = "\
+import ICAL from 'ical.js';
+import { addDays } from '@proton/shared/lib/date-fns-utc';
+import {
+    fromUTCDate,
+    toUTCDate,
+} from '@proton/shared/lib/date/timezone';
+import type { CalendarAlarm } from '@proton/shared/lib/interfaces/calendar/Alarm';
+import type {
+    VcalModel,
+} from '@proton/shared/lib/interfaces/calendar/Alarm';
+import { normalize } from './alarms/trigger';
+import { parse } from \"../calendar/vcal\";
+import './helper';
+import { missing } from './missing';
+import { c } from '@proton/utils';
+const later = 'import x from \"./not-an-import\"';
+";
+        assert_eq!(
+            imports_of("packages/calendar/alarms.ts", text, &tree),
+            [
+                "packages/calendar/alarms/trigger.ts",
+                "packages/calendar/helper.tsx",
+                "packages/calendar/vcal.ts",
+                "packages/shared/lib/date-fns-utc/index.ts",
+                "packages/shared/lib/date/timezone.ts",
+            ]
+        );
+        assert!(imports_of("a.ts", "import x from '../../outside';", &tree).is_empty());
+    }
+
+    #[test]
+    fn names_are_read_from_use_lists_and_paths() {
+        let text = "\
+use mail_core_common::services::EventPollConfigService;
+use mail_core_common::os::{KeyChain, KeyChainExt as _};
+use mail_core_common::{
+    datatypes::{ApiConfig, AppDetails},
+    db::account::SessionEncryptionKey as Key,
+};
+use not_mail_core_common::Other;
+fn run() {
+    let mode = mail_core_common::event_loop::EventPollMode::Manual;
+    mail_core_common::test_utils::utils::mock_auth_endpoints(server);
+}
+";
+        let names: Vec<String> = names_from(text, "mail_core_common").into_iter().collect();
+        assert_eq!(
+            names,
+            [
+                "ApiConfig",
+                "AppDetails",
+                "EventPollConfigService",
+                "EventPollMode",
+                "KeyChain",
+                "KeyChainExt",
+                "SessionEncryptionKey",
+                "mock_auth_endpoints",
+            ]
+        );
+        assert_eq!(crate_name("[package]\nname = \"mail-core-common\"\n").as_deref(), Some("mail_core_common"));
+        assert_eq!(crate_name("[package]\nname = \"a-b\"\n[lib]\nname = \"c\"\n").as_deref(), Some("c"));
+        assert!(is_other_build("project/x/BUILD.bazel"));
+        assert!(is_other_build("tools/defs.bzl"));
+        assert!(!is_other_build("project/x/src/build.rs"));
+    }
+
+    #[test]
+    fn a_file_that_only_passes_on_exports_is_told_apart() {
+        assert!(only_passes_on("// Index\nexport * from './a';\nexport {\n    b,\n} from './b';\n"));
+        assert!(!only_passes_on("export * from './a';\nexport const c = 1;\n"));
+        assert!(!only_passes_on("export const c = 1;\nexport * from './a';\n"));
+        assert!(!only_passes_on("import x from './x';\nexport default x;\n"));
+        assert!(!only_passes_on(""));
+    }
+
+    #[test]
+    fn a_move_is_listed_with_both_ends() {
+        let mut change = Change::new('R', "a/old.ts");
+        change.moved_to = Some("b/old.ts".into());
+        change.alike = Some(47);
+        assert_eq!(listed_as(&change), "R `a/old.ts` → `b/old.ts` (47% alike)");
+        assert_eq!(change.label(), "R a/old.ts → b/old.ts (47% alike)");
+        change.alike = Some(100);
+        assert_eq!(listed_as(&change), "R `a/old.ts` → `b/old.ts`");
+    }
 
     fn manifest() -> Manifest {
         Manifest::parse(
@@ -623,7 +1135,7 @@ paths = ["src/a/one.rs", "src/b"]
     }
 
     fn change(status: char, path: &str) -> Change {
-        Change { status, path: path.into() }
+        Change::new(status, path)
     }
 
     #[test]

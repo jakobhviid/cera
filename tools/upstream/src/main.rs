@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use cera_upstream::manifest::{Manifest, direct_dependencies, with_revision};
+use cera_upstream::manifest::{Manifest, direct_dependencies, with_moves, with_revision};
 use cera_upstream::{Error, MANIFEST, check, find_root, report};
 
 const USAGE: &str = "\
@@ -15,10 +15,11 @@ Usage:
       Cera that uses it; for a vendored source, whether Cera's patches still apply and which crates moved.
   cera-upstream todo <source> [--to <revision>]
       The checklist an update to <revision> takes, item by item (the follow-proton skill works it).
-  cera-upstream diff <source> <cera path> [--to <revision>]
-      The upstream change under what <cera path> uses.
+  cera-upstream diff <source> <cera path> [--to <revision>] [--imports | --named]
+      The upstream change under what <cera path> uses; with --imports, in the unrecorded helpers its files import;
+      with --named, in the files defining what Cera's code names from a vendored crate.
   cera-upstream bump <source> <revision>
-      Records <revision> as the one Cera now follows.";
+      Records <revision> as the one Cera now follows, and the new place of every recorded path Proton moved.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -84,11 +85,22 @@ fn run(args: &[String]) -> Result<ExitCode, Error> {
             Ok(ExitCode::SUCCESS)
         }
         ["diff", source, cera] => {
-            print!("{}", report::diff_for_use(&root, &manifest, source, cera, option(args, "--to"))?);
+            let part = if args.iter().any(|arg| arg == "--imports") {
+                report::Part::Imports
+            } else if args.iter().any(|arg| arg == "--named") {
+                report::Part::Named
+            } else {
+                report::Part::Recorded
+            };
+            print!("{}", report::diff_for_use(&root, &manifest, source, cera, option(args, "--to"), part)?);
             Ok(ExitCode::SUCCESS)
         }
         ["bump", source, revision] => {
-            std::fs::write(root.join(MANIFEST), with_revision(&text, source, revision)?)?;
+            let moves = report::moves(&root, &manifest, source, revision)?;
+            std::fs::write(root.join(MANIFEST), with_moves(&with_revision(&text, source, revision)?, &moves))?;
+            for (old, new) in &moves {
+                println!("Moved in the record: {old} → {new}");
+            }
             println!("{source} now follows {revision}. Commit it with the changes it brought.");
             Ok(ExitCode::SUCCESS)
         }

@@ -37,6 +37,17 @@ Start every item by reading the change: `cargo run -q -p cera-upstream -- diff <
 for a use, `git -C <clone> diff <from> <to> -- <file>` for a single file. Then read the part of Cera it concerns,
 including its module comment, which says what it follows and where it differs on purpose.
 
+How the checklist names a file:
+- `M path`: changed in place. `A path`: new.
+- `R old → new`: Proton moved it (often between packages: WebClients moved most of `packages/shared/lib/calendar`
+  to `packages/calendar` in late 2026). The diff follows the move and shows only what changed in it; `bump` rewrites
+  the record's path. Below 90% alike the likeness is printed: read a low one whole, as Proton merged other code in.
+- `D path`: gone, and no file of the same name came. Not a reason to drop Cera's side: find where its code went
+  among the files added (the clones are shallow, so `git log` cannot say), and point the record there.
+- `imported, not recorded`: a helper the ported files import (relative or `@proton/<package>/…`, not `import
+  type`), which no use records. `diff ... --imports` shows them. Proton rewrites these too (`date-fns-utc` in late
+  2026); judge them like the port itself, and add one to the use's paths when Cera's side depends on what it does.
+
 Every item ends in one of three verdicts, written in the task: **changed** (what and why, with the test that shows
 it), **no change needed** (why: a refactor, a part Cera does not use, already handled), or **left** (why, and it goes
 into ROADMAP.md at the end).
@@ -73,10 +84,17 @@ If Proton's change touches one of these, say so in the verdict and ask the maint
 ### An SDK crate Cera builds on (`built on`)
 
 Cera calls the SDK from `shared/cera-core` (only it calls the SDK; ARCHITECTURE.md) and `shared/cera-calendar`
-(`mail-ical`). Look in the diff for what Cera calls: `grep -rn "mail_common::\|mail_core_common::\|mail_ical::"
-shared/` lists it. A changed signature shows at build time; a changed default or behaviour does not, so read for
-those (intervals, cache sizes, what a function now does on error) and add a test where Cera's assumption was silent.
-New network calls and telemetry in the SDK need the maintainer (ROADMAP.md, "To decide").
+(`mail-ical`). The whole diff of a crate Cera builds on is too large to read (20,000 lines for two weeks of
+`cera-core`'s crates), so go in this order:
+1. `diff ... --named`: the changed files defining what Cera's code names from the crates (`MailContext`,
+   `LoginFlow`, `EventPollConfigService`, ...). A few hundred lines; read all of it.
+2. Build Cera on the new copy. A changed signature shows here.
+3. The file list (`report --all`), by name, for what Cera's flows go through without naming it: sign-in and the
+   session, the event loop, drafts and sending, the database migrations. Read those files' diffs.
+A changed default or behaviour does not show at build time, so read for those (intervals, cache sizes, what a
+function now does on error) and add a test where Cera's assumption was silent. New network calls and telemetry in the
+SDK need the maintainer (ROADMAP.md, "To decide"). `BUILD.bazel` and `.bzl` files are Proton's other build system;
+Cargo does not read them, and the checklist only counts them.
 
 ### Something Cera matches (`follows`)
 
@@ -116,6 +134,11 @@ The closing items are in the checklist: `bump`, `check --clones`, the gate, the 
 
 ## Traps
 
+- A move is a deletion plus an addition unless something pairs them. `cera-upstream` pairs a gone file with an added
+  one of the same name (or `x/index.ts` with `x.ts`) at 20% alike or more; a file moved under a new name stays `D`.
+- A ported file's behaviour can change without the file changing, through a helper it imports. The checklist lists
+  changed imports one step deep; helpers reached through an `index.ts` that only re-exports, and anything deeper,
+  are not followed.
 - The clones in `../proton-ref/` are shallow and partial; `cera-upstream` fetches a revision it lacks. Plain `git log`
   across revisions there shows little: compare trees, as the tool does.
 - The mirror's `main` and its release tags are separate snapshots; a newer tag number is not always a newer date. The

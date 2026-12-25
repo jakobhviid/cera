@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use cera_upstream::check::{check, check_clones};
-use cera_upstream::manifest::Manifest;
-use cera_upstream::report::{diff_for_use, report};
+use cera_upstream::manifest::{Manifest, with_moves, with_revision};
+use cera_upstream::report::{Part, diff_for_use, moves, report};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     // A throwaway repository of the test's own: no signing, a fixed author.
@@ -129,7 +129,7 @@ paths = ["src/b"]
     assert_eq!(numbers, (1..=numbers.len()).collect::<Vec<_>>(), "numbered in order");
 
     // The change under one use, to read before changing that part of Cera.
-    let diff = diff_for_use(&root, &manifest, "up", "shared/a", Some("v2")).unwrap();
+    let diff = diff_for_use(&root, &manifest, "up", "shared/a", Some("v2"), Part::Recorded).unwrap();
     assert!(diff.contains("+fn one() -> u8 { 1 }"), "{diff}");
     assert!(!diff.contains("three"), "{diff}");
 
@@ -138,6 +138,97 @@ paths = ["src/b"]
     assert!(same.uses.iter().all(|entry| entry.changes.is_empty()));
     assert!(same.to_markdown(false).contains("Nothing to compare"));
     assert!(same.to_todo(&[]).contains("Nothing to do"));
+}
+
+// A ported source recorded by file: Proton moves a recorded file (and one into `index.ts`'s place) and changes a
+// helper it imports. The report follows the move, the diff shows only the move's change, the helper is named, and
+// bump rewrites the record.
+#[test]
+fn follows_moves_and_what_ported_files_import() {
+    let folder = tempfile::tempdir().unwrap();
+    let web = folder.path().join("web");
+    let root = folder.path().join("cera");
+    let long = (0..40).map(|line| format!("export const line{line} = {line};\n")).collect::<String>();
+    write(&web.join("packages/shared/lib/calendar/alarms.ts"), &format!("import {{ when }} from '../helpers/when';\n{long}"));
+    write(&web.join("packages/shared/lib/helpers/when.ts"), "export const when = () => 1;\n");
+    write(&web.join("packages/shared/lib/i18n/index.ts"), &long);
+    write(&web.join("packages/shared/lib/types.ts"), "export type T = 1;\n");
+    git(&web, &["init", "--quiet"]);
+    git(&web, &["add", "."]);
+    git(&web, &["commit", "--quiet", "-m", "one"]);
+    let first = git(&web, &["rev-parse", "HEAD"]);
+    std::fs::remove_file(web.join("packages/shared/lib/calendar/alarms.ts")).unwrap();
+    write(
+        &web.join("packages/calendar/alarms.ts"),
+        &format!("import {{ when }} from '@proton/shared/lib/helpers/when';\nimport type {{ T }} from '@proton/shared/lib/types';\n{long}export const added = 1;\n"),
+    );
+    write(&web.join("packages/shared/lib/helpers/when.ts"), "export const when = () => 2;\n");
+    std::fs::remove_file(web.join("packages/shared/lib/i18n/index.ts")).unwrap();
+    write(&web.join("packages/shared/lib/i18n.ts"), &format!("{long}export const more = 1;\n"));
+    write(&web.join("packages/shared/lib/types.ts"), "export type T = 2;\n");
+    git(&web, &["add", "-A"]);
+    git(&web, &["commit", "--quiet", "-m", "two"]);
+    git(&web, &["tag", "v2"]);
+
+    write(&root.join("shared/alarms.rs"), "// Ported from Web.\n");
+    write(&root.join("shared/i18n.rs"), "");
+    let text = format!(
+        r#"
+[sources.web]
+name = "Web"
+repository = "https://example.com/web"
+clone = "{clone}"
+revision = "{first}"
+
+[[uses]]
+cera = "shared/alarms.rs"
+source = "web"
+how = "ported"
+paths = ["packages/shared/lib/calendar/alarms.ts"]
+
+[[uses]]
+cera = "shared/i18n.rs"
+source = "web"
+how = "follows"
+paths = ["packages/shared/lib/i18n/index.ts"]
+"#,
+        clone = web.display()
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    let found = report(&root, &manifest, "web", Some("v2")).unwrap();
+    let alarms = &found.uses[0];
+    assert_eq!(alarms.changes.len(), 1);
+    let moved = &alarms.changes[0].change;
+    assert_eq!((moved.status, moved.moved_to.as_deref()), ('R', Some("packages/calendar/alarms.ts")));
+    // The helper, though no use records it; not the type it now imports, nor anything outside the source.
+    let imported: Vec<String> = alarms.imported.iter().map(|change| change.label()).collect();
+    assert_eq!(imported, ["M packages/shared/lib/helpers/when.ts"]);
+    let index = &found.uses[1].changes[0].change;
+    assert_eq!(index.moved_to.as_deref(), Some("packages/shared/lib/i18n.ts"));
+
+    let markdown = found.to_markdown(false);
+    assert!(markdown.contains("- R `packages/shared/lib/calendar/alarms.ts` → `packages/calendar/alarms.ts`"), "{markdown}");
+    assert!(markdown.contains("- imported, not recorded: M `packages/shared/lib/helpers/when.ts`"), "{markdown}");
+    let todo = found.to_todo(&[]);
+    assert!(todo.contains("Proton moved files"), "{todo}");
+    assert!(todo.contains("Helpers its files import changed"), "{todo}");
+    assert!(todo.contains("--imports"), "{todo}");
+
+    // The move's diff is its change, not the whole file twice; the helpers come with --imports.
+    let diff = diff_for_use(&root, &manifest, "web", "shared/alarms.rs", Some("v2"), Part::Recorded).unwrap();
+    assert!(diff.contains("+export const added = 1;"), "{diff}");
+    assert!(!diff.contains("-export const line5 = 5;"), "{diff}");
+    assert!(!diff.contains("when = () => 2"), "{diff}");
+    let helpers = diff_for_use(&root, &manifest, "web", "shared/alarms.rs", Some("v2"), Part::Imports).unwrap();
+    assert!(helpers.contains("+export const when = () => 2;"), "{helpers}");
+    assert!(!helpers.contains("added"), "{helpers}");
+
+    // Bump follows the moves in the record.
+    let moves = moves(&root, &manifest, "web", "v2").unwrap();
+    let bumped = with_moves(&with_revision(&text, "web", "v2").unwrap(), &moves);
+    assert!(bumped.contains(r#"paths = ["packages/calendar/alarms.ts"]"#), "{bumped}");
+    assert!(bumped.contains(r#"paths = ["packages/shared/lib/i18n.ts"]"#), "{bumped}");
+    assert!(bumped.contains(r#"revision = "v2""#), "{bumped}");
 }
 
 #[test]
