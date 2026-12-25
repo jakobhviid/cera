@@ -1,0 +1,15 @@
+[package]
+name = "cera-upstream"
+description = "Follows Proton's changes: what changed upstream since the revision Cera took, and what in Cera it touches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+toml_edit = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

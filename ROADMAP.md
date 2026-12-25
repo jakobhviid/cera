@@ -3,19 +3,15 @@
 Only what is left: to build, to check, and waiting for the maintainer. Finished work leaves this file (git's history
 keeps it).
 
-## Priority: following Proton's changes
+## Priority: following Proton's changes, the API's part
 
-Once the current work is done, before more features: a method for when Proton changes its code or its API, to tell
-two versions apart, see what changed, and pinpoint what in Cera must change with it. It covers:
-- **The SDK** (`third_party/proton-sdk`, from the ProtonMail/clients mirror): the crates Cera builds on and the files
-  its patches touch.
-- **What Cera ports from WebClients:** recurrence, the calendar's layout, alarms, the sign-in page's address and
-  payload, the composer's markup. Each port should record its source path and revision, so a diff between two
-  revisions can be narrowed to what Cera actually took.
-- **The API itself:** the endpoints and fields Cera calls, checked by contract tests against the lab accounts.
-
-The result should be a tool (in `tools/`) that takes two revisions and reports, per Cera module, the upstream files
-that changed and the patches that no longer apply, plus a short procedure in `third_party/README.md`.
+`cera-upstream` reports what changed in Proton's code by the part of Cera that uses it (`third_party/README.md`).
+Left:
+- **The API itself:** contract tests that make the requests Cera's mocks stand in for (sign-in, calendar, alarms)
+  against the lab accounts and compare the answers' shapes with the mocks', so a change at Proton's servers shows
+  before a person meets it. Needs the lab accounts.
+- **Which SDK revisions to follow:** the mirror's `main` (a snapshot, 2026-06-24, not moved since) or its release
+  tags (`mail-uniffi-v0.167.4`, 2026-06-11, older than `main`). Decide with the maintainer.
 
 ## M0: the core's foundation, proved end to end
 

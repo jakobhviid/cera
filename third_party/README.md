@@ -1,5 +1,9 @@
 # third_party
 
+What Cera takes from Proton, the SDK copied here and the web apps' code ported into Cera, is recorded in
+`upstream.toml`: each source, the revision taken, and which part of Cera uses which of its files. The gate holds the
+record to the tree ("Following Proton's changes", below).
+
 ## proton-sdk
 
 Proton's Rust Mail SDK, the core Cera is built on (ARCHITECTURE.md, "Proton's SDK").
@@ -7,8 +11,7 @@ Proton's Rust Mail SDK, the core Cera is built on (ARCHITECTURE.md, "Proton's SD
 - **From:** [ProtonMail/clients](https://github.com/ProtonMail/clients), Proton's public mirror, revision `2ecb794`
   (2026-06-24).
 - **License:** AGPL-3.0-only (`proton-sdk/project/mail/rust/LICENSE`), as Cera.
-- **What was taken:** the paths the public crates need, and nothing else: `Cargo.toml`, `Cargo.lock`, `.cargo/`,
-  `README.md`, `license/`, `tools/`, `project/contact/`, `project/core/`, `project/mail/rust/`. Taken with
+- **What was taken:** the paths the public crates need, and nothing else (`taken` in `upstream.toml`), with
   `git archive 2ecb794 <those paths>` from a clone of the mirror, unchanged before the patches.
 
 ### Cera's patches
@@ -25,9 +28,36 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 | `0004-changeable-event-loop-interval.patch` | Lets the event loop's interval change while it runs (`EventPollConfigService::set_automatic_interval`): the service holds it in a watch channel and each account's loop restarts its timer on a change, polling next one new interval from then. Cera polls less often with no window open (ARCHITECTURE.md, "Notifications and running in the background") |
 | `0005-keep-every-exdate.patch` | Keeps every EXDATE line of an event (`VEvent::exdates`, a list): the parser kept the last and reported the rest as duplicates, though RFC 5545 allows several and Proton's web calendar writes one per excluded occurrence. The iCal crate's acceptance snapshots change only in that field's name and shape |
 
-### Updating
+## Following Proton's changes
 
-1. Take the same paths from a newer mirror revision into a clean `proton-sdk/`.
+`cera-upstream` (`tools/upstream`) compares the revision recorded for a source with a newer one. Clones live in
+`../proton-ref/` (`clone` in `upstream.toml`); a revision they lack is fetched alone.
+
+```sh
+cargo run -p cera-upstream -- report sdk --to <tag or commit>    # or webclients; the newest if --to is left out
+cargo run -p cera-upstream -- diff webclients shared/cera-calendar/src/recurrence.rs --to <revision>
+cargo run -p cera-upstream -- check --clones
+cargo run -p cera-upstream -- bump webclients <revision>
+```
+
+A report gives the two revisions' dates and tags (`proton-calendar@5.0.149.0`), then, for each part of Cera that
+uses the source, the files changed under what it uses, tests apart and the ones Cera's patches touch marked. For the
+SDK it also applies Cera's patches to the new revision and lists the crates that moved in its `Cargo.lock`. `diff`
+shows the change under one use: what to read before changing that part of Cera.
+
+For the web apps:
+
+1. `report webclients`; for each use that changed, read its `diff` and bring Cera's port along, with its tests
+   (a port's tests are Proton's, so their changes say what behaviour moved).
+2. `bump webclients <revision>` in the same commit.
+
+The mirror's `main` is a snapshot (2026-06-24 when taken); the SDK's releases are tags (`mail-uniffi-v0.167.4`,
+2026-06-11), snapshots of their own, so compare with the dates in view: a report says when it compares backwards.
+
+### Updating the SDK
+
+1. `report sdk --to <revision>` and keep it for the commit.
+2. Take the same paths from that revision into a clean `proton-sdk/`.
 2. Apply the patches in order; refresh any that no longer apply, and say why in the commit.
 3. Copy the new `proton-sdk/Cargo.lock` over Cera's root `Cargo.lock`, then build, so Cera resolves as Proton does.
 4. Run the gate and the contract checks. Inside `proton-sdk/`, run the tests of the crates the patches touch
@@ -35,6 +65,7 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
    Proton's own code with a newer toolchain than Proton's, so check the patched files with
    `cargo clippy -p <crate> --all-targets -- --cap-lints warn` and read only what concerns them. The SDK's database migrations cannot be undone, so an update ships in a beta
    first (ARCHITECTURE.md, "Risks taken knowingly").
+5. `bump sdk <revision>`, and `check` (also part of the gate).
 
 Cera's root `Cargo.toml` and `.cargo/config.toml` carry what the SDK's own root would give it from inside its
 workspace: the `proton` registry and the `mail-muon` patch.

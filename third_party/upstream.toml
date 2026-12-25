@@ -1,0 +1,149 @@
+# What Cera takes from Proton, and at which revision (third_party/README.md, "Following Proton's changes").
+#
+# `cera-upstream report <source> --to <revision>` lists, for each use below, what changed upstream since the
+# revision recorded here, and for a vendored source whether Cera's patches still apply. `cera-upstream diff <use>`
+# shows the change itself. `cargo test -p cera-upstream` checks this file against the tree: every use exists, every
+# vendored path is in the copy, and every file of Cera's that cites WebClients is recorded here.
+#
+# Paths in `clone`, `vendored`, `patches` and `cera` are from Cera's root; `taken` and `paths` are the source's own.
+
+[sources.sdk]
+name = "Proton's Rust Mail SDK"
+repository = "https://github.com/ProtonMail/clients"
+clone = "../proton-ref/clients"
+revision = "2ecb794dbc221384dc6d88840965ac144db301ad"
+vendored = "third_party/proton-sdk"
+patches = "third_party/patches"
+taken = [
+    ".cargo",
+    "Cargo.toml",
+    "Cargo.lock",
+    "README.md",
+    "license",
+    "tools",
+    "project/contact",
+    "project/core",
+    "project/mail/rust",
+]
+
+[sources.webclients]
+name = "Proton's web apps"
+repository = "https://github.com/ProtonMail/WebClients"
+# Files of Cera that name this word must be recorded under a use of this source.
+cited_as = "WebClients"
+clone = "../proton-ref/WebClients"
+revision = "321ec53056fdbc409cdcb03358eb3f0ecf9df04e"
+
+# The SDK: the crates Cera builds on. The rest of the copy is built too, as their dependencies; a report lists its
+# changes apart.
+
+[[uses]]
+cera = "shared/cera-core"
+source = "sdk"
+how = "built on"
+paths = [
+    "project/mail/rust/mail/mail-common",
+    "project/mail/rust/core/core-common",
+    "project/mail/rust/core/core-api",
+    "project/mail/rust/api/mail-api-session",
+    "project/mail/rust/account/account-api",
+    "project/mail/rust/shared/issue-reporter-service",
+    "project/mail/rust/shared/log-service",
+    "project/mail/rust/forks/muon",
+]
+
+[[uses]]
+cera = "shared/cera-calendar"
+source = "sdk"
+how = "built on"
+paths = ["project/mail/rust/shared/ical", "project/mail/rust/shared/ical-tz"]
+
+[[uses]]
+cera = "shared/cera-core/src/composer.rs"
+source = "sdk"
+how = "follows"
+# The quote and signature the SDK writes into a new draft, and the HTML parser it pins.
+paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
+
+# WebClients: what Cera ports or follows.
+
+[[uses]]
+cera = "shared/cera-calendar/src/layout.rs"
+source = "webclients"
+how = "ported"
+paths = [
+    "applications/calendar/src/app/components/calendar/layout.ts",
+    "applications/calendar/src/app/components/calendar/layout.spec.ts",
+    "applications/calendar/src/app/components/calendar/sortLayout.ts",
+    "applications/calendar/src/app/components/calendar/splitDayEventsInInterval.ts",
+    "applications/calendar/src/app/components/calendar/splitDayEventsInInterval.spec.ts",
+    "applications/calendar/src/app/components/calendar/splitTimeGridEventsPerDay.ts",
+    "applications/calendar/src/app/components/calendar/useDayGridEventLayout.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/recurrence.rs"
+source = "webclients"
+how = "ported"
+paths = [
+    "packages/calendar/recurrence/recurring.ts",
+    "packages/calendar/tests/recurring.spec.js",
+    "packages/calendar/exdate.ts",
+    "packages/calendar/vcalConverter.ts",
+    "applications/calendar/src/app/containers/calendar/eventStore/cache/getRecurringEvents.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/alarms.rs"
+source = "webclients"
+how = "ported"
+paths = [
+    "packages/calendar/alarms.ts",
+    "packages/calendar/vcal.ts",
+    "applications/calendar/src/app/containers/alarms/getPaginatedAlarms.ts",
+    "applications/calendar/src/app/containers/alarms/AlarmWatcher.tsx",
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/interfaces/calendar/Alarm.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/sign_in.rs"
+source = "webclients"
+how = "ported"
+paths = [
+    "packages/account/signInWithAnotherDevice/qrCodePayload.ts",
+    "packages/shared/lib/authentication/fork/clientID.ts",
+    "applications/account/src/app/public-app/fork/handleDesktopFork.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/tests/sign_in.rs"
+source = "webclients"
+how = "follows"
+# The fork payload's versions, which the mock's payloads and patch 0003 follow.
+paths = ["packages/shared/lib/authentication/fork/blob.ts", "packages/shared/lib/authentication/sessionBlobCryptoHelper.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/composer.rs"
+source = "webclients"
+how = "follows"
+# The web composer's paragraphs, signature, quote and default font.
+paths = [
+    "packages/mail-message/src/helpers/message/messageSignature.ts",
+    "packages/mail-message/src/helpers/message/messageDraftConstants.ts",
+    "packages/mail-message/src/helpers/message/messageBlockquote.ts",
+    "packages/shared/lib/mail/fontFace.ts",
+]
+
+[[uses]]
+cera = "tools/sign-in-url"
+source = "webclients"
+how = "runs"
+paths = ["packages/account/signInWithAnotherDevice/qrCodePayload.ts", "applications/account/src/app/public-app/fork/handleDesktopFork.ts"]
+
+[[uses]]
+cera = "tools/fork-vectors"
+source = "webclients"
+how = "follows"
+# Runs @protontech/crypto's aesGcm.ts, an npm package; the versions it makes follow these.
+paths = ["packages/shared/lib/authentication/fork/blob.ts", "packages/shared/lib/authentication/sessionBlobCryptoHelper.ts"]

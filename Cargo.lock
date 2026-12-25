@@ -587,6 +587,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cera-upstream"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.18",
+ "toml_edit",
+]
+
+[[package]]
 name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

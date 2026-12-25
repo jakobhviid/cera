@@ -16,6 +16,8 @@ lab).
 - **Do not commit or push unless the maintainer asks.** Conventional Commit prefixes when you do.
 - **Proton's code may be used and ported.** Cera is AGPL-3.0, so Proton's AGPL Rust SDK and GPL web clients are
   compatible. Keep the credit (CREDITS.md, once it exists) and keep Proton's notices where code is taken.
+  Record every port and every SDK crate built on in `third_party/upstream.toml`, with the upstream files it follows,
+  so `cera-upstream` can say what a change at Proton touches (`third_party/README.md`); the gate checks the record.
 - **Say that we are unofficial.** The non-affiliation notice appears in the README, the About window on every
   platform, and every package description. Proton's logos are never our icon or branding.
 - **The shared logic lives in Rust** (PRINCIPLES.md, 6). Anything not specific to one platform goes in `shared/`.

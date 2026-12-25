@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev"]
+members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev", "tools/upstream"]
 # Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
 exclude = ["third_party/proton-sdk"]
 
@@ -22,6 +22,8 @@ base64 = "0.22"
 jiff = "0.2.18"
 # The SDK's HTML transformer pins these; the composer reads drafts with the same.
 kuchikiki = "=0.8.2"
+# Reads third_party/upstream.toml; parsing only, as the lock already has it.
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
 mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }

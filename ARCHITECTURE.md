@@ -167,6 +167,9 @@ vendored: `muon-proc` and two others carry no license field, so Cera does not re
 against the registry going away.
 
 **Updating it** is a deliberate step: import a newer mirror revision, reapply the patches, run the contract checks.
+What Cera takes from Proton (the SDK and the web apps' code it ports) is recorded with its revision in
+`third_party/upstream.toml`, and `cera-upstream` reports what changed between two revisions by the part of Cera that
+uses it (`third_party/README.md`, "Following Proton's changes").
 Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera does not count on it moving.
 
 **Risks taken knowingly:**
