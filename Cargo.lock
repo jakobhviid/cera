@@ -562,6 +562,8 @@ dependencies = [
  "base64",
  "kuchikiki",
  "mail-account-api",
+ "mail-action-queue",
+ "mail-api",
  "mail-api-session",
  "mail-common",
  "mail-core-api",
@@ -2884,6 +2886,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy-regex"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff63c423c68ea6814b7da9e88ce585f793c87ddd9e78f646970891769c8235d4"
+dependencies = [
+ "lazy-regex-proc_macros",
+ "once_cell",
+ "regex",
+]
+
+[[package]]
+name = "lazy-regex-proc_macros"
+version = "2.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8edfc11b8f56ce85e207e62ea21557cfa09bb24a8f6b04ae181b086ff8611c22"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 1.0.109",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3318,6 +3343,7 @@ dependencies = [
  "email_address",
  "file-format",
  "flume",
+ "function_name",
  "futures",
  "include_dir",
  "indoc",
@@ -3331,6 +3357,7 @@ dependencies = [
  "mail-calendar-common",
  "mail-canonical-email",
  "mail-common-derive",
+ "mail-contacts-api",
  "mail-contacts-common",
  "mail-core-api",
  "mail-core-common",
@@ -3362,13 +3389,18 @@ dependencies = [
  "serde_with",
  "smart-default",
  "sqlite-watcher",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "typed-builder",
  "url",
  "uuid",
+ "velcro",
+ "wiremock",
+ "wiremock-multipart",
 ]
 
 [[package]]
@@ -7469,6 +7501,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "wiremock-multipart"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86749019b4fdd3f61bf240e045418593aa7e3fdf2306bf3787de7375baf21be4"
+dependencies = [
+ "lazy-regex",
+ "wiremock",
 ]
 
 [[package]]

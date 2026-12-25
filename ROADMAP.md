@@ -26,8 +26,11 @@ SDK's list comes from its cache, and the loop's first poll would come after the 
 1. **Signing in again to an account already kept** (Sign In Again) against Proton: a failed attempt must remove only
    its own session, not the account. (The first sign-in works against Proton since 2026-12-25: browser, kept session,
    reopened on the next run; ARCHITECTURE.md, "Signing in".)
-2. **Mail's checks without Proton:** `OpenAccount::inbox`, `read`, `send` and `catch_up` have no automated tests;
-   they need the fake server to answer the SDK's sync, message, draft and send requests.
+2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
+   body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
+   unanswered send, an event's new message, a refused poll): the inbox without its label (the guard for
+   `Mailbox::with_remote_id`) cannot be set up, as the SDK makes the system labels itself; a send with undo-send's
+   delay, a body in MIME with attachments, and an event poll with `More` or `Refresh` set are not tried yet.
 3. **Threads:** `cera-dev` lists the inbox as messages; conversations (the SDK's conversation scroller) and a reply
    in a thread are not tried yet.
 

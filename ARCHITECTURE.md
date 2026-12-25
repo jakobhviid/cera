@@ -91,7 +91,7 @@ it pulls the fork, before the key passphrase is decrypted and checked, so a payl
 that does not unlock the keys would leave an account behind. `SignIn::wait` removes the accounts the failed sign-in
 made, which also ends the forked session at Proton (`DELETE /auth/v4`); an account kept before it is left alone.
 
-The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`): the real core and SDK on one
+The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`, with `tests/common`): the real core and SDK on one
 side, the test playing Proton's page on the other, reading the address as the page does and encrypting the passphrase
 as it does (version 3). Every request carries Cera's identity, `linux-mail-cera@<version>` on Linux.
 
@@ -221,8 +221,11 @@ yet.
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
 | A refused client identity surfaces as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason is only logged | *Open:* turn it into an error that names Proton's refusal; and find why the SDK's log folder stays empty |
-| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
-| `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
+| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first (tested: an event's new message is listed after it). *Open:* skip it when the loop polled moments ago |
+| `force_event_loop_poll_and_wait` drops the poll's outcome, so a poll Proton refused returns `Ok`, and it waits 1.5 s at least | `catch_up` queues the forced poll itself and waits for that action's end, answering its error (tested) |
+| `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (tested: sent, refused, no answer in time) |
+| Listing a page also fetches the next page and every listed message's body in the background, so a read right after the listing can fetch the same body twice (seen against the fake) | *Open:* a one-shot list (`cera-dev`) pays for both; a read could wait for its message's queued prefetch. A body once read is kept (tested) |
+| Opening an account just signed in (`NewMailUserContextOptions::login`) fetches the user and their settings again, which the sign-in fetched moments before (seen against the fake) | *Open:* whether opening with the default options keeps what the sign-in stored |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
 
 ### What Cera adds in Rust
@@ -425,7 +428,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   sending, contacts, calendar requests) and `muon`'s small SRP server. The SDK is pointed at them with
   `EnvId::new_custom_url`; a custom address has no certificate pins, so nothing is turned off for it. The fork sign-in
   is mocked the same way, the test playing Proton's page with payloads from `tools/fork-vectors/`. Shapes the SDK's
-  fixtures lack are recorded from the lab accounts' contract runs and replayed.
+  fixtures lack are recorded from the lab accounts' contract runs and replayed. The core's end-to-end tests
+  (`cera-core/tests/`) sign an account in to that fake and open it as the app does; the SDK's test context
+  (`MailTestContext`) holds the mock server, and its helpers expect each request a set number of times, so a test
+  also fails when Cera asks Proton more often than it should.
   **Not chosen: Proton's fake server** (`go-proton-api`, Go). Checked: muon signs in to it over SRP only after two
   fixes to it, and past sign-in it has no forks, no v6 events, no conversations and no calendar, and its responses do
   not parse as the SDK's types. Making it fit would be a second Proton backend to keep in step.

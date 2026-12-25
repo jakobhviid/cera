@@ -1,0 +1,362 @@
+//! An open account's mail (`cera_core::mail`) against a fake Proton: listing the inbox, reading a message, sending
+//! one, and catching up on Proton's events, with the real core and SDK on Cera's side. The SDK's helpers mount most
+//! of Proton's answers and expect each request a set number of times, so every test also fails on a request Cera
+//! makes more often than it should.
+
+mod common;
+
+use std::time::Duration;
+
+use cera_core::mail::MailError;
+use common::{FakeProton, mock_event, quiet_event};
+use mail_api::services::proton::common::{ConversationId, MessageId};
+use mail_api::services::proton::prelude::{MailEventV6, RunningTasks};
+use mail_api::services::proton::response_data::{
+    Conversation as ApiConversation, ConversationLabel, Message as ApiMessage, MessageCount, MessageFlags,
+    MailMessageEventV6, MessageMetadata, MessageRecipient, MessageSender,
+};
+use mail_api::services::proton::responses::{
+    GetConversationsCountResponse, GetMessagesCountResponse, GetMessagesResponse,
+};
+use mail_common::datatypes::SystemLabelId as _;
+use mail_common::test_utils::init::Params;
+use mail_common::test_utils::message_body::{
+    TEST_MESSAGE_BODY_DECRYPTED, message_body_test_message_simple, message_body_test_params,
+};
+use mail_common::test_utils::messages::TestDraftSendRequest;
+use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
+use mail_core_api::services::proton::common::ApiErrorInfo;
+use mail_core_api::services::proton::{Action, GetKeysAllResponse, LabelId};
+use serde_json::json;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, ResponseTemplate};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Someone outside Proton.
+const OUTSIDE: &str = "someone@example.com";
+
+/// A message in the inbox, on the SDK's fixture.
+fn inbox_message(id: &str, subject: &str, from: &str, time: u64, unread: bool) -> MessageMetadata {
+    let mut message = message_body_test_message_simple().metadata;
+    message.id = MessageId::from(id.to_owned());
+    message.conversation_id = ConversationId::from(format!("conversation-{id}"));
+    message.subject = subject.to_owned();
+    message.sender = MessageSender { address: from.into(), name: from.into(), ..MessageSender::default() };
+    message.time = time;
+    message.unread = unread;
+    message.label_ids = vec![LabelId::inbox()];
+    message
+}
+
+/// The account's address and keys, with an inbox of `total` messages, `unread` of them unread.
+fn inbox_of(total: u64, unread: u64) -> Params {
+    Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total, unread }],
+        ..message_body_test_params()
+    }
+}
+
+fn subjects(rows: &[cera_core::mail::MessageRow]) -> Vec<&str> {
+    rows.iter().map(|row| row.subject.as_str()).collect()
+}
+
+/// Three messages in the inbox, out of order on purpose: the SDK sorts what it keeps.
+async fn three_in_the_inbox() -> FakeProton {
+    let fake = FakeProton::with(inbox_of(3, 1)).await;
+    let messages = vec![
+        inbox_message("m-middle", "Middle", "b@example.com", 1_700_000_200, false),
+        inbox_message("m-newest", "Newest", "c@example.com", 1_700_000_300, true),
+        inbox_message("m-oldest", "Oldest", "a@example.com", 1_700_000_100, false),
+    ];
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(messages).await;
+    fake
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_lists_what_proton_has_newest_first() {
+    let fake = three_in_the_inbox().await;
+    let (_core, account) = fake.sign_in().await;
+
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    assert_eq!(subjects(&inbox), ["Newest", "Middle", "Oldest"]);
+    assert_eq!(inbox[0].from, "c@example.com");
+    assert_eq!(inbox[0].time, 1_700_000_300);
+    assert!(inbox[0].unread);
+    assert!(!inbox[1].unread);
+    assert!(inbox.iter().all(|row| row.id != 0), "{inbox:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_gives_at_most_count_the_newest() {
+    // Proton answers all three, though the SDK asks for a page of two.
+    let fake = three_in_the_inbox().await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(subjects(&account.inbox(2, WAIT).await.expect("the inbox")), ["Newest", "Middle"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_inbox_is_an_empty_list() {
+    let fake = FakeProton::with(inbox_of(0, 0)).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(account.inbox(10, WAIT).await.expect("the inbox"), []);
+}
+
+/// One message in the inbox, whose body Proton gives: the SDK fetches it once or twice, as listing a page also
+/// queues a prefetch of every listed message's body, which a read right after can race (ARCHITECTURE.md, "Using the
+/// SDK").
+async fn one_in_the_inbox(message: &ApiMessage) -> FakeProton {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1..=2).await;
+    fake
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_decrypts_the_body_and_keeps_it() {
+    let message = message_body_test_message_simple();
+    let fake = one_in_the_inbox(&message).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    assert_eq!(subjects(&inbox), [message.metadata.subject.as_str()]);
+    let read = account.read(inbox[0].id).await.expect("the body");
+    assert_eq!(read.body, TEST_MESSAGE_BODY_DECRYPTED);
+    assert_eq!(read.mime_type, "TextHtml");
+
+    // Once read, the body is kept: reading again asks Proton nothing.
+    let body_path = format!("/mail/v4/messages/{}", message.metadata.id);
+    let fetched = fake.requests("GET", &body_path).await.len();
+    let again = account.read(inbox[0].id).await.expect("the body again");
+    assert_eq!(again.body, TEST_MESSAGE_BODY_DECRYPTED);
+    assert_eq!(fake.requests("GET", &body_path).await.len(), fetched);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_that_does_not_decrypt_is_an_error() {
+    let mut message = message_body_test_message_simple();
+    // Armored, but no message encrypted to this account's keys.
+    message.body.body = "-----BEGIN PGP MESSAGE-----\n\nwV4DAAAAAAAAAAASAQdAAAAA\n=AAAA\n-----END PGP MESSAGE-----\n".to_owned();
+    let fake = one_in_the_inbox(&message).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let result = account.read(inbox[0].id).await;
+    assert!(matches!(result, Err(MailError::Sdk(_))), "{result:?}");
+}
+
+/// No keys: someone outside Proton, sent to in the clear.
+fn no_keys() -> GetKeysAllResponse {
+    GetKeysAllResponse {
+        address_keys: Default::default(),
+        catch_all_keys: None,
+        is_proton: false,
+        proton_mx: false,
+        unverified_keys: None,
+        warnings: vec![],
+    }
+}
+
+/// Proton's side of a send up to the send itself: `to`'s keys, and the draft saved, which Proton answers in Drafts.
+async fn mock_draft(fake: &FakeProton, to: &str, keys: GetKeysAllResponse) -> ApiMessage {
+    fake.proton.core_test_context().mock_get_keys_all(to, keys).await;
+    let mut draft = message_body_test_message_simple();
+    draft.metadata.subject = "Hello".to_owned();
+    draft.metadata.label_ids = vec![LabelId::drafts(), LabelId::all_drafts()];
+    draft.metadata.to_list = vec![MessageRecipient { address: to.into(), is_proton: false, name: String::new().into(), group: None }];
+    fake.proton.mock_create_draft_no_validation(draft.clone()).await;
+    draft
+}
+
+/// Proton takes the send of `draft`, expected once, and answers it sent.
+async fn mock_sent(fake: &FakeProton, draft: &ApiMessage) {
+    let mut sent = draft.clone();
+    sent.metadata.label_ids = vec![LabelId::sent(), LabelId::all_sent()];
+    sent.metadata.flags.set(MessageFlags::SENT, true);
+    let conversation = ApiConversation {
+        id: sent.metadata.conversation_id.clone(),
+        subject: sent.metadata.subject.clone(),
+        num_messages: 1,
+        labels: vec![ConversationLabel {
+            id: LabelId::sent(),
+            context_expiration_time: 0,
+            context_num_attachments: 0,
+            context_num_messages: 1,
+            context_num_unread: 0,
+            context_size: 0,
+            context_snooze_time: 0,
+            context_time: 0,
+        }],
+        ..ApiConversation::test_default()
+    };
+    fake.proton.mock_send_draft(draft.metadata.id.clone(), TestDraftSendRequest::default(), sent, conversation, 0).await;
+}
+
+/// The one send Proton got for `draft`.
+async fn the_send(fake: &FakeProton, draft: &ApiMessage) -> serde_json::Value {
+    let sends = fake.requests("POST", &format!("/mail/v4/messages/{}", draft.metadata.id)).await;
+    assert_eq!(sends.len(), 1);
+    sends[0].body_json().expect("a JSON send")
+}
+
+/// The package type Proton's send gives `address`: 1 for Proton's own encryption, 4 for the clear.
+fn package_type(send: &serde_json::Value, address: &str) -> u64 {
+    let packages = send["Packages"].as_array().expect("packages");
+    let found = packages.iter().find_map(|package| package["Addresses"].get(address));
+    found.and_then(|sub| sub["Type"].as_u64()).unwrap_or_else(|| panic!("no package for {address}: {send}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_returns_once_proton_has_it() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_sent(&fake, &draft).await;
+    let (_core, account) = fake.sign_in().await;
+
+    account.send(OUTSIDE, "Hello", "A body.", WAIT).await.expect("sent");
+
+    // The draft Proton saved carried what was written, and the send went to it, in the clear.
+    let saved = fake.requests("POST", "/mail/v4/messages").await;
+    assert_eq!(saved.len(), 1);
+    let saved: serde_json::Value = saved[0].body_json().expect("a JSON draft");
+    assert_eq!(saved["Message"]["Subject"], "Hello");
+    assert_eq!(saved["Message"]["ToList"][0]["Address"], OUTSIDE);
+    assert_eq!(package_type(&the_send(&fake, &draft).await, OUTSIDE), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_to_proton_is_encrypted_to_the_recipients_key() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user()).await;
+    mock_sent(&fake, &draft).await;
+    let (_core, account) = fake.sign_in().await;
+
+    account.send(TEST_OTHER_USER_EMAIL, "Hello", "A body.", WAIT).await.expect("sent");
+
+    let send = the_send(&fake, &draft).await;
+    assert_eq!(package_type(&send, TEST_OTHER_USER_EMAIL), 1);
+    assert!(!send.to_string().contains("A body."), "the body went in the clear: {send}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_proton_refuses_is_an_error() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let refusal = ApiErrorInfo { code: 2001, error: Some("The recipient does not exist".to_owned()), details: None };
+    fake.proton.mock_send_draft_failure(draft.metadata.id.clone(), refusal).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let result = account.send(OUTSIDE, "Hello", "A body.", WAIT).await;
+    assert!(matches!(result, Err(MailError::Send(_))), "{result:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_proton_does_not_answer_in_time_is_a_timeout() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/mail/v4/messages/{}", draft.metadata.id)))
+        .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(5)))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let wait = Duration::from_millis(500);
+    let result = account.send(OUTSIDE, "Hello", "A body.", wait).await;
+    assert!(matches!(result, Err(MailError::Timeout(given)) if given == wait), "{result:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catching_up_applies_a_new_message() {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    let old = inbox_message("m-old", "Old", "a@example.com", 1_700_000_100, false);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![old]).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Old"]);
+
+    // A message arrives: Proton's next mail event names it, and the SDK fetches it by its ID.
+    let new = inbox_message("m-new", "New", "b@example.com", 1_700_000_200, true);
+    let event = MailEventV6 {
+        event_id: "1".to_owned().into(),
+        labels: None,
+        conversations: None,
+        incoming_defaults: None,
+        mail_settings: None,
+        messages: Some(vec![MailMessageEventV6 { id: new.id.clone(), action: Action::Create }]),
+        refresh: false,
+        has_more: false,
+    };
+    mock_event(fake.server(), "mail", "0", serde_json::to_value(event).expect("JSON")).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(query_param("ID[0]", "m-new"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            messages: vec![new],
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 1,
+        }))
+        .with_priority(1)
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    // The event and the next listing fetch the counters again; how often is the SDK's.
+    let messages = ResponseTemplate::new(200)
+        .set_body_json(GetMessagesCountResponse { counts: inbox_of(2, 1).message_count });
+    let conversations = ResponseTemplate::new(200).set_body_json(GetConversationsCountResponse { counts: vec![] });
+    for (counters, answer) in [("messages", messages), ("conversations", conversations)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/{counters}/count")))
+            .respond_with(answer)
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+
+    account.catch_up(WAIT).await.expect("caught up");
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["New", "Old"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reaches_answers_protons_code() {
+    let fake = FakeProton::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .and(query_param("PageSize", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [] })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(account.reaches("/calendar/v1", &[("PageSize", "1")]).await.expect("an answer"), 1000);
+    // A query written into the path is refused before it reaches Proton.
+    assert!(account.reaches("/calendar/v1?PageSize=1", &[]).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catching_up_when_proton_refuses_is_an_error() {
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v6/events/0"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2001, "Error": "Refused" })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let result = account.catch_up(WAIT).await;
+    assert!(matches!(result, Err(MailError::Sdk(_))), "{result:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catching_up_with_nothing_new_is_quick() {
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+    let started = std::time::Instant::now();
+    account.catch_up(WAIT).await.expect("caught up");
+    // The SDK's own forced poll waits 1.5 s at least.
+    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
+}

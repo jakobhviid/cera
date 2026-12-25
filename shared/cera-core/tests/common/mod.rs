@@ -1,0 +1,188 @@
+//! A fake Proton for the core's end-to-end tests: a wiremock server playing Proton's API, with the real core and SDK on
+//! Cera's side. The person's part (Proton's sign-in page) is played here too: reading the page's address as the page
+//! does, and completing the fork with the key passphrase encrypted as the page encrypts it (version 3: AES-GCM with
+//! "fork").
+//!
+//! Each test file uses part of this module, so the rest is dead code to it.
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::prelude::*;
+use cera_core::core::{Core, OpenAccount, Paths, Server};
+use cera_core::keyring::InMemory;
+use mail_common::test_utils::init::Params;
+use mail_common::test_utils::message_body::{
+    TEST_USER_ID, message_body_test_params, message_body_test_user_info, message_body_test_user_secret,
+};
+use mail_common::test_utils::test_context::MailTestContext;
+use mail_core_api::services::proton::UserId;
+use mail_core_common::test_utils::users::DEFAULT_USER_SETTINGS;
+use proton_crypto_subtle::aead::AesGcmKey;
+use serde_json::json;
+use url::{Url, form_urlencoded};
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+pub const SELECTOR: &str = "sel3ctorSel3ctorSel3";
+pub const USER_CODE: &str = "7XK2M9QD";
+
+/// What Proton's page reads from the address: the device code in the fragment's `payload`.
+pub fn page_reads(url: &Url) -> (String, Vec<u8>, String) {
+    let fragment = url.fragment().expect("a fragment");
+    let payload = form_urlencoded::parse(fragment.as_bytes())
+        .find(|(name, _)| name == "payload")
+        .map(|(_, value)| value.into_owned())
+        .expect("a payload");
+    let parts: Vec<&str> = payload.split(':').collect();
+    assert_eq!(parts.len(), 4, "{payload}");
+    assert_eq!(parts[0], "0");
+    (parts[1].to_owned(), BASE64_STANDARD.decode(parts[2]).expect("the key in base64"), parts[3].to_owned())
+}
+
+/// The fork's payload as Proton's page makes it (WebClients, `fork/blob.ts`, version 3).
+pub fn page_encrypts(key: &[u8], key_password: &str) -> String {
+    let key = AesGcmKey::from_bytes(key).expect("a 32-byte key");
+    let json = json!({ "type": "default", "keyPassword": key_password }).to_string();
+    BASE64_STANDARD.encode(key.encrypt(json.into_bytes(), Some("fork")).expect("encrypted").encode())
+}
+
+/// Proton's side of a fork: one is made on request, and a session can be ended.
+pub async fn mock_fork(server: &MockServer) {
+    Mock::given(method("DELETE"))
+        .and(path_regex(r"/auth/v4$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/auth/v4/sessions/forks$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Selector": SELECTOR, "UserCode": USER_CODE })))
+        .mount(server)
+        .await;
+}
+
+/// The person signed in on the page as `user_id`: the fork carries a session and the key passphrase.
+pub async fn fork_completed(server: &MockServer, user_id: &str, payload: String) {
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/auth/v4/sessions/forks/{SELECTOR}$")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000,
+            "UID": "forked-uid",
+            "UserID": user_id,
+            "AccessToken": "forked-access",
+            "RefreshToken": "forked-refresh",
+            "Scopes": ["full", "self", "user", "loggedin", "mail", "calendar"],
+            "Payload": payload,
+        })))
+        .with_priority(2)
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// The core on fresh folders, talking to `server`.
+pub async fn open_core(server: &MockServer, folder: &tempfile::TempDir) -> Core {
+    let paths = Paths { data: folder.path().join("data"), cache: folder.path().join("cache") };
+    Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("{}/api", server.uri())))
+        .await
+        .expect("the core opens")
+}
+
+/// The text of a key passphrase, as the page hands it over.
+pub fn key_password(secret: &mail_core_api::auth::UserKeySecret) -> String {
+    String::from_utf8(secret.0.as_bytes().to_vec()).expect("the passphrase is text")
+}
+
+/// An event that changes nothing: the account is as it was at `event_id`.
+pub fn quiet_event(event_id: &str) -> serde_json::Value {
+    json!({ "Code": 1000, "EventID": event_id, "More": false, "Refresh": false })
+}
+
+/// Proton's answer to a poll of a product's events (`core`, `contacts`, `mail`) from `event_id`. It comes before the
+/// quiet events every fake starts with.
+pub async fn mock_event(server: &MockServer, product: &str, event_id: &str, event: serde_json::Value) {
+    event_mock(product, event_id, event).mount(server).await;
+}
+
+fn event_mock(product: &str, event_id: &str, event: serde_json::Value) -> Mock {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/{product}/v6/events/{event_id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(event))
+}
+
+/// A fake Proton with one account on it, mocked with the SDK's own helpers and fixtures (`mail-common`'s
+/// `test-utils`): the user, keys and address of its message-body tests, whose fixtures carry messages encrypted to
+/// those keys. The SDK's test context holds the mock server; its own SDK context is never used.
+pub struct FakeProton {
+    pub proton: MailTestContext,
+    folder: tempfile::TempDir,
+}
+
+impl FakeProton {
+    /// Proton with the account's user, settings, address, labels and counters ready to be fetched once.
+    pub async fn new() -> Self {
+        Self::with(message_body_test_params()).await
+    }
+
+    pub async fn with(params: Params) -> Self {
+        let proton =
+            MailTestContext::with_user_secret_and_user_id(message_body_test_user_secret(), UserId::from(TEST_USER_ID))
+                .await;
+        // The SDK's helpers expect each request once; the sign-in fetches the user and their settings once more,
+        // before the account is opened.
+        let user = json!({ "Code": 1000, "User": message_body_test_user_info() });
+        let settings = json!({ "Code": 1000, "UserSettings": DEFAULT_USER_SETTINGS() });
+        for (at, body, name) in [("/api/core/v4/users", user, "the sign-in's user"), ("/api/core/v4/settings", settings, "the sign-in's settings")] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .up_to_n_times(1)
+                .with_priority(1)
+                .expect(1)
+                .named(name)
+                .mount(proton.mock_server())
+                .await;
+        }
+        proton.setup_user(params).await;
+        mock_fork(proton.mock_server()).await;
+        for product in ["core", "contacts", "mail"] {
+            // Below wiremock's default priority, so a test's own event for the same poll comes first.
+            event_mock(product, "0", quiet_event("0")).with_priority(10).mount(proton.mock_server()).await;
+        }
+        Self { proton, folder: tempfile::tempdir().expect("a folder") }
+    }
+
+    pub fn server(&self) -> &MockServer {
+        self.proton.mock_server()
+    }
+
+    /// Opens the core, signs the account in through the browser, and opens it as Cera does after a sign-in.
+    pub async fn sign_in(&self) -> (Core, OpenAccount) {
+        let core = open_core(self.server(), &self.folder).await;
+        let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
+        let (_, key, _) = page_reads(&sign_in.url());
+        let payload = page_encrypts(&key, &key_password(&message_body_test_user_secret()));
+        fork_completed(self.server(), TEST_USER_ID, payload).await;
+        let signed_in = sign_in.wait(Duration::from_millis(10), Duration::from_secs(10)).await.expect("signed in");
+        assert_eq!(signed_in.user_id, TEST_USER_ID);
+        let account = core.open_account(TEST_USER_ID, true).await.expect("the account opens");
+        // Opening ends with work in the background; its last request is the incoming defaults. Waiting for it keeps
+        // a short test from ending before a request the SDK's helpers expect.
+        let started = tokio::time::Instant::now();
+        while self.requests("GET", "/mail/v4/incomingdefaults").await.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the account never finished opening");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        (core, account)
+    }
+
+    /// The requests Proton got for `method` and a path ending in `path`.
+    pub async fn requests(&self, method: &str, path: &str) -> Vec<wiremock::Request> {
+        let requests = self.server().received_requests().await.expect("requests are recorded");
+        requests
+            .into_iter()
+            .filter(|request| request.method.as_str() == method && request.url.path().ends_with(path))
+            .collect()
+    }
+}
