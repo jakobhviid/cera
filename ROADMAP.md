@@ -110,12 +110,39 @@ the same tools.
 ## M2: GNOME
 
 The app, the tray, the Mail window, then the Calendar window, then Contacts; the search provider; packaging as Vox
-Nubis's (Homebrew tap, rpm, deb), released with local scripts.
+Nubis's (Homebrew tap, rpm, deb), released as below ("Releases: build once").
 
 ## M3: the Mac
 
 `cera-bridge`, the menu bar app and its three windows, notifications and reminders, signed and notarized with Sparkle.
 From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 11).
+
+## Releases: build once, publish the same files (approved)
+
+Approved by the maintainer on 2026-12-25 for Vox Nubis, Verso and Cera; Cera's first release is built this way from
+the start, with no release or Pages workflow ever added. Vox Nubis's 2.0.0 went out this way on 2026-12-25 and is the
+worked example (`~/developer/Private/vox-nubis`: `ci/release.sh` with `build`, `builds`, `publish BUILD beta|stable`
+and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skill; `ci/cask.py`;
+`mac/release-profile.py`; `docs/releases/`). The pattern:
+- **A build is made once,** locally, from a clean worktree of a commit: Linux's packages here, the Mac's signed and
+  notarized disk image on the Mac, in parallel. It lands in `target/builds/<version>-<build>/` with a manifest (commit,
+  version, build number) and every file's sha256. Most builds are never published; the lab and the test VMs run them.
+- **Publishing puts one build's files, byte for byte,** on beta and later on stable, with `gh`: nothing is built for a
+  channel, so stable is exactly what beta tested. Sparkle's signature is made at publishing.
+- **A version and a build number, nothing else:** "1.0.0 (build 202701051230)" in About, `--version`, Sparkle's window
+  and the files' names; no "beta.N", no channel in the app. The build number is the build's UTC time to the minute. A
+  beta is tag `vX.Y.Z-build.<build>` as a pre-release; stable is tag `vX.Y.Z` on the same commit, the same files,
+  marked Latest. Casks carry `version "X.Y.Z,BUILD"`; the appcast has the build as `sparkle:version` and the version as
+  `shortVersionString`, with the beta channel on beta items only.
+- **A stable release's notes** are the story the maintainer approved, committed as `docs/releases/X.Y.Z.md` on develop
+  before publishing; a beta's come from the commit subjects. The build's commit must be on the remote's `develop`.
+- **The page and the feed** are pushed to a `gh-pages` branch by the publish (GitHub Pages from that branch).
+- **GitHub keeps `ci.yml` alone** (pull requests from others, a weekly run against Proton's changes, if any).
+- **On an update,** a running Cera restarts as the new version in the same mode (window or background), after what is
+  in progress (a send, a sync); one that was not running is not started.
+- **Provisioning profiles** are copied into `~/Library/Developer/Xcode/UserData/Provisioning Profiles` on the Mac and
+  named by UUID, never installed by opening them.
+- No Linux aarch64 builds unless a need shows.
 
 ## To check
 
