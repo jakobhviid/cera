@@ -33,6 +33,11 @@ calendar's key and its parts merged, a weekly event expanded by `cera_calendar::
 reports an event made in Proton's web calendar. Open: the person's zone must reach the core by its IANA name (the
 platform's `Clock`); without one (a toolbox with no zone name) the range is asked for in UTC.
 
+Patch 4 in a running loop, checked the same day (`cera-dev poll-interval`): with Jane's account open, polls came 45 s
+apart; the interval set to 20 s at 21:52:08 brought the next poll at 21:52:28 and the one after at 21:52:48. Each poll
+is three requests (core, mail and contacts events). The SDK also posted to `data/v1/stats/multiple` 30 s after the
+account opened: its metrics reach Proton, which is the open question under "To decide".
+
 1. **Signing in again to an account already kept** (Sign In Again) against Proton. Against the fake server it is
    done (2026-12-25): a failed attempt leaves each account as it was, and a sign-in to a signed-in account gives
    `SignInError::AlreadySignedIn` and keeps its session (patch 0007, `SignIn::put_back`; ARCHITECTURE.md, "Using the
@@ -42,9 +47,7 @@ platform's `Clock`); without one (a toolbox with no zone name) the range is aske
    unanswered send, an event's new message, a refused poll): the inbox without its label (the guard for
    `Mailbox::with_remote_id`) cannot be set up, as the SDK makes the system labels itself; a send with undo-send's
    delay, a body in MIME with attachments, and an event poll with `More` or `Refresh` set are not tried yet.
-3. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
-   account, the polls' spacing changing when the interval does.
-4. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
+3. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 
 ## M1: the core

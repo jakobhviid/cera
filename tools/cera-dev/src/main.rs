@@ -35,6 +35,10 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+  cera-dev poll-interval <account> <seconds> <for> <then> <for>
+                                keep the account open, its event loop polling every <seconds> for <for> seconds,
+                                then every <then> for <for>; the log shows each poll with
+                                CERA_LOG=info,mail_muon::client::middleware::logging=debug
 
 <account> is an account's address, name or Proton user ID.";
 
@@ -71,6 +75,15 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
+        ["poll-interval", account, every, lasting, then, then_lasting] => {
+            let seconds: Result<Vec<u64>, _> = [every, lasting, then, then_lasting].iter().map(|n| n.parse()).collect();
+            match seconds.as_deref() {
+                Ok(&[every, lasting, then, then_lasting]) => {
+                    run(poll_interval(account, [(every, lasting), (then, then_lasting)]))
+                }
+                _ => fail("the intervals and their lengths are whole seconds"),
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -323,5 +336,24 @@ async fn reply(which: &str, id: u64, body: &str) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
     println!("Replied.");
+    Ok(())
+}
+
+/// Keeps an account open while its event loop polls at each interval in turn, for that interval's length: patch 4
+/// in a running loop (ROADMAP.md, M0). Proton sees no more polls than the person's own app would make.
+async fn poll_interval(which: &str, steps: [(u64, u64); 2]) -> Result<(), String> {
+    const LEAST: u64 = 20;
+    if steps.iter().any(|&(every, _)| every < LEAST) {
+        return Err(format!("an interval under {LEAST} s asks Proton more often than Cera would"));
+    }
+    let core = open().await?;
+    let _account = open_account(&core, which).await?;
+    let started = std::time::Instant::now();
+    for (every, lasting) in steps {
+        core.set_poll_interval(Duration::from_secs(every));
+        println!("{:>5.1} s: polling every {every} s for {lasting} s", started.elapsed().as_secs_f64());
+        tokio::time::sleep(Duration::from_secs(lasting)).await;
+    }
+    println!("{:>5.1} s: done", started.elapsed().as_secs_f64());
     Ok(())
 }
