@@ -103,9 +103,11 @@ attachments are cleared when the core opens and closes.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
   what is safe (ARCHITECTURE.md, "Using the SDK"). The core's part done (2026-12-25): `cera_core::problem::Problem`
-  and `MailError::Proton`, `worth_retrying()`, tested against the fake (refused, unavailable, slow down, a refused poll). Left: the
-  windows' words for each; a send's own failures (`DraftSendFailure`, e.g. a recipient that does not exist) still
-  come as `MailError::Send` text; the core retries nothing itself, as `muon` already does.
+  and `MailError::Proton`, `worth_retrying()`, tested against the fake (refused, unavailable, slow down, a refused poll). A send's own
+  failures typed too (2026-12-26): `MailError::Send(SendFailure)` (no recipients, an address that is not one or does
+  not exist at Proton, too large, attachments, the sending address disabled, sent already, gone, schedule, expiry,
+  password, else Proton's words), and no connection as `Problem::Offline`; tested (an address Proton says is
+  missing, a refusal). Left: the windows' words for each; the core retries nothing itself, as `muon` already does.
 - **Bodies ready before they are opened:** the SDK already does it: each page a scroller syncs from Proton queues a
   prefetch of every listed message's body (`mail_scroller`, `PrefetchJob`, at the lowest priority). Left: the double
   fetch when a body is opened while its prefetch is in flight (ARCHITECTURE.md, "Using the SDK").

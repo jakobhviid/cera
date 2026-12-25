@@ -13,7 +13,7 @@ use mail_common::datatypes::{LocalMessageId, SystemLabelId};
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::recipients::RecipientEntry;
 use mail_common::draft::{Draft, Error as DraftError, RecipientGroupId, UndoError};
-use mail_common::models::Message;
+use mail_common::models::{DraftSendFailure, DraftSendFailureSave, DraftSendFailureSend, Message};
 use mail_common::{MailContextError, MailScroller};
 use mail_core_api::services::proton::LabelId;
 use mail_muon::http::HttpReqExt as _;
@@ -67,7 +67,7 @@ pub enum MailError {
     #[error("Proton did not answer within {0:?}")]
     Timeout(Duration),
     #[error("sending failed: {0}")]
-    Send(String),
+    Send(SendFailure),
     /// Proton delivered the message already: its undo-send delay ran out.
     #[error("the send can no longer be undone")]
     TooLateToUndo,
@@ -83,6 +83,76 @@ impl MailError {
             Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo => false,
         }
     }
+}
+
+/// Why Proton did not send a message, for the window to word. Each is final: sending again as it is fails again.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SendFailure {
+    #[error("the message has no recipients")]
+    NoRecipients,
+    #[error("{0} is not an email address")]
+    RecipientInvalid(String),
+    #[error("{0} does not exist at Proton")]
+    RecipientDoesNotExist(String),
+    #[error("the message is too large")]
+    TooLarge,
+    #[error("its attachments could not be sent")]
+    Attachments,
+    #[error("the sending address {0} is disabled")]
+    AddressDisabled(String),
+    #[error("the message was sent already")]
+    AlreadySent,
+    #[error("the draft is gone")]
+    Gone,
+    #[error("the time it was to be sent at has passed")]
+    ScheduleExpired,
+    #[error("too many messages are scheduled")]
+    ScheduleLimit,
+    #[error("its expiry time is too soon")]
+    ExpiryTooSoon,
+    #[error("the password for outside recipients could not be used")]
+    Password,
+    /// Proton's or the SDK's own words, when it gives no reason Cera knows.
+    #[error("{0}")]
+    Other(String),
+}
+
+/// A send's failure as the SDK reports it, as a [`MailError`]: no connection is [`Problem::Offline`] (the SDK's queue
+/// tries again by itself), the rest a [`SendFailure`].
+fn send_failed(failure: DraftSendFailure) -> MailError {
+    use DraftSendFailureSave as SaveFailure;
+    use DraftSendFailureSend as SendRefusal;
+    let failure = match failure {
+        DraftSendFailure::NoConnection => return MailError::Proton(Problem::Offline),
+        DraftSendFailure::Send(refusal) => match refusal {
+            SendRefusal::NoRecipients => SendFailure::NoRecipients,
+            SendRefusal::RecipientEmailInvalid(to) => SendFailure::RecipientInvalid(to.into_clear_text_string()),
+            SendRefusal::ProtonRecipientDoesNotExist(to) => {
+                SendFailure::RecipientDoesNotExist(to.into_clear_text_string())
+            }
+            SendRefusal::MessageTooLarge => SendFailure::TooLarge,
+            SendRefusal::MissingAttachmentUploads | SendRefusal::FailedAttachmentUploads => SendFailure::Attachments,
+            SendRefusal::MessageDoesNotExist => SendFailure::Gone,
+            SendRefusal::ScheduleSendExpired => SendFailure::ScheduleExpired,
+            SendRefusal::ScheduleSendLimitExceeded => SendFailure::ScheduleLimit,
+            SendRefusal::ExpirationTimeTooSoon => SendFailure::ExpiryTooSoon,
+            SendRefusal::EOPasswordDecrypt => SendFailure::Password,
+            SendRefusal::PackageError(text) | SendRefusal::BadRequest(text) => SendFailure::Other(text),
+        },
+        DraftSendFailure::Save(refusal) => match refusal {
+            SaveFailure::AddressDisabled(address) => SendFailure::AddressDisabled(address),
+            SaveFailure::AlreadySent | SaveFailure::MessageUpdateIsNotDraft => SendFailure::AlreadySent,
+            SaveFailure::MessageDoesNotExist => SendFailure::Gone,
+            SaveFailure::AddressDoesNotHavePrimaryKey(_) => SendFailure::Other("the sending address has no key".into()),
+            SaveFailure::BadRequest(text) => SendFailure::Other(text),
+        },
+        DraftSendFailure::Attachment(_)
+        | DraftSendFailure::AttachmentDispositionSwap(_)
+        | DraftSendFailure::AttachmentRemove(_) => SendFailure::Attachments,
+        DraftSendFailure::Server(text) => SendFailure::Other(text),
+        DraftSendFailure::Internal => SendFailure::Other("the SDK failed".into()),
+    };
+    MailError::Send(failure)
 }
 
 /// An SDK error as a [`MailError`]: the [`Problem`] behind it when Proton's answer (or its absence) is, its text
@@ -241,7 +311,7 @@ pub(crate) async fn send_and_wait(
     wait: Duration,
 ) -> Result<Sent, MailError> {
     draft.send().await.map_err(sdk)?;
-    let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Send("the draft has no ID".into()))?;
+    let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Sdk("the draft has no ID".into()))?;
     tokio::time::timeout(wait, async {
         loop {
             for result in results.next().await.map_err(sdk)? {
@@ -249,7 +319,7 @@ pub(crate) async fn send_and_wait(
                     continue;
                 }
                 if let Some(error) = result.error {
-                    return Err(MailError::Send(format!("{error:?}")));
+                    return Err(send_failed(error));
                 }
                 if result.remote_message_id.is_some() {
                     return Ok(Sent { id: id.as_u64(), undo_until: result.undo_timestamp.as_u64() });

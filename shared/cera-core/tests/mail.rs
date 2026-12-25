@@ -7,7 +7,7 @@ mod common;
 
 use std::time::Duration;
 
-use cera_core::mail::MailError;
+use cera_core::mail::{MailError, SendFailure};
 use cera_core::problem::Problem;
 use common::{FakeProton, mock_event, quiet_event};
 use mail_api::services::proton::common::{ConversationId, MessageId};
@@ -254,6 +254,11 @@ fn no_keys() -> GetKeysAllResponse {
 /// Proton's side of a send up to the send itself: `to`'s keys, and the draft saved, which Proton answers in Drafts.
 async fn mock_draft(fake: &FakeProton, to: &str, keys: GetKeysAllResponse) -> ApiMessage {
     fake.proton.core_test_context().mock_get_keys_all(to, keys).await;
+    mock_draft_saved(fake, to).await
+}
+
+/// Proton saves a draft to `to`, which it answers in Drafts.
+async fn mock_draft_saved(fake: &FakeProton, to: &str) -> ApiMessage {
     let mut draft = message_body_test_message_simple();
     draft.metadata.subject = "Hello".to_owned();
     draft.metadata.label_ids = vec![LabelId::drafts(), LabelId::all_drafts()];
@@ -398,7 +403,8 @@ async fn a_send_proton_refuses_is_an_error() {
     let (_core, account) = fake.sign_in().await;
 
     let result = account.send(OUTSIDE, "Hello", "A body.", WAIT).await;
-    assert!(matches!(result, Err(MailError::Send(_))), "{result:?}");
+    assert!(matches!(result, Err(MailError::Send(SendFailure::Other(_)))), "{result:?}");
+    assert!(!result.unwrap_err().worth_retrying());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -713,4 +719,17 @@ async fn a_changed_draft_is_saved_to_proton() {
     account.update_draft(saved.id, &changed).await.expect("changed").done(WAIT).await.expect("Proton has the change");
     let put = &fake.requests("PUT", &format!("/mail/v4/messages/{}", draft.metadata.id)).await[0];
     assert_eq!(put.body_json::<serde_json::Value>().expect("JSON")["Message"]["Subject"], "Hello again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_to_a_proton_address_that_does_not_exist_says_so() {
+    let fake = FakeProton::new().await;
+    let missing = "nobody@proton.me";
+    let answer = ApiErrorInfo { code: 33102, error: Some("Address missing".to_owned()), details: None };
+    fake.proton.core_test_context().mock_get_keys_all_failure(missing, None, answer).await;
+    mock_draft_saved(&fake, missing).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let result = account.send(missing, "Hello", "A body.", WAIT).await;
+    assert!(matches!(&result, Err(MailError::Send(SendFailure::RecipientDoesNotExist(to))) if to == missing), "{result:?}");
 }
