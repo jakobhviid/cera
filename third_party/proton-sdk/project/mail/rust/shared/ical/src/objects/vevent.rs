@@ -24,7 +24,8 @@ pub struct VEvent {
     pub attendees: Vec<Attendee>,
 
     pub rrule: Option<RRule>,
-    pub exdate: Option<ExDate>,
+    /// Every `EXDATE` property, in the order read; RFC 5545 allows more than one.
+    pub exdates: Vec<ExDate>,
     pub duration: Option<Duration>,
     pub sequence: Option<Sequence>,
     pub recurrence_id: Option<RecurrenceId>,
@@ -54,7 +55,7 @@ impl VEvent {
             attendees: Vec::new(),
 
             rrule: None,
-            exdate: None,
+            exdates: Vec::new(),
             duration: None,
             sequence: None,
             recurrence_id: None,
@@ -155,7 +156,7 @@ impl VEvent {
 
     #[must_use]
     pub fn with_exdate(mut self, exdate: ExDate) -> Self {
-        self.exdate = Some(exdate);
+        self.exdates.push(exdate);
         self
     }
 
@@ -367,7 +368,7 @@ impl IcsRead<Component> for VEvent {
         let mut attendees = Vec::new();
 
         let mut rrule = None;
-        let mut exdate = None;
+        let mut exdates = Vec::new();
         let mut duration = None;
         let mut sequence = None;
         let mut recurrence_id = None;
@@ -395,7 +396,7 @@ impl IcsRead<Component> for VEvent {
                 || e.try_props(r, "ATTENDEE", &mut attendees)
                 // ---
                 || e.try_prop(r, "RRULE", &mut rrule)
-                || e.try_prop(r, "EXDATE", &mut exdate)
+                || e.try_props(r, "EXDATE", &mut exdates)
                 || e.try_prop(r, "DURATION", &mut duration)
                 || e.try_prop(r, "SEQUENCE", &mut sequence)
                 || e.try_prop(r, "RECURRENCE-ID", &mut recurrence_id)
@@ -435,7 +436,7 @@ impl IcsRead<Component> for VEvent {
             attendees,
 
             rrule,
-            exdate,
+            exdates,
             duration,
             sequence,
             recurrence_id,
@@ -477,7 +478,9 @@ impl IcsWrite<Component> for VEvent {
         }
 
         w.prop_opt("RRULE", self.rrule.as_ref());
-        w.prop_opt("EXDATE", self.exdate.as_ref());
+        for exdate in &self.exdates {
+            w.prop("EXDATE", exdate);
+        }
         w.prop_opt("DURATION", self.duration.as_ref());
         w.prop_opt("SEQUENCE", self.sequence.as_ref());
         w.prop_opt("RECURRENCE-ID", self.recurrence_id.as_ref());
@@ -758,6 +761,38 @@ mod tests {
         "};
 
         assert(&obj, &str);
+    }
+
+    #[test]
+    fn with_exdates() {
+        let obj = event()
+            .with_exdate(ExDate::Dates(vec![d("20180101")]))
+            .with_exdate(ExDate::Dates(vec![d("20180103"), d("20180104")]));
+
+        let str = ics! {"
+            UID:1234
+            DTSTAMP:20180101T120000Z
+            EXDATE;VALUE=DATE:20180101
+            EXDATE;VALUE=DATE:20180103,20180104
+        "};
+
+        assert(&obj, &str);
+    }
+
+    #[test]
+    fn exdates_of_different_forms_are_all_kept() {
+        let str = ics! {"
+            UID:1234
+            DTSTAMP:20180101T120000Z
+            EXDATE;TZID=Europe/Zurich:20200311T043000
+            EXDATE:20200313T033000Z
+            END:VEVENT
+        "};
+
+        let (obj, msgs) = VEvent::from_str_ex(&str, Component);
+
+        pa::assert_eq!(Vec::<ReadMsg>::new(), msgs);
+        pa::assert_eq!(2, obj.unwrap().exdates.len());
     }
 
     #[test]

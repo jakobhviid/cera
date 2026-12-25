@@ -1,5 +1,5 @@
 ---
-source: shared/ical/tests/acceptance.rs
+source: core/ical/tests/acceptance.rs
 ---
 ```
 VCalendar {
@@ -142,7 +142,7 @@ VCalendar {
             ),
             attendees: [],
             rrule: None,
-            exdate: None,
+            exdates: [],
             duration: None,
             sequence: Some(
                 Sequence {
@@ -282,7 +282,7 @@ VCalendar {
             ),
             attendees: [],
             rrule: None,
-            exdate: None,
+            exdates: [],
             duration: None,
             sequence: Some(
                 Sequence {

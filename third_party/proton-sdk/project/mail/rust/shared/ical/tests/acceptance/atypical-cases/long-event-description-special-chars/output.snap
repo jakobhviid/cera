@@ -120,7 +120,7 @@ VCalendar {
             organizer: None,
             attendees: [],
             rrule: None,
-            exdate: None,
+            exdates: [],
             duration: None,
             sequence: Some(
                 Sequence {

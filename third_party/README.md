@@ -14,7 +14,7 @@ Proton's Rust Mail SDK, the core Cera is built on (ARCHITECTURE.md, "Proton's SD
 ### Cera's patches
 
 Each is a file in `patches/`, applied in order from inside `proton-sdk/` with `git apply`. The tree here has them
-applied. ARCHITECTURE.md names four; the ones not yet written are marked. `proton-sdk/Cargo.lock` is the original as
+applied. The ones not yet written are marked. `proton-sdk/Cargo.lock` is the original as
 Cargo prunes it after 0001 (no version moved), used only when the SDK is built on its own.
 
 | Patch | What and why |
@@ -23,6 +23,7 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 | `0002-no-internal-crates-io-proxy.patch` | Stops sending crates.io through Proton's internal proxy (`nexus.protontech.ch`) |
 | `0003-fork-payload-with-associated-data.patch` | Decrypts fork payloads of every version Proton's sign-in page makes: 2 and 3 bind the associated data `"fork"`, which the SDK did not pass ("Signing in"). Its tests decrypt payloads made by Proton's own AES-GCM code (`tools/fork-vectors/`). A payload too short for a 16-byte IV is an error rather than a panic |
 | 0004, not yet written | Lets the event loop's interval change while it runs |
+| `0005-keep-every-exdate.patch` | Keeps every EXDATE line of an event (`VEvent::exdates`, a list): the parser kept the last and reported the rest as duplicates, though RFC 5545 allows several and Proton's web calendar writes one per excluded occurrence. The iCal crate's acceptance snapshots change only in that field's name and shape |
 
 ### Updating
 

@@ -205,7 +205,7 @@ VCalendar {
                     },
                 },
             ),
-            exdate: Some(
+            exdates: [
                 DateTimes(
                     Tz(
                         TzId {
@@ -479,7 +479,7 @@ VCalendar {
                         ),
                     ],
                 ),
-            ),
+            ],
             duration: None,
             sequence: Some(
                 Sequence {

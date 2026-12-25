@@ -102,7 +102,7 @@ VCalendar {
             organizer: None,
             attendees: [],
             rrule: None,
-            exdate: Some(
+            exdates: [
                 DateTimes(
                     Utc,
                     [
@@ -132,7 +132,7 @@ VCalendar {
                         ),
                     ],
                 ),
-            ),
+            ],
             duration: None,
             sequence: Some(
                 Sequence {

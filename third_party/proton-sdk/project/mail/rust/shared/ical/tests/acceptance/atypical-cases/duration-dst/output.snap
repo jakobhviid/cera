@@ -1,5 +1,5 @@
 ---
-source: shared/ical/tests/acceptance.rs
+source: core/ical/tests/acceptance.rs
 ---
 ```
 VCalendar {
@@ -158,7 +158,7 @@ VCalendar {
                 },
             ],
             rrule: None,
-            exdate: None,
+            exdates: [],
             duration: Some(
                 Duration {
                     sign: Pos,

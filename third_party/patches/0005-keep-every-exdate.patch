@@ -1,0 +1,693 @@
+diff --git a/project/mail/rust/shared/ical/src/objects/vevent.rs b/project/mail/rust/shared/ical/src/objects/vevent.rs
+index 99e36d7..2ed015a 100644
+--- a/project/mail/rust/shared/ical/src/objects/vevent.rs
++++ b/project/mail/rust/shared/ical/src/objects/vevent.rs
+@@ -24,7 +24,8 @@ pub struct VEvent {
+     pub attendees: Vec<Attendee>,
+ 
+     pub rrule: Option<RRule>,
+-    pub exdate: Option<ExDate>,
++    /// Every `EXDATE` property, in the order read; RFC 5545 allows more than one.
++    pub exdates: Vec<ExDate>,
+     pub duration: Option<Duration>,
+     pub sequence: Option<Sequence>,
+     pub recurrence_id: Option<RecurrenceId>,
+@@ -54,7 +55,7 @@ impl VEvent {
+             attendees: Vec::new(),
+ 
+             rrule: None,
+-            exdate: None,
++            exdates: Vec::new(),
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+@@ -155,7 +156,7 @@ impl VEvent {
+ 
+     #[must_use]
+     pub fn with_exdate(mut self, exdate: ExDate) -> Self {
+-        self.exdate = Some(exdate);
++        self.exdates.push(exdate);
+         self
+     }
+ 
+@@ -367,7 +368,7 @@ impl IcsRead<Component> for VEvent {
+         let mut attendees = Vec::new();
+ 
+         let mut rrule = None;
+-        let mut exdate = None;
++        let mut exdates = Vec::new();
+         let mut duration = None;
+         let mut sequence = None;
+         let mut recurrence_id = None;
+@@ -395,7 +396,7 @@ impl IcsRead<Component> for VEvent {
+                 || e.try_props(r, "ATTENDEE", &mut attendees)
+                 // ---
+                 || e.try_prop(r, "RRULE", &mut rrule)
+-                || e.try_prop(r, "EXDATE", &mut exdate)
++                || e.try_props(r, "EXDATE", &mut exdates)
+                 || e.try_prop(r, "DURATION", &mut duration)
+                 || e.try_prop(r, "SEQUENCE", &mut sequence)
+                 || e.try_prop(r, "RECURRENCE-ID", &mut recurrence_id)
+@@ -435,7 +436,7 @@ impl IcsRead<Component> for VEvent {
+             attendees,
+ 
+             rrule,
+-            exdate,
++            exdates,
+             duration,
+             sequence,
+             recurrence_id,
+@@ -477,7 +478,9 @@ impl IcsWrite<Component> for VEvent {
+         }
+ 
+         w.prop_opt("RRULE", self.rrule.as_ref());
+-        w.prop_opt("EXDATE", self.exdate.as_ref());
++        for exdate in &self.exdates {
++            w.prop("EXDATE", exdate);
++        }
+         w.prop_opt("DURATION", self.duration.as_ref());
+         w.prop_opt("SEQUENCE", self.sequence.as_ref());
+         w.prop_opt("RECURRENCE-ID", self.recurrence_id.as_ref());
+@@ -760,6 +763,38 @@ mod tests {
+         assert(&obj, &str);
+     }
+ 
++    #[test]
++    fn with_exdates() {
++        let obj = event()
++            .with_exdate(ExDate::Dates(vec![d("20180101")]))
++            .with_exdate(ExDate::Dates(vec![d("20180103"), d("20180104")]));
++
++        let str = ics! {"
++            UID:1234
++            DTSTAMP:20180101T120000Z
++            EXDATE;VALUE=DATE:20180101
++            EXDATE;VALUE=DATE:20180103,20180104
++        "};
++
++        assert(&obj, &str);
++    }
++
++    #[test]
++    fn exdates_of_different_forms_are_all_kept() {
++        let str = ics! {"
++            UID:1234
++            DTSTAMP:20180101T120000Z
++            EXDATE;TZID=Europe/Zurich:20200311T043000
++            EXDATE:20200313T033000Z
++            END:VEVENT
++        "};
++
++        let (obj, msgs) = VEvent::from_str_ex(&str, Component);
++
++        pa::assert_eq!(Vec::<ReadMsg>::new(), msgs);
++        pa::assert_eq!(2, obj.unwrap().exdates.len());
++    }
++
+     #[test]
+     fn with_duration() {
+         let obj = event().with_duration(dur("P2D"));
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1-email/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1-email/output.snap
+index cfa1d2c..696da63 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1-email/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1-email/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -192,7 +192,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1/output.snap
+index cfa1d2c..696da63 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-attendee-1/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -192,7 +192,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-non-strict/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-non-strict/output.snap
+index 77aa44e..66191cf 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-non-strict/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-non-strict/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -194,7 +194,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-strict/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-strict/output.snap
+index 77aa44e..66191cf 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-strict/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-organizer-broken-cn-strict/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -194,7 +194,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-param/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-param/output.snap
+index b2b5fda..628ab6d 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-param/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/broken-param/output.snap
+@@ -62,7 +62,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/dtend-before-dtstart/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/dtend-before-dtstart/output.snap
+index b666009..7bb33ed 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/dtend-before-dtstart/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/dtend-before-dtstart/output.snap
+@@ -166,7 +166,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/duration-dst/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/duration-dst/output.snap
+index 9ff2b29..a5589ee 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/duration-dst/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/duration-dst/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -158,7 +158,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: Some(
+                 Duration {
+                     sign: Pos,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-no-wr-timezone/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-no-wr-timezone/output.snap
+index d177e48..457f72e 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-no-wr-timezone/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-no-wr-timezone/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -136,7 +136,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-pm/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-pm/output.snap
+index 8cb8c7b..d1b0e03 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-pm/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-pm/output.snap
+@@ -128,7 +128,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-zulu/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-zulu/output.snap
+index 5a29a0f..556044d 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-zulu/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time-zulu/output.snap
+@@ -128,7 +128,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time/output.snap
+index 1a25d17..38d4336 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/floating-time/output.snap
+@@ -128,7 +128,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-exdate/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-exdate/output.snap
+index 2cb13a7..48e6482 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-exdate/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-exdate/output.snap
+@@ -102,7 +102,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: Some(
++            exdates: [
+                 DateTimes(
+                     Utc,
+                     [
+@@ -132,7 +132,7 @@ VCalendar {
+                         ),
+                     ],
+                 ),
+-            ),
++            ],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-for-full-day-event/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-for-full-day-event/output.snap
+index 4271477..894a5b7 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-for-full-day-event/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/format-for-full-day-event/output.snap
+@@ -102,7 +102,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description-special-chars/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description-special-chars/output.snap
+index 215963a..9fca45f 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description-special-chars/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description-special-chars/output.snap
+@@ -120,7 +120,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description/output.snap
+index f11eaac..2e7aad9 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/long-event-description/output.snap
+@@ -120,7 +120,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/lower-case-tz/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/lower-case-tz/output.snap
+index aaa4c48..309c1dd 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/lower-case-tz/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/lower-case-tz/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -219,7 +219,7 @@ VCalendar {
+                     },
+                 },
+             ),
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/misquoted-cn/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/misquoted-cn/output.snap
+index 96941bb..92d21b4 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/misquoted-cn/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/misquoted-cn/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -142,7 +142,7 @@ VCalendar {
+             ),
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp-email/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp-email/output.snap
+index a415c47..40b413b 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp-email/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp-email/output.snap
+@@ -82,7 +82,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp/output.snap
+index a415c47..40b413b 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-dtstamp/output.snap
+@@ -82,7 +82,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer-email/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer-email/output.snap
+index 720f4c8..edb4626 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer-email/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer-email/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -190,7 +190,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer/output.snap
+index 720f4c8..edb4626 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-organizer/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -190,7 +190,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-partstat/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-partstat/output.snap
+index 7703663..d1fc025 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-partstat/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-partstat/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -160,7 +160,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-sequence/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-sequence/output.snap
+index c42adb7..9c009a8 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-sequence/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/missing-sequence/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -173,7 +173,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates-tz/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates-tz/output.snap
+index 38ca6a1..6e6095b 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates-tz/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates-tz/output.snap
+@@ -205,7 +205,7 @@ VCalendar {
+                     },
+                 },
+             ),
+-            exdate: Some(
++            exdates: [
+                 DateTimes(
+                     Tz(
+                         TzId {
+@@ -479,7 +479,7 @@ VCalendar {
+                         ),
+                     ],
+                 ),
+-            ),
++            ],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates/output.snap
+index 94cf7fc..60b3042 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/multiple-exdates/output.snap
+@@ -169,7 +169,7 @@ VCalendar {
+                     },
+                 },
+             ),
+-            exdate: Some(
++            exdates: [
+                 DateTimes(
+                     Tz(
+                         TzId {
+@@ -347,7 +347,7 @@ VCalendar {
+                         ),
+                     ],
+                 ),
+-            ),
++            ],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/non-conformant-cn/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/non-conformant-cn/output.snap
+index a50570f..69bd250 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/non-conformant-cn/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/non-conformant-cn/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -142,7 +142,7 @@ VCalendar {
+             ),
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+@@ -282,7 +282,7 @@ VCalendar {
+             ),
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/nuku-alofa-tz/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/nuku-alofa-tz/output.snap
+index e6d54a4..e0fb472 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/nuku-alofa-tz/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/nuku-alofa-tz/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -313,7 +313,7 @@ VCalendar {
+                     },
+                 },
+             ),
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/outside-uid/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/outside-uid/output.snap
+index 42ca5f1..62a4080 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/outside-uid/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/outside-uid/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -286,7 +286,7 @@ VCalendar {
+                 },
+             ],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tabs/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tabs/output.snap
+index 61866b3..88a9515 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tabs/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tabs/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -90,7 +90,7 @@ VCalendar {
+             ),
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tentative-status/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tentative-status/output.snap
+index 04544fb..f47ecb2 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tentative-status/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/tentative-status/output.snap
+@@ -104,7 +104,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/unexpected-newline-2/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/unexpected-newline-2/output.snap
+index 1c6f29c..4116e70 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/unexpected-newline-2/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/unexpected-newline-2/output.snap
+@@ -1,5 +1,5 @@
+ ---
+-source: shared/ical/tests/acceptance.rs
++source: core/ical/tests/acceptance.rs
+ ---
+ ```
+ VCalendar {
+@@ -62,7 +62,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/upper-case-status/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/upper-case-status/output.snap
+index 4bbb216..d088b55 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/upper-case-status/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/upper-case-status/output.snap
+@@ -104,7 +104,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: Some(
+                 Sequence {
+diff --git a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/whitespaces/output.snap b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/whitespaces/output.snap
+index e6eb5b5..ec22d91 100644
+--- a/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/whitespaces/output.snap
++++ b/project/mail/rust/shared/ical/tests/acceptance/atypical-cases/whitespaces/output.snap
+@@ -62,7 +62,7 @@ VCalendar {
+             organizer: None,
+             attendees: [],
+             rrule: None,
+-            exdate: None,
++            exdates: [],
+             duration: None,
+             sequence: None,
+             recurrence_id: None,
