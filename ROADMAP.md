@@ -73,7 +73,9 @@ attachments are cleared when the core opens and closes.
   puts the store back); tested against the fake, and read then unread for lab account B with `cera-dev act`. On
   threads too (`act_on_threads`, as shown in a place; `cera-dev act-thread`, the same check for B). A move is taken
   back with `Pending::take_back` and `OpenAccount::take_back` (cancelled when Proton has not got it yet, moved back
-  otherwise; tested). Left: each row's pending mark, creating and editing folders and labels.
+  otherwise; tested). Folders and labels made, edited and deleted (`create_folder`, `create_label`, `edit_folder`,
+  `edit_label`, `delete_place`, in Proton's 20 colours, `places::palette`); tested against the fake, and a label made
+  and deleted again for lab account A. Left: each row's pending mark.
   Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
   `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and

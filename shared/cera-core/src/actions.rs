@@ -32,9 +32,9 @@ pub enum Act {
     Delete { from: u64 },
 }
 
-type Failed = fn(&(dyn Error + 'static)) -> MailError;
+pub(crate) type Failed = fn(&(dyn Error + 'static)) -> MailError;
 
-fn failed<T>(error: &(dyn Error + 'static)) -> MailError
+pub(crate) fn failed<T>(error: &(dyn Error + 'static)) -> MailError
 where
     T: Action<UserDb>,
     T::Error: Error + 'static,
@@ -54,6 +54,11 @@ pub struct Pending {
 pub struct TakeBack(Undo);
 
 impl Pending {
+    /// A change queued as `id`, its end heard by `finished` (made before it was queued).
+    pub(crate) fn new(finished: ActionAwaiter, id: ActionId, failed: Failed) -> Self {
+        Self { finished, id: Some(id), failed, undo: None }
+    }
+
     /// What takes the change back, for a move; taken once.
     pub fn take_back(&mut self) -> Option<TakeBack> {
         self.undo.take().map(TakeBack)

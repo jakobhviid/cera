@@ -24,6 +24,11 @@ usage:
   cera-dev sign-in-url <code>   the page's address for a device code
   cera-dev inbox <account>      the newest messages in the account's inbox
   cera-dev places <account>     the account's system places, folders and labels, with their counts
+  cera-dev make-folder <account> <name> <colour>
+  cera-dev make-label <account> <name> <colour>
+                                make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
+  cera-dev delete-place <account> <id>
+                                delete a folder or label; its messages stay in their other places
   cera-dev messages <account> <place>
                                 the newest messages in a place
   cera-dev act <account> <what> <id>
@@ -71,6 +76,12 @@ fn main() -> ExitCode {
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["places", account] => run(places(account)),
+        ["make-folder", account, name, colour] => run(make_place(account, name, colour, true)),
+        ["make-label", account, name, colour] => run(make_place(account, name, colour, false)),
+        ["delete-place", account, id] => match id.parse() {
+            Ok(id) => run(delete_place(account, id)),
+            Err(_) => fail(format!("not a place ID: {id}")),
+        },
         ["act-thread", account, place, what, id] => match (place.parse(), parse_act(what), id.parse()) {
             (Ok(place), Some(what), Ok(id)) => run(act_thread(account, place, what, id)),
             _ => fail("act-thread <account> <place> <what> <id>: a place ID, something to do, a thread ID"),
@@ -277,6 +288,32 @@ async fn act_thread(which: &str, place: u64, what: cera_core::actions::Act, id: 
     let pending = account.act_on_threads(what, place, &[id]).await.map_err(|error| error.to_string())?;
     pending.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Done: {what:?}.");
+    Ok(())
+}
+
+async fn make_place(which: &str, name: &str, colour: &str, folder: bool) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let made = if folder {
+        account.create_folder(name, colour, None, true).await
+    } else {
+        account.create_label(name, colour).await
+    };
+    let made = made.map_err(|error| {
+        let colours: Vec<String> =
+            cera_core::places::palette().iter().map(|(name, hex)| format!("{hex} {name}")).collect();
+        format!("{error}\nProton's colours: {}", colours.join(", "))
+    })?;
+    made.pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Made {name}: place {}.", made.id);
+    Ok(())
+}
+
+async fn delete_place(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.delete_place(id).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Deleted place {id}.");
     Ok(())
 }
 

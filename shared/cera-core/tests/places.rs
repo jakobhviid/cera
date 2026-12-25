@@ -13,6 +13,8 @@ use mail_common::test_utils::init::Params;
 use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};
 use mail_core_api::services::proton::{Label as ApiLabel, LabelId, LabelType as ApiLabelType};
 use mail_common::datatypes::SystemLabelId as _;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -95,4 +97,38 @@ async fn a_place_lists_its_own_messages() {
     let work = account.places().await.expect("the places").folders.remove(0);
     let rows = account.messages(work.id, 10, WAIT).await.expect("the messages");
     assert_eq!(rows.iter().map(|row| row.subject.as_str()).collect::<Vec<_>>(), ["In Work"]);
+}
+
+/// Proton answers a new or changed place with the place as it keeps it.
+fn answer(label: &ApiLabel) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Label": label }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_made_renamed_and_deleted() {
+    let fake = FakeProton::with(with_places()).await;
+    let made = label("f-new", "Receipts", ApiLabelType::Folder, "#179FD9", None);
+    let renamed = label("f-new", "Bills", ApiLabelType::Folder, "#179FD9", None);
+    for (verb, at, answer) in [
+        ("POST", "/api/core/v4/labels".to_owned(), answer(&made)),
+        ("PUT", "/api/core/v4/labels/f-new".to_owned(), answer(&renamed)),
+        ("DELETE", "/api/core/v4/labels/f-new".to_owned(), ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000 }))),
+    ] {
+        Mock::given(method(verb)).and(path(at)).respond_with(answer).expect(1).mount(fake.server()).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+
+    assert!(account.create_folder("Wrong", "#123456", None, true).await.is_err(), "only Proton's colours");
+
+    let created = account.create_folder("Receipts", "#179fd9", None, true).await.expect("made");
+    created.pending.done(WAIT).await.expect("Proton has it");
+    let folders = account.places().await.expect("the places").folders;
+    let receipts = folders.iter().find(|place| place.name == "Receipts").expect("listed");
+    assert_eq!(receipts.id, created.id);
+
+    account.edit_folder(created.id, "Bills", "#179FD9", None, true).await.expect("renamed").done(WAIT).await.expect("Proton has it");
+    assert!(names(&account.places().await.expect("the places").folders).contains(&"Bills"));
+
+    account.delete_place(created.id).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    assert_eq!(names(&account.places().await.expect("the places").folders), ["Work"]);
 }
