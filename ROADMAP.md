@@ -71,8 +71,8 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 
 ## Waiting for the maintainer
 
-- Two throwaway Proton accounts for the lab (free plans), with password and TOTP, the TOTP secret in `.env.local`, no
-  passkey (one passkey kept for checking browser sign-in by hand).
+- A passkey on one lab account, for checking browser sign-in by hand (the two accounts exist, with password and
+  TOTP, since 2026-12-25; AGENTS.md says where their details are).
 
 ## To decide with the maintainer
 

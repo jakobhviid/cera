@@ -24,8 +24,10 @@ lab).
   No GTK, D-Bus, AppKit or other OS-specific code there: platform specifics go in adapters, behind traits.
 - **Every account is a key.** No state in the core that assumes one account (ARCHITECTURE.md, "Accounts").
 - **Keep a Flatpak possible.** Every design change states its Flatpak impact.
-- **Only the lab's Proton accounts, never a person's own.** The maintainer made throwaway accounts for Cera; their
-  credentials (password, TOTP secret) are in a gitignored `.env.local`. Reuse a kept session rather than signing in
+- **Only the lab's Proton accounts, never a person's own.** Two throwaway free accounts exist for Cera (made 2026-12-25,
+  2FA by authenticator app on both): `CERA_LAB_A_*` and `CERA_LAB_B_*` in the gitignored `.env.local` (user, display
+  name, password, TOTP secret, 2FA backup codes, recovery phrase); their recovery kits are in the gitignored
+  `.lab-accounts/`. Neither file is ever committed, quoted in a commit, issue or log, or copied elsewhere. Reuse a kept session rather than signing in
   again each run, since repeated sign-ins bring CAPTCHAs and rate limits. Be gentle with Proton's API (PRINCIPLES.md,
   13). Automated tests run against a fake server, never Proton.
 
