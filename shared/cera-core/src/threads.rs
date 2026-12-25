@@ -15,7 +15,7 @@ use mail_core_common::models::{Label, ModelIdExtension as _};
 use mail_stash::orm::Model as _;
 
 use crate::core::OpenAccount;
-use crate::mail::{MailError, MessageRow, row, sdk, send_and_wait};
+use crate::mail::{MailError, MessageRow, Sent, row, sdk, send_and_wait};
 
 /// One thread in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl OpenAccount {
 
     /// Replies to the sender of one message, above the quoted original the SDK puts in, and waits until Proton has
     /// it. The reply joins the message's thread.
-    pub async fn reply(&self, message_id: u64, body: &str, wait: Duration) -> Result<(), MailError> {
+    pub async fn reply(&self, message_id: u64, body: &str, wait: Duration) -> Result<Sent, MailError> {
         let context = self.context();
         let results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
             .await

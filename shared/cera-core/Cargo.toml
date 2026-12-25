@@ -22,6 +22,7 @@ libsqlite3-sys = { workspace = true }
 mail-core-common = { workspace = true }
 mail-core-api = { workspace = true }
 mail-account-api = { workspace = true }
+core-event-loop = { workspace = true }
 mail-api-shared = { workspace = true }
 mail-api-session = { workspace = true }
 mail-muon = { workspace = true }

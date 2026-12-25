@@ -6,16 +6,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mail_action_queue::observers::ActionAwaiter;
-use mail_action_queue::queue::BroadcastMessage;
+use mail_action_queue::action::Action;
+use mail_action_queue::queue::{ActionError, BroadcastMessage};
+use mail_common::actions::draft::UndoSend;
 use mail_common::datatypes::{LocalMessageId, SystemLabelId};
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::recipients::RecipientEntry;
-use mail_common::draft::{Draft, RecipientGroupId};
+use mail_common::draft::{Draft, Error as DraftError, RecipientGroupId, UndoError};
 use mail_common::models::Message;
-use mail_common::MailScroller;
+use mail_common::{MailContextError, MailScroller};
 use mail_core_api::services::proton::LabelId;
 use mail_muon::http::HttpReqExt as _;
+use mail_core_common::actions::event_poll::EventPoll;
 use mail_core_common::models::{Label, ModelIdExtension as _};
+use mail_stash::UserDb;
 use mail_stash::orm::Model as _;
 
 use crate::core::{CoreError, OpenAccount};
@@ -41,6 +45,16 @@ pub struct ReadMessage {
     pub body: String,
 }
 
+/// A message Proton has, and until when it holds it before delivery, so the send can be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// The SDK's local ID, for [`OpenAccount::undo_send`].
+    pub id: u64,
+    /// Seconds since the Unix epoch until which [`OpenAccount::undo_send`] can take the message back; already past
+    /// when the person has no undo-send delay.
+    pub undo_until: u64,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MailError {
     #[error(transparent)]
@@ -54,6 +68,9 @@ pub enum MailError {
     Timeout(Duration),
     #[error("sending failed: {0}")]
     Send(String),
+    /// Proton delivered the message already: its undo-send delay ran out.
+    #[error("the send can no longer be undone")]
+    TooLateToUndo,
 }
 
 impl MailError {
@@ -63,7 +80,7 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) => false,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo => false,
         }
     }
 }
@@ -71,9 +88,26 @@ impl MailError {
 /// An SDK error as a [`MailError`]: the [`Problem`] behind it when Proton's answer (or its absence) is, its text
 /// otherwise.
 pub(crate) fn sdk<E: std::error::Error + 'static>(error: E) -> MailError {
-    match Problem::of(&error) {
+    classify(&error)
+}
+
+fn classify(error: &(dyn std::error::Error + 'static)) -> MailError {
+    match Problem::of(error) {
         Some(problem) => MailError::Proton(problem),
         None => MailError::Sdk(error.to_string()),
+    }
+}
+
+/// The error of an action `T` that the SDK's queue ran: the queue's own error shows the action's but hides it from
+/// `source()`, so the [`Problem`] behind it would not be found.
+fn action_error<'a, T>(error: &'a (dyn std::error::Error + 'static)) -> &'a (dyn std::error::Error + 'static)
+where
+    T: Action<UserDb>,
+    T::Error: std::error::Error + 'static,
+{
+    match error.downcast_ref::<ActionError<T, UserDb>>() {
+        Some(ActionError::Action(inner)) => inner,
+        _ => error,
     }
 }
 
@@ -90,7 +124,10 @@ impl OpenAccount {
         let poll = user.force_event_loop_poll().await.map_err(sdk)?;
         let outcome = tokio::time::timeout(wait, finished.wait(poll)).await.map_err(|_| MailError::Timeout(wait))?;
         match outcome.map_err(sdk)? {
-            BroadcastMessage::Error(error, _) => Err(MailError::Sdk(format!("the poll for events failed: {error}"))),
+            BroadcastMessage::Error(error, _) => match classify(action_error::<EventPoll>(error.as_ref().as_ref())) {
+                MailError::Sdk(text) => Err(MailError::Sdk(format!("the poll for events failed: {text}"))),
+                error => Err(error),
+            },
             BroadcastMessage::Cancelled(_) => Err(MailError::Sdk("the poll for events was cancelled".into())),
             _ => Ok(()),
         }
@@ -136,7 +173,7 @@ impl OpenAccount {
     }
 
     /// Sends a plain message from the account's default address, and waits until Proton has it (or refused it).
-    pub async fn send(&self, to: &str, subject: &str, body: &str, wait: Duration) -> Result<(), MailError> {
+    pub async fn send(&self, to: &str, subject: &str, body: &str, wait: Duration) -> Result<Sent, MailError> {
         let context = self.context();
         let results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
             .await
@@ -147,6 +184,36 @@ impl OpenAccount {
         draft.set_body(body.to_owned()).await.map_err(sdk)?;
         send_and_wait(draft, results, wait).await
     }
+
+    /// Takes back a message sent moments ago, while Proton still holds it ([`Sent::undo_until`]): it becomes a draft
+    /// again. Waits for Proton's answer; [`MailError::TooLateToUndo`] when Proton delivered it already.
+    pub async fn undo_send(&self, id: u64, wait: Duration) -> Result<(), MailError> {
+        let queue = self.context().action_queue();
+        // Listening before the undo is queued, so its end cannot be missed.
+        let mut finished = ActionAwaiter::new(queue);
+        let queued = Draft::action_undo_send(queue, LocalMessageId::from(id)).await.map_err(|error| undo_failed(&error))?;
+        let outcome = tokio::time::timeout(wait, finished.wait(queued.id)).await.map_err(|_| MailError::Timeout(wait))?;
+        match outcome.map_err(sdk)? {
+            BroadcastMessage::Error(error, _) => Err(undo_failed(error.as_ref().as_ref())),
+            BroadcastMessage::Cancelled(_) => Err(MailError::Sdk("the undo was cancelled".into())),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Why an undo failed: too late, the [`Problem`] behind it, or its text.
+fn undo_failed(error: &(dyn std::error::Error + 'static)) -> MailError {
+    let error = action_error::<UndoSend>(error);
+    let too_late = std::iter::successors(Some(error), |&error| error.source()).any(|error| {
+        matches!(
+            error.downcast_ref::<MailContextError>(),
+            Some(MailContextError::Draft(DraftError::Undo(UndoError::SendCanNoLongerBeUndone)))
+        ) || matches!(error.downcast_ref::<UndoError>(), Some(UndoError::SendCanNoLongerBeUndone))
+    });
+    if too_late {
+        return MailError::TooLateToUndo;
+    }
+    classify(error)
 }
 
 /// Sends `draft` and waits until Proton has it or refused it. `results` is made before the draft is sent, so the
@@ -155,7 +222,7 @@ pub(crate) async fn send_and_wait(
     draft: Draft,
     mut results: DraftSendResultWatcher,
     wait: Duration,
-) -> Result<(), MailError> {
+) -> Result<Sent, MailError> {
     draft.send().await.map_err(sdk)?;
     let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Send("the draft has no ID".into()))?;
     tokio::time::timeout(wait, async {
@@ -168,7 +235,7 @@ pub(crate) async fn send_and_wait(
                     return Err(MailError::Send(format!("{error:?}")));
                 }
                 if result.remote_message_id.is_some() {
-                    return Ok(());
+                    return Ok(Sent { id: id.as_u64(), undo_until: result.undo_timestamp.as_u64() });
                 }
             }
         }

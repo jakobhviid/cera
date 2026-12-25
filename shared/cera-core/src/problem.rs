@@ -3,8 +3,11 @@
 
 use std::error::Error;
 
+use core_event_loop::EventLoopError;
 use mail_api_shared::ApiServiceError;
 use mail_common::MailContextError;
+use mail_core_common::actions::event_poll::ActionEventLoopError;
+use mail_core_common::event_loop::event_provider::CoreEventProviderError;
 
 /// Why Proton could not do what was asked.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,6 +29,25 @@ pub enum Problem {
     Refused { code: u32, message: String },
 }
 
+/// The error inside one of the SDK's errors that hide it from `source()`: those that wrap it transparently (whose
+/// `source()` is the wrapped error's own cause), and the event loop's, which shows it without naming it a cause.
+fn inside<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'static)> {
+    if let Some(MailContextError::Api(api)) = error.downcast_ref() {
+        return Some(api);
+    }
+    if let Some(ActionEventLoopError::EventLoop(event_loop)) = error.downcast_ref() {
+        return Some(event_loop);
+    }
+    if let Some(CoreEventProviderError::Api(api)) = error.downcast_ref() {
+        return Some(api);
+    }
+    match error.downcast_ref::<EventLoopError>()? {
+        EventLoopError::Provider(provider) => Some(&**provider),
+        EventLoopError::Subscriber(_, subscriber) | EventLoopError::Refresh(_, subscriber) => Some(&**subscriber),
+        _ => None,
+    }
+}
+
 impl Problem {
     /// Whether the same request may succeed later as it is.
     pub fn worth_retrying(&self) -> bool {
@@ -35,13 +57,14 @@ impl Problem {
     /// The problem behind an SDK error, when an answer from Proton (or none) is behind it: the first API error in its
     /// chain of causes.
     pub fn of(error: &(dyn Error + 'static)) -> Option<Self> {
-        std::iter::successors(Some(error), |&error| error.source()).find_map(|error| {
+        std::iter::successors(Some(error), |&error| inside(error).or_else(|| error.source())).find_map(|error| {
             if let Some(api) = error.downcast_ref::<ApiServiceError>() {
                 return Self::from_api(api);
             }
-            // The SDK's own error wraps the API error transparently, so its cause skips over it.
-            match error.downcast_ref::<MailContextError>() {
-                Some(MailContextError::Api(api)) => Self::from_api(api),
+            match error.downcast_ref::<EventLoopError>() {
+                // Proton's events from a product whose error type the SDK keeps private: whether the network
+                // failed is all it says.
+                Some(EventLoopError::Provider(provider)) if provider.is_network_failure() => Some(Self::Offline),
                 _ => None,
             }
         })

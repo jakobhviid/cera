@@ -24,6 +24,7 @@ usage:
   cera-dev read <account> <id>  a message's body, decrypted
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
+  cera-dev undo <account> <id>  take back a message sent moments ago, while Proton holds it
 
   cera-dev threads <account>    the newest threads in the account's inbox
   cera-dev thread <account> <id>
@@ -80,6 +81,10 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
+        ["undo", account, id] => match id.parse() {
+            Ok(id) => run(undo(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
         ["poll-interval", account, every, lasting, then, then_lasting] => {
             let seconds: Result<Vec<u64>, _> = [every, lasting, then, then_lasting].iter().map(|n| n.parse()).collect();
             match seconds.as_deref() {
@@ -219,8 +224,25 @@ async fn read(which: &str, id: u64) -> Result<(), String> {
 async fn send(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    account.send(to, subject, body, WAIT).await.map_err(|error| error.to_string())?;
-    println!("Sent to {to}.");
+    let sent = account.send(to, subject, body, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Sent to {to}.{}", undo_note(sent));
+    Ok(())
+}
+
+/// How long a sent message can still be taken back, and how.
+fn undo_note(sent: cera_core::mail::Sent) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    match sent.undo_until.checked_sub(now) {
+        Some(left) if left > 0 => format!(" Undo within {left} s: cera-dev undo <account> {}", sent.id),
+        _ => String::new(),
+    }
+}
+
+async fn undo(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.undo_send(id, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Taken back: a draft again.");
     Ok(())
 }
 
@@ -339,8 +361,8 @@ async fn thread(which: &str, id: u64) -> Result<(), String> {
 async fn reply(which: &str, id: u64, body: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
-    println!("Replied.");
+    let sent = account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Replied.{}", undo_note(sent));
     Ok(())
 }
 

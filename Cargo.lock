@@ -561,6 +561,7 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "cera-calendar",
+ "core-event-loop",
  "jiff",
  "kuchikiki",
  "libsqlite3-sys",

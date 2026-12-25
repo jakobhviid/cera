@@ -17,7 +17,7 @@ use mail_api::services::proton::response_data::{
     MailMessageEventV6, MessageMetadata, MessageRecipient, MessageSender,
 };
 use mail_api::services::proton::responses::{
-    GetConversationsCountResponse, GetMessagesCountResponse, GetMessagesResponse,
+    GetConversationsCountResponse, GetMessagesCountResponse, GetMessagesResponse, PostCancelSendResponse,
 };
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::init::{DEFAULT_MAIL_SETTINGS, Params};
@@ -263,7 +263,8 @@ async fn mock_draft(fake: &FakeProton, to: &str, keys: GetKeysAllResponse) -> Ap
 }
 
 /// Proton takes the send of `draft`, expected once, and answers it sent.
-async fn mock_sent(fake: &FakeProton, draft: &ApiMessage) {
+/// Proton takes the send, delivering it at `delivery` (seconds since the epoch; 0 at once).
+async fn mock_sent(fake: &FakeProton, draft: &ApiMessage, delivery: u64) {
     let mut sent = draft.clone();
     sent.metadata.label_ids = vec![LabelId::sent(), LabelId::all_sent()];
     sent.metadata.flags.set(MessageFlags::SENT, true);
@@ -283,7 +284,7 @@ async fn mock_sent(fake: &FakeProton, draft: &ApiMessage) {
         }],
         ..ApiConversation::test_default()
     };
-    fake.proton.mock_send_draft(draft.metadata.id.clone(), TestDraftSendRequest::default(), sent, conversation, 0).await;
+    fake.proton.mock_send_draft(draft.metadata.id.clone(), TestDraftSendRequest::default(), sent, conversation, delivery).await;
 }
 
 /// The one send Proton got for `draft`.
@@ -304,7 +305,7 @@ fn package_type(send: &serde_json::Value, address: &str) -> u64 {
 async fn a_send_returns_once_proton_has_it() {
     let fake = FakeProton::new().await;
     let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
-    mock_sent(&fake, &draft).await;
+    mock_sent(&fake, &draft, 0).await;
     let (_core, account) = fake.sign_in().await;
 
     account.send(OUTSIDE, "Hello", "A body.", WAIT).await.expect("sent");
@@ -324,7 +325,7 @@ async fn a_send_returns_once_proton_has_it() {
 async fn a_send_with_undo_send_returns_once_proton_holds_it() {
     let fake = FakeProton::with(Params { mail_settings: Some(with_undo_send(30)), ..message_body_test_params() }).await;
     let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
-    mock_sent(&fake, &draft).await;
+    mock_sent(&fake, &draft, 0).await;
     let (_core, account) = fake.sign_in().await;
 
     let started = std::time::Instant::now();
@@ -334,6 +335,40 @@ async fn a_send_with_undo_send_returns_once_proton_holds_it() {
 }
 
 /// The SDK's default mail settings with an undo-send delay of `seconds`.
+/// A message sent with undo-send's delay, from an account that has 30 s of it; Proton delivers it in 30 s.
+async fn sent_with_undo() -> (FakeProton, ApiMessage, u64) {
+    let fake = FakeProton::with(Params { mail_settings: Some(with_undo_send(30)), ..message_body_test_params() }).await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
+    mock_sent(&fake, &draft, now + 30).await;
+    (fake, draft, now + 30)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_can_be_taken_back_while_proton_holds_it() {
+    let (fake, draft, delivery) = sent_with_undo().await;
+    let mut back = draft.metadata.clone();
+    back.flags.set(MessageFlags::SENT, false);
+    fake.proton.mock_undo_send(draft.metadata.id.clone(), Ok(PostCancelSendResponse { message: back })).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let sent = account.send(OUTSIDE, "Hello", "A body.", WAIT).await.expect("sent");
+    assert_eq!(sent.undo_until, delivery);
+    account.undo_send(sent.id, WAIT).await.expect("taken back");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_after_delivery_is_too_late() {
+    let (fake, draft, _) = sent_with_undo().await;
+    let too_late = ApiErrorInfo { code: 2511, error: Some("Message already sent".to_owned()), details: None };
+    fake.proton.mock_undo_send(draft.metadata.id.clone(), Err(too_late)).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let sent = account.send(OUTSIDE, "Hello", "A body.", WAIT).await.expect("sent");
+    let result = account.undo_send(sent.id, WAIT).await;
+    assert!(matches!(result, Err(MailError::TooLateToUndo)), "{result:?}");
+}
+
 fn with_undo_send(seconds: u32) -> mail_api::services::proton::response_data::MailSettings {
     let mut settings = DEFAULT_MAIL_SETTINGS.clone();
     settings.delay_send_seconds = seconds;
@@ -344,7 +379,7 @@ fn with_undo_send(seconds: u32) -> mail_api::services::proton::response_data::Ma
 async fn a_send_to_proton_is_encrypted_to_the_recipients_key() {
     let fake = FakeProton::new().await;
     let draft = mock_draft(&fake, TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user()).await;
-    mock_sent(&fake, &draft).await;
+    mock_sent(&fake, &draft, 0).await;
     let (_core, account) = fake.sign_in().await;
 
     account.send(TEST_OTHER_USER_EMAIL, "Hello", "A body.", WAIT).await.expect("sent");
@@ -569,7 +604,8 @@ async fn catching_up_when_proton_refuses_is_an_error() {
         .mount(fake.server())
         .await;
     let result = account.catch_up(WAIT).await;
-    assert!(matches!(result, Err(MailError::Sdk(_))), "{result:?}");
+    let refused = Problem::Refused { code: 2001, message: "Refused".into() };
+    assert!(matches!(&result, Err(MailError::Proton(problem)) if *problem == refused), "{result:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

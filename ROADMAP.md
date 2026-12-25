@@ -63,8 +63,10 @@ attachments are cleared when the core opens and closes.
 
 - Accounts, sign-in and sign-out, the merged views, rows and their diffs, actions with their pending state.
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.
-  Undo after a send: the result carries `undo_timestamp` while Proton holds the message (the person's undo-send
-  delay), and the SDK has the undo (`actions/draft/undo_send.rs`).
+  Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
+  result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
+  `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and
+  took it back within its 10 s, and B never got it). Left: the window's undo bar.
 - Notifications' decisions and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
@@ -78,7 +80,7 @@ attachments are cleared when the core opens and closes.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
   what is safe (ARCHITECTURE.md, "Using the SDK"). The core's part done (2026-12-25): `cera_core::problem::Problem`
-  and `MailError::Proton`, `worth_retrying()`, tested against the fake (refused, unavailable, slow down). Left: the
+  and `MailError::Proton`, `worth_retrying()`, tested against the fake (refused, unavailable, slow down, a refused poll). Left: the
   windows' words for each; a send's own failures (`DraftSendFailure`, e.g. a recipient that does not exist) still
   come as `MailError::Send` text; the core retries nothing itself, as `muon` already does.
 - **Bodies ready before they are opened:** the SDK already does it: each page a scroller syncs from Proton queues a

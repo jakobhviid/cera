@@ -38,6 +38,7 @@ mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-
 mail-core-api = { path = "third_party/proton-sdk/project/mail/rust/core/core-api" }
 mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }
 mail-account-api = { path = "third_party/proton-sdk/project/mail/rust/account/account-api" }
+core-event-loop = { path = "third_party/proton-sdk/project/core/rust/core-event-loop" }
 mail-api-shared = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-shared" }
 mail-issue-reporter-service = { path = "third_party/proton-sdk/project/mail/rust/shared/issue-reporter-service" }
 mail-log-service = { path = "third_party/proton-sdk/project/mail/rust/shared/log-service" }
