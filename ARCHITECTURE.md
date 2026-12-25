@@ -210,6 +210,21 @@ subscriber that writes the SDK's debug logs to a file. Under it, the session is 
 (`cera_core::core`), the sign-in is `mail-account-api`'s login flow, and Cera's own logging and UniFFI version stay in
 charge.
 
+### Using the SDK
+
+Proton's requests are fixed; how and when Cera makes them is Cera's (AGENTS.md). Each trap met in the SDK is guarded
+in `cera-core` and listed here, with where the guard is and whether a test shows it. *Open* means found, not guarded
+yet.
+
+| Trap | Guard |
+| --- | --- |
+| `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
+| `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
+| A refused client identity surfaces as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason is only logged | *Open:* turn it into an error that names Proton's refusal; and find why the SDK's log folder stays empty |
+| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
+| `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
+| A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
+
 ### What Cera adds in Rust
 
 Anything that is not specific to one platform lives in the core, once (PRINCIPLES.md, 6).

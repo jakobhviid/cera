@@ -184,19 +184,22 @@ async fn send(which: &str, to: &str, subject: &str, body: &str) -> Result<(), St
     Ok(())
 }
 
+/// A product, the path of one cheap read, and its query.
+type Probe = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+
 /// One cheap read per product, each the list a window starts from.
-const PRODUCTS: [(&str, &str); 3] = [
-    ("Mail", "/mail/v4/messages/count"),
-    ("Calendar", "/calendar/v1"),
-    ("Contacts", "/contacts/v4/contacts"),
+const PRODUCTS: [Probe; 3] = [
+    ("Mail", "/mail/v4/messages/count", &[]),
+    ("Calendar", "/calendar/v1", &[]),
+    ("Contacts", "/contacts/v4/contacts", &[("PageSize", "1")]),
 ];
 
 async fn reaches(which: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
     let mut failed = false;
-    for (product, path) in PRODUCTS {
-        match account.reaches(path).await {
+    for (product, path, query) in PRODUCTS {
+        match account.reaches(path, query).await {
             Ok(1000) => println!("{product}: reached"),
             Ok(code) => {
                 failed = true;

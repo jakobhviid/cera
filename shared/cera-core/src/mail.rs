@@ -12,7 +12,6 @@ use mail_common::draft::{Draft, RecipientGroupId};
 use mail_common::models::Message;
 use mail_common::{MailScroller, ScrollerListUpdate, ScrollerUpdate};
 use mail_core_api::services::proton::LabelId;
-use mail_muon::GET;
 use mail_muon::http::HttpReqExt as _;
 use mail_core_common::models::{Label, ModelIdExtension as _};
 use mail_stash::orm::Model as _;
@@ -67,8 +66,9 @@ impl OpenAccount {
 
     /// Proton's answer code (1000 for success) to one `GET path` through the account's session: whether the session
     /// reaches a product's endpoints (ROADMAP.md, M0).
-    pub async fn reaches(&self, path: &str) -> Result<u64, MailError> {
-        let response = GET!("{path}").send_with(self.context().session()).await.map_err(sdk)?;
+    pub async fn reaches(&self, path: &str, query: &[(&str, &str)]) -> Result<u64, MailError> {
+        let request = crate::api::get(path, query).map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         let body: serde_json::Value = response.into_body_json().map_err(sdk)?;
         body.get("Code").and_then(serde_json::Value::as_u64).ok_or_else(|| MailError::Sdk(format!("{path}: no Code")))
     }
@@ -99,7 +99,8 @@ impl OpenAccount {
         })
         .await
         .map_err(|_| MailError::Timeout(wait))??;
-        scroller.terminate();
+        // Dropping the scroller, on every path, ends its worker.
+        drop(scroller);
         Ok(messages.into_iter().take(count).map(row).collect())
     }
 

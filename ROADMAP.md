@@ -46,6 +46,11 @@ SDK's list comes from its cache, and the loop's first poll would come after the 
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
 - `cera-contacts`: creating and editing.
 - `cera-dev` covering each, and contract tests against the lab accounts.
+- **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
+  by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
+  what is safe (ARCHITECTURE.md, "Using the SDK").
+- **Bodies ready before they are opened:** a list warms the first few bodies (the SDK's prefetch) within the gate
+  below, so opening a message does not wait on Proton.
 - **One gate for every request to Proton** (PRINCIPLES.md, 13), the person's included: Proton's own limits honoured
   for all (`429`, `Retry-After`, its "slow down" codes), and room for an agents' budget on top (below). To check
   first: what `muon` already does with them, and where its requests can be held.
