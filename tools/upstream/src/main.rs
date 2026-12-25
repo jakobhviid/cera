@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use cera_upstream::manifest::{Manifest, with_revision};
+use cera_upstream::manifest::{Manifest, direct_dependencies, with_revision};
 use cera_upstream::{Error, MANIFEST, check, find_root, report};
 
 const USAGE: &str = "\
@@ -13,6 +13,8 @@ Usage:
   cera-upstream report <source> [--to <revision>] [--all]
       What changed from the recorded revision to <revision> (the remote's newest if left out), by the part of
       Cera that uses it; for a vendored source, whether Cera's patches still apply and which crates moved.
+  cera-upstream todo <source> [--to <revision>]
+      The checklist an update to <revision> takes, item by item (the follow-proton skill works it).
   cera-upstream diff <source> <cera path> [--to <revision>]
       The upstream change under what <cera path> uses.
   cera-upstream bump <source> <revision>
@@ -73,6 +75,12 @@ fn run(args: &[String]) -> Result<ExitCode, Error> {
         ["report", source] => {
             let report = report::report(&root, &manifest, source, option(args, "--to"))?;
             print!("{}", report.to_markdown(args.iter().any(|arg| arg == "--all")));
+            Ok(ExitCode::SUCCESS)
+        }
+        ["todo", source] => {
+            let report = report::report(&root, &manifest, source, option(args, "--to"))?;
+            let cargo = std::fs::read_to_string(root.join("Cargo.toml"))?;
+            print!("{}", report.to_todo(&direct_dependencies(&cargo)));
             Ok(ExitCode::SUCCESS)
         }
         ["diff", source, cera] => {

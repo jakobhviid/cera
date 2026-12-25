@@ -35,6 +35,7 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 
 ```sh
 cargo run -p cera-upstream -- report sdk --to <tag or commit>    # or webclients; the newest if --to is left out
+cargo run -p cera-upstream -- todo sdk --to <tag or commit>      # the checklist the update takes
 cargo run -p cera-upstream -- diff webclients shared/cera-calendar/src/recurrence.rs --to <revision>
 cargo run -p cera-upstream -- check --clones
 cargo run -p cera-upstream -- bump webclients <revision>
@@ -45,7 +46,11 @@ uses the source, the files changed under what it uses, tests apart and the ones 
 SDK it also applies Cera's patches to the new revision and lists the crates that moved in its `Cargo.lock`. `diff`
 shows the change under one use: what to read before changing that part of Cera.
 
-For the web apps:
+`todo` turns the same comparison into the update's checklist, numbered, one item per broken or affected patch, per
+part of Cera whose upstream changed, for the dependencies and for each closing step. The `follow-proton` skill
+(`.claude/skills/follow-proton/SKILL.md`) says how to work each item; an agent updating Cera follows it.
+
+For the web apps, in short:
 
 1. `report webclients`; for each use that changed, read its `diff` and bring Cera's port along, with its tests
    (a port's tests are Proton's, so their changes say what behaviour moved).

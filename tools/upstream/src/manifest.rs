@@ -137,6 +137,19 @@ fn strings(item: Option<&Item>, what: &str) -> Result<Vec<String>, Error> {
         .collect()
 }
 
+/// The crates a workspace manifest asks for itself (`[workspace.dependencies]`), from Cera's root `Cargo.toml`.
+pub fn direct_dependencies(cargo_toml: &str) -> Vec<String> {
+    let Ok(document) = Document::parse(cargo_toml) else { return Vec::new() };
+    document
+        .as_table()
+        .get("workspace")
+        .and_then(Item::as_table_like)
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(Item::as_table_like)
+        .map(|dependencies| dependencies.iter().map(|(name, _)| name.to_owned()).collect())
+        .unwrap_or_default()
+}
+
 /// The manifest's text with `source`'s revision set to `revision`, the rest untouched.
 pub fn with_revision(text: &str, source: &str, revision: &str) -> Result<String, Error> {
     let manifest = Manifest::parse(text)?;
@@ -221,6 +234,14 @@ paths = ["lib/b.ts", "lib/c"]
         assert_eq!(Manifest::parse(&changed).unwrap().source("web").unwrap().revision, "ccc");
         assert!(with_revision(SAMPLE, "web", "c\"cc").is_err());
         assert!(with_revision(SAMPLE, "nowhere", "ccc").is_err());
+    }
+
+    #[test]
+    fn lists_the_crates_cera_asks_for() {
+        let cargo = include_str!("../../../Cargo.toml");
+        let direct = direct_dependencies(cargo);
+        assert!(direct.iter().any(|name| name == "kuchikiki"), "{direct:?}");
+        assert!(direct.iter().any(|name| name == "jiff"));
     }
 
     #[test]

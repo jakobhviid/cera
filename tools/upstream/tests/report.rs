@@ -111,6 +111,23 @@ paths = ["src/b"]
     assert!(markdown.contains("**does not apply**"), "{markdown}");
     assert!(markdown.contains("- M `src/a/one.rs` (patched by 0001-one.patch)"), "{markdown}");
 
+    // The checklist names the broken patch, each changed use with its diff command, the lock, and the closing.
+    let todo = found.to_todo(&["a".to_owned()]);
+    assert!(todo.contains("Refresh `0001-one.patch`: it does not apply"), "{todo}");
+    assert!(!todo.contains("`0002-two.patch`"), "{todo}");
+    assert!(todo.contains("`shared/a` (built on): read `cargo run -p cera-upstream -- diff up shared/a --to"), "{todo}");
+    assert!(todo.contains("Changed: `M src/a/one.rs`."), "{todo}");
+    assert!(todo.contains("`shared/b.rs` (ported)"), "{todo}");
+    assert!(todo.contains("Skim the 2 files changed where no use points"), "{todo}");
+    assert!(todo.contains("`a` moved 1.0.0 → 1.0.1, and Cera's own `Cargo.toml` asks for it"), "{todo}");
+    assert!(todo.contains("-- bump up "), "{todo}");
+    assert!(todo.contains("Write into ROADMAP.md every item above not finished"), "{todo}");
+    let numbers: Vec<usize> = todo
+        .lines()
+        .filter_map(|line| line.strip_prefix("- [ ] ")?.split('.').next()?.parse().ok())
+        .collect();
+    assert_eq!(numbers, (1..=numbers.len()).collect::<Vec<_>>(), "numbered in order");
+
     // The change under one use, to read before changing that part of Cera.
     let diff = diff_for_use(&root, &manifest, "up", "shared/a", Some("v2")).unwrap();
     assert!(diff.contains("+fn one() -> u8 { 1 }"), "{diff}");
@@ -120,6 +137,7 @@ paths = ["src/b"]
     let same = report(&root, &manifest, "up", Some("v1")).unwrap();
     assert!(same.uses.iter().all(|entry| entry.changes.is_empty()));
     assert!(same.to_markdown(false).contains("Nothing to compare"));
+    assert!(same.to_todo(&[]).contains("Nothing to do"));
 }
 
 #[test]

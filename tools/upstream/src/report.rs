@@ -13,6 +13,8 @@ use crate::manifest::{Manifest, within};
 pub struct Report {
     pub source: String,
     pub name: String,
+    /// The source's clone, from Cera's root.
+    pub clone: String,
     pub from: String,
     pub to: String,
     pub from_tags: Vec<String>,
@@ -104,6 +106,7 @@ pub fn report(root: &Path, manifest: &Manifest, source: &str, to: Option<&str>) 
     Ok(Report {
         source: source.to_owned(),
         name: entry.name.clone(),
+        clone: entry.clone.clone(),
         from_tags: git.tags_at(&from),
         to_tags: git.tags_at(&to),
         from_date: git.date(&from),
@@ -368,6 +371,197 @@ impl Report {
     }
 }
 
+impl Report {
+    /// The work an update takes, as a checklist an agent or a person goes through in order: every patch that broke
+    /// or whose files changed, every part of Cera whose upstream changed, the dependencies that moved, and the steps
+    /// that close an update. `direct` names the crates Cera's own manifest asks for, whose moves need a look.
+    /// The `follow-proton` skill says how to work each item.
+    pub fn to_todo(&self, direct: &[String]) -> String {
+        let mut out = String::new();
+        let to = short(&self.to);
+        let source = &self.source;
+        let _ = writeln!(out, "# Following {} (`{source}`): {} → {to}\n", self.name, short(&self.from));
+        if !self.from_date.is_empty() {
+            let _ = writeln!(out, "Dates: {} → {}", self.from_date, self.to_date);
+        }
+        if !self.to_tags.is_empty() {
+            let _ = writeln!(out, "Tags of the new revision: {}", self.to_tags.join(", "));
+        }
+        out.push('\n');
+        if self.from == self.to {
+            out.push_str("Nothing to do: Cera follows this revision already.\n");
+            return out;
+        }
+        let mut step = 0;
+        let mut item = |out: &mut String, text: String| {
+            step += 1;
+            let _ = writeln!(out, "- [ ] {step}. {text}");
+        };
+
+        out.push_str("## Before\n\n");
+        if self.to_date < self.from_date {
+            item(&mut out, format!(
+                "**Stop and ask the maintainer:** the new revision ({}) is older than Cera's ({}).",
+                self.to_date, self.from_date
+            ));
+        }
+        item(&mut out, format!(
+            "Keep the report for the commit: `cargo run -p cera-upstream -- report {source} --to {to} > target/upstream/{source}-{to}.md`."
+        ));
+        if !self.patches.is_empty() {
+            item(&mut out, format!(
+                "Take the recorded paths at `{to}` into a clean copy (`third_party/README.md`, \"Updating the SDK\", step 2)."
+            ));
+        }
+        out.push('\n');
+
+        if !self.patches.is_empty() {
+            let mut patch_items = Vec::new();
+            for patch in &self.patches {
+                let changed: Vec<&str> = self
+                    .uses
+                    .iter()
+                    .flat_map(|entry| entry.changes.iter())
+                    .map(|marked| marked.change.path.as_str())
+                    .chain(self.elsewhere.iter().map(|change| change.path.as_str()))
+                    .filter(|path| patch.touches.iter().any(|touched| touched == path))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                match &patch.failure {
+                    Some(failure) => patch_items.push(format!(
+                        "Refresh `{}`: it does not apply ({}). It touches {}. Read Proton's change to those files \
+                         (`git -C {} diff {} {to} -- <file>`), redo the patch on the new code, and say in the \
+                         commit why it is still needed or that it is not.",
+                        patch.name,
+                        failure.lines().next().unwrap_or(""),
+                        code_list(&patch.touches),
+                        self.clone,
+                        short(&self.from),
+                    )),
+                    None if !changed.is_empty() => patch_items.push(format!(
+                        "Check `{}`: it applies, but Proton changed {} under it. Confirm it still does what its \
+                         `third_party/README.md` row says, or whether Proton now does it.",
+                        patch.name,
+                        code_list(&changed.iter().map(|path| (*path).to_owned()).collect::<Vec<_>>()),
+                    )),
+                    None => {}
+                }
+            }
+            if !patch_items.is_empty() {
+                out.push_str("## Cera's patches\n\n");
+                for text in patch_items {
+                    item(&mut out, text);
+                }
+                out.push('\n');
+            }
+        }
+
+        let changed_uses: Vec<&UseChanges> = self.uses.iter().filter(|entry| !entry.changes.is_empty()).collect();
+        if !changed_uses.is_empty() {
+            out.push_str("## What Cera uses\n\n");
+            for entry in changed_uses {
+                let (tests, code): (Vec<&Marked>, Vec<&Marked>) =
+                    entry.changes.iter().partition(|marked| is_test(&marked.change.path));
+                let mut text = format!(
+                    "`{}` ({}): read `cargo run -p cera-upstream -- diff {source} {} --to {to}`.",
+                    entry.cera, entry.how, entry.cera
+                );
+                if !code.is_empty() {
+                    let paths: Vec<String> =
+                        code.iter().map(|marked| format!("{} {}", marked.change.status, marked.change.path)).collect();
+                    let _ = write!(text, " Changed: {}.", code_list(&paths));
+                }
+                if !tests.is_empty() {
+                    let _ = write!(text, " And {} tests or examples.", tests.len());
+                }
+                let _ = write!(text, " {}", advice(&entry.how, !tests.is_empty()));
+                item(&mut out, text);
+            }
+            out.push('\n');
+        }
+
+        if !self.elsewhere.is_empty() {
+            out.push_str("## Elsewhere in the copy\n\n");
+            item(&mut out, format!(
+                "Skim the {} files changed where no use points (`report {source} --to {to} --all`): they are built as \
+                 dependencies. Look for changes to what Cera's crates call (types, functions, settings) and new \
+                 network calls; add a use to `third_party/upstream.toml` for any Cera turns out to rely on.",
+                self.elsewhere.len()
+            ));
+            out.push('\n');
+        }
+
+        if let Some(lock) = self.lock.as_ref().filter(|lock| !lock.is_empty()) {
+            out.push_str("## Dependencies\n\n");
+            item(&mut out, format!(
+                "Copy the new SDK `Cargo.lock` over Cera's root `Cargo.lock` and build ({} moved, {} added, {} removed).",
+                lock.moved.len(),
+                lock.added.len(),
+                lock.removed.len()
+            ));
+            for (name, old, new) in &lock.moved {
+                if direct.iter().any(|crate_name| crate_name == name) {
+                    item(&mut out, format!(
+                        "`{name}` moved {old} → {new}, and Cera's own `Cargo.toml` asks for it: update the requirement \
+                         if pinned (`kuchikiki` and `html5ever` must match the SDK's HTML transformer) and run what uses it."
+                    ));
+                }
+            }
+            out.push('\n');
+        }
+
+        out.push_str("## Closing\n\n");
+        item(&mut out, format!("`cargo run -p cera-upstream -- bump {source} {}`.", self.to));
+        item(&mut out, "`cargo run -p cera-upstream -- check --clones`: the record is true at the new revision.".to_owned());
+        item(&mut out, "The gate: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.".to_owned());
+        if !self.patches.is_empty() {
+            item(&mut out, "Inside the copy, the tests of every crate a patch touches (`third_party/README.md`, step 4).".to_owned());
+            item(&mut out, "Mark the update for a beta first: the SDK's database migrations cannot be undone.".to_owned());
+        }
+        item(&mut out, "Write into ROADMAP.md every item above not finished, and why.".to_owned());
+        item(&mut out, format!(
+            "Commit on a branch, the report's summary in the message (`chore(vendor): follow {source} to {to}`); \
+             do not push unless the maintainer asks."
+        ));
+        out
+    }
+}
+
+/// How many files an item names before it points to the full list.
+const LISTED_AT_MOST: usize = 12;
+
+fn code_list(paths: &[String]) -> String {
+    let mut listed = paths.iter().take(LISTED_AT_MOST).map(|path| format!("`{path}`")).collect::<Vec<_>>().join(", ");
+    if paths.len() > LISTED_AT_MOST {
+        let _ = write!(listed, " and {} more (`report --all`)", paths.len() - LISTED_AT_MOST);
+    }
+    listed
+}
+
+/// What a kind of use asks of whoever goes through an update.
+fn advice(how: &str, tests_changed: bool) -> &'static str {
+    match (how, tests_changed) {
+        ("ported", true) => {
+            "Proton's tests changed: port their changes to Cera's tests first, see which fail, then bring the port \
+             along until they pass. Keep where Cera differs on purpose (the file's module comment says where)."
+        }
+        ("ported", false) => {
+            "Decide whether behaviour changed or only the code's shape; port a behaviour change with a test of it, \
+             keeping where Cera differs on purpose (the file's module comment says where)."
+        }
+        ("built on", _) => {
+            "Check every SDK call Cera makes into what changed (types, signatures, defaults); fix what no longer \
+             builds or behaves as Cera assumes, with a test where the assumption was silent."
+        }
+        ("follows", _) => {
+            "Cera matches something here (markup, a format, a constant): check it still does, and change Cera's \
+             side with its test if not."
+        }
+        _ => "Check that what this part of Cera relies on still holds.",
+    }
+}
+
 /// The upstream change under one use's paths: what to read before changing that part of Cera.
 pub fn diff_for_use(
     root: &Path,
@@ -487,6 +681,7 @@ paths = ["src/a/one.rs", "src/b"]
         let report = Report {
             source: "up".into(),
             name: "Upstream".into(),
+            clone: "../up".into(),
             from: "aaaaaaaaaaaaaaaa".into(),
             to: "bbbbbbbbbbbbbbbb".into(),
             from_tags: vec![],
