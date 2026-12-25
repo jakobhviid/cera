@@ -37,8 +37,11 @@ platform's `Clock`); without one (a toolbox with no zone name) the range is aske
    done (2026-12-25): a failed attempt leaves each account as it was, and a sign-in to a signed-in account gives
    `SignInError::AlreadySignedIn` and keeps its session (patch 0007, `SignIn::put_back`; ARCHITECTURE.md, "Using the
    SDK"). Left: the same against Proton with a lab account, and Sign In Again for an account Proton signed out.
-2. **Mail's checks without Proton:** `OpenAccount::inbox`, `read`, `send` and `catch_up` have no automated tests;
-   they need the fake server to answer the SDK's sync, message, draft and send requests.
+2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
+   body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
+   unanswered send, an event's new message, a refused poll): the inbox without its label (the guard for
+   `Mailbox::with_remote_id`) cannot be set up, as the SDK makes the system labels itself; a send with undo-send's
+   delay, a body in MIME with attachments, and an event poll with `More` or `Refresh` set are not tried yet.
 3. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
    account, the polls' spacing changing when the interval does.
 4. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,

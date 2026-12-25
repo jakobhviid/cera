@@ -28,7 +28,9 @@ cera-calendar = { path = "shared/cera-calendar" }
 serde = { version = "1", features = ["derive"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
+mail-api = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-api" }
 mail-stash = { path = "third_party/proton-sdk/project/mail/rust/shared/stash" }
+mail-action-queue = { path = "third_party/proton-sdk/project/mail/rust/shared/action-queue" }
 mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }
 mail-core-api = { path = "third_party/proton-sdk/project/mail/rust/core/core-api" }
 mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }

@@ -5,6 +5,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use mail_action_queue::observers::ActionAwaiter;
+use mail_action_queue::queue::BroadcastMessage;
 use mail_common::datatypes::{LocalMessageId, SystemLabelId};
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::recipients::RecipientEntry;
@@ -56,12 +58,21 @@ pub(crate) fn sdk(error: impl std::fmt::Display) -> MailError {
 
 impl OpenAccount {
     /// Asks Proton for the account's changes once and applies them, as the event loop does on its interval: for a
-    /// short run (`cera-dev`) that would end before the loop's first poll.
+    /// short run (`cera-dev`) that would end before the loop's first poll. An error when the poll failed.
+    ///
+    /// Not the SDK's `force_event_loop_poll_and_wait`: that drops the poll's outcome, so a failed poll looked like a
+    /// success, and waits 1.5 s at least (ARCHITECTURE.md, "Using the SDK").
     pub async fn catch_up(&self, wait: Duration) -> Result<(), MailError> {
-        tokio::time::timeout(wait, self.context().force_event_loop_poll_and_wait())
-            .await
-            .map_err(|_| MailError::Timeout(wait))?
-            .map_err(sdk)
+        let user = self.context().user_context();
+        // Listening before the poll is queued, so its end cannot be missed.
+        let mut finished = ActionAwaiter::new(user.queue());
+        let poll = user.force_event_loop_poll().await.map_err(sdk)?;
+        let outcome = tokio::time::timeout(wait, finished.wait(poll)).await.map_err(|_| MailError::Timeout(wait))?;
+        match outcome.map_err(sdk)? {
+            BroadcastMessage::Error(error, _) => Err(MailError::Sdk(format!("the poll for events failed: {error}"))),
+            BroadcastMessage::Cancelled(_) => Err(MailError::Sdk("the poll for events was cancelled".into())),
+            _ => Ok(()),
+        }
     }
 
     /// Proton's answer code (1000 for success) to one `GET path` through the account's session: whether the session

@@ -91,7 +91,7 @@ it pulls the fork, before the key passphrase is decrypted and checked, so a payl
 that does not unlock the keys would leave an account behind. `SignIn::wait` removes the accounts the failed sign-in
 made, which also ends the forked session at Proton (`DELETE /auth/v4`); an account kept before it is left alone.
 
-The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`): the real core and SDK on one
+The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`, with `tests/common`): the real core and SDK on one
 side, the test playing Proton's page on the other, reading the address as the page does and encrypting the passphrase
 as it does (version 3). Every request carries Cera's identity, `linux-mail-cera@<version>` on Linux.
 
@@ -226,8 +226,11 @@ yet.
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
 | A refused client identity surfaced as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason was only logged | Patch 0006 passes Proton's answer on; `SignInError::ClientRefused { code }` (5002, 5003, 2064) or `Offline` (tested) |
 | The SDK writes its log only where a `tracing` subscriber is installed, which `mail-uniffi` does and Cera, under it, did not: the log folder stayed empty | `Core::open` installs the SDK's log file under the cache's `logs` (owner-only; `CERA_LOG` sets the filter), unless the process has a subscriber already |
-| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
-| `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
+| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first (tested: an event's new message is listed after it). *Open:* skip it when the loop polled moments ago |
+| `force_event_loop_poll_and_wait` drops the poll's outcome, so a poll Proton refused returns `Ok`, and it waits 1.5 s at least | `catch_up` queues the forced poll itself and waits for that action's end, answering its error (tested) |
+| `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (tested: sent, refused, no answer in time) |
+| Listing a page also fetches the next page and every listed message's body in the background, so a read right after the listing can fetch the same body twice (seen against the fake) | *Open:* a one-shot list (`cera-dev`) pays for both; a read could wait for its message's queued prefetch. A body once read is kept (tested) |
+| Opening an account just signed in (`NewMailUserContextOptions::login`) fetches the user and their settings again, which the sign-in fetched moments before (seen against the fake) | *Open:* whether opening with the default options keeps what the sign-in stored |
 | An account keeps one session (a unique index), and the SDK replaces it as it pulls a fork, before the key passphrase is checked. Its session observer took the replaced session for a sign-out: it cleared the account's mail cache and ended every session it had, the new one too | Patch 0007 makes the observer act only when the account is left without a session. `SignIn` reads each account's session just before each poll; when the fork lands on a signed-in account, whether the sign-in then fails or not, it puts the account's session back first and then ends the forked one at Proton, once (tested). A sign-in to a signed-out account that fails ends its new session |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
 | A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |
@@ -432,7 +435,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   sending, contacts, calendar requests) and `muon`'s small SRP server. The SDK is pointed at them with
   `EnvId::new_custom_url`; a custom address has no certificate pins, so nothing is turned off for it. The fork sign-in
   is mocked the same way, the test playing Proton's page with payloads from `tools/fork-vectors/`. Shapes the SDK's
-  fixtures lack are recorded from the lab accounts' contract runs and replayed.
+  fixtures lack are recorded from the lab accounts' contract runs and replayed. The core's end-to-end tests
+  (`cera-core/tests/`) sign an account in to that fake and open it as the app does; the SDK's test context
+  (`MailTestContext`) holds the mock server, and its helpers expect each request a set number of times, so a test
+  also fails when Cera asks Proton more often than it should.
   **Not chosen: Proton's fake server** (`go-proton-api`, Go). Checked: muon signs in to it over SRP only after two
   fixes to it, and past sign-in it has no forks, no v6 events, no conversations and no calendar, and its responses do
   not parse as the SDK's types. Making it fit would be a second Proton backend to keep in step.

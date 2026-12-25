@@ -50,7 +50,15 @@ paths = [
     "project/mail/rust/shared/issue-reporter-service",
     "project/mail/rust/shared/log-service",
     "project/mail/rust/forks/muon",
+    "project/mail/rust/shared/action-queue",
 ]
+
+[[uses]]
+cera = "shared/cera-core/tests"
+source = "sdk"
+how = "built on"
+# The fake Proton: the SDK's test helpers and fixtures (mail-common's test-utils) and its API types.
+paths = ["project/mail/rust/mail/mail-common/src/test_utils", "project/mail/rust/mail/mail-api"]
 
 [[uses]]
 cera = "shared/cera-calendar"
@@ -117,10 +125,10 @@ paths = [
 ]
 
 [[uses]]
-cera = "shared/cera-core/tests/sign_in.rs"
+cera = "shared/cera-core/tests/common/mod.rs"
 source = "webclients"
 how = "follows"
-# The fork payload's versions, which the mock's payloads and patch 0003 follow.
+# The fork payload's versions, which the fake's payloads and patch 0003 follow.
 paths = ["packages/shared/lib/authentication/fork/blob.ts", "packages/shared/lib/authentication/sessionBlobCryptoHelper.ts"]
 
 [[uses]]
