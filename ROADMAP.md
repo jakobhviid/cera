@@ -47,6 +47,13 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 
 - Proton's rate limits for the event loop with several accounts.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
+- The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields as WebClients reads them, that
+  `Occurrence` keeps the trigger on the clock across a change to summer time as `cera_calendar::alarms` assumes, and
+  the alarm changes in a calendar's events.
+- An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
+  entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
+- A rule repeating every minute or hour gives tens of thousands of occurrences in a month's view: whether to cap
+  what a range returns, and how to say so honestly.
 
 ## Waiting for the maintainer
 

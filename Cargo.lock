@@ -549,6 +549,11 @@ dependencies = [
 [[package]]
 name = "cera-calendar"
 version = "0.0.0"
+dependencies = [
+ "jiff",
+ "mail-ical",
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "cera-core"

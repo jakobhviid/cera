@@ -188,6 +188,8 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 2. the internal crates.io proxy removed
 3. the fork payload also decrypted with the associated data `"fork"` ("Signing in")
 4. the event loop's interval changeable while it runs ("Notifications and running in the background")
+5. every EXDATE line of an event kept: the iCal parser kept only the last, and Proton's web calendar writes one per
+   excluded occurrence ("Calendar")
 
 **`cera-core` builds on `mail-common`,** not on the SDK's top, `mail-uniffi`. `mail-uniffi` would bring UniFFI 0.29 and
 the whole iOS surface into Cera's Mac library, call `block_on` while making the session, and install a global tracing
@@ -296,9 +298,15 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   crates). If it is ever published, `cera-calendar` can be replaced by it without the apps noticing.
 - **Fetched by range, not mirrored:** the weeks around what is shown, kept as a cache, and the next weeks of every
   calendar for reminders.
-- **Recurrence and time zones from the SDK:** its iCal crate expands occurrences (`VEvent::occurrences()`) and its
-  `ical-tz` has Proton's zones. A second implementation would drift from Proton's. A weekly meeting moved once, or
-  across a change to summer time, is then the same on both platforms and in Proton's own apps.
+- **Recurrence and time zones from the SDK:** its iCal crate expands the rule (RRULE) and its `ical-tz` has Proton's
+  zones. A second implementation would drift from Proton's. A weekly meeting moved once, or across a change to summer
+  time, is then the same on both platforms and in Proton's own apps. Around the rule, `cera_calendar::recurrence`
+  ports the web calendar's rules: EXDATE, COUNT=0, each occurrence's length and the zone it ends in, which
+  occurrences touch a range, an override's RECURRENCE-ID leaving out the occurrence it replaces. It differs from the
+  web calendar only where that one is wrong by RFC 5545: EXDATE and RECURRENCE-ID match by moment rather than by wall
+  time with the zone dropped (the same for every event Proton writes), floating times are read in the person's zone
+  rather than as UTC, and DTSTART always counts as the first occurrence, as in ICAL.js, where the SDK drops it if the
+  rule never matches. A range is found by fast-forwarding the rule, except with COUNT, which is walked from the start.
 - **The layout is computed in the core:** overlapping events placed in columns for a day or week, the month's grid
   with its "+3 more", all-day rows. The platform draws the rectangles it is given and handles the pointer. The week
   and month views are custom drawing on both platforms; no toolkit has them. Being custom, they are made accessible
@@ -306,7 +314,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   work from the keyboard alone (GTK's accessible API, AppKit's accessibility elements).
 - **Invitations:** sent and answered as encrypted mail through the SDK's sending, the attendee's answer applied to the
   event.
-- **Reminders** are computed by the core for every account and posted by the running app. Turning reminders on offers
+- **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
+  changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
+  the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the
+  running app posts them. Turning reminders on offers
   Open at Login, since a closed app posts nothing. On the Mac, reminders for the next 24 hours are also handed to
   `UNUserNotificationCenter` ahead of time, so they fire if Cera has quit; the short horizon limits how long a
   reminder for an event cancelled while Cera was closed can linger (PRINCIPLES.md, 2), and Cera withdraws such ones

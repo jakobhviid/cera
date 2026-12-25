@@ -8,3 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff.workspace = true
+mail-ical.workspace = true
+thiserror.workspace = true
