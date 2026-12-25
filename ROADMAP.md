@@ -10,8 +10,9 @@ Left:
 - **The API itself:** contract tests that make the requests Cera's mocks stand in for (sign-in, calendar, alarms)
   against the lab accounts and compare the answers' shapes with the mocks', so a change at Proton's servers shows
   before a person meets it. Needs the lab accounts.
-- **Which SDK revisions to follow:** the mirror's `main` (a snapshot, 2026-06-24, not moved since) or its release
-  tags (`mail-uniffi-v0.167.4`, 2026-06-11, older than `main`). Decide with the maintainer.
+- **Which SDK revisions to follow:** decided 2026-12-25, Proton's release tags (`mail-uniffi-v…`), never `main`
+  between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
+  (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears; `third_party/README.md` to say so.
 
 ## M0: the core's foundation, proved end to end
 
@@ -87,9 +88,15 @@ the same tools.
   window, moving about with answers once the window has settled) rather than synthetic input and screenshots, which
   Wayland and the Mac's rules over SSH make unreliable. Test builds run against the lab accounts with MCP on, no
   switch to flip; the gate's budget holds for them too.
-- To decide: the budget's numbers (recommended: per account, 60 requests to Proton an hour for agents, at most 10 in
-  a minute, about a sixth of what the event loop alone makes); whether Read may fetch at all or only answer from what is held; which accounts
-  an agent sees (all, or chosen per account); whether calendar and contacts come with mail's first tools.
+- **The budget is a very active person,** counted in clicks (the maintainer, 2026-12-25): an agent may do what a
+  person working fast in the window could, and each tool call costs the clicks it stands for, with the requests that
+  click makes in the app (opening a thread, a page of search, one move of many messages). Answering from what Cera
+  holds costs nothing, as scrolling a list does. Proposed numbers, per account: bursts of 30 clicks, 20 a minute
+  after that (about 1,200 an hour), and a day's ceiling of about three hours of that pace, so an agent cannot keep it
+  up every hour. Proton's own limits (`429`, `Retry-After`) always come first. To calibrate in M1: the requests each
+  click makes, measured in the lab with the web app and with Cera.
+- To decide: which accounts an agent sees (recommended: chosen per account, all off at first); whether calendar and
+  contacts come with mail's first tools (recommended: each with its window).
 
 ## M2: GNOME
 
@@ -118,16 +125,11 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 
 ## To decide with the maintainer
 
-- Whether Cera keeps the SDK's reports to Proton (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps
-  send, or turns them off with a patch. Recommended (2026-12-25): keep them, since the SDK sends an account's reports
-  only while that account's own Proton setting (`UserSettings.Telemetry`, "Collect usage diagnostics") allows it, and
-  show that setting in Preferences. Cera adds none of its own.
-- Whether decrypted mail cached on disk unencrypted (as the SDK does, and Proton's mobile apps) is acceptable, or the
-  cache must be encrypted (SQLCipher in the SDK: a patch Cera would carry). Recommended (2026-12-25): no SQLCipher
-  for now. Keep the cache in the platform's cache folders (left out of backups), owner-only, cleared at sign-out, and
-  say in SECURITY.md that it relies on disk encryption.
-- Which SDK revisions Cera follows. Recommended (2026-12-25): Proton's release tags (`mail-uniffi-v…`), never `main`
-  between them, each update through a beta first since its migrations cannot be undone.
+- Whether decrypted mail on disk is encrypted. Found 2026-12-25: each account's store (`accounts/<user>.db`, in the
+  data folder, which backups take) holds subjects and bodies in plain text, and opened attachments sit decrypted as
+  plain files under the cache's `mail/attachments`. Recommended: encrypt the store with SQLCipher, its key in the
+  keyring beside the session key, before the first release, while no store exists to migrate; and keep attachments
+  out of plain files (encrypted, or only for as long as one is open). App-only settings stay plain.
 - Whether Cera locks itself (drops keys) when the screen locks.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - When the repository goes public on GitHub, and the remaining docs Vox Nubis has (SPEC.md, DESIGN.md, WORKFLOWS.md,

@@ -193,11 +193,12 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
   back on a person's machine, so an SDK update ships in a beta first and is never withdrawn by a downgrade; a broken
   update is fixed forward.
 - **It reports to Proton** (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps do, for an account only
-  while its own Proton setting (`UserSettings.Telemetry`) allows. Whether Cera keeps that is for the maintainer
-  (ROADMAP.md); Cera adds no telemetry of its own.
-- **Decrypted mail is cached on disk unencrypted** (SQLite, no SQLCipher), as in Proton's mobile apps and every
-  desktop mail client. On Linux that leans on disk encryption, on the Mac on the app's container and FileVault.
-  Whether that is enough is for the maintainer to decide (ROADMAP.md).
+  while its own Proton setting (`UserSettings.Telemetry`, "Collect usage diagnostics") allows. Cera keeps that and
+  shows the setting in Preferences: it is the person's choice (decided 2026-12-25). Cera adds no telemetry of its own.
+- **Decrypted mail is kept on disk unencrypted** (SQLite, no SQLCipher), as in Proton's mobile apps and every
+  desktop mail client: each account's store in the data folder (subjects and bodies in plain text, so backups take
+  them), and opened attachments as plain files in the cache (checked 2026-12-25). Encrypting both is recommended
+  (ROADMAP.md, "To decide").
 
 **Cera's patches to the SDK,** each small and listed in `third_party/README.md`:
 1. the workspace manifest trimmed of the crates the mirror leaves out
