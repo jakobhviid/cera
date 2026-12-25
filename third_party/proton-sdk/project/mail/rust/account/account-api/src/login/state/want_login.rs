@@ -96,11 +96,13 @@ impl WantLogin {
                 return Err(LoginError::InvalidState);
             }
             WithCodeFlow::Failed { reason, .. } => {
-                // `FlowErr` type is somehow not accessable, so cannot match on `reason`, so let's use a
-                // generic error variant
+                // Pass Proton's answer on (a refused client version, a network failure) rather than a generic
+                // state error, so the caller can say what went wrong.
                 self.observability.record(QrLoginInitiateFork::error());
                 error!("Failed to initiate client forking: {reason}");
-                return Err(LoginError::InvalidState);
+                return Err(LoginError::FlowLogin(ApiServiceError::from(
+                    mail_muon::Error::from(reason),
+                )));
             }
         };
 

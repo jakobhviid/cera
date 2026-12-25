@@ -10,7 +10,8 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use mail_account_api::login::LoginFlow;
+use mail_account_api::login::{LoginError, LoginFlow};
+use mail_api_shared::ApiServiceError;
 use mail_common::MailContext;
 use mail_core_api::services::proton::UserId;
 use regex::Regex;
@@ -53,10 +54,41 @@ pub enum SignInError {
     NoKey,
     #[error("the client ID {0:?} is not one Proton's sign-in page accepts for Mail")]
     ClientId(String),
+    #[error("Proton refused this version of Cera ({code}): {message}")]
+    ClientRefused { code: u32, message: String },
+    #[error("Proton could not be reached: {0}")]
+    Offline(String),
     #[error("signing in failed: {0}")]
     Flow(String),
     #[error("nobody signed in on Proton's page in time")]
     TimedOut,
+}
+
+/// Proton's codes for a client it will not serve: an app version it does not know (5002) or no longer supports
+/// (5003), a product it does not know (2064). The window asks the person to update Cera.
+const CLIENT_REFUSED: [u32; 3] = [5002, 5003, 2064];
+
+impl SignInError {
+    /// What a failed step of the SDK's login flow means for the person (`third_party/patches/0006` passes the fork's
+    /// failure on, which the SDK reported only as an invalid state).
+    pub(crate) fn from_login(error: LoginError) -> Self {
+        match error {
+            LoginError::FlowLogin(error) => Self::from_api(&error),
+            other => Self::Flow(other.to_string()),
+        }
+    }
+
+    fn from_api(error: &ApiServiceError) -> Self {
+        if error.is_network_failure() {
+            return Self::Offline(error.to_string());
+        }
+        match error.to_proton_error() {
+            Some(info) if CLIENT_REFUSED.contains(&info.code) => {
+                Self::ClientRefused { code: info.code, message: info.error.unwrap_or_default() }
+            }
+            _ => Self::Flow(error.to_string()),
+        }
+    }
 }
 
 /// How often Cera asks whether the person has signed in on Proton's page, as Proton's own desktop apps do.

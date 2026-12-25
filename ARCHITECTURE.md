@@ -203,6 +203,7 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 4. the event loop's interval changeable while it runs ("Notifications and running in the background")
 5. every EXDATE line of an event kept: the iCal parser kept only the last, and Proton's web calendar writes one per
    excluded occurrence ("Calendar")
+6. a failed fork request passes Proton's answer on, rather than an invalid state ("Using the SDK")
 
 **`cera-core` builds on `mail-common`,** not on the SDK's top, `mail-uniffi`. `mail-uniffi` would bring UniFFI 0.29 and
 the whole iOS surface into Cera's Mac library, call `block_on` while making the session, and install a global tracing
@@ -220,7 +221,8 @@ yet.
 | --- | --- |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
-| A refused client identity surfaces as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason is only logged | *Open:* turn it into an error that names Proton's refusal; and find why the SDK's log folder stays empty |
+| A refused client identity surfaced as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason was only logged | Patch 0006 passes Proton's answer on; `SignInError::ClientRefused { code }` (5002, 5003, 2064) or `Offline` (tested) |
+| The SDK writes its log only where a `tracing` subscriber is installed, which `mail-uniffi` does and Cera, under it, did not: the log folder stayed empty | `Core::open` installs the SDK's log file under the cache's `logs` (owner-only; `CERA_LOG` sets the filter), unless the process has a subscriber already |
 | Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
 | `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |

@@ -13,6 +13,7 @@ mail-stash = { workspace = true }
 mail-core-common = { workspace = true }
 mail-core-api = { workspace = true }
 mail-account-api = { workspace = true }
+mail-api-shared = { workspace = true }
 mail-api-session = { workspace = true }
 mail-muon = { workspace = true }
 mail-issue-reporter-service = { workspace = true }
@@ -20,6 +21,8 @@ mail-log-service = { workspace = true }
 tokio = { workspace = true }
 regex = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 url = { workspace = true }
 kuchikiki = { workspace = true }
 secrecy = { workspace = true }

@@ -195,3 +195,41 @@ async fn the_poll_interval_changes_while_open() {
     core.set_poll_interval(std::time::Duration::from_secs(300));
     assert_eq!(core.poll_interval(), Some(std::time::Duration::from_secs(300)));
 }
+
+/// Proton's answer to a client it will not serve, as it gave `external-mail-cera` on 2026-12-25.
+async fn refusing_proton() -> MockServer {
+    let server = MockServer::start().await;
+    mock_auth_endpoints(&server).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/auth/v4/sessions/forks$"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(json!({ "Code": 5002, "Error": "Invalid app version", "Details": {} })),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_client_says_so() {
+    let server = refusing_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let result = core.begin_sign_in().await;
+    assert!(matches!(&result, Err(SignInError::ClientRefused { code: 5002, .. })), "{:?}", result.err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_proton_is_offline() {
+    // A port nothing listens on: wiremock keeps a dropped server answering, from its pool.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let folder = tempfile::tempdir().unwrap();
+    let paths = Paths { data: folder.path().join("data"), cache: folder.path().join("cache") };
+    let core = Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("http://127.0.0.1:{port}/api")))
+        .await
+        .expect("the core opens");
+    let started = std::time::Instant::now();
+    let result = core.begin_sign_in().await;
+    assert!(matches!(&result, Err(SignInError::Offline(_))), "{:?}", result.err());
+    assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
+}

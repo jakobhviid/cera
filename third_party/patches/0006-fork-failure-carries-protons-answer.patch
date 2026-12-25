@@ -1,0 +1,21 @@
+diff --git a/project/mail/rust/account/account-api/src/login/state/want_login.rs b/project/mail/rust/account/account-api/src/login/state/want_login.rs
+index e5114a1..a847e8b 100644
+--- a/project/mail/rust/account/account-api/src/login/state/want_login.rs
++++ b/project/mail/rust/account/account-api/src/login/state/want_login.rs
+@@ -96,11 +96,13 @@ impl WantLogin {
+                 return Err(LoginError::InvalidState);
+             }
+             WithCodeFlow::Failed { reason, .. } => {
+-                // `FlowErr` type is somehow not accessable, so cannot match on `reason`, so let's use a
+-                // generic error variant
++                // Pass Proton's answer on (a refused client version, a network failure) rather than a generic
++                // state error, so the caller can say what went wrong.
+                 self.observability.record(QrLoginInitiateFork::error());
+                 error!("Failed to initiate client forking: {reason}");
+-                return Err(LoginError::InvalidState);
++                return Err(LoginError::FlowLogin(ApiServiceError::from(
++                    mail_muon::Error::from(reason),
++                )));
+             }
+         };
+ 

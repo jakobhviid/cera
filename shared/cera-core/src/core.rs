@@ -100,6 +100,14 @@ impl Core {
         for folder in &folders {
             std::fs::create_dir_all(folder).map_err(|error| CoreError::Folder(folder.clone(), error))?;
         }
+        // The log names accounts and sessions: for the person alone, as the rest of their data is.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let logs = &folders[4];
+            std::fs::set_permissions(logs, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| CoreError::Folder(logs.clone(), error))?;
+        }
         // The one app-wide key the SDK encrypts every account's tokens and key passphrase with; the only item Cera
         // keeps in the keyring (ARCHITECTURE.md, "Signing in").
         let kept = key_chain.load::<SessionEncryptionKey>().map_err(|error| CoreError::KeyRing(error.to_string()))?;
@@ -115,7 +123,8 @@ impl Core {
         // Written out: the SDK's `ApiConfig::default` exists only for its tests.
         let api_config =
             ApiConfig { app_details: identity::app_details(), user_agent: None, env_id, proxy: None, resolver: None };
-        let logs = LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
+        let logs = || LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
+        install_log(&LogService::new(logs()));
         let mail = MailContext::new(
             Origin::App,
             tokio::runtime::Handle::current(),
@@ -129,7 +138,7 @@ impl Core {
             api_config,
             None,
             None,
-            LogService::new(logs),
+            LogService::new(logs()),
             EventPollMode::Automatic(EVENT_INTERVAL),
             Default::default(),
             Arc::new(NoopIssueReporter),
@@ -145,7 +154,7 @@ impl Core {
     pub async fn begin_sign_in(&self) -> Result<SignIn, SignInError> {
         let accounts_before = self.account_ids().await.map_err(|error| SignInError::Flow(error.to_string()))?;
         let mut flow = self.mail.new_login_flow().await.map_err(|error| SignInError::Flow(error.to_string()))?;
-        let code = flow.generate_sign_in_qr_code(true).await.map_err(|error| SignInError::Flow(error.to_string()))?;
+        let code = flow.generate_sign_in_qr_code(true).await.map_err(SignInError::from_login)?;
         let code = DeviceCode::parse(&code)?;
         Ok(SignIn::new(flow, code, Arc::clone(&self.mail), accounts_before.into_iter().collect()))
     }
@@ -194,5 +203,32 @@ impl Core {
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
         Ok(OpenAccount { user_id: user_id.to_owned(), context })
+    }
+}
+
+/// What the SDK's log keeps by default: its own crates' info, and `muon`'s warnings (its every request otherwise).
+/// `CERA_LOG` replaces it, in `tracing`'s filter syntax (`CERA_LOG=debug`).
+const LOG_FILTER: &str = "info,mail_muon=warn";
+
+/// Installs the SDK's log file, under the cache's `logs` folder, as the process's log. The SDK only writes where a
+/// subscriber is installed, which its `mail-uniffi` does and Cera, building under it, did not: the folder stayed empty
+/// and the reason for a refused sign-in was lost (ARCHITECTURE.md, "Using the SDK"). A process that has installed one
+/// already (a test, the platform's own) keeps it.
+fn install_log(logs: &LogService) {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    use tracing_subscriber::{EnvFilter, Layer as _};
+
+    let filter = std::env::var("CERA_LOG").unwrap_or_else(|_| LOG_FILTER.to_owned());
+    let filter = EnvFilter::try_new(&filter).unwrap_or_else(|_| EnvFilter::new(LOG_FILTER));
+    let layer = match logs.create_layer() {
+        Ok(layer) => layer.with_ansi(false).with_filter(filter),
+        Err(error) => {
+            eprintln!("cera: the log file could not be opened: {error}");
+            return;
+        }
+    };
+    if tracing_subscriber::registry().with(layer).try_init().is_ok() {
+        tracing::info!(path = ?logs.default_log_path(), version = env!("CARGO_PKG_VERSION"), "Cera's log");
     }
 }
