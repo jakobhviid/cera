@@ -631,3 +631,86 @@ async fn a_search_lists_what_proton_finds() {
     let rows = account.search("invoice", 10, WAIT).await.expect("the search");
     assert_eq!(subjects(&rows), ["Your invoice"]);
 }
+
+fn fields(to: &str) -> cera_core::drafts::DraftFields {
+    cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: "Hello".to_owned(), body: "A body.".to_owned() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_saved_and_reads_back() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    fake.proton.mock_get_message(&draft.metadata.id, draft.clone()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let saved = account.save_draft(&fields(OUTSIDE)).await.expect("saved");
+    saved.pending.done(WAIT).await.expect("Proton has it");
+    let read = account.draft(saved.id).await.expect("the draft");
+    assert_eq!((read.to, read.subject), (vec![OUTSIDE.to_owned()], "Hello".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_draft_is_sent() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_sent(&fake, &draft, 0).await;
+    fake.proton.mock_get_message(&draft.metadata.id, draft.clone()).await;
+    // Sending a draft Proton already has saves it first, as the web app does: one PUT.
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/mail/v4/messages/{}", draft.metadata.id)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Message": draft})))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let saved = account.save_draft(&fields(OUTSIDE)).await.expect("saved");
+    saved.pending.done(WAIT).await.expect("Proton has it");
+    let sent = account.send_draft(saved.id, WAIT).await.expect("sent");
+    assert_eq!(sent.id, saved.id);
+    assert_eq!(package_type(&the_send(&fake, &draft).await, OUTSIDE), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_discarded_draft_is_gone_from_proton_too() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let id = draft.metadata.id.to_string();
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]}),
+        ))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let saved = account.save_draft(&fields(OUTSIDE)).await.expect("saved");
+    saved.pending.done(WAIT).await.expect("Proton has it");
+    account.discard_draft(saved.id).await.expect("discarded").done(WAIT).await.expect("Proton dropped it");
+    let delete = &fake.requests("PUT", "/mail/v4/messages/delete").await[0];
+    assert_eq!(delete.body_json::<serde_json::Value>().expect("JSON")["IDs"], json!([id]));
+    assert!(account.draft(saved.id).await.is_err(), "the draft is gone here too");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_draft_is_saved_to_proton() {
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    fake.proton.mock_get_message(&draft.metadata.id, draft.clone()).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/mail/v4/messages/{}", draft.metadata.id)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Message": draft})))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let saved = account.save_draft(&fields(OUTSIDE)).await.expect("saved");
+    saved.pending.done(WAIT).await.expect("Proton has it");
+    let changed = cera_core::drafts::DraftFields { subject: "Hello again".to_owned(), ..fields(OUTSIDE) };
+    account.update_draft(saved.id, &changed).await.expect("changed").done(WAIT).await.expect("Proton has the change");
+    let put = &fake.requests("PUT", &format!("/mail/v4/messages/{}", draft.metadata.id)).await[0];
+    assert_eq!(put.body_json::<serde_json::Value>().expect("JSON")["Message"]["Subject"], "Hello again");
+}

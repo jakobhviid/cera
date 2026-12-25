@@ -84,6 +84,12 @@ attachments are cleared when the core opens and closes.
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
   `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and
   took it back within its 10 s, and B never got it). Left: the window's undo bar.
+  Drafts, the core's part done (2026-12-26): `OpenAccount::save_draft`, `draft`, `update_draft`, `send_draft` and
+  `discard_draft` (`cera_core::drafts`, plain recipients, subject and body); tested against the fake (saved and read
+  back, changed, sent, discarded), and saved, read and discarded for lab account A with `cera-dev`. Discarding goes by
+  ID, as opening a synced draft fetches it from Proton first. Left: the composer's model behind `DraftFields`
+  (Proton gives a draft's body back as HTML when the account writes HTML, so the plain body is wrapped: the
+  composer's HTML item), Cc and Bcc, attachments.
 - Notifications' decisions and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`

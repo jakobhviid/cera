@@ -42,6 +42,13 @@ usage:
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
   cera-dev undo <account> <id>  take back a message sent moments ago, while Proton holds it
+  cera-dev save-draft <account> <to> <subject> <body>
+                                save a plain draft, and wait until Proton has it
+  cera-dev draft <account> <id> a draft's recipients, subject and body
+  cera-dev send-draft <account> <id>
+                                send a saved draft
+  cera-dev discard-draft <account> <id>
+                                discard a draft, here and at Proton
 
   cera-dev threads <account>    the newest threads in the account's inbox
   cera-dev thread <account> <id>
@@ -122,6 +129,19 @@ fn main() -> ExitCode {
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
         ["undo", account, id] => match id.parse() {
             Ok(id) => run(undo(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["save-draft", account, to, subject, body] => run(save_draft(account, to, subject, body)),
+        ["draft", account, id] => match id.parse() {
+            Ok(id) => run(draft(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["send-draft", account, id] => match id.parse() {
+            Ok(id) => run(send_draft(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["discard-draft", account, id] => match id.parse() {
+            Ok(id) => run(discard_draft(account, id)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["poll-interval", account, every, lasting, then, then_lasting] => {
@@ -388,6 +408,43 @@ async fn undo(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.undo_send(id, WAIT).await.map_err(|error| error.to_string())?;
     println!("Taken back: a draft again.");
+    Ok(())
+}
+
+async fn save_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let fields = cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body: body.to_owned() };
+    let saved = account.save_draft(&fields).await.map_err(|error| error.to_string())?;
+    saved.pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Saved: draft {}.", saved.id);
+    Ok(())
+}
+
+async fn draft(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let draft = account.draft(id).await.map_err(|error| error.to_string())?;
+    println!("To: {}", draft.to.join(", "));
+    println!("Subject: {}", draft.subject);
+    println!();
+    println!("{}", draft.body);
+    Ok(())
+}
+
+async fn send_draft(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let sent = account.send_draft(id, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Sent.{}", undo_note(sent));
+    Ok(())
+}
+
+async fn discard_draft(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.discard_draft(id).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Discarded draft {id}.");
     Ok(())
 }
 

@@ -13,6 +13,7 @@ pub mod actions;
 pub mod api;
 pub mod calendar;
 pub mod composer;
+pub mod drafts;
 pub mod core;
 pub mod identity;
 pub mod keyring;
