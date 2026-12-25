@@ -56,6 +56,8 @@ account opened: its metrics reach Proton, which is the open question under "To d
 - Accounts, sign-in and sign-out, the merged views, rows and their diffs, actions with their pending state.
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.
 - Notifications' decisions and the background interval.
+- Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
+  reports to Proton follow it (decided 2026-12-25).
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
 - `cera-contacts`: creating and editing.
 - `cera-dev` covering each, and contract tests against the lab accounts.
