@@ -10,3 +10,7 @@ sponsored by Proton AG. \"Proton\", \"Proton Mail\" and \"Proton Calendar\" are 
 this software works with, and remain the marks of their owner.";
 
 pub mod sign_in;
+pub mod views;
+
+#[cfg(test)]
+mod testing;
