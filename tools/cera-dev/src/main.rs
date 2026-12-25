@@ -19,6 +19,8 @@ const USAGE: &str = "\
 usage:
   cera-dev sign-in              sign an account in through Proton's page in a browser, and open it
   cera-dev accounts             list the accounts kept, and open each from its session
+  cera-dev sign-out <account>   end the account's session at Proton and remove it and its mail (a lab account then
+                                needs a new sign-in, which Proton may meet with a CAPTCHA)
   cera-dev sign-in-url <code>   the page's address for a device code
   cera-dev inbox <account>      the newest messages in the account's inbox
   cera-dev read <account> <id>  a message's body, decrypted
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
         },
         ["sign-in"] => run(sign_in()),
         ["accounts"] => run(accounts()),
+        ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["reaches", account] => run(reaches(account)),
         ["diagnostics", account] => run(diagnostics(account, None)),
@@ -363,6 +366,14 @@ async fn reply(which: &str, id: u64, body: &str) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     let sent = account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
     println!("Replied.{}", undo_note(sent));
+    Ok(())
+}
+
+async fn sign_out(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.sign_out().await.map_err(|error| error.to_string())?;
+    println!("Signed out.");
     Ok(())
 }
 

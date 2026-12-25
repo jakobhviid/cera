@@ -183,6 +183,11 @@ impl FakeProton {
         (core, account)
     }
 
+    /// The folder the core's data and cache folders are in.
+    pub fn folder(&self) -> &std::path::Path {
+        self.folder.path()
+    }
+
     /// The files under the core's folders that hold `text` as it is, and the stores still in plain SQLite.
     pub fn in_the_clear(&self, text: &str) -> Vec<std::path::PathBuf> {
         fn walk(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>, text: &[u8]) {

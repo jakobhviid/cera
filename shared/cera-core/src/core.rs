@@ -76,23 +76,53 @@ pub struct Account {
 pub struct OpenAccount {
     pub user_id: String,
     context: Arc<MailUserContext>,
+    paths: Paths,
 }
 
 impl OpenAccount {
     pub(crate) fn context(&self) -> &Arc<MailUserContext> {
         &self.context
     }
+
+    /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
+    /// it leaves the list of accounts. (An account Proton signs out stays listed, for Sign In Again.)
+    pub async fn sign_out(self) -> Result<(), crate::mail::MailError> {
+        let Self { user_id, context, paths } = self;
+        context.sign_out().await.map_err(crate::mail::sdk)?;
+        // Its stores close before their files go (`third_party/patches/0009`).
+        drop(context);
+        // The SDK removes the account's database as if it were a folder, so its WAL stays, and it leaves the core's
+        // caches for the account (ARCHITECTURE.md, "Using the SDK").
+        for folder in [paths.data.join("accounts"), paths.cache.join("core"), paths.cache.join("mail")] {
+            remove_named(&folder, &user_id);
+        }
+        Ok(())
+    }
 }
 
 /// The running core.
 pub struct Core {
     mail: Arc<MailContext>,
-    cache: PathBuf,
+    paths: Paths,
 }
 
 impl Drop for Core {
     fn drop(&mut self) {
-        clear_attachments(&self.cache);
+        clear_attachments(&self.paths.cache);
+    }
+}
+
+/// Removes what in `folder` is named for the account `user_id` (its database and the files beside it, its caches).
+fn remove_named(folder: &Path, user_id: &str) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(user_id) {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        if let Err(error) = removed {
+            tracing::warn!("signing out could not remove {}: {error}", path.display());
+        }
     }
 }
 
@@ -183,7 +213,7 @@ impl Core {
         )
         .await
         .map_err(|error| CoreError::Sdk(error.to_string()))?;
-        Ok(Self { mail, cache: paths.cache.clone() })
+        Ok(Self { mail, paths: paths.clone() })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -250,7 +280,7 @@ impl Core {
         let options =
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
-        Ok(OpenAccount { user_id: user_id.to_owned(), context })
+        Ok(OpenAccount { user_id: user_id.to_owned(), context, paths: self.paths.clone() })
     }
 }
 

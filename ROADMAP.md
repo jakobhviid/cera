@@ -62,6 +62,8 @@ attachments are cleared when the core opens and closes.
 ## M1: the core
 
 - Accounts, sign-in and sign-out, the merged views, rows and their diffs, actions with their pending state.
+  Sign-out done in the core (2026-12-25): `OpenAccount::sign_out`, `cera-dev sign-out`, tested against the fake
+  (not run against Proton, as signing a lab account in again costs a real sign-in).
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.
   Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
