@@ -66,9 +66,11 @@ account opened: its metrics reach Proton, which is the open question under "To d
   what is safe (ARCHITECTURE.md, "Using the SDK").
 - **Bodies ready before they are opened:** a list warms the first few bodies (the SDK's prefetch) within the gate
   below, so opening a message does not wait on Proton.
-- **One gate for every request to Proton** (PRINCIPLES.md, 13), the person's included: Proton's own limits honoured
-  for all (`429`, `Retry-After`, its "slow down" codes), and room for an agents' budget on top (below). To check
-  first: what `muon` already does with them, and where its requests can be held.
+- **No limit on the person's own use** (decided 2026-12-25: a human is slow, and Proton limits accounts itself).
+  `muon` already honours Proton's "slow down": a `429` waits for its `Retry-After` and tries again, as do server
+  errors and dropped connections, each within the request's retry policy. Cera adds only the agents' budget (below),
+  and fixes waste where it is seen (AGENTS.md: guard every trap). When the retries run out, the window says Proton
+  asked to slow down ("Errors the windows can act on").
 
 ## Cera for AI agents (MCP)
 
