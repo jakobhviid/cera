@@ -1,0 +1,10 @@
+/target/
+*.swp
+.env.local
+lab/**/screenshots/
+lab/**/evidence/
+.claude/worktrees/
+__pycache__/
+/mac/build/
+/mac/Config/Local.xcconfig
+/mac/*.xcodeproj/
