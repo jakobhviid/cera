@@ -25,6 +25,11 @@ usage:
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
 
+  cera-dev threads <account>    the newest threads in the account's inbox
+  cera-dev thread <account> <id>
+                                a thread's messages, oldest first
+  cera-dev reply <account> <message> <body>
+                                reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars
   cera-dev week <account>       this week's occurrences in every calendar, in the local zone
   cera-dev calendar-changes <account> <calendar> [since]
@@ -48,6 +53,15 @@ fn main() -> ExitCode {
         ["accounts"] => run(accounts()),
         ["inbox", account] => run(inbox(account)),
         ["reaches", account] => run(reaches(account)),
+        ["threads", account] => run(threads(account)),
+        ["thread", account, id] => match id.parse() {
+            Ok(id) => run(thread(account, id)),
+            Err(_) => fail(format!("not a thread ID: {id}")),
+        },
+        ["reply", account, id, body] => match id.parse() {
+            Ok(id) => run(reply(account, id, body)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
         ["calendars", account] => run(calendars(account)),
         ["week", account] => run(week(account)),
         ["calendar-changes", account, calendar] => run(calendar_changes(account, calendar, None)),
@@ -281,5 +295,33 @@ async fn calendar_changes(which: &str, calendar: &str, since: Option<&str>) -> R
         println!("{event} {action}");
     }
     println!("Next: {}{}{}", changes.next, if changes.more { " (more)" } else { "" }, if changes.refresh { " (refresh)" } else { "" });
+    Ok(())
+}
+
+async fn threads(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    for thread in account.threads(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())? {
+        let unread = if thread.unread > 0 { "*" } else { " " };
+        println!("{unread} {:>6}  {}  ({})  {}  {}", thread.id, thread.time, thread.messages, thread.senders.join(", "), thread.subject);
+    }
+    Ok(())
+}
+
+async fn thread(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for message in account.thread(id).await.map_err(|error| error.to_string())? {
+        println!("{:>6}  {}  {}  {}", message.id, message.time, message.from, message.subject);
+    }
+    Ok(())
+}
+
+async fn reply(which: &str, id: u64, body: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Replied.");
     Ok(())
 }

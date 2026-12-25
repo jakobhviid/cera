@@ -51,6 +51,8 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 # The SDK's key chain takes its secrets as these; the lock already has it.
 secrecy = "0.10.3"
 url = "2.5"
+# The scroller's updates carry one; a test makes them. The lock already has it.
+uuid = "1"
 
 # Carried over from the SDK's own root, which Cargo does not read from outside its workspace.
 [patch.proton]

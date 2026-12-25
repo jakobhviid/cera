@@ -226,6 +226,7 @@ yet.
 | Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
 | `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
+| A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |
 
 ### What Cera adds in Rust
 

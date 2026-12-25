@@ -36,6 +36,7 @@ secrecy = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+uuid = { workspace = true }
 mail-core-common = { workspace = true, features = ["test-utils"] }
 proton-crypto-subtle = { workspace = true }
 base64 = { workspace = true }

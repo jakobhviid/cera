@@ -23,6 +23,10 @@ Contacts (`reaches`); each inbox lists, a message's body decrypts, a message sen
 other's inbox (`inbox`, `read`, `send`). A short run must ask for events itself (`catch_up`) before it lists: the
 SDK's list comes from its cache, and the loop's first poll would come after the run ends.
 
+Threads, checked the same day (`cera-dev threads`, `thread`, `reply`): each inbox lists its threads, a thread opens
+with its messages from All Mail, and a reply sent from one account joins the thread in both. Proton delivers a few
+seconds after it confirms the send, so the other account's catch-up can come too early.
+
 Calendar, checked the same day (`cera-dev calendars`, `week`, `calendar-changes`): the account's calendars list; one
 week of events comes as the web calendar asks for it (four event kinds, pages of 100), each decrypted with the
 calendar's key and its parts merged, a weekly event expanded by `cera_calendar::recurrence`; a calendar's change log
@@ -34,12 +38,9 @@ platform's `Clock`); without one (a toolbox with no zone name) the range is aske
    reopened on the next run; ARCHITECTURE.md, "Signing in".)
 2. **Mail's checks without Proton:** `OpenAccount::inbox`, `read`, `send` and `catch_up` have no automated tests;
    they need the fake server to answer the SDK's sync, message, draft and send requests.
-3. **Threads:** `cera-dev` lists the inbox as messages; conversations (the SDK's conversation scroller) and a reply
-   in a thread are not tried yet.
-
-5. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
+3. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
    account, the polls' spacing changing when the interval does.
-6. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
+4. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 
 ## M1: the core

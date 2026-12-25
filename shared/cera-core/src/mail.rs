@@ -10,7 +10,7 @@ use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatch
 use mail_common::draft::recipients::RecipientEntry;
 use mail_common::draft::{Draft, RecipientGroupId};
 use mail_common::models::Message;
-use mail_common::{MailScroller, ScrollerListUpdate, ScrollerUpdate};
+use mail_common::MailScroller;
 use mail_core_api::services::proton::LabelId;
 use mail_muon::http::HttpReqExt as _;
 use mail_core_common::models::{Label, ModelIdExtension as _};
@@ -50,7 +50,7 @@ pub enum MailError {
     Send(String),
 }
 
-fn sdk(error: impl std::fmt::Display) -> MailError {
+pub(crate) fn sdk(error: impl std::fmt::Display) -> MailError {
     MailError::Sdk(error.to_string())
 }
 
@@ -83,22 +83,7 @@ impl OpenAccount {
             .ok_or_else(|| MailError::Sdk("the account has no inbox label".into()))?;
         let (scroller, handle) =
             MailScroller::messages(Arc::downgrade(context), label.id(), count, None).await.map_err(sdk)?;
-        scroller.fetch_more(None).map_err(sdk)?;
-        let messages = tokio::time::timeout(wait, async {
-            loop {
-                let update = handle.updates.recv_async().await.map_err(sdk)?;
-                match update {
-                    ScrollerUpdate::List(
-                        ScrollerListUpdate::Append { items, .. } | ScrollerListUpdate::ReplaceFrom { items, .. },
-                    ) => return Ok(items),
-                    ScrollerUpdate::List(ScrollerListUpdate::None { .. }) => return Ok(Vec::new()),
-                    ScrollerUpdate::Error { error, .. } => return Err(sdk(error)),
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .map_err(|_| MailError::Timeout(wait))??;
+        let messages = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
         // Dropping the scroller, on every path, ends its worker.
         drop(scroller);
         Ok(messages.into_iter().take(count).map(row).collect())
@@ -121,36 +106,46 @@ impl OpenAccount {
     /// Sends a plain message from the account's default address, and waits until Proton has it (or refused it).
     pub async fn send(&self, to: &str, subject: &str, body: &str, wait: Duration) -> Result<(), MailError> {
         let context = self.context();
-        let mut results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
+        let results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
             .await
             .map_err(sdk)?;
         let draft = Draft::empty(context).await.map_err(sdk)?;
         draft.add_single_recipient(RecipientGroupId::To, RecipientEntry::new(to)).await.map_err(sdk)?;
         draft.set_subject(subject.to_owned()).await.map_err(sdk)?;
         draft.set_body(body.to_owned()).await.map_err(sdk)?;
-        draft.send().await.map_err(sdk)?;
-        let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Send("the draft has no ID".into()))?;
-        tokio::time::timeout(wait, async {
-            loop {
-                for result in results.next().await.map_err(sdk)? {
-                    if result.local_message_id != id {
-                        continue;
-                    }
-                    if let Some(error) = result.error {
-                        return Err(MailError::Send(format!("{error:?}")));
-                    }
-                    if result.remote_message_id.is_some() {
-                        return Ok(());
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|_| MailError::Timeout(wait))?
+        send_and_wait(draft, results, wait).await
     }
 }
 
-fn row(message: Message) -> MessageRow {
+/// Sends `draft` and waits until Proton has it or refused it. `results` is made before the draft is sent, so the
+/// outcome cannot come before the wait begins.
+pub(crate) async fn send_and_wait(
+    draft: Draft,
+    mut results: DraftSendResultWatcher,
+    wait: Duration,
+) -> Result<(), MailError> {
+    draft.send().await.map_err(sdk)?;
+    let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Send("the draft has no ID".into()))?;
+    tokio::time::timeout(wait, async {
+        loop {
+            for result in results.next().await.map_err(sdk)? {
+                if result.local_message_id != id {
+                    continue;
+                }
+                if let Some(error) = result.error {
+                    return Err(MailError::Send(format!("{error:?}")));
+                }
+                if result.remote_message_id.is_some() {
+                    return Ok(());
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| MailError::Timeout(wait))?
+}
+
+pub(crate) fn row(message: Message) -> MessageRow {
     MessageRow {
         id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
         from: message.sender.address.as_clear_text_str().to_owned(),

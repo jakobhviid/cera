@@ -16,7 +16,9 @@ pub mod core;
 pub mod identity;
 pub mod keyring;
 pub mod mail;
+mod scroll;
 pub mod sign_in;
+pub mod threads;
 pub mod views;
 
 #[cfg(test)]
