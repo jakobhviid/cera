@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use mail_action_queue::queue::ActionError;
 use mail_core_common::actions::event_poll::EventPoll;
 use mail_core_common::app_events::OnEnterForegroundEvent;
-use mail_core_common::services::InitializationService;
+use mail_core_common::services::{EventPollConfigService, InitializationService};
 use mail_stash::UserDb;
 use mail_stash::orm::Model;
 use mail_stash::stash::StashError;
@@ -38,6 +38,12 @@ impl MailUserContext {
             .ok_or(MailContextError::Other(anyhow!(
                 "Missing on foreground event"
             )))?;
+        // Cera: the interval can change while the loop runs (third_party/patches/0004).
+        let mut interval_changes = self
+            .mail_context
+            .core_context()
+            .get_service::<EventPollConfigService>()
+            .watch_automatic_interval();
         let watcher = self
             .user_context
             .get_service::<InitializationService>()
@@ -69,6 +75,12 @@ impl MailUserContext {
                     };
                     tokio::select! {
                         _ = interval.tick() => {}
+                        Some(duration) = next_interval(interval_changes.as_mut()) => {
+                            tracing::info!("Event loop poll interval now {} seconds", duration.as_secs());
+                            interval = time::interval_at(time::Instant::now() + duration, duration);
+                            interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+                            continue;
+                        }
                         event = on_enter_foreground_subscriber.next() => {
                             if event.is_ok() {
                                tracing::info!("Queuing event poll from enter foreground");
@@ -173,4 +185,15 @@ impl MailUserContext {
             .register(self)
             .await
     }
+}
+
+/// The next automatic interval, once it changes; never, without a watch or once its sender is gone.
+async fn next_interval(changes: Option<&mut tokio::sync::watch::Receiver<Duration>>) -> Option<Duration> {
+    let Some(changes) = changes else {
+        return std::future::pending().await;
+    };
+    if changes.changed().await.is_err() {
+        return std::future::pending().await;
+    }
+    Some(*changes.borrow_and_update())
 }

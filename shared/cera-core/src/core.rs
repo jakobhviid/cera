@@ -14,6 +14,7 @@ use mail_core_common::datatypes::ApiConfig;
 use mail_core_common::db::account::SessionEncryptionKey;
 use mail_core_common::event_loop::EventPollMode;
 use mail_core_common::os::{KeyChain, KeyChainExt};
+use mail_core_common::services::EventPollConfigService;
 use mail_issue_reporter_service::NoopIssueReporter;
 use mail_log_service::{Config as LogConfig, LogService};
 
@@ -118,6 +119,21 @@ impl Core {
         let code = flow.generate_sign_in_qr_code(true).await.map_err(|error| SignInError::Flow(error.to_string()))?;
         let code = DeviceCode::parse(&code)?;
         Ok(SignIn::new(flow, code, Arc::clone(&self.mail), accounts_before.into_iter().collect()))
+    }
+
+    /// How often every account's event loop asks Proton for changes: [`EVENT_INTERVAL`] while a window is in use,
+    /// longer behind (PRINCIPLES.md, 12). Running loops follow at once, polling next one interval from now
+    /// (`third_party/patches/0004`).
+    pub fn set_poll_interval(&self, every: Duration) {
+        self.config().set_automatic_interval(every);
+    }
+
+    pub fn poll_interval(&self) -> Option<Duration> {
+        self.config().automatic_interval()
+    }
+
+    fn config(&self) -> &EventPollConfigService {
+        self.mail.core_context().get_service::<EventPollConfigService>()
     }
 
     /// The accounts kept, by their Proton user ID.

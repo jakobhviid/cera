@@ -34,7 +34,8 @@ ARCHITECTURE.md marks *unverified*.
    between the accounts, watch the event loop bring it in.
 4. **Calendar's ground:** list calendars and one week of events through the SDK's session and calendar crates,
    decrypted, occurrences expanded by the SDK's iCal; poll one calendar's `modelevents`.
-5. **Patch 4:** the event loop's interval changed while it runs.
+5. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
+   account, the polls' spacing changing when the interval does.
 6. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 

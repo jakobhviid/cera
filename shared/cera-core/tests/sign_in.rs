@@ -185,3 +185,13 @@ async fn gives_up_when_nobody_signs_in() {
     let result = sign_in.wait(Duration::from_millis(10), Duration::from_millis(100)).await;
     assert!(matches!(result, Err(SignInError::TimedOut)), "{result:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_poll_interval_changes_while_open() {
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    assert_eq!(core.poll_interval(), Some(cera_core::core::EVENT_INTERVAL));
+    core.set_poll_interval(std::time::Duration::from_secs(300));
+    assert_eq!(core.poll_interval(), Some(std::time::Duration::from_secs(300)));
+}

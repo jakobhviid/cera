@@ -1,0 +1,161 @@
+diff --git a/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs b/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
+index fe9bfba..92a4fbc 100644
+--- a/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
++++ b/project/mail/rust/core/core-common/src/context/services/event_poll_config_service.rs
+@@ -2,20 +2,31 @@ use super::Service;
+ use crate::CoreContextError;
+ use crate::event_loop::EventPollMode;
+ use async_trait::async_trait;
++use std::time::Duration;
++use tokio::sync::watch;
+ 
+ pub struct EventPollConfigService {
+     mode: EventPollMode,
++    /// The automatic interval, changeable while the event loops run; `None` in manual mode.
++    interval: Option<watch::Sender<Duration>>,
+ }
+ 
+ impl EventPollConfigService {
+     #[must_use]
+     pub fn new(mode: EventPollMode) -> Self {
+-        Self { mode }
++        let interval = match mode {
++            EventPollMode::Automatic(duration) => Some(watch::Sender::new(duration)),
++            EventPollMode::Manual => None,
++        };
++        Self { mode, interval }
+     }
+ 
+     #[must_use]
+     pub fn mode(&self) -> EventPollMode {
+-        self.mode
++        match &self.interval {
++            Some(interval) => EventPollMode::Automatic(*interval.borrow()),
++            None => self.mode,
++        }
+     }
+ 
+     #[must_use]
+@@ -29,15 +40,64 @@ impl EventPollConfigService {
+     }
+ 
+     #[must_use]
+-    pub fn automatic_interval(&self) -> Option<std::time::Duration> {
+-        match self.mode {
+-            EventPollMode::Automatic(duration) => Some(duration),
+-            EventPollMode::Manual => None,
++    pub fn automatic_interval(&self) -> Option<Duration> {
++        self.interval.as_ref().map(|interval| *interval.borrow())
++    }
++
++    /// Changes the automatic interval of every running event loop: each polls next one new interval from now.
++    /// Returns false, changing nothing, in manual mode.
++    pub fn set_automatic_interval(&self, duration: Duration) -> bool {
++        match &self.interval {
++            Some(interval) => {
++                interval.send_if_modified(|current| {
++                    let changed = *current != duration;
++                    *current = duration;
++                    changed
++                });
++                true
++            }
++            None => false,
+         }
+     }
++
++    /// Follows the automatic interval; `None` in manual mode.
++    #[must_use]
++    pub fn watch_automatic_interval(&self) -> Option<watch::Receiver<Duration>> {
++        self.interval.as_ref().map(watch::Sender::subscribe)
++    }
+ }
+ 
+ #[async_trait]
+ impl Service for EventPollConfigService {
+     type Error = CoreContextError;
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn the_automatic_interval_changes_while_watched() {
++        let config = EventPollConfigService::new(EventPollMode::Automatic(Duration::from_secs(30)));
++        let mut watched = config.watch_automatic_interval().unwrap();
++        assert_eq!(*watched.borrow_and_update(), Duration::from_secs(30));
++
++        assert!(config.set_automatic_interval(Duration::from_secs(300)));
++        watched.changed().await.unwrap();
++        assert_eq!(*watched.borrow_and_update(), Duration::from_secs(300));
++        assert_eq!(config.mode(), EventPollMode::Automatic(Duration::from_secs(300)));
++        assert_eq!(config.automatic_interval(), Some(Duration::from_secs(300)));
++
++        // Setting the same interval again wakes nobody.
++        assert!(config.set_automatic_interval(Duration::from_secs(300)));
++        assert!(!watched.has_changed().unwrap());
++    }
++
++    #[test]
++    fn manual_mode_has_no_interval_to_change() {
++        let config = EventPollConfigService::new(EventPollMode::Manual);
++        assert!(!config.set_automatic_interval(Duration::from_secs(30)));
++        assert!(config.watch_automatic_interval().is_none());
++        assert_eq!(config.mode(), EventPollMode::Manual);
++    }
++}
+diff --git a/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs b/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
+index d1f5cd6..becea31 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context/events/event_loop.rs
+@@ -6,7 +6,7 @@ use anyhow::anyhow;
+ use mail_action_queue::queue::ActionError;
+ use mail_core_common::actions::event_poll::EventPoll;
+ use mail_core_common::app_events::OnEnterForegroundEvent;
+-use mail_core_common::services::InitializationService;
++use mail_core_common::services::{EventPollConfigService, InitializationService};
+ use mail_stash::UserDb;
+ use mail_stash::orm::Model;
+ use mail_stash::stash::StashError;
+@@ -38,6 +38,12 @@ impl MailUserContext {
+             .ok_or(MailContextError::Other(anyhow!(
+                 "Missing on foreground event"
+             )))?;
++        // Cera: the interval can change while the loop runs (third_party/patches/0004).
++        let mut interval_changes = self
++            .mail_context
++            .core_context()
++            .get_service::<EventPollConfigService>()
++            .watch_automatic_interval();
+         let watcher = self
+             .user_context
+             .get_service::<InitializationService>()
+@@ -69,6 +75,12 @@ impl MailUserContext {
+                     };
+                     tokio::select! {
+                         _ = interval.tick() => {}
++                        Some(duration) = next_interval(interval_changes.as_mut()) => {
++                            tracing::info!("Event loop poll interval now {} seconds", duration.as_secs());
++                            interval = time::interval_at(time::Instant::now() + duration, duration);
++                            interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
++                            continue;
++                        }
+                         event = on_enter_foreground_subscriber.next() => {
+                             if event.is_ok() {
+                                tracing::info!("Queuing event poll from enter foreground");
+@@ -174,3 +186,14 @@ impl MailUserContext {
+             .await
+     }
+ }
++
++/// The next automatic interval, once it changes; never, without a watch or once its sender is gone.
++async fn next_interval(changes: Option<&mut tokio::sync::watch::Receiver<Duration>>) -> Option<Duration> {
++    let Some(changes) = changes else {
++        return std::future::pending().await;
++    };
++    if changes.changed().await.is_err() {
++        return std::future::pending().await;
++    }
++    Some(*changes.borrow_and_update())
++}
