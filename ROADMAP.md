@@ -70,8 +70,9 @@ attachments are cleared when the core opens and closes.
   request) and `OpenAccount::messages(place)`; tested against the fake, and listed for lab account A (its drafts
   hold the send taken back). Actions on messages the same day: `OpenAccount::act` (read, unread, star, move, label,
   delete) returns once the SDK's store has the change, with a `Pending` that waits for Proton's answer (a refusal
-  puts the store back); tested against the fake, and read then unread for lab account B with `cera-dev act`. Left:
-  the same on threads, undoing a move, each row's pending mark, creating and editing folders and labels.
+  puts the store back); tested against the fake, and read then unread for lab account B with `cera-dev act`. On
+  threads too (`act_on_threads`, as shown in a place; `cera-dev act-thread`, the same check for B). Left: undoing a
+  move, each row's pending mark, creating and editing folders and labels.
   Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
   `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and

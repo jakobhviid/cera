@@ -29,6 +29,8 @@ usage:
   cera-dev act <account> <what> <id>
                                 do something to a message and wait for Proton: read, unread, star, unstar,
                                 move:<place>, label:<place>, unlabel:<place>, delete:<place>
+  cera-dev act-thread <account> <place> <what> <id>
+                                the same to a thread, as shown in a place
   cera-dev read <account> <id>  a message's body, decrypted
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
@@ -69,6 +71,10 @@ fn main() -> ExitCode {
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["places", account] => run(places(account)),
+        ["act-thread", account, place, what, id] => match (place.parse(), parse_act(what), id.parse()) {
+            (Ok(place), Some(what), Ok(id)) => run(act_thread(account, place, what, id)),
+            _ => fail("act-thread <account> <place> <what> <id>: a place ID, something to do, a thread ID"),
+        },
         ["act", account, what, id] => match (parse_act(what), id.parse()) {
             (Some(what), Ok(id)) => run(act(account, what, id)),
             (None, _) => fail(format!("not something to do: {what}")),
@@ -260,6 +266,15 @@ async fn act(which: &str, what: cera_core::actions::Act, id: u64) -> Result<(), 
     let core = open().await?;
     let account = open_account(&core, which).await?;
     let pending = account.act(what, &[id]).await.map_err(|error| error.to_string())?;
+    pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Done: {what:?}.");
+    Ok(())
+}
+
+async fn act_thread(which: &str, place: u64, what: cera_core::actions::Act, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let pending = account.act_on_threads(what, place, &[id]).await.map_err(|error| error.to_string())?;
     pending.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Done: {what:?}.");
     Ok(())

@@ -8,9 +8,10 @@ use mail_action_queue::action::{Action, ActionId};
 use mail_action_queue::observers::ActionAwaiter;
 use mail_action_queue::queue::BroadcastMessage;
 use mail_common::actions::Undo;
+use mail_common::actions::conversations as threads;
 use mail_common::actions::messages::{Delete, LabelAs, Move, Read, Unread};
-use mail_common::datatypes::LocalMessageId;
-use mail_common::models::Message;
+use mail_common::datatypes::{LocalConversationId, LocalMessageId};
+use mail_common::models::{Conversation, Message};
 use mail_stash::UserDb;
 
 use crate::core::OpenAccount;
@@ -105,6 +106,56 @@ impl OpenAccount {
                 let queued =
                     Message::action_delete(queue, from.into(), ids).await.map_err(|error| failed::<Delete>(&error))?;
                 (Some(queued.id), failed::<Delete>)
+            }
+        };
+        Ok(Pending { finished, id, failed })
+    }
+
+    /// Does `act` to the threads `ids` ([`crate::threads::ThreadRow::id`]) as shown in the place `shown_in` (reading
+    /// a thread reads what of it that place shows): returns once the store has the change, with what waits for
+    /// Proton's answer.
+    pub async fn act_on_threads(&self, act: Act, shown_in: u64, ids: &[u64]) -> Result<Pending, MailError> {
+        let queue = self.context().action_queue();
+        let finished = ActionAwaiter::new(queue);
+        let ids: Vec<LocalConversationId> = ids.iter().map(|&id| LocalConversationId::from(id)).collect();
+        let (id, failed): (Option<ActionId>, Failed) = match act {
+            Act::Read => {
+                let queued = Conversation::action_mark_read(queue, shown_in.into(), ids)
+                    .await
+                    .map_err(|error| failed::<threads::MarkRead>(&error))?;
+                (Some(queued.id), failed::<threads::MarkRead>)
+            }
+            Act::Unread => {
+                let queued = Conversation::action_mark_unread(queue, shown_in.into(), ids)
+                    .await
+                    .map_err(|error| failed::<threads::MarkUnread>(&error))?;
+                (Some(queued.id), failed::<threads::MarkUnread>)
+            }
+            Act::Star | Act::Unstar | Act::Label(_) | Act::Unlabel(_) => {
+                let queued = match act {
+                    Act::Star => Conversation::action_star(queue, ids).await,
+                    Act::Unstar => Conversation::action_unstar(queue, ids).await,
+                    Act::Label(place) => Conversation::action_apply_label(queue, place.into(), ids).await,
+                    Act::Unlabel(place) => Conversation::action_remove_label(queue, place.into(), ids).await,
+                    _ => unreachable!("only labels here"),
+                }
+                .map_err(|error| failed::<threads::LabelAs>(&error))?;
+                (Some(queued.id), failed::<threads::LabelAs>)
+            }
+            Act::MoveTo(place) => {
+                let tether = self.context().user_stash().connection();
+                let undo = Conversation::action_move(&tether, queue, place.into(), ids).await.map_err(sdk)?;
+                let id = match undo {
+                    Some(Undo::ConversationsMoveTo(moved)) => Some(moved.id),
+                    _ => None,
+                };
+                (id, failed::<threads::Move>)
+            }
+            Act::Delete { from } => {
+                let queued = Conversation::action_delete(queue, from.into(), ids)
+                    .await
+                    .map_err(|error| failed::<threads::Delete>(&error))?;
+                (Some(queued.id), failed::<threads::Delete>)
             }
         };
         Ok(Pending { finished, id, failed })

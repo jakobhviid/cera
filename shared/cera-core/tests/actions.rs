@@ -10,7 +10,10 @@ use cera_core::mail::MailError;
 use cera_core::places::Kind;
 use cera_core::problem::Problem;
 use common::FakeProton;
-use mail_api::services::proton::response_data::{MessageCount, MessageMetadata};
+use mail_api::services::proton::common::ConversationId;
+use mail_api::services::proton::response_data::{
+    Conversation, ConversationCount, ConversationLabel, MessageCount, MessageMetadata,
+};
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::init::Params;
 use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};
@@ -86,4 +89,57 @@ async fn a_change_proton_refuses_is_put_back() {
     let refused = Problem::Refused { code: 2001, message: "Refused".into() };
     assert!(matches!(&result, Err(MailError::Proton(problem)) if *problem == refused), "{result:?}");
     assert_eq!(place_count(&account, Kind::Inbox).await, 1, "the store is as it was");
+}
+
+/// One unread thread in the inbox.
+async fn one_unread_thread() -> (FakeProton, Conversation) {
+    let params = Params {
+        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 1 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    let thread = Conversation {
+        id: ConversationId::from("c-1"),
+        subject: "A thread".to_owned(),
+        num_messages: 1,
+        num_unread: 1,
+        labels: vec![ConversationLabel {
+            id: LabelId::inbox(),
+            context_num_messages: 1,
+            context_num_unread: 1,
+            context_time: 1_700_000_000,
+            ..ConversationLabel::test_default()
+        }],
+        ..Conversation::test_default()
+    };
+    fake.proton.mock_get_conversations(vec![thread.clone()], 1..).await;
+    let mut message = message_body_test_message_simple().metadata;
+    message.conversation_id = thread.id.clone();
+    message.label_ids = vec![LabelId::inbox(), LabelId::all_mail()];
+    message.unread = true;
+    fake.proton.mock_get_messages().respond_with(vec![message]).await;
+    (fake, thread)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_a_thread_reaches_proton() {
+    let (fake, thread) = one_unread_thread().await;
+    fake.proton.mock_mark_conversation_read(vec![thread.id.clone()], vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    assert_eq!(threads.len(), 1);
+
+    let inbox = place_id(&account, Kind::Inbox).await;
+    account.act_on_threads(Act::Read, inbox, &[threads[0].id]).await.expect("read").done(WAIT).await.expect("Proton has it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_thread_to_the_trash_reaches_proton() {
+    let (fake, thread) = one_unread_thread().await;
+    fake.proton.mock_label_conversation(&LabelId::trash(), vec![thread.id.clone()], None, vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+
+    let (inbox, trash) = (place_id(&account, Kind::Inbox).await, place_id(&account, Kind::Trash).await);
+    account.act_on_threads(Act::MoveTo(trash), inbox, &[threads[0].id]).await.expect("moved").done(WAIT).await.expect("Proton has it");
 }
