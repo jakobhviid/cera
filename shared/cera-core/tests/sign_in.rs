@@ -8,7 +8,7 @@ use std::time::Duration;
 use base64::prelude::*;
 use cera_core::core::{Core, Paths, Server};
 use cera_core::keyring::InMemory;
-use cera_core::sign_in::SignInError;
+use cera_core::sign_in::{SignInError, SignedIn};
 use mail_core_common::test_utils::account::{TEST_USER_ID, testdata_user_secret};
 use mail_core_common::test_utils::users::{DEFAULT_USER, DEFAULT_USER_SETTINGS};
 use mail_core_common::test_utils::utils::mock_auth_endpoints;
@@ -80,18 +80,24 @@ async fn fork_pending(server: &MockServer, times: u64) {
 
 /// The person signed in on the page: the fork carries a session and the key passphrase.
 async fn fork_completed(server: &MockServer, payload: String) {
+    fork_completed_as(server, "forked-uid", 2, payload).await;
+}
+
+/// A fork that carries the session `uid`, answered once; a lower `priority` is matched first.
+async fn fork_completed_as(server: &MockServer, uid: &str, priority: u8, payload: String) {
     Mock::given(method("GET"))
         .and(path_regex(format!(r"/auth/v4/sessions/forks/{SELECTOR}$")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "Code": 1000,
-            "UID": "forked-uid",
+            "UID": uid,
             "UserID": TEST_USER_ID,
             "AccessToken": "forked-access",
             "RefreshToken": "forked-refresh",
             "Scopes": ["full", "self", "user", "loggedin", "mail", "calendar"],
             "Payload": payload,
         })))
-        .with_priority(2)
+        .with_priority(priority)
+        .up_to_n_times(1)
         .expect(1)
         .mount(server)
         .await;
@@ -99,8 +105,17 @@ async fn fork_completed(server: &MockServer, payload: String) {
 
 /// Whether Cera ended a session at Proton (`DELETE /auth/v4`), as signing out does.
 async fn session_ended_at_proton(server: &MockServer) -> bool {
+    !sessions_ended_at_proton(server).await.is_empty()
+}
+
+/// The sessions Cera ended at Proton, by the `x-pm-uid` each `DELETE /auth/v4` carried.
+async fn sessions_ended_at_proton(server: &MockServer) -> Vec<String> {
     let requests = server.received_requests().await.unwrap();
-    requests.iter().any(|request| request.method.as_str() == "DELETE" && request.url.path().ends_with("/auth/v4"))
+    requests
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE" && request.url.path().ends_with("/auth/v4"))
+        .map(|request| request.headers.get("x-pm-uid").map(|uid| uid.to_str().unwrap().to_owned()).unwrap_or_default())
+        .collect()
 }
 
 async fn open_core(server: &MockServer, folder: &tempfile::TempDir) -> Core {
@@ -173,6 +188,48 @@ async fn a_payload_under_another_key_is_refused() {
     assert!(matches!(result, Err(SignInError::Flow(_))), "{result:?}");
     assert!(core.account_ids().await.unwrap().is_empty());
     assert!(session_ended_at_proton(&server).await, "the forked session is ended at Proton");
+}
+
+/// Signs the test user in, then begins a second sign-in whose fork carries the session `second-uid` and the key
+/// passphrase `key_password`, and waits for it.
+async fn sign_in_twice(server: &MockServer, core: &Core, key_password: &str) -> Result<SignedIn, SignInError> {
+    let first = core.begin_sign_in().await.unwrap();
+    let (_, key, _) = page_reads(&first.url());
+    fork_completed(server, page_encrypts(&key, &self::key_password())).await;
+    first.wait(Duration::from_millis(10), Duration::from_secs(10)).await.expect("signed in");
+
+    let again = core.begin_sign_in().await.unwrap();
+    let (_, key, _) = page_reads(&again.url());
+    fork_completed_as(server, "second-uid", 3, page_encrypts(&key, key_password)).await;
+    again.wait(Duration::from_millis(10), Duration::from_secs(10)).await
+}
+
+/// The SDK keeps one session per account and replaces it as it pulls a fork. Signing in again to a signed-in account
+/// gives that account its own session back and ends only the new one at Proton (ARCHITECTURE.md, "Using the SDK").
+async fn the_account_keeps_its_session(server: &MockServer, core: &Core) {
+    assert_eq!(core.account_ids().await.unwrap(), [TEST_USER_ID], "the kept account stays");
+    assert_eq!(sessions_ended_at_proton(server).await, ["second-uid"], "only the new session is ended, once");
+    assert_eq!(core.session_ids(TEST_USER_ID).await.unwrap(), ["forked-uid"], "the account keeps its own session");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_sign_in_again_keeps_the_account() {
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let result = sign_in_twice(&server, &core, "not-the-passphrase").await;
+    assert!(matches!(result, Err(SignInError::Flow(_))), "{result:?}");
+    the_account_keeps_its_session(&server, &core).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_in_to_a_signed_in_account_says_so() {
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let result = sign_in_twice(&server, &core, &key_password()).await;
+    assert_eq!(result, Err(SignInError::AlreadySignedIn(TEST_USER_ID.to_owned())));
+    the_account_keeps_its_session(&server, &core).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

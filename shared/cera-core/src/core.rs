@@ -21,7 +21,7 @@ use mail_log_service::{Config as LogConfig, LogService};
 
 use crate::identity;
 use crate::keyring::{ForSdk, Keyring};
-use crate::sign_in::{DeviceCode, SignIn, SignInError};
+use crate::sign_in::{DeviceCode, Kept, SignIn, SignInError};
 
 /// How far the SDK's cache may grow, in bytes, before it evicts.
 const CACHE_SIZE: u64 = 512 << 20;
@@ -152,11 +152,11 @@ impl Core {
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
     /// page to open ([`SignIn`]).
     pub async fn begin_sign_in(&self) -> Result<SignIn, SignInError> {
-        let accounts_before = self.account_ids().await.map_err(|error| SignInError::Flow(error.to_string()))?;
+        let before = Kept::now(&self.mail).await?;
         let mut flow = self.mail.new_login_flow().await.map_err(|error| SignInError::Flow(error.to_string()))?;
         let code = flow.generate_sign_in_qr_code(true).await.map_err(SignInError::from_login)?;
         let code = DeviceCode::parse(&code)?;
-        Ok(SignIn::new(flow, code, Arc::clone(&self.mail), accounts_before.into_iter().collect()))
+        Ok(SignIn::new(flow, code, Arc::clone(&self.mail), before))
     }
 
     /// How often every account's event loop asks Proton for changes: [`EVENT_INTERVAL`] while a window is in use,
@@ -177,6 +177,17 @@ impl Core {
     /// The accounts kept, by their Proton user ID.
     pub async fn account_ids(&self) -> Result<Vec<String>, CoreError> {
         Ok(self.accounts().await?.into_iter().map(|account| account.user_id).collect())
+    }
+
+    /// The sessions kept for an account, by their Proton session IDs: one while all is well, since
+    /// [`Self::open_account`] opens the first.
+    pub async fn session_ids(&self, user_id: &str) -> Result<Vec<String>, CoreError> {
+        let sessions = self
+            .mail
+            .get_account_sessions(UserId::from(user_id.to_owned()))
+            .await
+            .map_err(|error| CoreError::Sdk(error.to_string()))?;
+        Ok(sessions.into_iter().map(|session| session.remote_id.to_string()).collect())
     }
 
     /// The accounts kept, signed in or not.

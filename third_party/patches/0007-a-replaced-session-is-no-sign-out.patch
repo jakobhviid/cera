@@ -1,0 +1,22 @@
+diff --git a/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs b/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
+index b32c2bb..bee0410 100644
+--- a/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
++++ b/project/mail/rust/core/core-common/src/context/services/session_observer_service.rs
+@@ -46,6 +46,17 @@ impl SessionObserverService {
+                         });
+                     }
+                     CoreSessionObserverNotification::Deleted(session_id, user_id) => {
++                        // An account keeps one session (`v005_unique_session_per_user`), so signing in again to it
++                        // replaces the session it had. That is no sign-out: the account still has a session, and
++                        // its data must stay.
++                        if ctx
++                            .get_account_sessions(user_id.clone())
++                            .await
++                            .is_ok_and(|sessions| !sessions.is_empty())
++                        {
++                            tracing::info!("User {user_id}'s session {session_id} has been replaced");
++                            continue;
++                        }
+                         tracing::info!("User {user_id}'s session {session_id} has been deleted");
+                         event_service.publish(UserSessionDeletedEvent {
+                             session_id,

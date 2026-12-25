@@ -6,7 +6,7 @@
 //! (the code), `packages/shared/lib/authentication/fork/clientID.ts` (the client ID) and
 //! `applications/account/src/app/public-app/fork/handleDesktopFork.ts` (the address).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -14,6 +14,8 @@ use mail_account_api::login::{LoginError, LoginFlow};
 use mail_api_shared::ApiServiceError;
 use mail_common::MailContext;
 use mail_core_api::services::proton::UserId;
+use mail_core_common::db::account::CoreSession;
+use mail_stash::orm::Model as _;
 use regex::Regex;
 use url::{Url, form_urlencoded};
 
@@ -60,6 +62,8 @@ pub enum SignInError {
     Offline(String),
     #[error("signing in failed: {0}")]
     Flow(String),
+    #[error("the account {0} is signed in already")]
+    AlreadySignedIn(String),
     #[error("nobody signed in on Proton's page in time")]
     TimedOut,
 }
@@ -103,8 +107,26 @@ pub struct SignIn {
     flow: LoginFlow,
     code: DeviceCode,
     mail: Arc<MailContext>,
-    /// The accounts kept before this sign-in began, so a failed one can remove what it left.
-    accounts_before: HashSet<String>,
+    /// What was kept before this sign-in pulled its fork, so a failed one can put it back.
+    before: Kept,
+}
+
+/// The accounts and sessions kept at one moment: the accounts by their Proton user IDs, and each account's session.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Kept {
+    accounts: HashSet<String>,
+    sessions: HashMap<String, CoreSession>,
+}
+
+impl Kept {
+    pub(crate) async fn now(mail: &MailContext) -> Result<Self, SignInError> {
+        let accounts = mail.get_accounts().await.map_err(|error| SignInError::Flow(error.to_string()))?;
+        let sessions = mail.get_sessions().await.map_err(|error| SignInError::Flow(error.to_string()))?;
+        Ok(Self {
+            accounts: accounts.into_iter().map(|account| account.remote_id.to_string()).collect(),
+            sessions: sessions.into_iter().map(|session| (session.account_id.to_string(), session)).collect(),
+        })
+    }
 }
 
 /// A signed-in account.
@@ -115,8 +137,8 @@ pub struct SignedIn {
 }
 
 impl SignIn {
-    pub(crate) fn new(flow: LoginFlow, code: DeviceCode, mail: Arc<MailContext>, accounts_before: HashSet<String>) -> Self {
-        Self { flow, code, mail, accounts_before }
+    pub(crate) fn new(flow: LoginFlow, code: DeviceCode, mail: Arc<MailContext>, before: Kept) -> Self {
+        Self { flow, code, mail, before }
     }
 
     /// The code the person matches on Proton's page.
@@ -134,19 +156,34 @@ impl SignIn {
     /// unlocks the account's keys, and kept the account and its session, encrypted with the keyring's key.
     ///
     /// A sign-in that fails after the fork was pulled (a payload that does not decrypt, a passphrase that does not
-    /// unlock the keys) leaves nothing: the SDK keeps the forked session as it pulls it, so the account it made is
-    /// removed, which also ends that session at Proton.
+    /// unlock the keys) leaves what was there before: the SDK keeps the forked session as it pulls it, so a new
+    /// account is removed, a kept account signed out stays signed out, and a kept account signed in gets its own
+    /// session back. Each forked session is ended at Proton.
+    ///
+    /// Signing in to an account that is signed in already gives [`SignInError::AlreadySignedIn`], and the account
+    /// keeps the session it had: the window shows that account instead.
     pub async fn wait(mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
-        let result = self.poll(every, timeout).await;
-        if result.is_err() {
-            self.remove_what_was_left().await;
+        match self.poll(every, timeout).await {
+            Ok(signed_in) if self.before.sessions.contains_key(&signed_in.user_id) => {
+                self.put_back(&signed_in.user_id).await;
+                Err(SignInError::AlreadySignedIn(signed_in.user_id))
+            }
+            Ok(signed_in) => Ok(signed_in),
+            Err(error) => {
+                self.remove_what_was_left().await;
+                Err(error)
+            }
         }
-        result
     }
 
     async fn poll(&mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
         let started = tokio::time::Instant::now();
         loop {
+            // The SDK replaces an account's session as it pulls the fork, so what it replaced is read just before;
+            // a session read at the start of a long wait could have renewed its tokens since.
+            if let Ok(kept) = Kept::now(&self.mail).await {
+                self.before = kept;
+            }
             self.flow
                 .check_host_device_confirmation()
                 .await
@@ -165,16 +202,54 @@ impl SignIn {
         }
     }
 
-    /// Removes the accounts this sign-in made, ending their sessions at Proton. An account that was kept before is
-    /// left alone (ROADMAP.md: signing in again to a kept account).
+    /// Removes what this sign-in made, ending each forked session at Proton too, so none is left open there that Cera
+    /// no longer knows.
     async fn remove_what_was_left(&self) {
         let Ok(accounts) = self.mail.get_accounts().await else { return };
         for account in accounts {
             let user_id = account.remote_id.to_string();
-            if !self.accounts_before.contains(&user_id) {
+            if !self.before.accounts.contains(&user_id) {
                 let _ = self.mail.delete_account(UserId::from(user_id)).await;
+            } else if self.before.sessions.contains_key(&user_id) {
+                self.put_back(&user_id).await;
+            } else {
+                self.end_new_session(&user_id).await;
             }
         }
+    }
+
+    /// Gives a signed-in account back the session the fork replaced (ARCHITECTURE.md, "Using the SDK"), and ends the
+    /// forked one at Proton. The kept session goes back first, so the account never stands without one, which the SDK
+    /// would take for a sign-out and clear its data.
+    async fn put_back(&self, user_id: &str) {
+        let Some(mut kept) = self.before.sessions.get(user_id).cloned() else { return };
+        let Some(forked) = self.session(user_id).await.filter(|session| session.remote_id != kept.remote_id) else {
+            return;
+        };
+        let core = self.mail.core_context();
+        // The forked session's client is made while its tokens are still kept, to end it after.
+        let api = core.new_api_session(Some(&forked)).await;
+        let restored = core.account_stash().connection().write_tx(async |tx| kept.save(tx).await).await;
+        if restored.is_err() {
+            return;
+        }
+        if let Ok(api) = api {
+            let _ = api.logout().await;
+        }
+    }
+
+    /// Ends the session a kept account that was signed out got from the fork: it is signed out again.
+    async fn end_new_session(&self, user_id: &str) {
+        let Some(session) = self.session(user_id).await else { return };
+        // `logout` asks Proton to end the session and then deletes it here, even when Proton could not be asked.
+        if let Ok(api) = self.mail.core_context().new_api_session(Some(&session)).await {
+            let _ = api.logout().await;
+        }
+    }
+
+    async fn session(&self, user_id: &str) -> Option<CoreSession> {
+        let sessions = self.mail.get_account_sessions(UserId::from(user_id.to_owned())).await.ok()?;
+        sessions.into_iter().next()
     }
 }
 

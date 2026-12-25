@@ -33,9 +33,10 @@ calendar's key and its parts merged, a weekly event expanded by `cera_calendar::
 reports an event made in Proton's web calendar. Open: the person's zone must reach the core by its IANA name (the
 platform's `Clock`); without one (a toolbox with no zone name) the range is asked for in UTC.
 
-1. **Signing in again to an account already kept** (Sign In Again) against Proton: a failed attempt must remove only
-   its own session, not the account. (The first sign-in works against Proton since 2026-12-25: browser, kept session,
-   reopened on the next run; ARCHITECTURE.md, "Signing in".)
+1. **Signing in again to an account already kept** (Sign In Again) against Proton. Against the fake server it is
+   done (2026-12-25): a failed attempt leaves each account as it was, and a sign-in to a signed-in account gives
+   `SignInError::AlreadySignedIn` and keeps its session (patch 0007, `SignIn::put_back`; ARCHITECTURE.md, "Using the
+   SDK"). Left: the same against Proton with a lab account, and Sign In Again for an account Proton signed out.
 2. **Mail's checks without Proton:** `OpenAccount::inbox`, `read`, `send` and `catch_up` have no automated tests;
    they need the fake server to answer the SDK's sync, message, draft and send requests.
 3. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab

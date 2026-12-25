@@ -126,7 +126,9 @@ the CAPTCHA is on Proton's page in the browser and needs nothing.
 
 **A session Proton ends** (a password or key change elsewhere, a revoked session) leaves the account in Cera, marked
 signed out, with Sign In Again, which runs the browser flow for that account and keeps its cache when the same user
-comes back.
+comes back. A sign-in that fails leaves each account as it was: a new one removed, a signed-out one still signed out,
+a signed-in one with its own session. Signing in on Proton's page to an account that is signed in already changes
+nothing; the window shows that account (`SignInError::AlreadySignedIn`).
 
 **What is kept, and where:** the SDK encrypts each account's tokens and key passphrase with one app-wide session key
 and stores them in its own `account.db`. Only that one key goes in the platform's keyring (Secret Service on Linux,
@@ -204,6 +206,7 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 5. every EXDATE line of an event kept: the iCal parser kept only the last, and Proton's web calendar writes one per
    excluded occurrence ("Calendar")
 6. a failed fork request passes Proton's answer on, rather than an invalid state ("Using the SDK")
+7. a session replaced by a new one for the same account is not taken for a sign-out ("Using the SDK")
 
 **`cera-core` builds on `mail-common`,** not on the SDK's top, `mail-uniffi`. `mail-uniffi` would bring UniFFI 0.29 and
 the whole iOS surface into Cera's Mac library, call `block_on` while making the session, and install a global tracing
@@ -225,6 +228,7 @@ yet.
 | The SDK writes its log only where a `tracing` subscriber is installed, which `mail-uniffi` does and Cera, under it, did not: the log folder stayed empty | `Core::open` installs the SDK's log file under the cache's `logs` (owner-only; `CERA_LOG` sets the filter), unless the process has a subscriber already |
 | Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first. *Open:* skip it when the loop polled moments ago |
 | `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (no test yet) |
+| An account keeps one session (a unique index), and the SDK replaces it as it pulls a fork, before the key passphrase is checked. Its session observer took the replaced session for a sign-out: it cleared the account's mail cache and ended every session it had, the new one too | Patch 0007 makes the observer act only when the account is left without a session. `SignIn` reads each account's session just before each poll; when the fork lands on a signed-in account, whether the sign-in then fails or not, it puts the account's session back first and then ends the forked one at Proton, once (tested). A sign-in to a signed-out account that fails ends its new session |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
 | A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |
 
