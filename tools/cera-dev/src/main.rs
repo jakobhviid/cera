@@ -35,6 +35,8 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+  cera-dev diagnostics <account> [on|off]
+                                whether the account lets Proton collect usage diagnostics, or change it
   cera-dev poll-interval <account> <seconds> <for> <then> <for>
                                 keep the account open, its event loop polling every <seconds> for <for> seconds,
                                 then every <then> for <for>; the log shows each poll with
@@ -57,6 +59,9 @@ fn main() -> ExitCode {
         ["accounts"] => run(accounts()),
         ["inbox", account] => run(inbox(account)),
         ["reaches", account] => run(reaches(account)),
+        ["diagnostics", account] => run(diagnostics(account, None)),
+        ["diagnostics", account, "on"] => run(diagnostics(account, Some(true))),
+        ["diagnostics", account, "off"] => run(diagnostics(account, Some(false))),
         ["threads", account] => run(threads(account)),
         ["thread", account, id] => match id.parse() {
             Ok(id) => run(thread(account, id)),
@@ -336,6 +341,18 @@ async fn reply(which: &str, id: u64, body: &str) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.reply(id, body, WAIT).await.map_err(|error| error.to_string())?;
     println!("Replied.");
+    Ok(())
+}
+
+/// The account's "Collect usage diagnostics", changed first when asked.
+async fn diagnostics(which: &str, collect: Option<bool>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    if let Some(collect) = collect {
+        account.set_usage_diagnostics(collect).await.map_err(|error| error.to_string())?;
+    }
+    let collect = account.usage_diagnostics().await.map_err(|error| error.to_string())?;
+    println!("Collect usage diagnostics: {}", if collect { "on" } else { "off" });
     Ok(())
 }
 

@@ -67,7 +67,11 @@ attachments are cleared when the core opens and closes.
   delay), and the SDK has the undo (`actions/draft/undo_send.rs`).
 - Notifications' decisions and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
-  reports to Proton follow it (decided 2026-12-25).
+  reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
+  and `set_usage_diagnostics` (the web app's `PUT core/v4/settings/telemetry`, its answer kept, so the SDK's
+  `TelemetryService` and `UserMetricService`, which read the stored setting before each report, follow at once);
+  tested against the fake, and turned off and on again for lab account A with `cera-dev diagnostics`. Left: the
+  switch in Preferences.
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
 - `cera-contacts`: creating and editing.
 - `cera-dev` covering each, and contract tests against the lab accounts.
