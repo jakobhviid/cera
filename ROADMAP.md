@@ -3,6 +3,20 @@
 Only what is left: to build, to check, and waiting for the maintainer. Finished work leaves this file (git's history
 keeps it).
 
+## Priority: following Proton's changes
+
+Once the current work is done, before more features: a method for when Proton changes its code or its API, to tell
+two versions apart, see what changed, and pinpoint what in Cera must change with it. It covers:
+- **The SDK** (`third_party/proton-sdk`, from the ProtonMail/clients mirror): the crates Cera builds on and the files
+  its patches touch.
+- **What Cera ports from WebClients:** recurrence, the calendar's layout, alarms, the sign-in page's address and
+  payload, the composer's markup. Each port should record its source path and revision, so a diff between two
+  revisions can be narrowed to what Cera actually took.
+- **The API itself:** the endpoints and fields Cera calls, checked by contract tests against the lab accounts.
+
+The result should be a tool (in `tools/`) that takes two revisions and reports, per Cera module, the upstream files
+that changed and the patches that no longer apply, plus a short procedure in `third_party/README.md`.
+
 ## M0: the core's foundation, proved end to end
 
 The first real step: Rust that talks to Proton from end to end, with no window. Each item settles a claim
@@ -52,6 +66,9 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
   the alarm changes in a calendar's events.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
+- What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
+  spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
+  and its reading should widen to them.
 - A rule repeating every minute or hour gives tens of thousands of occurrences in a month's view: whether to cap
   what a range returns, and how to say so honestly.
 
