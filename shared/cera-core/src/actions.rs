@@ -47,9 +47,18 @@ pub struct Pending {
     finished: ActionAwaiter,
     id: Option<ActionId>,
     failed: Failed,
+    undo: Option<Undo>,
 }
 
+/// What takes a move back ([`OpenAccount::take_back`]), for the window's Undo.
+pub struct TakeBack(Undo);
+
 impl Pending {
+    /// What takes the change back, for a move; taken once.
+    pub fn take_back(&mut self) -> Option<TakeBack> {
+        self.undo.take().map(TakeBack)
+    }
+
     /// Waits until Proton has the change, or refused it (the SDK then puts the store back as it was).
     pub async fn done(mut self, wait: Duration) -> Result<(), MailError> {
         let Some(id) = self.id else {
@@ -72,6 +81,7 @@ impl OpenAccount {
         // Listening before the action is queued, so its end cannot be missed.
         let finished = ActionAwaiter::new(queue);
         let ids: Vec<LocalMessageId> = ids.iter().map(|&id| LocalMessageId::from(id)).collect();
+        let mut undo = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
             Act::Read => {
                 let queued = Message::action_mark_read(queue, ids).await.map_err(|error| failed::<Read>(&error))?;
@@ -94,12 +104,13 @@ impl OpenAccount {
             }
             Act::MoveTo(place) => {
                 let tether = self.context().user_stash().connection();
-                let undo = Message::action_move(&tether, queue, place.into(), ids).await.map_err(sdk)?;
-                let id = match undo {
+                let moved = Message::action_move(&tether, queue, place.into(), ids).await.map_err(sdk)?;
+                let id = match &moved {
                     Some(Undo::MessagesMoveTo(moved)) => Some(moved.id),
                     // Nothing to move (all there already), or a category's move, which the SDK makes per thread.
                     _ => None,
                 };
+                undo = moved;
                 (id, failed::<Move>)
             }
             Act::Delete { from } => {
@@ -108,7 +119,7 @@ impl OpenAccount {
                 (Some(queued.id), failed::<Delete>)
             }
         };
-        Ok(Pending { finished, id, failed })
+        Ok(Pending { finished, id, failed, undo })
     }
 
     /// Does `act` to the threads `ids` ([`crate::threads::ThreadRow::id`]) as shown in the place `shown_in` (reading
@@ -118,6 +129,7 @@ impl OpenAccount {
         let queue = self.context().action_queue();
         let finished = ActionAwaiter::new(queue);
         let ids: Vec<LocalConversationId> = ids.iter().map(|&id| LocalConversationId::from(id)).collect();
+        let mut undo = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
             Act::Read => {
                 let queued = Conversation::action_mark_read(queue, shown_in.into(), ids)
@@ -144,11 +156,12 @@ impl OpenAccount {
             }
             Act::MoveTo(place) => {
                 let tether = self.context().user_stash().connection();
-                let undo = Conversation::action_move(&tether, queue, place.into(), ids).await.map_err(sdk)?;
-                let id = match undo {
+                let moved = Conversation::action_move(&tether, queue, place.into(), ids).await.map_err(sdk)?;
+                let id = match &moved {
                     Some(Undo::ConversationsMoveTo(moved)) => Some(moved.id),
                     _ => None,
                 };
+                undo = moved;
                 (id, failed::<threads::Move>)
             }
             Act::Delete { from } => {
@@ -158,6 +171,13 @@ impl OpenAccount {
                 (Some(queued.id), failed::<threads::Delete>)
             }
         };
-        Ok(Pending { finished, id, failed })
+        Ok(Pending { finished, id, failed, undo })
+    }
+
+    /// Takes a move back: cancelled if Proton has not got it yet, moved back (and unread again, as it was)
+    /// otherwise. Returns once the store has it.
+    pub async fn take_back(&self, take_back: TakeBack) -> Result<(), MailError> {
+        let mut tether = self.context().user_stash().connection();
+        take_back.0.undo(self.context().action_queue(), &mut tether).await.map_err(sdk)
     }
 }

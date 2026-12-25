@@ -143,3 +143,36 @@ async fn moving_a_thread_to_the_trash_reaches_proton() {
     let (inbox, trash) = (place_id(&account, Kind::Inbox).await, place_id(&account, Kind::Trash).await);
     account.act_on_threads(Act::MoveTo(trash), inbox, &[threads[0].id]).await.expect("moved").done(WAIT).await.expect("Proton has it");
 }
+
+/// Waits until Proton was asked `PUT path` `times` times.
+async fn asked(fake: &FakeProton, path: &str, times: usize) {
+    let started = std::time::Instant::now();
+    while fake.requests("PUT", path).await.len() < times {
+        assert!(started.elapsed() < WAIT, "Proton was not asked PUT {path}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A move Proton has already is taken back by moving back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_is_taken_back() {
+    let (fake, message) = one_unread().await;
+    fake.proton.mock_label_messages(&LabelId::archive(), vec![message.id.clone()]).await;
+    fake.proton.mock_unlabel_messages(&LabelId::archive(), vec![message.id.clone()], vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::inbox(), vec![message.id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+
+    let archive = place_id(&account, Kind::Archive).await;
+    let mut pending = account.act(Act::MoveTo(archive), &[inbox[0].id]).await.expect("moved");
+    let take_back = pending.take_back().expect("a move can be taken back");
+    pending.done(WAIT).await.expect("Proton has it");
+    assert_eq!(place_count(&account, Kind::Inbox).await, 0);
+
+    account.take_back(take_back).await.expect("taken back");
+    assert_eq!(place_count(&account, Kind::Inbox).await, 1, "back in the inbox, unread");
+    // The SDK takes it back as Archive's label removed and Inbox's added. (Archiving left it unread, so nothing
+    // marks it unread again.)
+    asked(&fake, "/mail/v4/messages/unlabel", 1).await;
+    asked(&fake, "/mail/v4/messages/label", 2).await;
+}
