@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared/cera-core", "tools/cera-dev"]
+members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev"]
 # Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
 exclude = ["third_party/proton-sdk"]
 
