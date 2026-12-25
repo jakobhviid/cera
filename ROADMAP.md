@@ -75,7 +75,11 @@ attachments are cleared when the core opens and closes.
   back with `Pending::take_back` and `OpenAccount::take_back` (cancelled when Proton has not got it yet, moved back
   otherwise; tested). Folders and labels made, edited and deleted (`create_folder`, `create_label`, `edit_folder`,
   `edit_label`, `delete_place`, in Proton's 20 colours, `places::palette`); tested against the fake, and a label made
-  and deleted again for lab account A. Left: each row's pending mark.
+  and deleted again for lab account A. Each row's pending mark: decided (2026-12-25) that a window marks the rows it
+  acted on while it holds their `Pending`; the SDK keeps no per-message flag, only its queue's private keys, so the
+  core adds none (reversible: a queued action that outlives a restart then shows no mark). Search the same day:
+  `OpenAccount::search` (the SDK's hybrid search, the store and Proton's `Keyword`), tested against the fake and run
+  for lab account A with `cera-dev search`.
   Undo after a send, the core's part done (2026-12-25): `send` and `reply` return `Sent { id, undo_until }` (the
   result's `undo_timestamp`), and `OpenAccount::undo_send` queues the SDK's undo and waits for Proton's answer,
   `MailError::TooLateToUndo` once delivered (tested against the fake; against Proton, lab account A sent to B and

@@ -29,6 +29,8 @@ usage:
                                 make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
   cera-dev delete-place <account> <id>
                                 delete a folder or label; its messages stay in their other places
+  cera-dev search <account> <words>
+                                the newest messages that match, from the store and Proton
   cera-dev messages <account> <place>
                                 the newest messages in a place
   cera-dev act <account> <what> <id>
@@ -76,6 +78,7 @@ fn main() -> ExitCode {
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["places", account] => run(places(account)),
+        ["search", account, words] => run(search(account, words)),
         ["make-folder", account, name, colour] => run(make_place(account, name, colour, true)),
         ["make-label", account, name, colour] => run(make_place(account, name, colour, false)),
         ["delete-place", account, id] => match id.parse() {
@@ -314,6 +317,14 @@ async fn delete_place(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.delete_place(id).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Deleted place {id}.");
+    Ok(())
+}
+
+async fn search(which: &str, words: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let rows = account.search(words, INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
+    print_rows(&rows, "Nothing matches.");
     Ok(())
 }
 

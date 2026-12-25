@@ -617,3 +617,17 @@ async fn catching_up_with_nothing_new_is_quick() {
     // The SDK's own forced poll waits 1.5 s at least.
     assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 }
+
+/// A search asks Proton (with the words as its `Keyword`) and lists what it finds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_lists_what_proton_finds() {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    let old = inbox_message("m-old", "Old", "a@example.com", 1_700_000_100, false);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![old]).await;
+    let found = inbox_message("m-found", "Your invoice", "b@example.com", 1_700_000_200, true);
+    fake.proton.mock_get_messages().given_keyword("invoice").respond_with(vec![found]).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let rows = account.search("invoice", 10, WAIT).await.expect("the search");
+    assert_eq!(subjects(&rows), ["Your invoice"]);
+}

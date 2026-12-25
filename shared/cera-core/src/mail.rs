@@ -152,6 +152,17 @@ impl OpenAccount {
         self.messages(label.id().as_u64(), count, wait).await
     }
 
+    /// The newest messages that match `words`, in every place but Spam and Trash (unless the person's settings
+    /// include them), at most `count`: what the store has, and what Proton finds.
+    pub async fn search(&self, words: &str, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
+        let options = mail_common::datatypes::SearchOptions::from(words);
+        let (scroller, handle) =
+            MailScroller::search(Arc::downgrade(self.context()), options, count, None).await.map_err(sdk)?;
+        let messages = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
+        drop(scroller);
+        Ok(messages.into_iter().take(count).map(row).collect())
+    }
+
     /// The newest messages in a place ([`crate::places::Place::id`]), at most `count`, fetched from Proton when the
     /// SDK has not got them yet.
     pub async fn messages(&self, place: u64, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
