@@ -26,6 +26,9 @@ usage:
   cera-dev places <account>     the account's system places, folders and labels, with their counts
   cera-dev messages <account> <place>
                                 the newest messages in a place
+  cera-dev act <account> <what> <id>
+                                do something to a message and wait for Proton: read, unread, star, unstar,
+                                move:<place>, label:<place>, unlabel:<place>, delete:<place>
   cera-dev read <account> <id>  a message's body, decrypted
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
@@ -66,6 +69,11 @@ fn main() -> ExitCode {
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["places", account] => run(places(account)),
+        ["act", account, what, id] => match (parse_act(what), id.parse()) {
+            (Some(what), Ok(id)) => run(act(account, what, id)),
+            (None, _) => fail(format!("not something to do: {what}")),
+            (_, Err(_)) => fail(format!("not a message ID: {id}")),
+        },
         ["messages", account, place] => match place.parse() {
             Ok(place) => run(messages(account, place)),
             Err(_) => fail(format!("not a place ID: {place}")),
@@ -223,6 +231,38 @@ fn print_rows(rows: &[cera_core::mail::MessageRow], empty: &str) {
         let unread = if row.unread { "*" } else { " " };
         println!("{unread} {:>6}  {}  {}  {}", row.id, row.time, row.from, row.subject);
     }
+}
+
+fn parse_act(what: &str) -> Option<cera_core::actions::Act> {
+    use cera_core::actions::Act;
+    Some(match what.split_once(':') {
+        None => match what {
+            "read" => Act::Read,
+            "unread" => Act::Unread,
+            "star" => Act::Star,
+            "unstar" => Act::Unstar,
+            _ => return None,
+        },
+        Some((verb, place)) => {
+            let place = place.parse().ok()?;
+            match verb {
+                "move" => Act::MoveTo(place),
+                "label" => Act::Label(place),
+                "unlabel" => Act::Unlabel(place),
+                "delete" => Act::Delete { from: place },
+                _ => return None,
+            }
+        }
+    })
+}
+
+async fn act(which: &str, what: cera_core::actions::Act, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let pending = account.act(what, &[id]).await.map_err(|error| error.to_string())?;
+    pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Done: {what:?}.");
+    Ok(())
 }
 
 async fn places(which: &str) -> Result<(), String> {

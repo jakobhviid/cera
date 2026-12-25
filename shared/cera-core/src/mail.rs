@@ -91,7 +91,7 @@ pub(crate) fn sdk<E: std::error::Error + 'static>(error: E) -> MailError {
     classify(&error)
 }
 
-fn classify(error: &(dyn std::error::Error + 'static)) -> MailError {
+pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> MailError {
     match Problem::of(error) {
         Some(problem) => MailError::Proton(problem),
         None => MailError::Sdk(error.to_string()),
@@ -100,7 +100,7 @@ fn classify(error: &(dyn std::error::Error + 'static)) -> MailError {
 
 /// The error of an action `T` that the SDK's queue ran: the queue's own error shows the action's but hides it from
 /// `source()`, so the [`Problem`] behind it would not be found.
-fn action_error<'a, T>(error: &'a (dyn std::error::Error + 'static)) -> &'a (dyn std::error::Error + 'static)
+pub(crate) fn action_error<'a, T>(error: &'a (dyn std::error::Error + 'static)) -> &'a (dyn std::error::Error + 'static)
 where
     T: Action<UserDb>,
     T::Error: std::error::Error + 'static,
