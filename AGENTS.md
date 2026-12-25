@@ -48,8 +48,17 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 `cera-bridge`), `linux/` (`cera-linux`, the app `cera`), `mac/`, `tools/` (`cera-dev`), and `third_party/proton-sdk/`
 (Proton's SDK, vendored and patched: `third_party/README.md` lists the revision and the patches; change it only through them).
 
-Build in a Fedora toolbox, as Vox Nubis does (its AGENTS.md, "Development environment", has the packages and the
-linker override). The window also needs `webkitgtk6.0-devel`.
+Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
+`gcc-c++`, `cmake`, `perl` and `sqlite-devel` (the SDK links the system's SQLite); the window will also need
+`gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. A global cargo linker the toolbox lacks is overridden with
+the environment, as in Vox Nubis:
+
+```sh
+toolbox run -c cera bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
+  CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar; cargo test --workspace'
+```
+
+Keep `CARGO_TARGET_DIR` on disk (the default `target/`), never in `/tmp`: a debug build of the SDK fills a tmpfs.
 
 **There is no CI service.** Everything runs locally: the gate before each push, the contract checks against the lab
 accounts, and releases, built on the maintainer's machines and uploaded to GitHub releases with `gh`.

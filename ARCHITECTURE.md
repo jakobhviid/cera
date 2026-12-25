@@ -96,7 +96,8 @@ and passkeys and SSO would never work. It stays in the SDK; Cera does not use it
 **The client identity** (`x-pm-appversion`, `<platform>-<product>@<version>`, and the fork's client ID) must be one
 Proton accepts. Proton's page accepts its own apps' IDs (`linux-mail`, `macos-mail`) and the pattern
 `external-<product>[-<section>]`. Cera sends an honest one, `external-mail-cera` or `external-mail`, with Cera's own
-version. *Unverified* which the API accepts, and whether the session then reaches calendar and contacts (ROADMAP.md,
+version. `muon` parses the `external` platform and a product with a section only with its `other-platform` and
+`other-product` features, which Cera turns on (checked). *Unverified* which the API accepts, and whether the session then reaches calendar and contacts (ROADMAP.md,
 M0). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
 takes on its own: if Proton refuses every honest identity, that is the maintainer's decision (ROADMAP.md). Which
 identity Cera sends is decided once, in the core.
@@ -149,7 +150,8 @@ since a dependency's `.cargo/config.toml` and `[patch]` entries are not read fro
 - Cera's `Cargo.lock` starts as a copy of the SDK's and moves only on purpose: a fresh resolve moves hundreds of
   versions, Proton's own crypto among them.
 
-The SDK is 18 MB of source. The eleven crates it takes from Proton's own Cargo registry
+The SDK is 18 MB of source. It links the system's SQLite (`sqlite-devel` to build, the library at run
+time), which the packages declare. The eleven crates it takes from Proton's own Cargo registry
 (`rust-registry.proton.me`, public: `proton-crypto`, `proton-srp`, `muon` and others) are fetched as dependencies, not
 vendored: `muon-proc` and two others carry no license field, so Cera does not redistribute their source, and
 `muon-proc` is a build-time macro that never ships in a binary. A local `cargo vendor` cache, not committed, guards
@@ -372,8 +374,15 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 - **Contract checks against the lab's Proton accounts:** two throwaway accounts the maintainer made, run locally with
   `cera-dev` and the contract tests, never against a person's own account. A kept session is reused, so a run does not
   sign in again (AGENTS.md). Sending between the two accounts covers invitations and shared calendars.
-- **A fake Proton server** for tests that must not touch Proton: Proton's `go-proton-api` (MIT) has one. *Unverified*
-  how much of mail and calendar it covers (ROADMAP.md).
+- **Mocks in Rust for tests that must not touch Proton,** with what the SDK already has for its own tests: wiremock
+  mocks and fixtures (the `test-utils` and `mocks` features; conversations, the scroller, v6 events, drafts and
+  sending, contacts, calendar requests) and `muon`'s small SRP server. The SDK is pointed at them with
+  `EnvId::new_custom_url`; a custom address has no certificate pins, so nothing is turned off for it. The fork sign-in
+  is mocked the same way, the test playing Proton's page with payloads from `tools/fork-vectors/`. Shapes the SDK's
+  fixtures lack are recorded from the lab accounts' contract runs and replayed.
+  **Not chosen: Proton's fake server** (`go-proton-api`, Go). Checked: muon signs in to it over SRP only after two
+  fixes to it, and past sign-in it has no forks, no v6 events, no conversations and no calendar, and its responses do
+  not parse as the SDK's types. Making it fit would be a second Proton backend to keep in step.
 - **The windows** on Erebus's GNOME VM and the Mac, as Vox Nubis does: a screenshot after each action.
 - **No CI service.** Builds and checks run on the maintainer's machines, which are faster; releases are built there
   and uploaded to GitHub releases (below).

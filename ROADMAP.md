@@ -16,15 +16,15 @@ ARCHITECTURE.md marks *unverified*.
 3. **`cera-dev sign-in`:** the desktop fork through the default browser with a lab account, through
    `check_host_device_confirmation` and `to_user_session`; patch 3 (the payload with `"fork"`) and `pv=3`, or `pv=1`
    without it; the session key in the keyring; the session kept and reused.
-4. **The client identity:** whether Proton accepts `external-mail-cera` or `external-mail` with Cera's version, and
-   whether the session then reaches calendar and contacts endpoints.
+4. **The client identity:** whether Proton accepts `external-mail-cera` or `external-mail` with Cera's version
+   (`muon`'s `other-platform` and `other-product` on), and whether the session then reaches calendar and contacts
+   endpoints.
 5. **`cera-dev` reads and writes mail:** list the inbox of each of two accounts, open and decrypt a thread, send
    between the accounts, watch the event loop bring it in.
 6. **Calendar's ground:** list calendars and one week of events through the SDK's session and calendar crates,
    decrypted, occurrences expanded by the SDK's iCal; poll one calendar's `modelevents`.
 7. **Patch 4:** the event loop's interval changed while it runs.
-8. **The fake server:** what go-proton-api's server covers for mail, contacts and calendar.
-9. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
+8. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 
 ## M1: the core
