@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 mail-common = { workspace = true }
+mail-stash = { workspace = true }
 mail-core-common = { workspace = true }
 mail-core-api = { workspace = true }
 mail-account-api = { workspace = true }
@@ -22,6 +23,7 @@ thiserror = { workspace = true }
 url = { workspace = true }
 kuchikiki = { workspace = true }
 secrecy = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 mail-core-common = { workspace = true, features = ["test-utils"] }

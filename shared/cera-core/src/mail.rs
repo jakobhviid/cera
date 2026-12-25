@@ -1,0 +1,160 @@
+//! An open account's mail, as the SDK keeps it (ARCHITECTURE.md, "Mail"): the inbox through the SDK's scroller, a
+//! message's body decrypted, and a message sent through its draft and action queue. The first ground for the windows,
+//! checked against Proton with `cera-dev`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use mail_common::datatypes::{LocalMessageId, SystemLabelId};
+use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
+use mail_common::draft::recipients::RecipientEntry;
+use mail_common::draft::{Draft, RecipientGroupId};
+use mail_common::models::Message;
+use mail_common::{MailScroller, ScrollerListUpdate, ScrollerUpdate};
+use mail_core_api::services::proton::LabelId;
+use mail_muon::GET;
+use mail_muon::http::HttpReqExt as _;
+use mail_core_common::models::{Label, ModelIdExtension as _};
+use mail_stash::orm::Model as _;
+
+use crate::core::{CoreError, OpenAccount};
+
+/// One message in a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageRow {
+    /// The SDK's local ID, for [`OpenAccount::read`].
+    pub id: u64,
+    pub from: String,
+    pub subject: String,
+    /// Seconds since the Unix epoch.
+    pub time: u64,
+    pub unread: bool,
+}
+
+/// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
+#[derive(Clone, Debug)]
+pub struct ReadMessage {
+    pub from: String,
+    pub mime_type: String,
+    pub body: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailError {
+    #[error(transparent)]
+    Core(#[from] CoreError),
+    #[error("the SDK: {0}")]
+    Sdk(String),
+    #[error("Proton did not answer within {0:?}")]
+    Timeout(Duration),
+    #[error("sending failed: {0}")]
+    Send(String),
+}
+
+fn sdk(error: impl std::fmt::Display) -> MailError {
+    MailError::Sdk(error.to_string())
+}
+
+impl OpenAccount {
+    /// Asks Proton for the account's changes once and applies them, as the event loop does on its interval: for a
+    /// short run (`cera-dev`) that would end before the loop's first poll.
+    pub async fn catch_up(&self, wait: Duration) -> Result<(), MailError> {
+        tokio::time::timeout(wait, self.context().force_event_loop_poll_and_wait())
+            .await
+            .map_err(|_| MailError::Timeout(wait))?
+            .map_err(sdk)
+    }
+
+    /// Proton's answer code (1000 for success) to one `GET path` through the account's session: whether the session
+    /// reaches a product's endpoints (ROADMAP.md, M0).
+    pub async fn reaches(&self, path: &str) -> Result<u64, MailError> {
+        let response = GET!("{path}").send_with(self.context().session()).await.map_err(sdk)?;
+        let body: serde_json::Value = response.into_body_json().map_err(sdk)?;
+        body.get("Code").and_then(serde_json::Value::as_u64).ok_or_else(|| MailError::Sdk(format!("{path}: no Code")))
+    }
+
+    /// The newest messages in the inbox, at most `count`, fetched from Proton when the SDK has not got them yet.
+    pub async fn inbox(&self, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
+        let context = self.context();
+        let tether = context.user_stash().connection();
+        let label = Label::find_by_remote_id(LabelId::inbox(), &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk("the account has no inbox label".into()))?;
+        let (scroller, handle) =
+            MailScroller::messages(Arc::downgrade(context), label.id(), count, None).await.map_err(sdk)?;
+        scroller.fetch_more(None).map_err(sdk)?;
+        let messages = tokio::time::timeout(wait, async {
+            loop {
+                let update = handle.updates.recv_async().await.map_err(sdk)?;
+                match update {
+                    ScrollerUpdate::List(
+                        ScrollerListUpdate::Append { items, .. } | ScrollerListUpdate::ReplaceFrom { items, .. },
+                    ) => return Ok(items),
+                    ScrollerUpdate::List(ScrollerListUpdate::None { .. }) => return Ok(Vec::new()),
+                    ScrollerUpdate::Error { error, .. } => return Err(sdk(error)),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| MailError::Timeout(wait))??;
+        scroller.terminate();
+        Ok(messages.into_iter().take(count).map(row).collect())
+    }
+
+    /// A message's body, decrypted; fetched from Proton when the SDK has not got it yet.
+    pub async fn read(&self, id: u64) -> Result<ReadMessage, MailError> {
+        let (from, body) =
+            Message::message_body_with_sender(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
+        if let Some(error) = body.decryption_error {
+            return Err(MailError::Sdk(format!("the body could not be decrypted: {error}")));
+        }
+        Ok(ReadMessage {
+            from: from.as_clear_text_str().to_owned(),
+            mime_type: format!("{:?}", body.mime_type),
+            body: body.body,
+        })
+    }
+
+    /// Sends a plain message from the account's default address, and waits until Proton has it (or refused it).
+    pub async fn send(&self, to: &str, subject: &str, body: &str, wait: Duration) -> Result<(), MailError> {
+        let context = self.context();
+        let mut results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
+            .await
+            .map_err(sdk)?;
+        let draft = Draft::empty(context).await.map_err(sdk)?;
+        draft.add_single_recipient(RecipientGroupId::To, RecipientEntry::new(to)).await.map_err(sdk)?;
+        draft.set_subject(subject.to_owned()).await.map_err(sdk)?;
+        draft.set_body(body.to_owned()).await.map_err(sdk)?;
+        draft.send().await.map_err(sdk)?;
+        let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Send("the draft has no ID".into()))?;
+        tokio::time::timeout(wait, async {
+            loop {
+                for result in results.next().await.map_err(sdk)? {
+                    if result.local_message_id != id {
+                        continue;
+                    }
+                    if let Some(error) = result.error {
+                        return Err(MailError::Send(format!("{error:?}")));
+                    }
+                    if result.remote_message_id.is_some() {
+                        return Ok(());
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|_| MailError::Timeout(wait))?
+    }
+}
+
+fn row(message: Message) -> MessageRow {
+    MessageRow {
+        id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+        from: message.sender.address.as_clear_text_str().to_owned(),
+        subject: message.subject,
+        time: message.time.as_u64(),
+        unread: message.unread,
+    }
+}

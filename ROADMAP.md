@@ -18,13 +18,19 @@ Left:
 The first real step: Rust that talks to Proton from end to end, with no window. Each item settles a claim
 ARCHITECTURE.md marks *unverified*.
 
+Checked against Proton on 2026-12-25 with the two lab accounts (`cera-dev`): the session reaches Mail, Calendar and
+Contacts (`reaches`); each inbox lists, a message's body decrypts, a message sent from each account arrives in the
+other's inbox (`inbox`, `read`, `send`). A short run must ask for events itself (`catch_up`) before it lists: the
+SDK's list comes from its cache, and the loop's first poll would come after the run ends.
+
 1. **Signing in again to an account already kept** (Sign In Again) against Proton: a failed attempt must remove only
    its own session, not the account. (The first sign-in works against Proton since 2026-12-25: browser, kept session,
    reopened on the next run; ARCHITECTURE.md, "Signing in".)
-2. **Whether the session reaches calendar and contacts** endpoints with Cera's identity, `linux-mail-cera` (Proton
-   refuses `external-mail-cera`; ARCHITECTURE.md, "Signing in").
-3. **`cera-dev` reads and writes mail:** list the inbox of each of two accounts, open and decrypt a thread, send
-   between the accounts, watch the event loop bring it in.
+2. **Mail's checks without Proton:** `OpenAccount::inbox`, `read`, `send` and `catch_up` have no automated tests;
+   they need the fake server to answer the SDK's sync, message, draft and send requests.
+3. **Threads:** `cera-dev` lists the inbox as messages; conversations (the SDK's conversation scroller) and a reply
+   in a thread are not tried yet.
+
 4. **Calendar's ground:** list calendars and one week of events through the SDK's session and calendar crates,
    decrypted, occurrences expanded by the SDK's iCal; poll one calendar's `modelevents`.
 5. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab

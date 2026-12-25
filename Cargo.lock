@@ -569,6 +569,7 @@ dependencies = [
  "mail-issue-reporter-service",
  "mail-log-service",
  "mail-muon",
+ "mail-stash",
  "proton-crypto-subtle",
  "regex",
  "secrecy",

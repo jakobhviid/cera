@@ -72,8 +72,13 @@ pub struct Account {
 /// An account opened from its session.
 pub struct OpenAccount {
     pub user_id: String,
-    #[allow(dead_code)]
     context: Arc<MailUserContext>,
+}
+
+impl OpenAccount {
+    pub(crate) fn context(&self) -> &Arc<MailUserContext> {
+        &self.context
+    }
 }
 
 /// The running core.

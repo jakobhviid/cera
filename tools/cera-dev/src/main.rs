@@ -10,14 +10,24 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use cera_core::core::{Core, Paths, Server};
+use std::time::Duration;
+
+use cera_core::core::{Core, OpenAccount, Paths, Server};
 use cera_core::sign_in::{POLL_INTERVAL, SIGN_IN_TIMEOUT};
 
 const USAGE: &str = "\
 usage:
   cera-dev sign-in              sign an account in through Proton's page in a browser, and open it
   cera-dev accounts             list the accounts kept, and open each from its session
-  cera-dev sign-in-url <code>   the page's address for a device code";
+  cera-dev sign-in-url <code>   the page's address for a device code
+  cera-dev inbox <account>      the newest messages in the account's inbox
+  cera-dev read <account> <id>  a message's body, decrypted
+  cera-dev send <account> <to> <subject> <body>
+                                send a plain message, and wait until Proton has it
+
+  cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+
+<account> is an account's address, name or Proton user ID.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +42,13 @@ fn main() -> ExitCode {
         },
         ["sign-in"] => run(sign_in()),
         ["accounts"] => run(accounts()),
+        ["inbox", account] => run(inbox(account)),
+        ["reaches", account] => run(reaches(account)),
+        ["read", account, id] => match id.parse() {
+            Ok(id) => run(read(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["send", account, to, subject, body] => run(send(account, to, subject, body)),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -110,4 +127,86 @@ async fn accounts() -> Result<(), String> {
         }
     }
     if failed { Err("an account did not open".into()) } else { Ok(()) }
+}
+
+/// How long a command waits for Proton.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// How many messages `inbox` lists.
+const INBOX_ROWS: usize = 20;
+
+/// Opens the kept account `which` names (its address, name or user ID).
+async fn open_account(core: &Core, which: &str) -> Result<OpenAccount, String> {
+    let accounts = core.accounts().await.map_err(|error| error.to_string())?;
+    let account = accounts
+        .iter()
+        .find(|account| {
+            account.user_id == which
+                || account.name == which
+                || account.name.split('@').next() == Some(which)
+                || account.display_name.as_deref() == Some(which)
+        })
+        .ok_or_else(|| format!("no kept account is {which}"))?;
+    core.open_account(&account.user_id, false).await.map_err(|error| error.to_string())
+}
+
+async fn inbox(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    let rows = account.inbox(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
+    if rows.is_empty() {
+        println!("The inbox is empty.");
+    }
+    for row in rows {
+        let unread = if row.unread { "*" } else { " " };
+        println!("{unread} {:>6}  {}  {}  {}", row.id, row.time, row.from, row.subject);
+    }
+    Ok(())
+}
+
+async fn read(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let message = account.read(id).await.map_err(|error| error.to_string())?;
+    println!("From: {}", message.from);
+    println!("Type: {}", message.mime_type);
+    println!();
+    println!("{}", message.body);
+    Ok(())
+}
+
+async fn send(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.send(to, subject, body, WAIT).await.map_err(|error| error.to_string())?;
+    println!("Sent to {to}.");
+    Ok(())
+}
+
+/// One cheap read per product, each the list a window starts from.
+const PRODUCTS: [(&str, &str); 3] = [
+    ("Mail", "/mail/v4/messages/count"),
+    ("Calendar", "/calendar/v1"),
+    ("Contacts", "/contacts/v4/contacts"),
+];
+
+async fn reaches(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let mut failed = false;
+    for (product, path) in PRODUCTS {
+        match account.reaches(path).await {
+            Ok(1000) => println!("{product}: reached"),
+            Ok(code) => {
+                failed = true;
+                println!("{product}: Proton answered {code}");
+            }
+            Err(error) => {
+                failed = true;
+                println!("{product}: {error}");
+            }
+        }
+    }
+    if failed { Err("a product was not reached".into()) } else { Ok(()) }
 }

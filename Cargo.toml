@@ -26,6 +26,7 @@ kuchikiki = "=0.8.2"
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
+mail-stash = { path = "third_party/proton-sdk/project/mail/rust/shared/stash" }
 mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }
 mail-core-api = { path = "third_party/proton-sdk/project/mail/rust/core/core-api" }
 mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }

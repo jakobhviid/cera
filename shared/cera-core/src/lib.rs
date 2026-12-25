@@ -13,6 +13,7 @@ pub mod composer;
 pub mod core;
 pub mod identity;
 pub mod keyring;
+pub mod mail;
 pub mod sign_in;
 pub mod views;
 
