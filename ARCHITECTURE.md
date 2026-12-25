@@ -138,7 +138,7 @@ already shaped like Vox Nubis's 3.0.0 store (a database per account as the truth
 queued actions applied at once). Writing it again would take months and would drift from Proton's behaviour.
 
 **How Cera holds it:** vendored in this repository, under `third_party/proton-sdk/`, at a pinned revision of Proton's
-public mirror, with Cera's patches committed on top (below) and listed in that folder's README.
+public mirror, with Cera's patches committed on top (below) and listed in `third_party/README.md`.
 
 Vendoring, rather than a fork in another repository, keeps the patches in Cera's history and a build in one clone.
 The SDK keeps its own workspace inside Cera's, and Cera's root carries what that workspace would otherwise give it,
@@ -172,7 +172,7 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
   desktop mail client. On Linux that leans on disk encryption, on the Mac on the app's container and FileVault.
   Whether that is enough is for the maintainer to decide (ROADMAP.md).
 
-**Cera's patches to the SDK,** each small and listed in `third_party/proton-sdk/README.md`:
+**Cera's patches to the SDK,** each small and listed in `third_party/README.md`:
 1. the workspace manifest trimmed of the crates the mirror leaves out
 2. the internal crates.io proxy removed
 3. the fork payload also decrypted with the associated data `"fork"` ("Signing in")

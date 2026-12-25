@@ -1,0 +1,3 @@
+# Proton's public Cargo registry, which the SDK's crates depend on (ARCHITECTURE.md, "Proton's SDK").
+[registries.proton]
+index = "sparse+https://rust-registry.proton.me/index/"

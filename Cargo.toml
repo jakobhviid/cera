@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["shared/cera-core", "tools/cera-dev"]
+# Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
+exclude = ["third_party/proton-sdk"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93.0"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+cera-core = { path = "shared/cera-core" }
+mail-account-api = { path = "third_party/proton-sdk/project/mail/rust/account/account-api" }
+mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }
+
+# Carried over from the SDK's own root, which Cargo does not read from outside its workspace.
+[patch.proton]
+mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon" }

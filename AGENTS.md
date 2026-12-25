@@ -46,7 +46,7 @@ when first needed, on Vox Nubis's pattern. Decisions live in ARCHITECTURE.md; op
 
 The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-calendar`, `cera-contacts`,
 `cera-bridge`), `linux/` (`cera-linux`, the app `cera`), `mac/`, `tools/` (`cera-dev`), and `third_party/proton-sdk/`
-(Proton's SDK, vendored and patched: its README lists the revision and the patches; change it only through them).
+(Proton's SDK, vendored and patched: `third_party/README.md` lists the revision and the patches; change it only through them).
 
 Build in a Fedora toolbox, as Vox Nubis does (its AGENTS.md, "Development environment", has the packages and the
 linker override). The window also needs `webkitgtk6.0-devel`.

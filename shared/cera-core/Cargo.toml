@@ -1,0 +1,11 @@
+[package]
+name = "cera-core"
+description = "Cera's shared core: the app's model over Proton's SDK"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mail-api-session = { workspace = true }
