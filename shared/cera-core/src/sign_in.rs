@@ -1,0 +1,208 @@
+//! Signing in through the default browser: Proton's desktop fork (ARCHITECTURE.md, "Signing in").
+//!
+//! The SDK's "sign in from another device" flow asks Proton for a fork and gives a device code,
+//! `0:<user code>:<key in base64>:<client id>`. This module checks that code as Proton's sign-in page will, and makes
+//! the page's address from it. The rules follow WebClients: `packages/account/signInWithAnotherDevice/qrCodePayload.ts`
+//! (the code), `packages/shared/lib/authentication/fork/clientID.ts` (the client ID) and
+//! `applications/account/src/app/public-app/fork/handleDesktopFork.ts` (the address).
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use url::{Url, form_urlencoded};
+
+/// Proton's page for signing a desktop app in from the browser.
+pub const SIGN_IN_PAGE: &str = "https://account.proton.me/desktop/login";
+
+/// The fork payload's version Cera asks for: AES-GCM with a 12-byte IV and the associated data "fork", which the
+/// SDK decrypts with Cera's patch 0003.
+pub const FORK_PAYLOAD_VERSION: u8 = 3;
+
+/// The product Cera signs in to; one session serves Mail, Calendar and Contacts, as in Proton's own desktop app.
+pub const SIGN_IN_APP: &str = "mail";
+
+/// The only device code version Proton's page knows.
+const DEVICE_CODE_VERSION: &str = "0";
+
+/// A fork's user code from the API: five random bytes in Crockford base32, eight characters, uppercase, no I, L, O
+/// or U. Proton's page refuses anything else.
+static USER_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9A-HJKMNP-TV-Z]{8}$").expect("a valid pattern"));
+
+/// The API's `platform-product(-section)` client ID, as Proton's page checks it.
+static CLIENT_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        "^(web|ios|android|apple_tv|android_tv|vega_tv|linux|windows|macos|browser|cli|external)-[a-z]+(-[a-z0-9_]{1,100})?$",
+    )
+    .expect("a valid pattern")
+});
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SignInError {
+    #[error("the device code has {0} parts, not 4")]
+    DeviceCodeParts(usize),
+    #[error("the device code's version is {0:?}, not 0")]
+    DeviceCodeVersion(String),
+    #[error("the user code {0:?} is not one Proton makes")]
+    UserCode(String),
+    #[error("the device code carries no key, so Proton could not hand over the key passphrase")]
+    NoKey,
+    #[error("the client ID {0:?} is not one Proton's sign-in page accepts for Mail")]
+    ClientId(String),
+}
+
+/// The device code the SDK's flow made, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceCode {
+    /// The code the person sees in Cera and on Proton's page, to match them.
+    pub user_code: String,
+    /// The fork's key, in standard base64. It never leaves the device except in the page address's fragment, which
+    /// the browser does not send to a server.
+    key_base64: String,
+    pub client_id: String,
+}
+
+impl DeviceCode {
+    /// Checks the SDK's device code as Proton's page will, so a code the page would refuse fails here, before the
+    /// browser opens.
+    pub fn parse(code: &str) -> Result<Self, SignInError> {
+        let parts: Vec<&str> = code.split(':').collect();
+        let [version, user_code, key_base64, client_id] = parts[..] else {
+            return Err(SignInError::DeviceCodeParts(parts.len()));
+        };
+        if version != DEVICE_CODE_VERSION {
+            return Err(SignInError::DeviceCodeVersion(version.to_owned()));
+        }
+        if !USER_CODE.is_match(user_code) {
+            return Err(SignInError::UserCode(user_code.to_owned()));
+        }
+        if key_base64.is_empty() {
+            return Err(SignInError::NoKey);
+        }
+        if !is_mail_client_id(client_id) {
+            return Err(SignInError::ClientId(client_id.to_owned()));
+        }
+        Ok(Self {
+            user_code: user_code.to_owned(),
+            key_base64: key_base64.to_owned(),
+            client_id: client_id.to_owned(),
+        })
+    }
+
+    /// The device code again, as the page reads it.
+    fn payload(&self) -> String {
+        format!(
+            "{DEVICE_CODE_VERSION}:{}:{}:{}",
+            self.user_code, self.key_base64, self.client_id
+        )
+    }
+
+    /// The address of Proton's sign-in page for this code, to open in the default browser:
+    /// `…/desktop/login?app=mail&pv=3#payload=<the code>`.
+    ///
+    /// The page reads the fragment with `URLSearchParams`, which decodes it as a form: `+` would come back as a
+    /// space and break the key's base64, so the code is form-encoded.
+    pub fn sign_in_url(&self) -> Url {
+        let mut url = Url::parse(SIGN_IN_PAGE).expect("a valid address");
+        url.query_pairs_mut()
+            .append_pair("app", SIGN_IN_APP)
+            .append_pair("pv", &FORK_PAYLOAD_VERSION.to_string());
+        let fragment = form_urlencoded::Serializer::new(String::new())
+            .append_pair("payload", &self.payload())
+            .finish();
+        url.set_fragment(Some(&fragment));
+        url
+    }
+}
+
+/// Whether Proton's sign-in page would accept `client_id` for a fork to Mail: the API's client ID pattern, and Mail's
+/// product or a section of it (`external-mail-cera`), on any platform but a browser extension's.
+pub fn is_mail_client_id(client_id: &str) -> bool {
+    if !CLIENT_ID.is_match(client_id) {
+        return false;
+    }
+    let Some((platform, product)) = client_id.split_once('-') else {
+        return false;
+    };
+    // A section of Mail that is another app's own product (Proton's apps list) would also be refused; none of those
+    // begin with "mail-".
+    platform != "browser" && (product == "mail" || product.starts_with("mail-"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key whose base64 has `+`, `/` and `=`, the characters a careless encoding breaks.
+    const KEY: &str = "+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8=";
+    const CODE: &str = "0:7XK2M9QD:+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8A+/8=:external-mail-cera";
+
+    fn fragment_payload(url: &Url) -> String {
+        let fragment = url.fragment().expect("a fragment");
+        form_urlencoded::parse(fragment.as_bytes())
+            .find(|(name, _)| name == "payload")
+            .map(|(_, value)| value.into_owned())
+            .expect("a payload")
+    }
+
+    #[test]
+    fn parses_the_sdks_device_code() {
+        let code = DeviceCode::parse(CODE).unwrap();
+        assert_eq!(code.user_code, "7XK2M9QD");
+        assert_eq!(code.client_id, "external-mail-cera");
+        assert_eq!(code.payload(), CODE);
+    }
+
+    #[test]
+    fn the_address_carries_the_code_unharmed() {
+        let url = DeviceCode::parse(CODE).unwrap().sign_in_url();
+        assert_eq!(url.origin().ascii_serialization(), "https://account.proton.me");
+        assert_eq!(url.path(), "/desktop/login");
+        let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(query, [("app".into(), "mail".into()), ("pv".into(), "3".into())]);
+        assert_eq!(fragment_payload(&url), CODE);
+        assert!(!url.fragment().unwrap().contains('+'), "a + would read as a space");
+        assert!(url.fragment().unwrap().contains(&KEY.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D")));
+    }
+
+    #[test]
+    fn the_key_stays_out_of_what_the_browser_sends() {
+        let url = DeviceCode::parse(CODE).unwrap().sign_in_url();
+        assert!(!url.query().unwrap().contains("8A"));
+        assert!(!url.path().contains("8A"));
+    }
+
+    #[test]
+    fn refuses_what_protons_page_refuses() {
+        let refused = [
+            ("7XK2M9QD:key:external-mail", SignInError::DeviceCodeParts(3)),
+            ("1:7XK2M9QD:key:external-mail", SignInError::DeviceCodeVersion("1".into())),
+            ("0:7xk2m9qd:key:external-mail", SignInError::UserCode("7xk2m9qd".into())),
+            ("0:7XK2M9QI:key:external-mail", SignInError::UserCode("7XK2M9QI".into())),
+            ("0:7XK2M9Q:key:external-mail", SignInError::UserCode("7XK2M9Q".into())),
+            ("0:7XK2M9QD::external-mail", SignInError::NoKey),
+            ("0:7XK2M9QD:key:", SignInError::ClientId(String::new())),
+            ("0:7XK2M9QD:key:external-drive", SignInError::ClientId("external-drive".into())),
+        ];
+        for (code, error) in refused {
+            assert_eq!(DeviceCode::parse(code), Err(error), "{code}");
+        }
+    }
+
+    #[test]
+    fn client_ids_for_mail() {
+        for accepted in ["external-mail", "external-mail-cera", "linux-mail", "macos-mail", "cli-mail-x_1"] {
+            assert!(is_mail_client_id(accepted), "{accepted}");
+        }
+        for refused in [
+            "external-drive",
+            "browser-mail",
+            "mail",
+            "external-Mail",
+            "external-mail-",
+            "external-mailbox",
+            "desktop-mail",
+        ] {
+            assert!(!is_mail_client_id(refused), "{refused}");
+        }
+    }
+}

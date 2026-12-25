@@ -13,8 +13,9 @@ publish = false
 
 [workspace.dependencies]
 cera-core = { path = "shared/cera-core" }
-mail-account-api = { path = "third_party/proton-sdk/project/mail/rust/account/account-api" }
-mail-api-session = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-session" }
+regex = "1.12"
+thiserror = "2"
+url = "2.5"
 
 # Carried over from the SDK's own root, which Cargo does not read from outside its workspace.
 [patch.proton]
