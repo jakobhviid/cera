@@ -112,9 +112,9 @@ Proton accepts. The API refuses the `external` platform for Mail (`external-mail
 (`external-cera`: 2064). It accepts the real platform with Mail and a section, so Cera sends `linux-mail-cera` or
 `macos-mail-cera` with its own version (checked 2026-12-25). The section keeps Cera apart from Proton's `linux-mail`
 in every request, so Proton can tell the two apart and refuse Cera alone. Proton's confirm page, though, names only
-the platform and product: "Proton Mail for GNU/Linux requested to sign in" (ROADMAP.md, "To decide"). `muon` parses a
-product with a section only with its `other-product` feature, which Cera turns on. *Unverified* whether the session
-reaches calendar and contacts (ROADMAP.md, M0). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
+the platform and product: "Proton Mail for GNU/Linux requested to sign in", which the maintainer accepts (2026-12-25).
+`muon` parses a product with a section only with its `other-product` feature, which Cera turns on. The session reaches
+Mail, Calendar and Contacts (checked 2026-12-25). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
 takes on its own: if Proton refuses every honest identity, that is the maintainer's decision (ROADMAP.md). Which
 identity Cera sends is decided once, in the core.
 
@@ -192,8 +192,9 @@ Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera d
 - **Its database migrations cannot be undone** (58 of them). A release that moves the SDK's schema cannot be rolled
   back on a person's machine, so an SDK update ships in a beta first and is never withdrawn by a downgrade; a broken
   update is fixed forward.
-- **It reports to Proton** (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps do. Whether Cera keeps
-  that is for the maintainer (ROADMAP.md); Cera adds no telemetry of its own.
+- **It reports to Proton** (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps do, for an account only
+  while its own Proton setting (`UserSettings.Telemetry`) allows. Whether Cera keeps that is for the maintainer
+  (ROADMAP.md); Cera adds no telemetry of its own.
 - **Decrypted mail is cached on disk unencrypted** (SQLite, no SQLCipher), as in Proton's mobile apps and every
   desktop mail client. On Linux that leans on disk encryption, on the Mac on the app's container and FileVault.
   Whether that is enough is for the maintainer to decide (ROADMAP.md).
