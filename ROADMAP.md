@@ -63,6 +63,10 @@ the same tools.
   Interface (Cera's state and a picture of its window, so agents can check Cera itself).
 - **When:** the gate in M1; the server and Interface with M2's first window (it makes checking the windows easier);
   Read with M2's Mail window; Act after.
+- **For checking Cera itself:** agents check the windows through Interface (state as data, Cera's own picture of its
+  window, moving about with answers once the window has settled) rather than synthetic input and screenshots, which
+  Wayland and the Mac's rules over SSH make unreliable. Test builds run against the lab accounts with MCP on, no
+  switch to flip; the gate's budget holds for them too.
 - To decide: the budget's numbers; whether Read may fetch at all or only answer from what is held; which accounts
   an agent sees (all, or chosen per account); whether calendar and contacts come with mail's first tools.
 
