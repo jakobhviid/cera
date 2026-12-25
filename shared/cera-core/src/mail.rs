@@ -19,6 +19,7 @@ use mail_core_common::models::{Label, ModelIdExtension as _};
 use mail_stash::orm::Model as _;
 
 use crate::core::{CoreError, OpenAccount};
+use crate::problem::Problem;
 
 /// One message in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +45,9 @@ pub struct ReadMessage {
 pub enum MailError {
     #[error(transparent)]
     Core(#[from] CoreError),
+    /// Proton could not do it, for a reason the window can act on.
+    #[error(transparent)]
+    Proton(#[from] Problem),
     #[error("the SDK: {0}")]
     Sdk(String),
     #[error("Proton did not answer within {0:?}")]
@@ -52,8 +56,25 @@ pub enum MailError {
     Send(String),
 }
 
-pub(crate) fn sdk(error: impl std::fmt::Display) -> MailError {
-    MailError::Sdk(error.to_string())
+impl MailError {
+    /// Whether the same action may succeed later as it is: Proton out of reach, busy or slowing Cera down, or no
+    /// answer in time.
+    pub fn worth_retrying(&self) -> bool {
+        match self {
+            Self::Proton(problem) => problem.worth_retrying(),
+            Self::Timeout(_) => true,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) => false,
+        }
+    }
+}
+
+/// An SDK error as a [`MailError`]: the [`Problem`] behind it when Proton's answer (or its absence) is, its text
+/// otherwise.
+pub(crate) fn sdk<E: std::error::Error + 'static>(error: E) -> MailError {
+    match Problem::of(&error) {
+        Some(problem) => MailError::Proton(problem),
+        None => MailError::Sdk(error.to_string()),
+    }
 }
 
 impl OpenAccount {

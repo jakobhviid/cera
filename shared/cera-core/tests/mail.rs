@@ -8,6 +8,7 @@ mod common;
 use std::time::Duration;
 
 use cera_core::mail::MailError;
+use cera_core::problem::Problem;
 use common::{FakeProton, mock_event, quiet_event};
 use mail_api::services::proton::common::{ConversationId, MessageId};
 use mail_api::services::proton::prelude::{MailEventV6, RunningTasks};
@@ -175,6 +176,67 @@ async fn a_body_that_does_not_decrypt_is_an_error() {
     let inbox = account.inbox(10, WAIT).await.expect("the inbox");
     let result = account.read(inbox[0].id).await;
     assert!(matches!(result, Err(MailError::Sdk(_))), "{result:?}");
+}
+
+/// A message in the inbox whose body Proton answers with `answer`.
+async fn one_in_the_inbox_answering(message: &ApiMessage, answer: ResponseTemplate) -> FakeProton {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
+        .respond_with(answer)
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// What reading the one message gives when Proton answers its body with `answer`.
+async fn reading_when_proton_answers(
+    answer: ResponseTemplate,
+) -> (FakeProton, Result<cera_core::mail::ReadMessage, MailError>) {
+    let message = message_body_test_message_simple();
+    let fake = one_in_the_inbox_answering(&message, answer).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let result = account.read(inbox[0].id).await;
+    (fake, result)
+}
+
+fn refusal(code: u32, error: &str) -> serde_json::Value {
+    json!({ "Code": code, "Error": error })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_carries_protons_code_and_words() {
+    let answer = ResponseTemplate::new(422).set_body_json(refusal(2501, "Message does not exist"));
+    let (_fake, result) = reading_when_proton_answers(answer).await;
+    let expected = Problem::Refused { code: 2501, message: "Message does not exist".into() };
+    assert!(matches!(&result, Err(MailError::Proton(problem)) if *problem == expected), "{result:?}");
+    assert!(!result.unwrap_err().worth_retrying());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_server_is_worth_trying_again() {
+    let answer = ResponseTemplate::new(503).set_body_json(refusal(503, "Service unavailable"));
+    let (_fake, result) = reading_when_proton_answers(answer).await;
+    assert!(matches!(&result, Err(MailError::Proton(Problem::Unavailable))), "{result:?}");
+    assert!(result.unwrap_err().worth_retrying());
+}
+
+/// The SDK waits as Proton asks and tries again; when Proton still says to slow down, the window is told so.
+#[tokio::test(flavor = "multi_thread")]
+async fn slowing_down_is_worth_trying_again() {
+    let answer = ResponseTemplate::new(429)
+        .insert_header("Retry-After", "1")
+        .set_body_json(refusal(2028, "Too many recent requests"));
+    let (fake, result) = reading_when_proton_answers(answer).await;
+    assert!(matches!(&result, Err(MailError::Proton(Problem::SlowDown))), "{result:?}");
+    assert!(result.unwrap_err().worth_retrying());
+    // Each of the SDK's two fetches of the body (its prefetch of the listed page, and the read) tries four times
+    // at most (muon's retry policy), waiting as asked; nothing in Cera adds to that.
+    let body = format!("/mail/v4/messages/{}", message_body_test_message_simple().metadata.id);
+    let asked = fake.requests("GET", &body).await.len();
+    assert!(asked <= 8, "Proton was asked for the body {asked} times");
 }
 
 /// No keys: someone outside Proton, sent to in the clear.

@@ -71,9 +71,13 @@ attachments are cleared when the core opens and closes.
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
-  what is safe (ARCHITECTURE.md, "Using the SDK").
-- **Bodies ready before they are opened:** a list warms the first few bodies (the SDK's prefetch) within the gate
-  below, so opening a message does not wait on Proton.
+  what is safe (ARCHITECTURE.md, "Using the SDK"). The core's part done (2026-12-25): `cera_core::problem::Problem`
+  and `MailError::Proton`, `worth_retrying()`, tested against the fake (refused, unavailable, slow down). Left: the
+  windows' words for each; a send's own failures (`DraftSendFailure`, e.g. a recipient that does not exist) still
+  come as `MailError::Send` text; the core retries nothing itself, as `muon` already does.
+- **Bodies ready before they are opened:** the SDK already does it: each page a scroller syncs from Proton queues a
+  prefetch of every listed message's body (`mail_scroller`, `PrefetchJob`, at the lowest priority). Left: the double
+  fetch when a body is opened while its prefetch is in flight (ARCHITECTURE.md, "Using the SDK").
 - **No limit on the person's own use** (decided 2026-12-25: a human is slow, and Proton limits accounts itself).
   `muon` already honours Proton's "slow down": a `429` waits for its `Retry-After` and tries again, as do server
   errors and dropped connections, each within the request's retry policy. Cera adds only the agents' budget (below),

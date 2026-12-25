@@ -16,7 +16,7 @@ use mail_muon::http::HttpReqExt as _;
 use serde::Deserialize;
 
 use crate::core::OpenAccount;
-use crate::mail::MailError;
+use crate::mail::{MailError, sdk};
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,10 +72,6 @@ struct RawMember {
 struct EventsPage {
     events: Vec<CalendarEvent>,
     more: u8,
-}
-
-fn sdk(error: impl std::fmt::Display) -> MailError {
-    MailError::Sdk(error.to_string())
 }
 
 impl OpenAccount {
