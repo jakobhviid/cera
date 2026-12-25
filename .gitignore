@@ -8,3 +8,4 @@ __pycache__/
 /mac/build/
 /mac/Config/Local.xcconfig
 /mac/*.xcodeproj/
+/.lab-accounts/
