@@ -20,6 +20,8 @@ wiremock = "0.6.2"
 serde_json = "1"
 base64 = "0.22"
 jiff = "0.2.18"
+# The SDK's HTML transformer pins these; the composer reads drafts with the same.
+kuchikiki = "=0.8.2"
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
 mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }

@@ -560,6 +560,7 @@ name = "cera-core"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "kuchikiki",
  "mail-account-api",
  "mail-api-session",
  "mail-common",

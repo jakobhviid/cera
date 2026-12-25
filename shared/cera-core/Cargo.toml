@@ -20,6 +20,7 @@ tokio = { workspace = true }
 regex = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
+kuchikiki = { workspace = true }
 
 [dev-dependencies]
 mail-core-common = { workspace = true, features = ["test-utils"] }
