@@ -20,11 +20,12 @@ lab).
   platform, and every package description. Proton's logos are never our icon or branding.
 - **The shared logic lives in Rust** (PRINCIPLES.md, 6). Anything not specific to one platform goes in `shared/`.
   No GTK, D-Bus, AppKit or other OS-specific code there: platform specifics go in adapters, behind traits.
-- **Every account is a key.** No state in the core that assumes one account (ARCHITECTURE.md, "More than one
-  account").
+- **Every account is a key.** No state in the core that assumes one account (ARCHITECTURE.md, "Accounts").
 - **Keep a Flatpak possible.** Every design change states its Flatpak impact.
-- **Never test against a real person's Proton account.** Lab accounts are throwaway, their credentials in a
-  gitignored `.env.local`. Be gentle with Proton's API (PRINCIPLES.md, 13).
+- **Only the lab's Proton accounts, never a person's own.** The maintainer made throwaway accounts for Cera; their
+  credentials (password, TOTP secret) are in a gitignored `.env.local`. Reuse a kept session rather than signing in
+  again each run, since repeated sign-ins bring CAPTCHAs and rate limits. Be gentle with Proton's API (PRINCIPLES.md,
+  13). Automated tests run against a fake server, never Proton.
 
 ## The docs
 
@@ -40,6 +41,31 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 
 The rest of Vox Nubis's docs (SPEC.md, DESIGN.md, WORKFLOWS.md, SECURITY.md, CREDITS.md, docs/parity.md) are added
 when first needed, on Vox Nubis's pattern. Decisions live in ARCHITECTURE.md; open questions in ROADMAP.md.
+
+## Development environment
+
+The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-calendar`, `cera-contacts`,
+`cera-bridge`), `linux/` (`cera-linux`, the app `cera`), `mac/`, `tools/` (`cera-dev`), and `third_party/proton-sdk/`
+(Proton's SDK, vendored and patched: its README lists the revision and the patches; change it only through them).
+
+Build in a Fedora toolbox, as Vox Nubis does (its AGENTS.md, "Development environment", has the packages and the
+linker override). The window also needs `webkitgtk6.0-devel`.
+
+**There is no CI service.** Everything runs locally: the gate before each push, the contract checks against the lab
+accounts, and releases, built on the maintainer's machines and uploaded to GitHub releases with `gh`.
+
+## The green gate
+
+```sh
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Reference material
+
+- **Proton's code, cloned for reading** in `../proton-ref/`: `clients` (the SDK's mirror, sparse), `WebClients` (the
+  web apps, the reference for Calendar, contact editing and the desktop fork), `go-proton-api` and `proton-bridge`.
+- **Vox Nubis and Verso** (`../vox-nubis`, `../verso`): the bridge to Swift, packaging, releases, the lab.
 
 ## Branches
 

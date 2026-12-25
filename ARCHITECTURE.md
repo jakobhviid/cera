@@ -1,8 +1,11 @@
 # ARCHITECTURE
 
 How Cera is built and why. [PRINCIPLES.md](PRINCIPLES.md) holds the invariants. Every choice here is stated with its
-reason; where a question tends to come back, the alternative that lost is named. Claims not yet checked on a real
-system are marked *unverified*, and the check is in ROADMAP.md.
+reason; where a question tends to come back, the alternative that lost is named. Claims not yet checked against
+Proton or a real desktop are marked *unverified*, and the check is in ROADMAP.md.
+
+It goes by layer: what Cera is; the process and its windows; accounts and sign-in; the core (Proton's SDK and what
+Cera adds); mail, calendar and contacts; how state reaches the windows; Linux; the Mac; testing and releases.
 
 ## What Cera is
 
@@ -16,97 +19,371 @@ gives IMAP to other mail apps, but only on paid plans, and with none of Calendar
 Order of platforms: GNOME first, the Mac next, the way Vox Nubis went. No iPhone or iPad: Proton's own apps there are
 native already.
 
-## One app, several windows
+## The process and its windows
 
-Cera is one app with an icon in the menu bar (the top bar's tray on Linux) and a window each for Mail, Calendar and
-Contacts. "Cera Mail" and "Cera Calendar" are how the windows are named, not separate apps.
+Cera is one app: one process, an icon in the menu bar (the top bar's tray on Linux), and a window each for Mail,
+Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows, not separate apps.
 
-**Why one app:**
+**Why one app, not two:**
 - **One sign-in, with no fighting over it.** Proton rotates the refresh token on each refresh, so two processes
-  sharing one session sign each other out. Two apps would need Proton's session forking or a daemon to share a
-  sign-in; one process owns each account's session outright.
+  sharing one session sign each other out. One process owns each account's session outright.
 - **Calendar needs Mail.** Invitations and their answers travel as encrypted mail, and both need the contacts.
-- **A Flatpak stays possible.** Two Flatpaks cannot share keyring items, since each gets its own; one app has no
-  such problem.
+- **Proton's own desktop app does the same:** one session, with Mail and Calendar in it.
+- **A Flatpak stays possible.** Two Flatpaks cannot share keyring items; one app has no such problem.
 
 **What it costs, and how each platform takes it:**
 - **One icon in the dock.** GNOME Shell groups windows by the app's ID and the Mac's Dock by its bundle, so Mail and
   Calendar share one icon. Extra launchers that start the same app would never show as running, so there are none.
-  Instead, on GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, and so
-  do the search provider and the tray's menu. On the Mac, the menu bar extra, the Dock menu and the Window menu do.
+  On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
+  menu and the search provider. On the Mac, the menu bar extra, the Dock menu and the Window menu do.
 - **GNOME has no tray of its own.** The tray icon is a StatusNotifierItem, shown where the desktop has a tray (KDE,
-  or GNOME with the AppIndicator extension), as Vox Nubis does it. Without one, Cera still runs in the background
-  through the Background portal, and notifications bring a window back.
-- **On the Mac,** a `MenuBarExtra` and one `Window` scene per kind (Mail, Calendar, Contacts) in SwiftUI. The Dock
-  icon shows while a window is open; with all of them closed Cera keeps running in the menu bar (the activation
-  policy switches to accessory), as Vox Nubis does.
+  or GNOME with the AppIndicator extension), as in Vox Nubis. Without one, Cera runs on in the background through the
+  Background portal, and a notification or launching it again brings a window back.
+- **Closing the last window does not quit.** Mail must still notify and reminders must still fire. Quit is in the
+  tray's and the app's menus.
 
-## More than one account
+**Each window is a view over the shared core,** never an owner of state: closing the Calendar window loses nothing,
+and two windows on the same mailbox show the same thing because they read the same store ("How state reaches the
+windows").
 
-From the first release, Cera holds several Proton accounts at once: Vox Nubis's 3.0.0 design, built in from the
-start rather than retrofitted.
+## Accounts
 
-- **Everything in the core is keyed by account:** the session, the unlocked keys, the event loop, the cache, the
-  outbox. A merged view (one inbox across accounts, every account's calendars on one week) is a view over the
-  per-account state, never a copy of it.
-- **One state per account, in the core** (Vox Nubis 3.0.0's lesson). The apps draw what the core says through a feed
-  of its changes. They do not derive state of their own, which is where Vox Nubis's stale-state bugs came from.
-- **Each account has its own event loop.** Proton's web app polls its event endpoint. With several accounts, the
-  polls are coalesced onto one timer and slow down when no window is open (PRINCIPLES.md, "Kind to the battery").
-- **Sending picks the account and address,** from the address book of every account, never by guessing.
+Cera holds several Proton accounts at once from the first release: Vox Nubis's 3.0.0 design, built in from the start
+rather than retrofitted. Proton's SDK already keeps several signed-in accounts in one session (`MailSession`, one
+user context per account), so this costs Cera little.
 
-## Signing in, and the keyring
+- **Everything is keyed by account:** the session, the unlocked keys, the event loop, the cache, the outbox. A merged
+  view (one inbox across accounts, every account's calendars on one week) is a view over the per-account state,
+  never a copy of it, and is Cera's own code above the SDK.
+- **Which account a thing belongs to is a label,** Vox Nubis's design: nothing while there is one account; with two or
+  more, a short text label ("Work") beside the row, optionally tinted, in the row, the header, the composer and
+  notifications.
+- **Sending picks the account and address** from the person's choice or the thread being answered, never by guessing.
 
-**Sign-in goes through the default browser, as in Verso and Vox Nubis,** so passkeys, password managers, security keys
-and Proton's own CAPTCHA all work as they do on Proton's site, and Cera never sees the password. *Unverified* how:
-Proton's web apps hand a session from one app to another by forking it (account.proton.me to Mail, with the key
-passphrase passed encrypted), and whether a native app can receive such a fork through the browser is the first thing
-the design settles (ROADMAP.md, M0). A native form (SRP and TOTP) is the fallback only if the browser cannot be made to
-work.
+## Signing in
 
-Behind either route, the keys are unlocked on the device with a passphrase derived from the password; Cera stores
-that passphrase, never the password.
+**Sign-in goes through the default browser,** as in Verso and Vox Nubis, so passkeys, password managers, security
+keys, SSO and Proton's CAPTCHA work as they do on Proton's own site, and Cera never sees the password. Proton built a
+flow for exactly this, which Proton Pass's desktop app uses (the "desktop fork"):
 
-- **Stored, in the platform's keyring, per account:** the session (its UID and refresh token) and the derived key
-  passphrase, so Cera opens unlocked, as the web app's "keep me signed in" does. Never the password. In Rust through
-  the `keyring` crate (libsecret's Secret Service on Linux, the Keychain on the Mac), behind a trait so the Mac app
-  can supply its own if needed.
-- **Two-factor:** TOTP in the app's own UI. Security keys (FIDO2) need WebAuthn: on the Mac through
-  AuthenticationServices; on Linux there is no portal for it, so *unverified* (ROADMAP.md).
-- **Human verification:** Proton sometimes asks for a CAPTCHA at sign-in. Its challenge is Proton's own web page,
-  shown in a small sheet with the platform's web view (WebKitGTK, WKWebView), as Proton's native iOS and Android apps
-  do; the token it hands back goes with the retried request. Cera already needs that web view for message bodies,
-  so this adds nothing. It is the one place the interface is a web page, and it is Proton's page, not ours.
-- **Unlocked keys live in memory,** zeroed when an account is removed. Whether Cera locks itself (keys dropped) with
-  the screen is a setting to decide later.
+1. The core starts the SDK's "sign in from another device" flow (`new_login_flow`, then
+   `generate_sign_in_qr_code`): it asks Proton for a fork (`GET auth/v4/sessions/forks`), gets a selector and an
+   eight-character user code, and makes a random 32-byte key that never leaves the device. The flow's string is
+   `0:<code>:<key>:<client id>`.
+2. The platform opens `https://account.proton.me/desktop/login?app=mail&pv=3#payload=<that string, percent-encoded>`
+   in the default browser (the OpenURI portal on Linux, `NSWorkspace` on the Mac). The key is standard base64, so it
+   is percent-encoded (the page's parser reads `+` as a space). It sits in the fragment, which the browser never
+   sends to a server. The window shows the code so the person can match it.
+3. The person signs in on Proton's page and picks an account. Proton encrypts the key passphrase with Cera's key and
+   completes the fork.
+4. The core calls `check_host_device_confirmation` every 3 s (a fork lives 9 minutes, renewed up to 27). When the fork
+   is complete it pulls it, decrypts the key passphrase, checks that it unlocks the keys, and keeps the account;
+   `to_user_session` then gives the account's session. A fork can be pulled only once, so this is the one path:
+   the SDK's separate `user_session_from_fork`, which pulls again, is not used.
 
-## The shared core
+**The payload's version** (`pv`): Proton's page encrypts version 3 (and 2) with AES-GCM and the associated data
+`"fork"`; the SDK decrypts only without associated data (`api/mail-api-session/src/fork_payload.rs`), which fits
+version 1 alone. Cera carries a small SDK patch that also tries `"fork"`, and asks for `pv=3`, the version Proton's
+own desktop apps use; `pv=1` without the patch is the fallback, should Proton still serve it. *Unverified* until M0.
 
-What more than one platform uses lives in `shared/`; what one platform alone uses lives in `linux/` or `mac/`. This
-is Verso's layout, for Verso's reason: the Mac's Swift calls the same Rust the GTK window does, so the two behave
-alike and a fix lands once.
+No URL scheme and no localhost listener: the app polls, so nothing needs to reach it, and a Flatpak needs only the
+OpenURI portal. Proton's page accepts redirects only to its own `proton…://` schemes, which Cera must not register, so
+Cera does not ask for one.
 
-**In Rust, because it is the same everywhere:**
-- the Proton API, sign-in and the event loop, per account
-- the crypto: OpenPGP, keys, session keys for calendar events, signing and verifying contacts
-- the cache and the outbox (drafts, sends, saves), so nothing written is lost
-- the cleaning of HTML mail: remote content, tracking pixels and scripts removed before any web view sees it
-- MIME, iCal and vCard
-- recurrence, time zones and invitation replies
-- the calendar's layout: overlapping events into columns, the month grid
-- search over what Proton can search, and later a local index of message bodies
-- deciding what deserves a notification and when a reminder is due
-- translations' lookup and plural rules, as in Vox Nubis
+**Not chosen: the SDK's native sign-in form** (SRP, TOTP, FIDO2 by the app). It would mean Cera handling the password,
+and passkeys and SSO would never work. It stays in the SDK; Cera does not use it.
 
-**In each platform, because it is the platform's:**
-- the windows and widgets, and drawing what the core laid out
-- the composer's rich-text editing
-- the web view that shows a cleaned message
-- drag and drop, sharing, and opening files
-- delivering notifications, the tray or menu bar icon, opening at login, the search provider or Spotlight
-- accessibility
+**The client identity** (`x-pm-appversion`, `<platform>-<product>@<version>`, and the fork's client ID) must be one
+Proton accepts. Proton's page accepts its own apps' IDs (`linux-mail`, `macos-mail`) and the pattern
+`external-<product>[-<section>]`. Cera sends an honest one, `external-mail-cera` or `external-mail`, with Cera's own
+version. *Unverified* which the API accepts, and whether the session then reaches calendar and contacts (ROADMAP.md,
+M0). Presenting as Proton's own desktop app would be posing as Proton (PRINCIPLES.md, 9), so it is not a fallback Cera
+takes on its own: if Proton refuses every honest identity, that is the maintainer's decision (ROADMAP.md). Which
+identity Cera sends is decided once, in the core.
 
-**The bridge to Swift is UniFFI.** Proton's own SDK already uses it for its SwiftUI iOS app.
+**Human verification during use:** Proton may ask for a CAPTCHA after sign-in too, when sending for example (the
+SDK's `ChallengeNotifier`). The browser cannot hand the token back without a URL scheme, so this one challenge shows
+Proton's own verification page in a sheet with the platform's web view, which returns the token to the core. It is
+the one exception to "no web view for the interface" (PRINCIPLES.md, 7): Proton's page, for one step. At sign-in itself
+the CAPTCHA is on Proton's page in the browser and needs nothing.
+
+**A session Proton ends** (a password or key change elsewhere, a revoked session) leaves the account in Cera, marked
+signed out, with Sign In Again, which runs the browser flow for that account and keeps its cache when the same user
+comes back.
+
+**What is kept, and where:** the SDK encrypts each account's tokens and key passphrase with one app-wide session key
+and stores them in its own `account.db`. Only that one key goes in the platform's keyring (Secret Service on Linux,
+the Keychain on the Mac), through the SDK's `OSKeyChain` trait. One keyring item serves every account, and the
+password is never kept anywhere. Where Linux has no Secret Service, Cera says so and keeps nothing: there is no
+fallback to a file (PRINCIPLES.md, 5).
+
+**Signing out** revokes the session at Proton and deletes everything the account had: its SDK cache, its entry in
+`account.db`, `cera-calendar`'s store, its notifications.
+
+## The core: Proton's SDK, and what Cera adds
+
+### Proton's SDK
+
+The core is built on Proton's Rust Mail SDK, the one under Proton's own iOS and Android mail apps
+(`ProtonMail/clients`, `project/mail/rust`, AGPL-3.0-only).
+
+**What it gives Cera:** sign-in (including the fork), several accounts in one session, the event loop
+(`core/v6/events`), a SQLite cache per account with live queries that tell what changed, scrolling that pages from
+the server, drafts and sending through an action queue (an outbox), contacts (reading), HTML cleaning
+(`mail-html-transformer`), server search and optional local search over message bodies, human-verification
+callbacks, and the calendar's crypto, API requests and iCal parsing for answering invitations.
+
+**Why build on it rather than write a core:** about 120,000 lines of mail logic Proton maintains for its own apps,
+already shaped like Vox Nubis's 3.0.0 store (a database per account as the truth the interface reads, and writes as
+queued actions applied at once). Writing it again would take months and would drift from Proton's behaviour.
+
+**How Cera holds it:** vendored in this repository, under `third_party/proton-sdk/`, at a pinned revision of Proton's
+public mirror, with Cera's patches committed on top (below) and listed in that folder's README.
+
+Vendoring, rather than a fork in another repository, keeps the patches in Cera's history and a build in one clone.
+The SDK keeps its own workspace inside Cera's, and Cera's root carries what that workspace would otherwise give it,
+since a dependency's `.cargo/config.toml` and `[patch]` entries are not read from outside (checked in review):
+- Cera's workspace `exclude`s `third_party/proton-sdk`, and depends on its crates by path.
+- Cera's `.cargo/config.toml` declares the `proton` registry (`rust-registry.proton.me`).
+- Cera's root `Cargo.toml` repeats the SDK's patch of `mail-muon` to `forks/muon`.
+- Cera's `Cargo.lock` starts as a copy of the SDK's and moves only on purpose: a fresh resolve moves hundreds of
+  versions, Proton's own crypto among them.
+
+The SDK is 18 MB of source. The eleven crates it takes from Proton's own Cargo registry
+(`rust-registry.proton.me`, public: `proton-crypto`, `proton-srp`, `muon` and others) are fetched as dependencies, not
+vendored: `muon-proc` and two others carry no license field, so Cera does not redistribute their source, and
+`muon-proc` is a build-time macro that never ships in a binary. A local `cargo vendor` cache, not committed, guards
+against the registry going away.
+
+**Updating it** is a deliberate step: import a newer mirror revision, reapply the patches, run the contract checks.
+Proton's mirror was last pushed on 2026-06-24 and calls itself sanitized; Cera does not count on it moving.
+
+**Risks taken knowingly:**
+- **The mirror may not move, or may change shape.** Cera owns its copy and can patch it; the rest of Cera talks to it
+  only through `cera-core`, so replacing parts of it touches one crate.
+- **Built for mobile.** It brings things Cera does not use (app lock with a PIN, the iOS share extension) and a large
+  debug build. Unused parts are left alone, not deleted, so updates stay simple.
+- **Its database migrations cannot be undone** (58 of them). A release that moves the SDK's schema cannot be rolled
+  back on a person's machine, so an SDK update ships in a beta first and is never withdrawn by a downgrade; a broken
+  update is fixed forward.
+- **It reports to Proton** (`/data/v1/metrics`, `/data/v1/stats/multiple`), as Proton's apps do. Whether Cera keeps
+  that is for the maintainer (ROADMAP.md); Cera adds no telemetry of its own.
+- **Decrypted mail is cached on disk unencrypted** (SQLite, no SQLCipher), as in Proton's mobile apps and every
+  desktop mail client. On Linux that leans on disk encryption, on the Mac on the app's container and FileVault.
+  Whether that is enough is for the maintainer to decide (ROADMAP.md).
+
+**Cera's patches to the SDK,** each small and listed in `third_party/proton-sdk/README.md`:
+1. the workspace manifest trimmed of the crates the mirror leaves out
+2. the internal crates.io proxy removed
+3. the fork payload also decrypted with the associated data `"fork"` ("Signing in")
+4. the event loop's interval changeable while it runs ("Notifications and running in the background")
+
+**Which crates `cera-core` builds on is settled in M0.** `mail-uniffi` is the SDK's top: it wires the session in about
+250 lines (`mail-uniffi/src/mail/session.rs`), but brings UniFFI 0.29 and the whole iOS surface into Cera's Mac
+library, calls `block_on` while creating the session, and installs a global tracing subscriber that writes the SDK's
+debug logs to a file. Cera prefers the crates under it (`mail-common`, `mail-core-common`, `mail-account-api`, the
+calendar and contacts pieces) and copies that wiring into `cera-core`, which leaves Cera's own logging and UniFFI
+version in charge. If that copy turns out larger than it looks, `mail-uniffi` it is, with `cera-bridge` on its UniFFI
+version.
+
+### What Cera adds in Rust
+
+Anything that is not specific to one platform lives in the core, once (PRINCIPLES.md, 6).
+
+| Crate | Runs on | Kind | Holds |
+|---|---|---|---|
+| `cera-core` | every platform | lib | The app's model over the SDK: accounts and the browser sign-in, the client identity, the merged views across accounts, mail's lists and threads as rows, the composer's document model, what deserves a notification, settings, the product's names and notice. The only crate that calls the SDK, so the rest of Cera never depends on its shape |
+| `cera-calendar` | every platform | lib | Calendar, which the public SDK lacks: listing calendars, events by range, creating and editing, recurrence and time zones, reminders, invitations sent and answered, its own store and event loop, the week's and month's layout ("Calendar") |
+| `cera-contacts` | every platform | lib | Creating and editing contact cards, which the SDK lacks: vCard's signed and encrypted parts ("Contacts") |
+| `cera-bridge` | the Mac | lib | The bridge the Mac's Swift calls through UniFFI: the core's views and actions as plain records ("The Mac") |
+| `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background portal |
+| `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
+| `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions, never the app's, so the two never rotate one refresh token |
+
+**Not chosen: handing the SDK's own UniFFI bindings to Swift.** They are shaped for Proton's iOS app, run one
+platform's logic in Swift, and would leave Calendar, the merged views and the notification rules to be written twice.
+Cera's bridge exposes `cera-core`, so the Mac draws what Linux draws.
+
+**What keeps the boundary honest:**
+- No GTK, D-Bus, AppKit or other OS code in `shared/`. What only a platform can do comes in through traits, and the
+  core's tests run with in-memory ones:
+
+| Trait | For | Linux | Mac |
+|---|---|---|---|
+| `OSKeyChain` (the SDK's) | The one app-wide session key | Secret Service (`oo7`), or the portal in a Flatpak | Keychain |
+| `Paths` | Where each account's database, cache and settings live | XDG folders | The app's container |
+| `Opener` | Opening the sign-in page and links in the default browser | OpenURI portal | `NSWorkspace` |
+| `Clock` and the time zone | Today, the local zone, a change of zone | GLib | Foundation |
+
+- The network's reachability, whether a window is open and focused, and the screen locking are inputs the platform
+  calls, not traits: the core decides what follows.
+- The core builds for the Mac on the Mac, with the Mac's build. A check for `aarch64-apple-darwin` from Linux, as Vox
+  Nubis has, needs a C cross toolchain here (the SDK's bundled SQLite and `aws-lc-sys` compile C even for `cargo
+  check`); whether that is worth setting up is for M0.
+- **Words are the platforms'.** The core hands out data and typed errors, never sentences: each platform words them
+  in the person's language with its own tools (gettext on Linux, String Catalogs on the Mac). Names (Cera, Proton) and
+  the non-affiliation notice are the core's, untranslated.
+
+**Threading:** the SDK runs one multi-threaded tokio runtime for the process, and `cera-core` runs on it. Every
+callback to a platform arrives on a runtime thread, and the platform takes it to its own main thread (GLib's main
+context, Swift's main actor). One lock per account's model, never held across a request or while an event is told,
+so a platform may call back from an event (Vox Nubis's rule).
+
+**Errors** are typed (`thiserror`): offline, signed out, refused by Proton with its words, human verification needed,
+Proton's client identity refused. Each platform words them in the person's language.
+
+**Logs never hold what a person wrote or read:** no bodies, subjects, addresses, keys or tokens, at any level. The
+SDK's own logging goes through Cera's subscriber, filtered the same way.
+
+**Offline,** Cera shows what its caches hold (the mail lists and messages already opened, the weeks of calendar
+already fetched, the contacts), says that it is offline, and keeps what the person does (drafts, sends, moves,
+events) in the action queues to send when the connection is back. Nothing that needs Proton (search, a folder never
+opened, a week never fetched) pretends to work.
+
+## Mail
+
+- **Lists come from the SDK's scrollers and live queries,** per account and folder or label. Neither says what
+  changed (a live query only says that something did; a scroller appends or replaces from an index), so `cera-core`
+  keeps each view's last rows and computes the changes by stable key itself. The platform renders rows and asks for
+  more when it scrolls.
+- **The merged inbox** interleaves the accounts' rows by date. Each account's scroller pages on its own, so the merged
+  list shows rows only down to the oldest date every account has loaded, and asks for more from the account that has
+  loaded the least; a row never appears above one it should follow.
+- **What M1 exposes from the SDK,** which has all of it: folders and labels, attachments (sending, opening, saving),
+  choosing the sending address, undo send, scheduled send, snooze, messages to non-Proton addresses with a password
+  and an expiry, blocking a sender, unsubscribe. Each reaches both apps in the same piece of work.
+- **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting).
+- **A message's body** comes cleaned by the SDK's HTML transformer: scripts, trackers and remote content removed. The
+  platform shows it in its web view with JavaScript off and no network at all; inline pictures are served from the
+  core through a custom URL scheme. Remote pictures load only when the person allows it, fetched by the core through
+  Proton's image proxy (the SDK's `image_loader`, which the web app's proxy matches) and served the same way.
+- **The composer's document is Rust's:** a small model (paragraphs, bold, italic, underline, links, lists, inline
+  pictures) for what the person writes, which converts to and from HTML in the core. The platform edits it natively:
+  `GtkTextView` with tags on GNOME, `NSTextView` on the Mac. One converter means a message written on either looks
+  the same. What the model cannot hold is kept as opaque HTML, verbatim and uneditable as a block: the quoted
+  original, a forwarded message, the signature's HTML, and anything in a draft from Proton's web app that the model
+  does not know. A draft is never rewritten into something poorer than it was.
+  **Not chosen:** an editable web view, as Geary and Proton's web app have. It would make the composer a web page,
+  against PRINCIPLES.md, 7.
+- **Drafts are saved as one types** through the SDK's drafts, so a crash or a lost connection loses nothing
+  (PRINCIPLES.md, 1). Sending goes through the action queue: shown as sending, then sent or failed with Retry.
+- **Search** is Proton's on the server (sender, subject, dates); the SDK's local search over bodies is an opt-in
+  setting, since it keeps an index on disk.
+
+## Calendar
+
+The public SDK can only answer invitations. Cera's `cera-calendar` builds the rest on the SDK's session and its
+calendar pieces (`mail-calendar-api-v1`, `mail-crypto-calendar`, `mail-ical`), porting behaviour from Proton's web
+calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
+
+- **A store per account, shaped like the SDK's:** a SQLite database with calendars, their keys and members, and
+  events by time range; live queries for the views; changes as queued actions applied at once and confirmed by
+  Proton.
+- **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each
+  calendar's own events (`calendar/v1/{id}/modelevents/{event id}`), so `cera-calendar` does the same: the calendars
+  shown at the base interval, the others less often, all slower in the background (PRINCIPLES.md, 12 and 13). With a
+  handful of calendars per account that is a handful of requests per tick.
+- **Behind an interface of its own:** Proton has a full calendar core in Rust that its mirror leaves out (about 30
+  crates). If it is ever published, `cera-calendar` can be replaced by it without the apps noticing.
+- **Fetched by range, not mirrored:** the weeks around what is shown, kept as a cache, and the next weeks of every
+  calendar for reminders.
+- **Recurrence and time zones from the SDK:** its iCal crate expands occurrences (`VEvent::occurrences()`) and its
+  `ical-tz` has Proton's zones. A second implementation would drift from Proton's. A weekly meeting moved once, or
+  across a change to summer time, is then the same on both platforms and in Proton's own apps.
+- **The layout is computed in the core:** overlapping events placed in columns for a day or week, the month's grid
+  with its "+3 more", all-day rows. The platform draws the rectangles it is given and handles the pointer. The week
+  and month views are custom drawing on both platforms; no toolkit has them. Being custom, they are made accessible
+  on purpose: each event is an accessible element with its title, time and calendar, in reading order, and the views
+  work from the keyboard alone (GTK's accessible API, AppKit's accessibility elements).
+- **Invitations:** sent and answered as encrypted mail through the SDK's sending, the attendee's answer applied to the
+  event.
+- **Reminders** are computed by the core for every account and posted by the running app. Turning reminders on offers
+  Open at Login, since a closed app posts nothing. On the Mac, reminders for the next 24 hours are also handed to
+  `UNUserNotificationCenter` ahead of time, so they fire if Cera has quit; the short horizon limits how long a
+  reminder for an event cancelled while Cera was closed can linger (PRINCIPLES.md, 2), and Cera withdraws such ones
+  as soon as it runs. On Linux nothing fires while Cera is not running.
+- **Subscribed calendars** (iCal URLs that Proton fetches) are shown read-only, as Proton has them.
+
+## Contacts
+
+Reading comes from the SDK (lists, groups, details, suggestions for the composer), and so do deleting contacts and
+managing groups. `cera-contacts` adds creating and editing cards: Proton keeps each card in parts, some signed and some signed and encrypted, and the core writes them as
+the web app does, ported from WebClients. The Contacts window shows and edits them; the composer and Calendar use the
+same contacts for suggestions and for attendees.
+
+## How state reaches the windows
+
+Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, and the windows draw what it says.**
+
+- **The truth is the store:** the SDK's database for mail and contacts, `cera-calendar`'s for calendar. Nothing in a
+  window keeps a derived copy of its own (no unread counts in Swift, no list in a GTK model that the core does not
+  feed).
+- **Views are subscriptions:** a window opens a view (a folder's rows, a thread, a week, a contact list) and gets a
+  snapshot, then changes as removals, insertions and changes in place, by stable key, ready for a list that applies
+  diffs. Closing the window drops the view.
+- **Every change is an action:** archive, read, move, send, save an event, answer an invitation. It is applied to the
+  store at once, sent to Proton, replaced by Proton's answer, or undone with a reason if it fails. Writes come only
+  from the person's actions, never from watching state (Vox Nubis's review, B1).
+- **The bridge is a feed of these views** for Swift, not a function per question.
+
+## Notifications and running in the background
+
+- **The core decides** what is worth a notification (new mail in the inbox or a chosen folder, not already read
+  elsewhere, not from a muted thread, not while that thread is open and focused) and when a reminder is due, for
+  every account. The platform posts it, withdraws it when it is read elsewhere, and handles its buttons (Archive, Mark
+  as Read, Snooze for reminders).
+- **The event loop slows when no window is open:** 30 s while a window is in use, longer behind (PRINCIPLES.md, 12).
+  The SDK fixes its interval when the session is made and runs one timer per account, so Cera carries a patch that
+  lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
+  up deleted items). The accounts' timers start together, so they wake together.
+- **Open at login** is offered, off by default: the Background portal on Linux, a login item on the Mac, as Vox Nubis.
+
+## Linux
+
+- GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
+  the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the `.desktop` file's actions,
+  the tray and the search provider call.
+- Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
+  pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
+  and served through the same scheme, so the web view itself never reaches the network.
+- The keyring through `oo7` (Secret Service, or the portal inside a Flatpak).
+- The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events
+  (subjects and names, never bodies). It answers from the running app only: a search must not start Cera and its
+  network, so its D-Bus service is not activatable on its own.
+- Packaging as Vox Nubis's: the Homebrew tap, rpm and deb, a Flatpak kept possible (every design change states its
+  Flatpak impact).
+
+## The Mac
+
+- SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing if SwiftUI's is
+  too slow). A `MenuBarExtra`, a `WindowGroup` for Mail (more than one Mail window, and composers in windows of their
+  own), and a single `Window` each for Calendar and Contacts. With every window closed the
+  Dock icon goes (the activation policy turns to accessory) and Cera runs on in the menu bar, as Vox Nubis does.
+- `cera-bridge` through UniFFI, built by `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
+- Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
+- The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, with
+  subjects and names only.
+- Signed and notarized, updated with Sparkle, as Vox Nubis.
+
+## Testing
+
+- **Unit tests in Rust** for every rule the core holds: rows and their diffs, the merged inbox, recurrence, the
+  calendar's layout, the composer's HTML both ways, notification decisions, the sign-in flow against a fake.
+- **Contract checks against the lab's Proton accounts:** two throwaway accounts the maintainer made, run locally with
+  `cera-dev` and the contract tests, never against a person's own account. A kept session is reused, so a run does not
+  sign in again (AGENTS.md). Sending between the two accounts covers invitations and shared calendars.
+- **A fake Proton server** for tests that must not touch Proton: Proton's `go-proton-api` (MIT) has one. *Unverified*
+  how much of mail and calendar it covers (ROADMAP.md).
+- **The windows** on Erebus's GNOME VM and the Mac, as Vox Nubis does: a screenshot after each action.
+- **No CI service.** Builds and checks run on the maintainer's machines, which are faster; releases are built there
+  and uploaded to GitHub releases (below).
+
+## Releases
+
+Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
+locally: `ci/release.sh` builds the Linux tarball, rpm and deb in the toolbox, `ci/mac.sh` builds, signs and
+notarizes the Mac's disk image on the Mac, and both upload to the tag's GitHub release with `gh`, then move the
+Homebrew casks. Nothing runs on GitHub's runners.
 
 ## Proton's code, and what Cera builds on
 
@@ -114,14 +391,14 @@ Cera is AGPL-3.0, so Proton's open-source clients can be used and ported, not on
 
 | Source | License | Use |
 |---|---|---|
-| Rust Mail SDK ([ProtonMail/clients](https://github.com/ProtonMail/clients/tree/main/project/mail/rust), `project/mail/rust`) | AGPL-3.0-only | The first choice for the core: account, mail, calendar, crypto, iCal and vCard, with UniFFI. *Unverified* whether it builds from public sources (ROADMAP.md) |
-| [proton-crypto-rs](https://github.com/ProtonMail/proton-crypto-rs) | MIT | OpenPGP (pure-Rust rPGP backend, so no Go), SRP, account keys |
-| [WebClients](https://github.com/ProtonMail/WebClients) | GPL-3.0 | The behaviour Cera matches: which endpoints, how the web app uses them. Ported where the SDK lacks something |
+| Rust Mail SDK ([ProtonMail/clients](https://github.com/ProtonMail/clients/tree/main/project/mail/rust), `project/mail/rust`) | AGPL-3.0-only | The core, vendored in `third_party/proton-sdk/` |
+| Proton's Cargo registry crates (`proton-crypto`, `proton-srp`, `muon`, ...) | MIT, some unlabelled | Dependencies of the SDK, fetched at build time |
+| [WebClients](https://github.com/ProtonMail/WebClients) | GPL-3.0 | Calendar and contact editing ported from it; the behaviour Cera matches |
 | [go-proton-api](https://github.com/ProtonMail/go-proton-api) | MIT | A reference for the REST API, and a fake Proton server for tests |
 
 ## Prior art
 
-- Proton's desktop app: the web app in Electron.
+- Proton's desktop app: the web app in Electron, Mail and Calendar in one session.
 - Proton Mail Bridge (GPL-3.0) and [hydroxide](https://github.com/emersion/hydroxide) (MIT): local IMAP and SMTP
   servers over Proton's API, for other mail apps. Neither does Calendar.
 - [protonmail-rs](https://github.com/filippofinke/protonmail-rs): an unofficial pure-Rust mail library and CLI.
