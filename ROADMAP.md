@@ -12,7 +12,7 @@ Left:
   before a person meets it. Needs the lab accounts.
 - **Which SDK revisions to follow:** decided 2026-12-25, Proton's release tags (`mail-uniffi-v…`), never `main`
   between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
-  (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears; `third_party/README.md` to say so.
+  (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears (`third_party/README.md`).
 
 ## M0: the core's foundation, proved end to end
 

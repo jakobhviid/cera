@@ -13,6 +13,10 @@ Proton's Rust Mail SDK, the core Cera is built on (ARCHITECTURE.md, "Proton's SD
 - **License:** AGPL-3.0-only (`proton-sdk/project/mail/rust/LICENSE`), as Cera.
 - **What was taken:** the paths the public crates need, and nothing else (`taken` in `upstream.toml`), with
   `git archive 2ecb794 <those paths>` from a clone of the mirror, unchanged before the patches.
+- **Which revisions Cera follows:** Proton's release tags (`mail-uniffi-v…`), never `main` between them (decided
+  2026-12-25): a tag is what Proton ships in its own apps. `2ecb794` is `main`, newer than the last tag when taken,
+  so Cera stays on it until a newer tag appears. Each update ships in a beta first, since the SDK's migrations cannot
+  be undone (ARCHITECTURE.md, "Risks taken knowingly").
 
 ### Cera's patches
 
