@@ -50,9 +50,10 @@ attachments are cleared when the core opens and closes.
    SDK"). Left: the same against Proton with a lab account, and Sign In Again for an account Proton signed out.
 2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
    body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
-   unanswered send, an event's new message, a refused poll): the inbox without its label (the guard for
-   `Mailbox::with_remote_id`) cannot be set up, as the SDK makes the system labels itself; a send with undo-send's
-   delay, a body in MIME with attachments, and an event poll with `More` or `Refresh` set are not tried yet.
+   unanswered send, an event's new message, a refused poll, and since 2026-12-25 a send with undo-send's delay, which
+   Proton holds so the send returns at once, a body in MIME with attachments, and events in pages, all applied by one
+   catch-up): the inbox without its label (the guard for `Mailbox::with_remote_id`) cannot be set up, as the SDK
+   makes the system labels itself; an event poll with `Refresh` set is not tried yet.
 3. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
    or the Mac's own build is the check.
 
@@ -60,6 +61,8 @@ attachments are cleared when the core opens and closes.
 
 - Accounts, sign-in and sign-out, the merged views, rows and their diffs, actions with their pending state.
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.
+  Undo after a send: the result carries `undo_timestamp` while Proton holds the message (the person's undo-send
+  delay), and the SDK has the undo (`actions/draft/undo_send.rs`).
 - Notifications' decisions and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25).

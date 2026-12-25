@@ -19,9 +19,10 @@ use mail_api::services::proton::responses::{
     GetConversationsCountResponse, GetMessagesCountResponse, GetMessagesResponse,
 };
 use mail_common::datatypes::SystemLabelId as _;
-use mail_common::test_utils::init::Params;
+use mail_common::test_utils::init::{DEFAULT_MAIL_SETTINGS, Params};
 use mail_common::test_utils::message_body::{
-    TEST_MESSAGE_BODY_DECRYPTED, message_body_test_message_simple, message_body_test_params,
+    TEST_MESSAGE_BODY_DECRYPTED, TEST_MESSAGE_BODY_MIME_DECRYPTED, message_body_test_message_mime,
+    message_body_test_message_simple, message_body_test_params,
 };
 use mail_common::test_utils::messages::TestDraftSendRequest;
 use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
@@ -133,6 +134,20 @@ async fn reading_decrypts_the_body_and_keeps_it() {
     assert_eq!(fake.requests("GET", &body_path).await.len(), fetched);
 }
 
+/// A body in MIME with attachments (as PGP/MIME senders and Proton's own imports send) reads as its text; the
+/// attachments stay out of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mime_body_reads_as_its_text() {
+    let mut message = message_body_test_message_mime();
+    message.metadata.label_ids = vec![LabelId::inbox()];
+    let fake = one_in_the_inbox(&message).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let read = account.read(inbox[0].id).await.expect("the body");
+    assert_eq!(read.body, TEST_MESSAGE_BODY_MIME_DECRYPTED, "as {}", read.mime_type);
+}
+
 /// The stores are encrypted (`third_party/patches/0008`): what was read is nowhere on disk as it is.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_read_stays_encrypted_on_disk() {
@@ -241,6 +256,28 @@ async fn a_send_returns_once_proton_has_it() {
     assert_eq!(package_type(&the_send(&fake, &draft).await, OUTSIDE), 4);
 }
 
+/// Undo-send is held at Proton's end: the send goes at once with the person's delay, and returns when Proton has it,
+/// not when the delay is over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_with_undo_send_returns_once_proton_holds_it() {
+    let fake = FakeProton::with(Params { mail_settings: Some(with_undo_send(30)), ..message_body_test_params() }).await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_sent(&fake, &draft).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let started = std::time::Instant::now();
+    account.send(OUTSIDE, "Hello", "A body.", WAIT).await.expect("sent");
+    assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+    assert_eq!(the_send(&fake, &draft).await["DelaySeconds"], 30);
+}
+
+/// The SDK's default mail settings with an undo-send delay of `seconds`.
+fn with_undo_send(seconds: u32) -> mail_api::services::proton::response_data::MailSettings {
+    let mut settings = DEFAULT_MAIL_SETTINGS.clone();
+    settings.delay_send_seconds = seconds;
+    settings
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_to_proton_is_encrypted_to_the_recipients_key() {
     let fake = FakeProton::new().await;
@@ -283,6 +320,80 @@ async fn a_send_proton_does_not_answer_in_time_is_a_timeout() {
     assert!(matches!(result, Err(MailError::Timeout(given)) if given == wait), "{result:?}");
 }
 
+/// A mail event, the account at `to` after it, that names `message` as created, with `more` saying Proton holds more.
+fn created(to: &str, message: &MessageMetadata, more: bool) -> serde_json::Value {
+    serde_json::to_value(MailEventV6 {
+        event_id: to.to_owned().into(),
+        labels: None,
+        conversations: None,
+        incoming_defaults: None,
+        mail_settings: None,
+        messages: Some(vec![MailMessageEventV6 { id: message.id.clone(), action: Action::Create }]),
+        refresh: false,
+        has_more: more,
+    })
+    .expect("JSON")
+}
+
+/// Proton answers the SDK's fetch of `message` by its ID, once.
+async fn fetched_by_id(fake: &FakeProton, message: &MessageMetadata) {
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(query_param("ID[0]", message.id.to_string()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            messages: vec![message.clone()],
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 1,
+        }))
+        .with_priority(1)
+        .expect(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// Proton's events come in pages: one that says it holds more is followed at once, so a catch-up returns with every
+/// page applied, not the first alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn catching_up_follows_every_page_of_events() {
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    let old = inbox_message("m-old", "Old", "a@example.com", 1_700_000_100, false);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![old]).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Old"]);
+
+    let first = inbox_message("m-first", "First", "b@example.com", 1_700_000_200, true);
+    let second = inbox_message("m-second", "Second", "b@example.com", 1_700_000_300, true);
+    mock_event(fake.server(), "mail", "0", created("1", &first, true)).await;
+    mock_event(fake.server(), "mail", "1", created("2", &second, false)).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "2", quiet_event("2")).await;
+    }
+    for product in ["core", "contacts"] {
+        mock_event(fake.server(), product, "1", quiet_event("2")).await;
+    }
+    fetched_by_id(&fake, &first).await;
+    fetched_by_id(&fake, &second).await;
+    counters_answer(&fake, inbox_of(3, 2)).await;
+
+    account.catch_up(WAIT).await.expect("caught up");
+    assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["Second", "First", "Old"]);
+}
+
+/// Proton's counters after a change; how often the SDK asks is its own.
+async fn counters_answer(fake: &FakeProton, params: Params) {
+    let messages = ResponseTemplate::new(200).set_body_json(GetMessagesCountResponse { counts: params.message_count });
+    let conversations = ResponseTemplate::new(200).set_body_json(GetConversationsCountResponse { counts: vec![] });
+    for (counters, answer) in [("messages", messages), ("conversations", conversations)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/{counters}/count")))
+            .respond_with(answer)
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn catching_up_applies_a_new_message() {
     let fake = FakeProton::with(inbox_of(1, 0)).await;
@@ -293,45 +404,12 @@ async fn catching_up_applies_a_new_message() {
 
     // A message arrives: Proton's next mail event names it, and the SDK fetches it by its ID.
     let new = inbox_message("m-new", "New", "b@example.com", 1_700_000_200, true);
-    let event = MailEventV6 {
-        event_id: "1".to_owned().into(),
-        labels: None,
-        conversations: None,
-        incoming_defaults: None,
-        mail_settings: None,
-        messages: Some(vec![MailMessageEventV6 { id: new.id.clone(), action: Action::Create }]),
-        refresh: false,
-        has_more: false,
-    };
-    mock_event(fake.server(), "mail", "0", serde_json::to_value(event).expect("JSON")).await;
+    mock_event(fake.server(), "mail", "0", created("1", &new, false)).await;
     for product in ["core", "contacts", "mail"] {
         mock_event(fake.server(), product, "1", quiet_event("1")).await;
     }
-    Mock::given(method("GET"))
-        .and(path("/api/mail/v4/messages"))
-        .and(query_param("ID[0]", "m-new"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
-            messages: vec![new],
-            tasks_running: RunningTasks::none(),
-            stale: false,
-            total: 1,
-        }))
-        .with_priority(1)
-        .expect(1)
-        .mount(fake.server())
-        .await;
-    // The event and the next listing fetch the counters again; how often is the SDK's.
-    let messages = ResponseTemplate::new(200)
-        .set_body_json(GetMessagesCountResponse { counts: inbox_of(2, 1).message_count });
-    let conversations = ResponseTemplate::new(200).set_body_json(GetConversationsCountResponse { counts: vec![] });
-    for (counters, answer) in [("messages", messages), ("conversations", conversations)] {
-        Mock::given(method("GET"))
-            .and(path(format!("/api/mail/v4/{counters}/count")))
-            .respond_with(answer)
-            .with_priority(1)
-            .mount(fake.server())
-            .await;
-    }
+    fetched_by_id(&fake, &new).await;
+    counters_answer(&fake, inbox_of(2, 1)).await;
 
     account.catch_up(WAIT).await.expect("caught up");
     assert_eq!(subjects(&account.inbox(10, WAIT).await.expect("the inbox")), ["New", "Old"]);
