@@ -25,6 +25,10 @@ usage:
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
 
+  cera-dev calendars <account>  the account's calendars
+  cera-dev week <account>       this week's occurrences in every calendar, in the local zone
+  cera-dev calendar-changes <account> <calendar> [since]
+                                the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
 
 <account> is an account's address, name or Proton user ID.";
@@ -44,6 +48,10 @@ fn main() -> ExitCode {
         ["accounts"] => run(accounts()),
         ["inbox", account] => run(inbox(account)),
         ["reaches", account] => run(reaches(account)),
+        ["calendars", account] => run(calendars(account)),
+        ["week", account] => run(week(account)),
+        ["calendar-changes", account, calendar] => run(calendar_changes(account, calendar, None)),
+        ["calendar-changes", account, calendar, since] => run(calendar_changes(account, calendar, Some(since))),
         ["read", account, id] => match id.parse() {
             Ok(id) => run(read(account, id)),
             Err(_) => fail(format!("not a message ID: {id}")),
@@ -212,4 +220,66 @@ async fn reaches(which: &str) -> Result<(), String> {
         }
     }
     if failed { Err("a product was not reached".into()) } else { Ok(()) }
+}
+
+async fn calendars(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for calendar in account.calendars().await.map_err(|error| error.to_string())? {
+        println!("{}  {}  {}", calendar.id, calendar.color, calendar.name);
+    }
+    Ok(())
+}
+
+async fn week(which: &str) -> Result<(), String> {
+    use cera_core::calendar::EventOccurrence;
+    use cera_calendar::recurrence::When;
+
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let now = jiff::Zoned::now();
+    let from = now.start_of_day().map_err(|error| error.to_string())?;
+    let to = from.checked_add(jiff::Span::new().days(7)).map_err(|error| error.to_string())?;
+    let mut all: Vec<EventOccurrence> = Vec::new();
+    for calendar in account.calendars().await.map_err(|error| error.to_string())? {
+        all.extend(account.occurrences(&calendar.id, &from, &to).await.map_err(|error| error.to_string())?);
+    }
+    all.sort_by_key(|event| event.occurrence.moment);
+    println!("From {} to {} ({})", from.date(), to.date(), from.time_zone().iana_name().unwrap_or("?"));
+    for event in all {
+        let when = match &event.occurrence.when {
+            When::AllDay { first, last } => format!("{first} to {last}, all day"),
+            When::Timed { start, end } => {
+                let start = start.with_time_zone(from.time_zone().clone());
+                let end = end.with_time_zone(from.time_zone().clone());
+                format!("{} {} to {}", start.date(), start.time().strftime("%H:%M"), end.time().strftime("%H:%M"))
+            }
+        };
+        let repeats = if event.recurring { " (repeats)" } else { "" };
+        let place = event.location.map(|place| format!(" at {place}")).unwrap_or_default();
+        println!("{when}  {}{place}{repeats}", event.summary);
+    }
+    Ok(())
+}
+
+async fn calendar_changes(which: &str, calendar: &str, since: Option<&str>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let Some(since) = since else {
+        println!("{}", account.calendar_latest(calendar).await.map_err(|error| error.to_string())?);
+        return Ok(());
+    };
+    let changes = account.calendar_changes(calendar, since).await.map_err(|error| error.to_string())?;
+    for (event, action) in &changes.events {
+        let action = match action {
+            0 => "deleted",
+            1 => "created",
+            2 => "updated",
+            3 => "flags updated",
+            _ => "changed",
+        };
+        println!("{event} {action}");
+    }
+    println!("Next: {}{}{}", changes.next, if changes.more { " (more)" } else { "" }, if changes.refresh { " (refresh)" } else { "" });
+    Ok(())
 }

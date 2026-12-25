@@ -8,6 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cera-calendar = { workspace = true }
+jiff = { workspace = true }
+mail-calendar-api-v1 = { workspace = true }
+mail-crypto-calendar = { workspace = true }
+mail-crypto-inbox = { workspace = true }
+mail-ical = { workspace = true }
+serde = { workspace = true }
 mail-common = { workspace = true }
 mail-stash = { workspace = true }
 mail-core-common = { workspace = true }

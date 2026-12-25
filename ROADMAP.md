@@ -23,6 +23,12 @@ Contacts (`reaches`); each inbox lists, a message's body decrypts, a message sen
 other's inbox (`inbox`, `read`, `send`). A short run must ask for events itself (`catch_up`) before it lists: the
 SDK's list comes from its cache, and the loop's first poll would come after the run ends.
 
+Calendar, checked the same day (`cera-dev calendars`, `week`, `calendar-changes`): the account's calendars list; one
+week of events comes as the web calendar asks for it (four event kinds, pages of 100), each decrypted with the
+calendar's key and its parts merged, a weekly event expanded by `cera_calendar::recurrence`; a calendar's change log
+reports an event made in Proton's web calendar. Open: the person's zone must reach the core by its IANA name (the
+platform's `Clock`); without one (a toolbox with no zone name) the range is asked for in UTC.
+
 1. **Signing in again to an account already kept** (Sign In Again) against Proton: a failed attempt must remove only
    its own session, not the account. (The first sign-in works against Proton since 2026-12-25: browser, kept session,
    reopened on the next run; ARCHITECTURE.md, "Signing in".)
@@ -31,8 +37,6 @@ SDK's list comes from its cache, and the loop's first poll would come after the 
 3. **Threads:** `cera-dev` lists the inbox as messages; conversations (the SDK's conversation scroller) and a reply
    in a thread are not tried yet.
 
-4. **Calendar's ground:** list calendars and one week of events through the SDK's session and calendar crates,
-   decrypted, occurrences expanded by the SDK's iCal; poll one calendar's `modelevents`.
 5. **Patch 4 in a running loop** (the patch and `Core::set_poll_interval` are written and tested): with a lab
    account, the polls' spacing changing when the interval does.
 6. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,

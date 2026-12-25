@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cera-calendar = { workspace = true }
+jiff = { workspace = true }
 cera-core = { workspace = true }
 tokio = { workspace = true }
 

@@ -560,13 +560,19 @@ name = "cera-core"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "cera-calendar",
+ "jiff",
  "kuchikiki",
  "mail-account-api",
  "mail-api-session",
  "mail-api-shared",
+ "mail-calendar-api-v1",
  "mail-common",
  "mail-core-api",
  "mail-core-common",
+ "mail-crypto-calendar",
+ "mail-crypto-inbox",
+ "mail-ical",
  "mail-issue-reporter-service",
  "mail-log-service",
  "mail-muon",
@@ -574,6 +580,7 @@ dependencies = [
  "proton-crypto-subtle",
  "regex",
  "secrecy",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -588,7 +595,9 @@ dependencies = [
 name = "cera-dev"
 version = "0.0.0"
 dependencies = [
+ "cera-calendar",
  "cera-core",
+ "jiff",
  "tempfile",
  "tokio",
 ]

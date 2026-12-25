@@ -24,6 +24,8 @@ jiff = "0.2.18"
 kuchikiki = "=0.8.2"
 # Reads third_party/upstream.toml; parsing only, as the lock already has it.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+cera-calendar = { path = "shared/cera-calendar" }
+serde = { version = "1", features = ["derive"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
 mail-stash = { path = "third_party/proton-sdk/project/mail/rust/shared/stash" }
@@ -35,6 +37,9 @@ mail-api-shared = { path = "third_party/proton-sdk/project/mail/rust/api/mail-ap
 mail-issue-reporter-service = { path = "third_party/proton-sdk/project/mail/rust/shared/issue-reporter-service" }
 mail-log-service = { path = "third_party/proton-sdk/project/mail/rust/shared/log-service" }
 mail-ical = { path = "third_party/proton-sdk/project/mail/rust/shared/ical" }
+mail-calendar-api-v1 = { path = "third_party/proton-sdk/project/mail/rust/calendar/calendar-api" }
+mail-crypto-calendar = { path = "third_party/proton-sdk/project/mail/rust/crypto/crypto-calendar" }
+mail-crypto-inbox = { path = "third_party/proton-sdk/project/mail/rust/crypto/crypto-inbox" }
 # A product with a section (linux-mail-cera) parses only with other-product (ARCHITECTURE.md, "Signing in");
 # unsealed lets a test point the SDK at a mock.
 mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-product", "unsealed"] }
