@@ -1,0 +1,20 @@
+[package]
+name = "mail-html-transformer-fuzz"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = { workspace = true }
+mail-html-transformer = { workspace = true }
+
+[[bin]]
+name = "main"
+path = "main.rs"
+test = false
+doc = false
+bench = false

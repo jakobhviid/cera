@@ -1,0 +1,30 @@
+[package]
+name = "mail-core-key-manager"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[dependencies]
+async-trait = { workspace = true }
+secrecy = { workspace = true }
+proton-crypto-account = { workspace = true, features = ["sql"] }
+thiserror = { workspace = true }
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+futures = { workspace = true }
+mail-account-ids = { workspace = true }
+mail-crypto-contact-keys = { workspace = true, optional = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+base64 = { workspace = true }
+
+[features]
+default = []
+contacts = ["dep:mail-crypto-contact-keys"]
+sql = ["mail-account-ids/sql", "proton-crypto-account/sql"]
+
+[lints]
+workspace = true

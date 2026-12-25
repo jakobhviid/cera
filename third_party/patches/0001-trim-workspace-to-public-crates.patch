@@ -1,0 +1,262 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 9904b4637..42b94c370 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -2,91 +2,20 @@
+ members = [
+     # Avoid globs patterns -- this avoids build errors in case you
+     # have a stale directory left behind after switching branches.
+-    "project/account/rust/account-crux",
+-    "project/account/rust/account-crux-ffi",
+-    "project/account/rust/account-crux-types",
+-    "project/account/rust/account-crux-types-codegen",
+-    "project/account/rust/account-db",
+-    "project/account/rust/account-db-op",
+-    "project/account/rust/account-in-memory-db",
+-    "project/account/rust/account-remix",
+-    "project/account/rust/account-remix-types",
+-    "project/account/rust/account-remix-types-codegen",
+-    "project/account/rust/account-validator-password",
+-    "project/calendar/rust/calendar-access",
+-    "project/calendar/rust/calendar-api",
+-    "project/calendar/rust/calendar-bootstrap",
+-    "project/calendar/rust/calendar-components-crux",
+-    "project/calendar/rust/calendar-components-crux-codegen",
+-    "project/calendar/rust/calendar-crux",
+-    "project/calendar/rust/calendar-crux-codegen",
+-    "project/calendar/rust/calendar-crypto",
+-    "project/calendar/rust/calendar-database",
+-    "project/calendar/rust/calendar-database-diesel",
+-    "project/calendar/rust/calendar-database-test-utils",
+-    "project/calendar/rust/calendar-events",
+-    "project/calendar/rust/calendar-ical",
+-    "project/calendar/rust/calendar-ical-cli",
+-    "project/calendar/rust/calendar-ical-fuzz",
+-    "project/calendar/rust/calendar-ical-tz",
+-    "project/calendar/rust/calendar-keychain",
+-    "project/calendar/rust/calendar-lattice",
+-    "project/calendar/rust/calendar-loop",
+-    "project/calendar/rust/calendar-mail-lattice",
+-    "project/calendar/rust/calendar-mini-month",
+-    "project/calendar/rust/calendar-network",
+-    "project/calendar/rust/calendar-network-fake",
+-    "project/calendar/rust/calendar-network-muon",
+-    "project/calendar/rust/calendar-queue",
+-    "project/calendar/rust/calendar-seed",
+-    "project/calendar/rust/calendar-time",
+-    "project/calendar/rust/calendar-time-fake",
+-    "project/calendar/rust/calendar-time-jiff",
+-    "project/calendar/rust/calendar-tui",
+-    "project/calendar/rust/notify-waker",
+     "project/contact/rust/contact-avatar",
+     "project/contact/rust/contact-database",
+     "project/contact/rust/contact-device",
+     "project/contact/rust/contact-lattice",
+     "project/contact/rust/contact-list",
+     "project/contact/rust/contact-service",
+-    "project/core/rust/core-client-info-op",
+-    "project/core/rust/core-common-types",
+-    "project/core/rust/core-crux-shell",
+-    "project/core/rust/core-crux-types",
+-    "project/core/rust/core-crux-types-codegen",
+-    "project/core/rust/core-db-diesel",
+-    "project/core/rust/core-db-op",
+-    "project/core/rust/core-device-info-op",
+     "project/core/rust/core-event-loop",
+     "project/core/rust/core-feature-flags",
+-    "project/core/rust/core-feature-flags-op",
+-    "project/core/rust/core-fido-op",
+-    "project/core/rust/core-hv-op",
+     "project/core/rust/core-key",
+-    "project/core/rust/core-keystore-op",
+-    "project/core/rust/core-logging",
+-    "project/core/rust/core-logging-op",
+-    "project/core/rust/core-message",
+-    "project/core/rust/core-message-checker",
+-    "project/core/rust/core-message-macro",
+-    "project/core/rust/core-muon-op",
+-    "project/core/rust/core-notification-op",
+-    "project/core/rust/core-observability",
+-    "project/core/rust/core-observability-impl",
+-    "project/core/rust/core-observability-proc",
+-    "project/core/rust/core-proc",
+     "project/core/rust/core-telemetry",
+-    "project/core/rust/core-timer-op",
+-    "project/core/rust/core-user-manager",
+-    "project/core/rust/core-validator",
+     "project/core/rust/lattice",
+     "project/core/rust/lattice-muon1",
+     "project/core/rust/lattice-muon2",
+     "project/core/rust/lattice-quark",
+-    "project/core/rust/remix",
+-    "project/core/rust/remix-types",
+-    "project/core/rust/remix-types-codegen",
+     "project/mail/rust/account/account-api",
+     "project/mail/rust/account/account-common",
+     "project/mail/rust/account/account-ids",
+@@ -155,13 +84,6 @@ members = [
+     "project/mail/rust/uniffi/uniffi-common",
+     "project/mail/rust/uniffi/uniffi-macros",
+     "project/mail/rust/uniffi/uniffi-runtime",
+-    "project/payment/rust/payment-api",
+-    "project/payment/rust/payment-core",
+-    "project/payment/rust/payment-ffi",
+-    "project/payment/rust/payment-http",
+-    "project/payment/rust/payment-observability",
+-    "project/payment/rust/payment-telemetry",
+-    "project/payment/rust/payment-tui",
+     "tools/uniffi-bindgen",
+ ]
+ resolver = "3"
+@@ -170,129 +92,23 @@ resolver = "3"
+ edition = "2024"
+ rust-version = "1.93.0"
+ 
+-[workspace.dependencies.account-crux]
+-path = "project/account/rust/account-crux"
+-features = ["facet_typegen"]
+-
+-[workspace.dependencies.account-crux-types]
+-path = "project/account/rust/account-crux-types"
+-
+-[workspace.dependencies.account-db]
+-path = "project/account/rust/account-db"
+-
+-[workspace.dependencies.account-in-memory-db]
+-path = "project/account/rust/account-in-memory-db"
+-
+-[workspace.dependencies.account-db-op]
+-path = "project/account/rust/account-db-op"
+-
+-[workspace.dependencies.account-remix]
+-path = "project/account/rust/account-remix"
+-
+-[workspace.dependencies.account-remix-types]
+-path = "project/account/rust/account-remix-types"
+-
+-[workspace.dependencies.remix]
+-path = "project/core/rust/remix"
+-
+-[workspace.dependencies.remix-types]
+-path = "project/core/rust/remix-types"
+-
+-[workspace.dependencies.account-validator-password]
+-path = "project/account/rust/account-validator-password"
+-
+-[workspace.dependencies.core-crux-types]
+-path = "project/core/rust/core-crux-types"
+-
+-[workspace.dependencies.core-db-diesel]
+-path = "project/core/rust/core-db-diesel"
+-
+-[workspace.dependencies.core-db-op]
+-path = "project/core/rust/core-db-op"
+-
+ [workspace.dependencies.core-event-loop]
+ path = "project/core/rust/core-event-loop"
+ 
+-[workspace.dependencies.core-keystore-op]
+-path = "project/core/rust/core-keystore-op"
+-
+-[workspace.dependencies.core-message]
+-path = "project/core/rust/core-message"
+-
+-[workspace.dependencies.core-client-info-op]
+-path = "project/core/rust/core-client-info-op"
+-
+-[workspace.dependencies.core-device-info-op]
+-path = "project/core/rust/core-device-info-op"
+-
+-[workspace.dependencies.core-message-macro]
+-path = "project/core/rust/core-message-macro"
+-
+-[workspace.dependencies.core-muon-op]
+-path = "project/core/rust/core-muon-op"
+-
+-[workspace.dependencies.core-notification-op]
+-path = "project/core/rust/core-notification-op"
+-
+ [workspace.dependencies.core-feature-flags]
+ path = "project/core/rust/core-feature-flags"
+ 
+-[workspace.dependencies.core-feature-flags-op]
+-path = "project/core/rust/core-feature-flags-op"
+-
+-[workspace.dependencies.core-crux-shell]
+-path = "project/core/rust/core-crux-shell"
+-
+ [workspace.dependencies.muon]
+ version = "2.4.1"
+ registry = "proton"
+ features = ["full-base", "transport-reqwest-rustls"]
+ 
+-[workspace.dependencies.core-proc]
+-path = "project/core/rust/core-proc"
+-
+-[workspace.dependencies.core-proton-map]
+-path = "project/core/rust/core-proton-map"
+-
+ [workspace.dependencies.core-sensitive-data]
+ path = "project/core/rust/core-sensitive-data"
+ 
+-[workspace.dependencies.core-fido-op]
+-path = "project/core/rust/core-fido-op"
+-
+-[workspace.dependencies.core-hv-op]
+-path = "project/core/rust/core-hv-op"
+-
+-[workspace.dependencies.core-timer-op]
+-path = "project/core/rust/core-timer-op"
+-
+ [workspace.dependencies.core-key]
+ path = "project/core/rust/core-key"
+ 
+-[workspace.dependencies.core-user-manager]
+-path = "project/core/rust/core-user-manager"
+-
+-[workspace.dependencies.core-observability]
+-path = "project/core/rust/core-observability"
+-
+-[workspace.dependencies.core-observability-proc]
+-path = "project/core/rust/core-observability-proc"
+-
+-[workspace.dependencies.core-observability-impl]
+-path = "project/core/rust/core-observability-impl"
+-
+-[workspace.dependencies.core-common-types]
+-path = "project/core/rust/core-common-types"
+-
+-[workspace.dependencies.core-logging]
+-path = "project/core/rust/core-logging"
+-
+-[workspace.dependencies.core-logging-op]
+-path = "project/core/rust/core-logging-op"
+-
+-[workspace.dependencies.core-validator]
+-path = "project/core/rust/core-validator"
+-
+ [workspace.dependencies.lattice]
+ path = "project/core/rust/lattice"
+ 
+@@ -902,21 +718,6 @@ version = "1.8.1"
+ features = ["zeroize_derive"]
+ 
+ # payment path deps
+-[workspace.dependencies.payment-core]
+-path = "project/payment/rust/payment-core"
+-
+-[workspace.dependencies.payment-api]
+-path = "project/payment/rust/payment-api"
+-
+-[workspace.dependencies.payment-http]
+-path = "project/payment/rust/payment-http"
+-
+-[workspace.dependencies.payment-observability]
+-path = "project/payment/rust/payment-observability"
+-
+-[workspace.dependencies.payment-telemetry]
+-path = "project/payment/rust/payment-telemetry"
+-
+ [workspace.dependencies.contact-avatar]
+ path = "project/contact/rust/contact-avatar"
+ 

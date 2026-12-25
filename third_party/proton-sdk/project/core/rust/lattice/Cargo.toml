@@ -1,0 +1,61 @@
+[package]
+  name = "lattice"
+  version = "0.1.0"
+  edition.workspace = true
+
+[features]
+  core = [
+    "auth",
+    "dep:passkey",
+    "dep:bitflags",
+    "dep:proton-crypto-account",
+    "dep:num_enum",
+  ]
+  auth = ["dep:passkey", "dep:bitflags", "dep:num_enum"]
+  default = []
+  observability = []
+  full = ["core", "auth", "observability"]
+
+[dependencies]
+  core-sensitive-data = { workspace = true, features = ["serde"] }
+  serde = { version = "^1.0.228", features = ["derive"] }
+  serde_json = { version = "1.0.149" }
+  serde_qs = { workspace = true }
+  zeroize = { version = "1.8.2" }
+  derive_more = { workspace = true }
+  passkey = { optional = true, version = "0.4" }
+  bitflags = { optional = true, version = "2", features = ["serde"] }
+  proton-crypto-account = { optional = true, workspace = true, default-features = false, features = [
+    "rustpgp",
+  ] }
+  num_enum = { workspace = true, optional = true }
+  url = { workspace = true }
+
+[dev-dependencies]
+  derive_more = { workspace = true }
+  regex = "1.10"
+  lattice-quark = { path = "../lattice-quark" }
+  lattice-muon2 = { path = "../lattice-muon2" }
+  muon = { workspace = true, features = ["full-native"] }
+  tokio = { version = "1.50", features = ["full"] }
+  futures = { version = "0.3" }
+  rand = { version = "0.9" }
+  async-compat = { version = "0.2" }
+  lattice = { path = ".", features = ["full"] }
+  totp-rs = { version = "5.7" }
+  proton-crypto = { workspace = true }
+  proton-crypto-account = { workspace = true, default-features = false, features = ["rustpgp"] }
+  proton-crypto-subtle = { workspace = true, features = ["legacy"] }
+  sha2 = { workspace = true }
+  data-encoding = "2"
+  core-key = { path = "../core-key" }
+
+  # SSO test dependencies (TLS via rustls; no default-tls/charset/http2/system-proxy)
+  reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[[test]]
+name = "lattice-integration"
+path = "tests/lattice-integration/main.rs"
+
+[lints]
+  workspace = true

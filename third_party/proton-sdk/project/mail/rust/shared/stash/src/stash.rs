@@ -1,0 +1,1803 @@
+//!
+//! This module provides the main functionality for interacting with sqlite
+//!
+//! The primary point of interaction is the [`Stash`] struct, which is the
+//! database pool which gives out [`Tether`]s.
+//!
+//! To interact with the database you first need to connect to a database by creating
+//! a new [`Stash`], then obtain connections to it by obtaining tethers via [`Stash::connection`].
+//! You can create transactions with [`Tether::transaction`] to obtain a [`Bond`],
+//! which is the transaction type.
+//!
+//! Note that all 3 Stash, Bond and Tether are `Send`, but only Stash is Clone.
+//! This is to avoid having one connection in two threads, which can result in deadlocks.
+//! Under the bonnet, there is a background worker that manages the connection
+//!
+
+use crate::connection_manager::{InitFns, StashConnectionPool};
+use crate::marker::DatabaseMarker;
+use crate::orm::{ConversionError, DbRecord};
+use anyhow::{Context, anyhow};
+use core::fmt;
+use core::fmt::Debug;
+use core::ops::Deref;
+use core::time::Duration;
+use derivative::Derivative;
+use flume::{Receiver as QueueReceiver, Sender as QueueSender, unbounded};
+use indoc::formatdoc;
+use mail_task_service::IntoNonPausableFuture;
+use rusqlite::hooks::Action;
+use rusqlite::types::FromSql;
+use rusqlite::{
+    Connection, Error as SqliteError, Rows, ToSql, Transaction, TransactionBehavior,
+    params_from_iter,
+};
+use sqlite_watcher::connection::State;
+use sqlite_watcher::statement::Statement;
+use sqlite_watcher::watcher::{DropRemoveTableObserverHandle, TableObserver, Watcher};
+use std::any::Any;
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self};
+use std::time::Instant;
+use thiserror::Error;
+use tokio::sync::Mutex;
+use tokio::sync::oneshot::{self, Sender as OneshotSender};
+use tokio::task;
+use tracing::{Instrument, Span, debug, error, trace, warn};
+
+/// Set a timeout for a specified amount of time when a table is locked. This
+/// defaults to 5,000 milliseconds in the underlying libraries. This is currently only
+/// expected to be triggered when the db is shared between different processes. We mediate the
+/// access inside the same db process.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+/// These are all the operations allowed on a tether.
+enum Operation {
+    /// Only the operations related to a transaction.
+    Transaction(OperationTransaction),
+    /// Only the operations related to execution
+    Execution(OperationExec),
+    /// Quit the worker thread.
+    Quit,
+}
+
+pub(crate) struct TracedOperation {
+    span: Span,
+    operation: Operation,
+}
+
+impl From<Operation> for TracedOperation {
+    fn from(operation: Operation) -> Self {
+        Self {
+            span: Span::current(),
+            operation,
+        }
+    }
+}
+
+/// Distinguishes write transaction change detection behavior
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+enum WriteTxTrackingPolicy {
+    /// Use change tracking system.
+    Tracking,
+    /// Do not use change tracking system.
+    Quiet,
+}
+
+/// Only the operations related to a transaction.
+enum OperationTransaction {
+    /// Starts a new write transaction.
+    StartWrite(WriteTxTrackingPolicy, OneshotSender<Result<(), StashError>>),
+
+    /// Starts a new write transaction.
+    StartWriteSync(BridgeClosure, WriteTxTrackingPolicy),
+
+    /// Commits a write transaction, i.e. finalises it.
+    Commit(WriteTxTrackingPolicy, OneshotSender<Result<(), StashError>>),
+
+    /// Rolls back a write or read transaction, i.e. abandons it.
+    Rollback(OneshotSender<Result<(), StashError>>),
+
+    /// Used to bridge between async and sync code, WriteTx -> rusqlite::Transaction
+    WriteBridge(BridgeClosure),
+
+    /// Rollbacks a transaction too.
+    /// This one is meant to be called in WriteTx's drop glue. That's why it doesn't have a sender.
+    /// Same semantics as Rollback.
+    RollbackAbort,
+
+    /// Pins a read worker by entering an inner loop on a private channel.
+    /// The worker runs BEGIN DEFERRED, sends back the private channel sender,
+    /// and reads from it until it disconnects (ReadTx dropped) or is interrupted.
+    StartRead {
+        response: OneshotSender<Result<flume::Sender<TracedOperation>, StashError>>,
+    },
+}
+
+impl Debug for OperationTransaction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StartWrite(..) => write!(f, "StartWrite"),
+            Self::StartWriteSync(..) => write!(f, "StartWriteSync"),
+            Self::Commit(..) => write!(f, "Commit"),
+            Self::Rollback(_) => write!(f, "Rollback"),
+            Self::WriteBridge(_) => write!(f, "Bridge"),
+            Self::RollbackAbort => write!(f, "RollbackAbort"),
+            Self::StartRead { .. } => write!(f, "StartRead"),
+        }
+    }
+}
+
+enum OperationExec {
+    /// A query to be executed, where no results are expected. This is usually
+    /// a write query, or a command, but differentiation is up to the caller and
+    /// not enforced.
+    Instruct(Instruction),
+
+    /// A batch of queries to be executed, where no results are expected. This is
+    /// usually migration commands, mutating the database schema.
+    Batch(Batch),
+
+    /// A query to be executed, where results are expected. This is typically a
+    /// read query, but could be any query where results are expected, such as
+    /// an `INSERT` query that returns the ID of the inserted row.
+    Query(Query),
+
+    /// This can be either a query or a transaction.
+    Sync(SyncClosure),
+}
+
+impl Debug for OperationExec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Instruct(_) => write!(f, "Instruct"),
+            Self::Batch(_) => write!(f, "Batch"),
+            Self::Query(_) => write!(f, "Query"),
+            Self::Sync(_) => write!(f, "Sync"),
+        }
+    }
+}
+
+/// Error type for the [`Stash`] module.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum StashError {
+    /// There was a problem with deserialising the query results.
+    /// This is either a serde error or there's a mismatch between the record and the DB table.
+    #[error("Query results deserialization error: {0}")]
+    DeserializationError(#[from] ConversionError),
+
+    // TODO: have a better from impl.
+    //
+    /// There was a problem with statement execution.
+    /// Note that this refers to executing a prepared statement,
+    /// e.g. actually running a query, and not the process of preparing the statement/query.
+    #[error("Statement execution error: {0}")]
+    ExecutionError(#[from] SqliteError),
+
+    #[error("Trying to update a record that hasn't been saved yet")]
+    IdNotSet,
+
+    /// An operation requiring a transaction was attempted, such as a commit or
+    /// rollback, but no active transaction was found.
+    #[error("No active transaction")]
+    NoActiveTransaction,
+
+    /// There was a problem when parsing and validating a statement.
+    /// Note that this refers to preparing a statement from a query and parameters, prior to execution.
+    #[error("Error while parsing the query: {0}")]
+    PreparationError(SqliteError),
+
+    #[error("Transaction error: {0}")]
+    TransactionError(SqliteError),
+
+    /// There was a problem with subscriptions. For some reason the subscription
+    /// has ended up in the wrong place. This should never happen in practice.
+    #[error("Watcher error: `{0}`")]
+    WatcherError(String),
+
+    /// No rows were updated upon saving a record. This can happen if the record
+    /// data hasn't changed, in which case it's not an error — but in other
+    /// situations, it would signify a problem.
+    #[error("No rows updated upon saving record")]
+    NoRowsUpdated,
+
+    #[error("The query did not affect any row.")]
+    QueryReturnedNoRows,
+
+    /// Critical internal error that cannot be recovered from.
+    #[error("Critical internal mail_stash error: {0}")]
+    Critical(#[from] anyhow::Error),
+
+    #[error("Failed to acquire connection in the given time limit")]
+    ConnectionAcquireTimedOut,
+
+    /// Custom variant that is not critical
+    #[error("{0}")]
+    Custom(anyhow::Error),
+}
+
+pub type StashResult<T> = Result<T, StashError>;
+pub type RusqliteResult<T> = Result<T, SqliteError>;
+
+/// An operation to be executed by the worker, which does not return any data.
+///
+/// This is used for operations such as `INSERT`, `UPDATE`, and `DELETE`, where
+/// the result is the number of rows affected, along with other similar
+/// commands.
+///
+#[derive(Derivative)]
+#[derivative(Debug)]
+struct Instruction {
+    /// The communication channel used to send the result of the operation back
+    /// to the caller.
+    #[derivative(Debug = "ignore")]
+    sender: OneshotSender<Result<usize, StashError>>,
+
+    /// The parameters to pass to the query. These are boxed trait objects that
+    /// implement the [`ToSql`] trait, and are `Send` so that they can be sent
+    /// between threads.
+    #[derivative(Debug = "ignore")]
+    params: Vec<Box<dyn ToSql + Send>>,
+
+    /// The query to execute. This is in raw SQL format ready for parameter
+    /// substitution.
+    query: String,
+}
+
+impl Instruction {
+    /// Prepares and executes a query, and returns the number of affected rows.
+    fn run(&self, connection: &Connection) -> Result<usize, StashError> {
+        let mut statement = connection
+            .prepare_cached(&self.query)
+            .map_err(StashError::PreparationError)?;
+        let affected = statement
+            .execute(params_from_iter(&self.params))
+            .map_err(StashError::ExecutionError)?;
+        if tracing::enabled!(tracing::Level::TRACE)
+            && let Some(query) = statement.expanded_sql()
+        {
+            trace!("Query: {query}");
+        }
+        Ok(affected)
+    }
+}
+
+/// A batch operation to be executed by worker. Similarly to [`Instruction`] it does
+/// not return any data.
+///
+/// It is used for batch operations not requiring returned results, such as migrating
+/// database schema.
+///
+#[derive(Derivative)]
+#[derivative(Debug)]
+struct Batch {
+    /// The communication channel used to send the result of the operation back
+    /// to the caller.
+    #[derivative(Debug = "ignore")]
+    sender: OneshotSender<Result<(), StashError>>,
+
+    /// The queries to execute separated by `;`.
+    /// It takes no parameter substitutions.
+    queries: String,
+}
+
+impl Batch {
+    /// Executes a query
+    fn run(&self, connection: &Connection) -> Result<(), StashError> {
+        connection
+            .execute_batch(&self.queries)
+            .map_err(StashError::ExecutionError)
+    }
+}
+
+/// A notification that a change has been made to the database.
+///
+/// This struct is used to inform any subscribers that changes have been made to
+/// the database. It is used by the central background worker to notify any
+/// subscribers that have registered interest in such notifications.
+///
+/// # See also
+///
+/// * [`Stash::subscribe()`]
+///
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    /// The action that has been performed on the table. This can be one of
+    /// `INSERT`, `UPDATE`, or `DELETE`.
+    pub action: Action,
+
+    /// The name of the table that the action was performed on, i.e. that has
+    /// changed.
+    pub table: String,
+
+    /// The row ID of the row that has been acted on, i.e. changed. This may or
+    /// may not be useful.
+    pub row: u64,
+
+    /// The id of the associated connection
+    pub id: u64,
+}
+
+type QueryResult = Box<dyn Any + Send + 'static>;
+
+/// An operation to be executed by the worker, which returns data.
+///
+/// This is used for operations such as `SELECT`, where the result is a set of
+/// rows of data. Notably, the deserialisation function is also passed, so that
+/// the results can be converted into the desired type. This is because the
+/// [`Rows`] type returned by the [`rusqlite`] library is not thread-safe.
+///
+#[derive(Derivative)]
+#[derivative(Debug)]
+struct Query {
+    /// The communication channel used to send the result of the operation back
+    /// to the caller.
+    #[derivative(Debug = "ignore")]
+    sender: OneshotSender<Result<QueryResult, StashError>>,
+
+    /// The deserialisation function to use to convert the query results into
+    /// the desired type. This is necessary because the [`Rows`] type returned
+    /// by the [`rusqlite`] library is not thread-safe.
+    #[derivative(Debug = "ignore")]
+    converter: Box<dyn FnOnce(Rows<'_>) -> QueryResult + Send + 'static>,
+
+    /// The parameters to pass to the query. These are boxed trait objects that
+    /// implement the [`ToSql`] trait, and are `Send` so that they can be sent
+    /// between threads.
+    #[derivative(Debug = "ignore")]
+    params: Vec<Box<dyn ToSql + Send>>,
+
+    /// The query to execute. This is in raw SQL format ready for parameter
+    /// substitution.
+    query: String,
+}
+
+impl Query {
+    /// Prepares and executes a query, and returns any rows of data emitted.
+    fn run_and_send(self, connection: &Connection) {
+        let params = params_from_iter(&self.params);
+        let mut stmt = match connection.prepare_cached(&self.query) {
+            Ok(stmt) => stmt,
+            Err(e) => {
+                _ = self.sender.send(Err(StashError::PreparationError(e)));
+                return;
+            }
+        };
+
+        if tracing::enabled!(tracing::Level::TRACE)
+            && let Some(query) = stmt.expanded_sql()
+        {
+            trace!("Query: {query}");
+        }
+
+        let res = match stmt.query(params) {
+            Ok(val) => Ok((self.converter)(val)),
+            Err(e) => Err(StashError::ExecutionError(e)),
+        };
+
+        _ = self.sender.send(res);
+    }
+}
+
+/// Configuration used to create mail_stash database pool.
+#[derive(Default, Clone, Copy)]
+pub struct StashConfiguration<'a> {
+    /// The path to the SQLite database file. If `None`, an in-memory
+    /// database is created.
+    pub path: Option<&'a Path>,
+    /// Number of read workers (each owning one read-only SQLite connection).
+    /// The single write worker is always spawned in addition to this count.
+    /// If `None`, defaults to `available_parallelism() - 1` (min 1, fallback 8).
+    pub read_worker_count: Option<usize>,
+}
+
+impl<'a> StashConfiguration<'a> {
+    pub fn test() -> Self {
+        Self::default()
+    }
+
+    pub fn test_with_path(path: &'a Path) -> Self {
+        let mut config = Self::test();
+        config.path = Some(path);
+        config
+    }
+}
+
+impl<'a> From<Option<&'a PathBuf>> for StashConfiguration<'a> {
+    fn from(value: Option<&'a PathBuf>) -> Self {
+        Self {
+            path: value.map(|v| &**v),
+            ..Default::default()
+        }
+    }
+}
+
+/// This is mail_stash's database pool. Its main use is to create [`Tether`]s.
+// Internally this spawns a task that handles all of the operations (See [`StashOperation`]).
+#[derive(Clone)]
+pub struct Stash<Db: DatabaseMarker> {
+    watcher: Arc<Watcher>,
+    pool: Arc<StashConnectionPool>,
+
+    /// Sender to the dedicated write worker. Wrapped in a mutex that doubles as
+    /// the transaction lock — acquiring the mutex both serializes write
+    /// transactions and provides the channel to send operations on.
+    rw_sender: Arc<Mutex<flume::Sender<TracedOperation>>>,
+
+    /// Shared MPMC sender for read operations. All read workers receive from
+    /// the other end of this channel.
+    ro_sender: flume::Sender<TracedOperation>,
+
+    _marker: PhantomData<Db>,
+}
+
+impl<Db: DatabaseMarker> Debug for Stash<Db> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut r = f.debug_struct("Stash");
+
+        r.finish_non_exhaustive()
+    }
+}
+
+impl<Db: DatabaseMarker> Stash<Db> {
+    /// Creates a new [`Stash`] instance.
+    ///
+    /// This function creates a new [`Stash`] instance with an associated
+    /// background worker on a separate task, with a new SQLite connection
+    /// pool.
+    ///
+    /// Note that the pool is created internally by the worker, and fully
+    /// managed by it, as there can only be one worker per [`Stash`] instance
+    /// and database operations need to be executed sequentially.
+    ///
+    pub fn new<'a>(config: impl Into<StashConfiguration<'a>>) -> Result<Self, StashError> {
+        let watcher = Watcher::new().map_err(|e| StashError::WatcherError(e.to_string()))?;
+        let pool = Self::make_pool(config.into(), &watcher)?;
+        let rw_sender = Arc::new(Mutex::new(pool.write_worker.sender.clone()));
+        let ro_sender = pool.ro_sender.clone();
+
+        Ok(Self {
+            pool,
+            watcher,
+            rw_sender,
+            ro_sender,
+            _marker: PhantomData,
+        })
+    }
+
+    /// Create a sqlite pool.
+    /// This is infallible, if it cannot open the file it will fail later on when we try to
+    /// connect.
+    fn make_pool(
+        config: StashConfiguration<'_>,
+        watcher: &Arc<Watcher>,
+    ) -> Result<Arc<StashConnectionPool>, StashError> {
+        let StashConfiguration {
+            path,
+            read_worker_count,
+        } = config;
+
+        match path {
+            Some(p) => debug!("Opening {:?}", p),
+            None => debug!("Opening in-memory database"),
+        }
+
+        // Pragmas valid on both RW and RO connections. `synchronous`, `busy_timeout`,
+        // `foreign_keys`, `temp_store`, `recursive_triggers`, `cache_size` are all
+        // per-connection settings and do not need write access to the database.
+        let common_pragmas = formatdoc!(
+            "
+                PRAGMA synchronous = NORMAL;       -- Perform fsync only at critical points
+                PRAGMA busy_timeout = {};          -- Wait if the database is busy/locked
+                PRAGMA foreign_keys = ON;          -- Enforce foreign key constraints
+                PRAGMA temp_store = MEMORY;        -- Allows temporary storage for watcher
+                PRAGMA recursive_triggers='ON';    -- Allows recursive triggers for watcher
+                PRAGMA cache_size = 10000;
+            ",
+            BUSY_TIMEOUT.as_millis()
+        );
+
+        // iOS-specific db config. Harmless on RO connections (they never
+        // checkpoint), but we set it unconditionally so RO/RW stay in lockstep
+        // if RO ever accidentally gains write capability in the future.
+        fn ios_set_no_ckpt_on_close(_c: &Connection) -> Result<(), SqliteError> {
+            #[cfg(target_os = "ios")]
+            if !_c.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )? {
+                return Err(SqliteError::UserFunctionError(
+                    "Failed to set wal checkpoint on close".into(),
+                ));
+            }
+            Ok(())
+        }
+
+        let init_rw = {
+            let common_pragmas = common_pragmas.clone();
+            Box::new(move |c: &mut Connection| {
+                // `page_size` MUST be set before `journal_mode = WAL`. The WAL
+                // switch writes the database header at the current page size,
+                // after which page_size becomes a no-op in WAL mode (VACUUM
+                // can't change it either). Both PRAGMAs need a writable
+                // connection, so they belong on the write conn only.
+                c.execute_batch(&formatdoc!(
+                    "
+                        PRAGMA page_size = 8192;
+                        PRAGMA journal_mode = WAL;         -- Better write-concurrency
+                        {}
+                    ",
+                    common_pragmas
+                ))?;
+                ios_set_no_ckpt_on_close(c)
+            })
+        };
+
+        let init_ro = Box::new(move |c: &mut Connection| {
+            c.execute_batch(&common_pragmas)?;
+            ios_set_no_ckpt_on_close(c)
+        });
+
+        let init_fns = InitFns {
+            rw: init_rw,
+            ro: init_ro,
+        };
+
+        match path {
+            Some(p) => StashConnectionPool::file(p, read_worker_count, init_fns, watcher)
+                .map_err(StashError::ExecutionError),
+            None => StashConnectionPool::tmp_file(read_worker_count, init_fns, watcher)
+                .map_err(StashError::ExecutionError),
+        }
+    }
+
+    /// Gets a connection from the pool.
+    ///
+    /// This function gets a connection from the pool. The connection context is
+    /// returned as a [`Tether`], which is a thread-safe handle to the
+    /// connection itself. The underlying connection is automatically returned
+    /// to the pool when the [`Tether`] goes out of scope.
+    ///
+    /// In practice it should not be necessary to call this method in normal
+    /// day-to-day operation, as the [`Stash`] struct provides all the necessary
+    /// functionality. It is provided for completeness and for any cases where
+    /// direct access to a database connection is required. The most common case
+    /// for needing a persistent connection is when using transactions, and
+    /// starting a new transaction returns a new [`Tether`] instance to use.
+    ///
+    /// # See also
+    ///
+    /// * [`Stash::transaction()`]
+    /// * [`Tether::transaction()`]
+    ///
+    pub fn connection(&self) -> Tether<Db> {
+        Tether::new(self)
+    }
+
+    /// Subscribes to notifications of changes to a specific table.
+    pub async fn subscribe_to<F>(&self, observer: F) -> Result<WatcherHandle, StashError>
+    where
+        F: FnOnce(QueueSender<()>) -> Box<dyn TableObserver> + Send + 'static,
+    {
+        let (sender, receiver) = unbounded();
+        let watcher = self.watcher.clone();
+
+        let handle = task::spawn_blocking(move || {
+            watcher
+                .add_observer_with_drop_remove(observer(sender))
+                .map_err(|e| {
+                    StashError::WatcherError(format!(
+                        "Could not observe requested table, details: `{e}`"
+                    ))
+                })
+        })
+        .await
+        .map_err(|e| StashError::WatcherError(format!("Failed to join task: {e}")))??;
+
+        Ok(WatcherHandle { receiver, handle })
+    }
+
+    pub fn subscribe_to_sync<F>(&self, observer: F) -> Result<WatcherHandle, StashError>
+    where
+        F: FnOnce(QueueSender<()>) -> Box<dyn TableObserver>,
+    {
+        let (sender, receiver) = unbounded();
+        let handle = self
+            .watcher
+            .add_observer_with_drop_remove(observer(sender))
+            .map_err(|e| {
+                StashError::WatcherError(format!(
+                    "Could not observe requested table, details: `{e}`"
+                ))
+            })?;
+
+        Ok(WatcherHandle { receiver, handle })
+    }
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct WatcherHandle {
+    pub receiver: QueueReceiver<()>,
+    pub handle: DropRemoveTableObserverHandle,
+}
+
+impl WatcherHandle {
+    pub fn new(receiver: QueueReceiver<()>, handle: DropRemoveTableObserverHandle) -> Self {
+        Self { receiver, handle }
+    }
+
+    pub async fn next(&self) -> Result<(), flume::RecvError> {
+        self.receiver.recv_async().await
+    }
+}
+
+/// A connection to the database. It is used to execute queries against the database, and obtained
+/// from [`Stash::connection`].
+///
+/// # Design
+///
+/// Because [`PooledConnection`] is not [`Send`] compatible, it cannot be passed
+/// between threads, and so cannot cross the async boundary. This is an
+/// inherited limitation of the [`rusqlite`] crate.
+/// `mail_stash` works around it by using the actor pattern and wrapping each connection in a
+/// thread, using message passing for executing the queries and waiting for the result.
+pub struct Tether<Db: DatabaseMarker = crate::marker::UserDb> {
+    sender: flume::Sender<TracedOperation>,
+    watcher: Arc<Watcher>,
+    rw_sender: Arc<Mutex<flume::Sender<TracedOperation>>>,
+    /// Keeps the pool (and its worker threads) alive for the lifetime of this tether.
+    _pool: Arc<StashConnectionPool>,
+    _marker: PhantomData<Db>,
+}
+
+impl<Db: DatabaseMarker> Tether<Db> {
+    /// Subscribes to notifications of changes to a specific table.
+    pub fn subscribe_to<F>(&self, observer: F) -> Result<WatcherHandle, StashError>
+    where
+        F: Fn(QueueSender<()>) -> Box<dyn TableObserver>,
+    {
+        let (sender, receiver) = unbounded();
+        let handle = self
+            .watcher
+            .add_observer_with_drop_remove(observer(sender))
+            .map_err(|e| {
+                StashError::WatcherError(format!(
+                    "Could not observe requested table, details: `{e}`"
+                ))
+            })?;
+
+        Ok(WatcherHandle { receiver, handle })
+    }
+    /// Runs a query and returns the affected row count.
+    ///
+    /// This function prepares a query and executes it on the database, and then
+    /// indicates whether it was successful, returning the number of affected
+    /// rows. It does not return any rows of data that the query may have
+    /// emitted, and is designed for situations where no data is expected, such
+    /// as `INSERT`, `UPDATE`, or `DELETE` queries.
+    ///
+    /// Note that the [`params!`](crate::utils::params) macro is available to
+    /// help shorten the syntax for passing in the query parameters.
+    ///
+    /// # Read vs write
+    ///
+    /// Although this function is *designed* for write queries, this is implied
+    /// and a convenience, and it is entirely possible to use it for read
+    /// queries as well — but that would usually be of little benefit. The
+    /// number of rows affected will be zero for read queries. Any semantic
+    /// difference between read and write queries is left to the caller to
+    /// decide, and does not result in any difference in handling by this
+    /// module. The [`rusqlite`] library will handle the distinction as
+    /// necessary.
+    pub async fn execute<Q: Into<String>>(
+        &self,
+        query: Q,
+        params: Vec<Box<dyn ToSql + Send>>,
+    ) -> Result<usize, StashError> {
+        let (sender, receiver) = oneshot::channel();
+
+        let operation = Operation::Execution(OperationExec::Instruct(Instruction {
+            sender,
+            params,
+            query: query.into(),
+        }));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        receiver
+            .await
+            .expect("Tether closed its channel with handles still open")
+    }
+
+    /// Run a `PRAGMA` statement against the write worker.
+    ///
+    /// `body` is the PRAGMA payload without the leading keyword — e.g.
+    /// `tether.pragma("foreign_keys = OFF")` runs `PRAGMA foreign_keys = OFF`.
+    /// PRAGMAs cannot live inside an open transaction (`PRAGMA foreign_keys`
+    /// is a documented no-op there), which is why they route through this
+    /// dedicated path rather than `write_tx`.
+    ///
+    /// Acquires the same write lock as `write_tx`/`sync_write_tx` for the
+    /// duration of the call so the PRAGMA runs between transactions, never
+    /// inside another caller's open `write_tx`.
+    pub async fn pragma(&mut self, body: &str) -> Result<(), StashError> {
+        let rw_sender = self.rw_sender.clone();
+        let guard = rw_sender.lock().await;
+
+        let (sender, receiver) = oneshot::channel();
+        let operation = Operation::Execution(OperationExec::Instruct(Instruction {
+            sender,
+            params: vec![],
+            query: format!("PRAGMA {body}"),
+        }));
+
+        guard
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))??;
+        Ok(())
+    }
+
+    /// Runs batch of queries separated by `;`. It does not return any result.
+    ///
+    /// It is designed for situations such as schema migrations where there are multiple commands
+    /// without the need for any result.
+    ///
+    /// # Parameters
+    ///
+    /// * `query` - The batch of queries separated by `;`.
+    pub async fn batch<Q: Into<String>>(&self, queries: Q) -> Result<(), StashError> {
+        let (sender, receiver) = oneshot::channel();
+
+        let operation = Operation::Execution(OperationExec::Batch(Batch {
+            sender,
+            queries: queries.into(),
+        }));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        receiver
+            .await
+            .expect("Tether closed its channel with handles still open")
+    }
+
+    /// Runs a query and returns any rows of data emitted.
+    ///
+    /// This function prepares a query and executes it on the database, and
+    /// returns the resulting rows of data as a collection of instances of the
+    /// specified `T` type, where `T` is any concrete type implementing the
+    /// [`DbRecord`] trait. The requirement to formalise the return type
+    /// streamlines the process of handling the results.
+    pub async fn query<Q, T>(
+        &self,
+        query: Q,
+        params: Vec<Box<dyn ToSql + Send>>,
+    ) -> Result<Vec<T>, StashError>
+    where
+        Q: Into<String>,
+        T: DbRecord + Send + 'static,
+    {
+        let converter = move |mut rows: Rows<'_>| {
+            let mut results = vec![];
+            while let Some(row) = rows.next()? {
+                results.push(T::from_row(row)?);
+            }
+            Ok::<_, ConversionError>(results)
+        };
+
+        Ok(self.do_query(query, params, converter).await??)
+    }
+
+    pub async fn do_query<T>(
+        &self,
+        query: impl Into<String>,
+        params: Vec<Box<dyn ToSql + Send>>,
+        convert: impl Send + 'static + FnOnce(Rows<'_>) -> T,
+    ) -> Result<T, StashError>
+    where
+        T: Send + 'static,
+    {
+        let convert =
+            move |rows: Rows<'_>| Box::new(convert(rows)) as Box<dyn Any + Send + 'static>;
+
+        let (sender, receiver) = oneshot::channel();
+
+        let query = Query {
+            sender,
+            converter: Box::new(convert),
+            params,
+            query: query.into(),
+        };
+
+        let operation = Operation::Execution(OperationExec::Query(query));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        let item = receiver
+            .await
+            .expect("Tether closed its channel with handles still open")?;
+
+        // The type we receive back is described as Any so that it can pass through
+        // the channel without introducing unnecessary type constraints, but is in
+        // fact already known to be of type T, so we can downcast it safely.
+        Ok(*item.downcast::<T>().unwrap())
+    }
+
+    /// Utility function to return rows of a singular type.
+    ///
+    /// This function is similar in nature to [`Interface::query()`] but it
+    /// returns values that implement [`FromSql`] and [`ToSql`] rather
+    /// than [`DbRecord`]. This is functionally equivalent to writing the
+    /// following snippet:
+    ///
+    /// ```skip
+    ///  #[derive(DbRecord, Debug,Eq,PartialEq)
+    ///  struct RecordValue<T:FromSql> {
+    ///     #[DbField]
+    ///     value:T
+    ///  }
+    ///
+    ///  let values:Vec<RecordValue<T>> = interface.query(
+    ///         "SELECT number FROM table",
+    ///         vec![]).await.unwrap();
+    /// ```
+    ///
+    /// # Query structure
+    ///
+    /// This utility function requires all the queries to return only one value
+    /// named `value` or the conversion will not be successful.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use mail_stash::params;
+    /// use mail_stash::stash::Tether;
+    ///
+    /// async fn value_query(tether:&Tether) {
+    ///     let values:Vec<f64> = tether.query_values(
+    ///         "SELECT number FROM table",
+    ///         vec![]).await.unwrap();
+    /// }
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// * [`Tether::query`]
+    ///
+    pub async fn query_values<Q, T>(
+        &self,
+        query: Q,
+        params: Vec<Box<dyn ToSql + Send>>,
+    ) -> Result<Vec<T>, StashError>
+    where
+        Q: Into<String> + Send,
+        T: Clone + Debug + FromSql + PartialEq + Send + Sync + ToSql + 'static,
+    {
+        self.query::<_, ValueRecord<T>>(query, params)
+            .await
+            .map(|values| values.into_iter().map(|v| v.value).collect())
+    }
+
+    /// Utility function to return a single row of a singular type.
+    /// See [`Tether::query_values()`] for more information
+    ///
+    /// # Errors
+    ///
+    /// If no rows are returned, this function returns
+    /// [`SqliteError::QueryReturnedNoRows`].
+    ///
+    pub async fn query_value<Q, T>(
+        &self,
+        query: Q,
+        params: Vec<Box<dyn ToSql + Send>>,
+    ) -> Result<T, StashError>
+    where
+        Q: Into<String> + Send,
+        T: Clone + Debug + FromSql + PartialEq + Send + Sync + ToSql + 'static,
+    {
+        Self::query_value_opt(self, query, params)
+            .await?
+            .ok_or(StashError::ExecutionError(SqliteError::QueryReturnedNoRows))
+    }
+
+    /// Utility function to return a single row of a singular type.
+    /// See [`Tether::query_values()`] for more information
+    pub async fn query_value_opt<T>(
+        &self,
+        query: impl Into<String>,
+        params: Vec<Box<dyn ToSql + Send>>,
+    ) -> Result<Option<T>, StashError>
+    where
+        T: Clone + Debug + FromSql + PartialEq + Send + Sync + ToSql + 'static,
+    {
+        let mut values = self.query_values::<_, T>(query.into(), params).await?;
+
+        match values.len() {
+            0 => Ok(None),
+            1 => Ok(values.pop()),
+            _ => Err(StashError::Critical(anyhow!(
+                "Query returned multiple rows"
+            ))),
+        }
+    }
+
+    /// Note that under the current design, transactions are not nestable, and
+    /// each transaction must be carried out on its own, independent connection.
+    /// It is possible to reuse a connection for multiple transactions, but only
+    /// one transaction can be active at a time on a given connection.
+    ///
+    pub async fn write_tx<F, T, E>(&mut self, closure: F) -> Result<T, E>
+    where
+        F: AsyncFnOnce(&WriteTx<'_, Db>) -> Result<T, E>,
+        E: From<StashError>,
+    {
+        self.write_tx_impl(WriteTxTrackingPolicy::Tracking, closure)
+            .await
+    }
+
+    /// The transaction will produce no any notifications.
+    ///
+    /// This method is used to start a transaction without listening for changes.
+    /// It is needed for internal implementation of the watch mechanism and scrollers.
+    pub async fn quiet_write_tx<F, T, E>(&mut self, closure: F) -> Result<T, E>
+    where
+        F: AsyncFnOnce(&WriteTx<'_, Db>) -> Result<T, E>,
+        E: From<StashError>,
+    {
+        self.write_tx_impl(WriteTxTrackingPolicy::Quiet, closure)
+            .await
+    }
+
+    async fn write_tx_impl<F, T, E>(
+        &mut self,
+        policy: WriteTxTrackingPolicy,
+        closure: F,
+    ) -> Result<T, E>
+    where
+        F: AsyncFnOnce(&WriteTx<'_, Db>) -> Result<T, E>,
+        E: From<StashError>,
+    {
+        let rw_sender = self.rw_sender.clone();
+        // We acquire a lock rather than relying on the SQLite internal lock as it allows us to:
+        // * Avoid busy timeouts in the same process
+        // * Ensure that when this is running on a pausable future, that we _really_ only create
+        //   a new transaction if we are not paused. Previously it would be possible for many
+        //   transactions to be in flight at the same time.
+        let guard = rw_sender.lock().await;
+        let ro_sender = std::mem::replace(&mut self.sender, guard.clone());
+        // Declared after `guard` so it is dropped before the lock is released.
+        let write_guard = WriteWorkerGuard {
+            sender: guard.clone(),
+        };
+
+        let result = async {
+            let tx = self.transaction_impl(policy, write_guard).await?;
+            let r = closure(&tx).await;
+
+            if r.is_err() {
+                if let Err(e) = tx.rollback().await {
+                    error!("Failed to rollback transaction: {e:?}");
+                }
+
+                return r;
+            }
+
+            tx.commit_(policy)
+                .await
+                .inspect_err(|e| error!("Failed to commit transaction: {e:?}"))?;
+
+            r
+        }
+        .in_current_span()
+        .into_non_pausable()
+        .await;
+
+        self.sender = ro_sender;
+
+        result
+    }
+
+    async fn transaction_impl(
+        &mut self,
+        policy: WriteTxTrackingPolicy,
+        write_guard: WriteWorkerGuard,
+    ) -> Result<WriteTx<'_, Db>, StashError> {
+        let (sender, receiver) = oneshot::channel();
+        let operation = Operation::Transaction(OperationTransaction::StartWrite(policy, sender));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))??;
+
+        Ok(WriteTx::new(self, write_guard))
+    }
+
+    fn new(stash: &Stash<Db>) -> Self {
+        Self {
+            sender: stash.ro_sender.clone(),
+            watcher: stash.watcher.clone(),
+            rw_sender: Arc::clone(&stash.rw_sender),
+            _pool: Arc::clone(&stash.pool),
+            _marker: PhantomData,
+        }
+    }
+
+    pub async fn sync_query<T>(
+        &self,
+        callback: impl FnOnce(&rusqlite::Connection) -> Result<T, StashError> + Send + 'static,
+    ) -> Result<T, StashError>
+    where
+        T: Send + 'static,
+    {
+        let closure = Box::new(move |conn: &rusqlite::Connection| {
+            callback(conn).map(|x| Box::new(x) as Box<dyn Any + Send>)
+        });
+
+        let (sender, receiver) = oneshot::channel();
+        let sync_closure = SyncClosure { closure, sender };
+        let operation = Operation::Execution(OperationExec::Sync(sync_closure));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        let ret = receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        // This cannot fail as the type system assures us that the return type of `callback` is T
+        ret.map(|x| *x.downcast().expect("Downcast failed?"))
+    }
+
+    pub async fn sync_write_tx(
+        &mut self,
+        callback: impl FnOnce(&rusqlite::Transaction<'_>) -> StashResult<()> + Send + 'static,
+    ) -> StashResult<()> {
+        self.sync_write_tx_returning(callback).await
+    }
+
+    pub async fn sync_write_tx_returning<T: Send + 'static>(
+        &mut self,
+        callback: impl FnOnce(&rusqlite::Transaction) -> StashResult<T> + Send + 'static,
+    ) -> StashResult<T> {
+        self.run_sync_write_tx(callback, WriteTxTrackingPolicy::Tracking)
+            .await
+    }
+
+    /// This runs the given callback in the tether thread.
+    async fn run_sync_write_tx<T>(
+        &mut self,
+        callback: impl FnOnce(&rusqlite::Transaction<'_>) -> StashResult<T> + Send + 'static,
+        policy: WriteTxTrackingPolicy,
+    ) -> StashResult<T>
+    where
+        T: Send + 'static,
+    {
+        let rw_sender = self.rw_sender.clone();
+        let guard = rw_sender.lock().await;
+        let ro_sender = std::mem::replace(&mut self.sender, guard.clone());
+
+        let closure = Box::new(move |tx: &rusqlite::Transaction| {
+            callback(tx).map(|x| Box::new(x) as Box<dyn Any + Send>)
+        });
+
+        let (sender, receiver) = oneshot::channel();
+        let sync_closure = BridgeClosure { closure, sender };
+
+        let operation =
+            Operation::Transaction(OperationTransaction::StartWriteSync(sync_closure, policy));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        let ret = receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        self.sender = ro_sender;
+
+        // This cannot fail as the type system assures us that the return type of `callback` is T
+        ret.map(|x| *x.downcast().expect("Downcast failed?"))
+    }
+
+    pub async fn read_tx<F, T, E>(&mut self, closure: F) -> Result<T, E>
+    where
+        F: AsyncFnOnce(&ReadTx<'_, Db>) -> Result<T, E>,
+        E: From<StashError>,
+    {
+        let (response_tx, response_rx) = oneshot::channel();
+        let op = Operation::Transaction(OperationTransaction::StartRead {
+            response: response_tx,
+        });
+        self.sender
+            .send_async(op.into())
+            .await
+            .map_err(|_| E::from(StashError::Critical(anyhow!("worker dropped"))))?;
+
+        let private_sender = response_rx
+            .await
+            .map_err(|_| E::from(StashError::Critical(anyhow!("worker dropped"))))?
+            .map_err(E::from)?;
+
+        // Pointer swap: route all ops to the pinned read worker
+        let ro_sender = std::mem::replace(&mut self.sender, private_sender);
+
+        // ReadTx restores ro_sender on drop (including panic)
+        let rtx = ReadTx {
+            tether: self,
+            ro_sender: Some(ro_sender),
+        };
+        let result = closure(&rtx).await;
+        drop(rtx);
+
+        result
+    }
+}
+
+impl<Db: DatabaseMarker> Debug for Tether<Db> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tether").finish_non_exhaustive()
+    }
+}
+
+pub(crate) struct WriteWorker {
+    pub(crate) sender: flume::Sender<TracedOperation>,
+}
+impl WriteWorker {
+    pub(crate) fn new(connection: Connection, watcher: &Arc<Watcher>) -> Self {
+        let (sender, receiver) = flume::bounded(2);
+        let watcher_cloned = watcher.clone();
+
+        thread::Builder::new()
+            .name("Write Worker".into())
+            .spawn(move || {
+                Self::thread_loop(connection, receiver, watcher_cloned.as_ref());
+            })
+            .unwrap();
+
+        Self { sender }
+    }
+
+    fn thread_loop(
+        connection: Connection,
+        receiver: flume::Receiver<TracedOperation>,
+        watcher: &Watcher,
+    ) {
+        let mut sm = WriteWorkerStateMachine {
+            transaction: None,
+            connection: &connection,
+            state: State::new(),
+            watcher,
+        };
+
+        while let Ok(operation) = receiver.recv() {
+            let _span = operation.span.entered();
+            if sm.handle_operation(operation.operation) {
+                break;
+            }
+        }
+
+        sm.handle_close();
+    }
+}
+
+impl Drop for WriteWorker {
+    fn drop(&mut self) {
+        let _ = self.sender.send(Operation::Quit.into());
+    }
+}
+
+pub(crate) fn spawn_read_worker(
+    connection: Connection,
+    receiver: flume::Receiver<TracedOperation>,
+    number: usize,
+) {
+    thread::Builder::new()
+        .name(format!("Read Worker {number:02}"))
+        .spawn(move || {
+            read_worker_loop(connection, receiver);
+        })
+        .unwrap();
+}
+
+fn handle_read_exec(connection: &Connection, operation: OperationExec) {
+    match operation {
+        OperationExec::Instruct(instruction) => {
+            let res = instruction.run(connection);
+            let _ = instruction.sender.send(res);
+        }
+        OperationExec::Batch(batch) => {
+            let res = batch.run(connection);
+            let _ = batch.sender.send(res);
+        }
+        OperationExec::Query(query) => {
+            query.run_and_send(connection);
+        }
+        OperationExec::Sync(sync) => {
+            let res = (sync.closure)(connection);
+            let _ = sync.sender.send(res);
+        }
+    }
+}
+
+fn read_worker_loop(connection: Connection, receiver: flume::Receiver<TracedOperation>) {
+    'outer: while let Ok(traced_op) = receiver.recv() {
+        let _span = traced_op.span.entered();
+
+        match traced_op.operation {
+            Operation::Transaction(OperationTransaction::StartRead { response }) => {
+                if let Err(e) = connection.execute_batch("BEGIN DEFERRED") {
+                    let _ = response.send(Err(StashError::TransactionError(e)));
+                    continue;
+                }
+
+                let (private_tx, private_rx) = flume::bounded(2);
+                let _ = response.send(Ok(private_tx));
+
+                while let Ok(inner_op) = private_rx.recv() {
+                    let _span = inner_op.span.entered();
+
+                    match inner_op.operation {
+                        Operation::Execution(exec) => {
+                            handle_read_exec(&connection, exec);
+                        }
+                        other => {
+                            warn!("Unexpected operation in read tx inner loop: {other:?}");
+                        }
+                    }
+                }
+
+                // Normal exit (channel disconnected = ReadTx dropped)
+                if let Err(e) = connection.execute_batch("ROLLBACK") {
+                    error!("Failed to ROLLBACK read transaction: {e:?}");
+                }
+            }
+
+            Operation::Execution(exec) => {
+                handle_read_exec(&connection, exec);
+            }
+
+            Operation::Quit => break 'outer,
+
+            other => {
+                warn!("Unexpected operation in read worker: {other:?}");
+            }
+        }
+    }
+}
+
+/// Sends `RollbackAbort` to the write worker on drop.
+///
+/// Unlike `WriteTx`, this guard exists from the moment we enter `write_tx_impl`
+/// — covering the window where `Start` has been sent but `WriteTx` doesn't
+/// exist yet (e.g. awaiting the worker's response in `transaction_impl`).
+/// Moved into `WriteTx` once created; `mem::forget(WriteTx)` on successful
+/// commit/rollback suppresses it.
+struct WriteWorkerGuard {
+    sender: flume::Sender<TracedOperation>,
+}
+
+impl Drop for WriteWorkerGuard {
+    fn drop(&mut self) {
+        let _ = self
+            .sender
+            .send(Operation::Transaction(OperationTransaction::RollbackAbort).into());
+    }
+}
+
+// PERF: Monomorphic SyncClosure for common use cases like () and usize.
+type SyncClosureRetTy = Result<Box<dyn Any + Send>, StashError>;
+
+struct SyncClosure {
+    closure: Box<dyn FnOnce(&Connection) -> SyncClosureRetTy + Send>,
+    sender: OneshotSender<SyncClosureRetTy>,
+}
+
+struct BridgeClosure {
+    closure: Box<dyn FnOnce(&Transaction) -> SyncClosureRetTy + Send>,
+    sender: OneshotSender<SyncClosureRetTy>,
+}
+
+/// Database transaction context.
+///
+/// This struct provides a lightweight, thread-safe database transaction context
+/// — which is not an actual transaction, but a tether to one — that can be
+/// shared easily and without concern. It is used to execute queries against the
+/// database,
+///
+///
+/// # Design
+///
+/// Its design resolves around being a wrapper around a mutable referance to [`Tether`] instance,
+/// to provide dedicated Transaction type. This type is meant to be required for any
+/// database modification queries to ensure safety of execution. Rust type system ensures that
+/// there is only one transaction per tether.
+///
+pub struct WriteTx<'tether, Db: DatabaseMarker = crate::marker::UserDb> {
+    /// The associated [`Tether`] instance.
+    tether: &'tether mut Tether<Db>,
+    /// Sends `RollbackAbort` on drop. Forgotten together with `WriteTx` on
+    /// successful commit/rollback via `mem::forget(self)`.
+    _write_guard: WriteWorkerGuard,
+}
+
+impl<'tether, Db: DatabaseMarker> WriteTx<'tether, Db> {
+    fn new(tether: &'tether mut Tether<Db>, write_guard: WriteWorkerGuard) -> Self {
+        Self {
+            tether,
+            _write_guard: write_guard,
+        }
+    }
+
+    /// Internal commit implementation.
+    ///
+    /// This method is used to commit a transaction without publishing changes.
+    /// It is needed for internal implementation of the watch mechanism and scrollers.
+    ///
+    async fn commit_(self, policy: WriteTxTrackingPolicy) -> Result<(), StashError> {
+        // drop() has an auto-rollback code we don't want to run here:
+        let (sender, receiver) = oneshot::channel();
+        let operation = Operation::Transaction(OperationTransaction::Commit(policy, sender));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        if let Err(e) = receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?
+        {
+            error!("Commit error: {e:}");
+
+            return self.rollback().await;
+        }
+
+        std::mem::forget(self);
+        Ok(())
+    }
+
+    /// Rolls back a transaction.
+    ///
+    /// This function rolls back, i.e. abandons, an existing, active
+    /// transaction.
+    ///
+    async fn rollback(self) -> Result<(), StashError> {
+        // drop() has an auto-rollback code we don't want to run here:
+        let (sender, receiver) = oneshot::channel();
+        let operation = Operation::Transaction(OperationTransaction::Rollback(sender));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))??;
+
+        std::mem::forget(self);
+
+        Ok(())
+    }
+
+    /// This function will execute `callback` in the thread that holds the transaction.
+    ///
+    /// Useful to speed up slow logic and to get better ergonomics.
+    pub async fn sync_bridge<T: Send + 'static>(
+        &self,
+        callback: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, StashError> + Send + 'static,
+    ) -> Result<T, StashError> {
+        let closure = Box::new(move |conn: &rusqlite::Transaction| {
+            callback(conn).map(|x| Box::new(x) as Box<dyn Any + Send>)
+        });
+
+        let (sender, receiver) = oneshot::channel();
+        let sync_closure = BridgeClosure { closure, sender };
+        let operation = Operation::Transaction(OperationTransaction::WriteBridge(sync_closure));
+
+        self.sender
+            .send_async(operation.into())
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        let ret = receiver
+            .await
+            .map_err(|_| anyhow!("The mail_stash worker dropped"))?;
+
+        // This cannot fail as the type system assures us that the return type of `callback` is T
+        ret.map(|x| *x.downcast().expect("Downcast failed?"))
+    }
+}
+
+impl<Db: DatabaseMarker> Deref for WriteTx<'_, Db> {
+    type Target = Tether<Db>;
+
+    fn deref(&self) -> &Self::Target {
+        self.tether
+    }
+}
+
+pub struct ReadTx<'tether, Db: DatabaseMarker = crate::marker::UserDb> {
+    tether: &'tether mut Tether<Db>,
+    /// Saved ro_sender, restored on drop. Dropping the private sender
+    /// (which replaced it) disconnects the channel, causing the read
+    /// worker to exit its inner loop and ROLLBACK.
+    ro_sender: Option<flume::Sender<TracedOperation>>,
+}
+
+impl<Db: DatabaseMarker> Deref for ReadTx<'_, Db> {
+    type Target = Tether<Db>;
+
+    fn deref(&self) -> &Self::Target {
+        self.tether
+    }
+}
+
+impl<Db: DatabaseMarker> Drop for ReadTx<'_, Db> {
+    fn drop(&mut self) {
+        if let Some(ro_sender) = self.ro_sender.take() {
+            self.tether.sender = ro_sender;
+        }
+    }
+}
+
+/// State machine driving the single write worker thread. Owns the write
+/// `Connection`, the optional in-flight `Transaction`, and the sqlite_watcher
+/// state for change notifications. Read workers do not use a state machine —
+/// they run `read_worker_loop` directly.
+struct WriteWorkerStateMachine<'a> {
+    /// The transaction that might or might not be active
+    transaction: Option<Transaction<'a>>,
+    /// The sender we use to communicate with the main worker thread.
+    connection: &'a Connection,
+    state: State,
+    watcher: &'a Watcher,
+}
+
+impl<'a> WriteWorkerStateMachine<'a> {
+    /// Handles a database operation.
+    ///
+    /// This function processes a database operation that the tethered worker
+    /// has received from its connection-specific queue, executing the necessary
+    /// logic against the database connection, and returning the result to the
+    /// original caller. It is the core logic of the tethered worker thread, and
+    /// is responsible for managing the connection and transaction state, and
+    /// executing the queries.
+    ///
+    fn handle_operation(&mut self, operation: Operation) -> bool {
+        match operation {
+            Operation::Transaction(operation) => {
+                self.handle_transaction(operation);
+                false
+            }
+            Operation::Execution(operation) => {
+                self.handle_exec(operation);
+                false
+            }
+            Operation::Quit => true,
+        }
+    }
+
+    fn handle_transaction(&mut self, operation: OperationTransaction) {
+        let tt = Instant::now();
+
+        match operation {
+            OperationTransaction::StartWrite(policy, send_back) => {
+                trace!("Starting transaction");
+                assert!(self.transaction.is_none(), "Started transaction twice");
+
+                match self.start_transaction(policy) {
+                    Ok(transaction) => {
+                        self.transaction = Some(transaction);
+
+                        debug!(tt=?tt.elapsed(), "Transaction started");
+                        _ = send_back.send(Ok(()));
+                    }
+
+                    Err(error) => {
+                        warn!(tt=?tt.elapsed(), ?error, "Couldn't start transaction");
+                        _ = send_back.send(Err(StashError::ExecutionError(error)));
+                    }
+                };
+            }
+
+            OperationTransaction::StartWriteSync(BridgeClosure { closure, sender }, policy) => {
+                trace!("Starting sync-operation");
+                assert!(self.transaction.is_none(), "Started transaction twice");
+
+                let res = self.handle_start_sync(closure, policy);
+
+                match &res {
+                    Ok(_) => {
+                        debug!(tt=?tt.elapsed(), "Sync-operation completed");
+                    }
+                    Err(err) => {
+                        warn!(tt=?tt.elapsed(), ?err, "Sync-operation failed");
+                    }
+                }
+
+                _ = sender.send(res);
+            }
+
+            OperationTransaction::Commit(policy, send_back) => {
+                trace!("Comitting transaction");
+
+                match self
+                    .transaction
+                    .take()
+                    .map(|tx| self.commit_transaction(tx, policy))
+                {
+                    Some(Ok(())) => {
+                        debug!(tt=?tt.elapsed(), "Transaction committed");
+                        _ = send_back.send(Ok(()));
+                    }
+
+                    Some(Err(err)) => {
+                        error!(tt=?tt.elapsed(), ?err, "Couldn't commit transaction");
+                        _ = send_back.send(Err(StashError::TransactionError(err)));
+                    }
+
+                    None => {
+                        let err = anyhow!("Commit with no transaction open!?");
+
+                        error!(tt=?tt.elapsed(), ?err, "Couldn't commit transaction");
+                        _ = send_back.send(Err(StashError::Critical(err)));
+                    }
+                }
+            }
+
+            OperationTransaction::Rollback(send_back) => {
+                trace!("Rolling-back transaction");
+
+                match self.transaction.take().map(|tx| tx.rollback()) {
+                    Some(Ok(())) => {
+                        debug!(tt=?tt.elapsed(), "Transaction rolled-back");
+                        _ = send_back.send(Ok(()));
+                    }
+
+                    Some(Err(err)) => {
+                        error!(tt=?tt.elapsed(), ?err, "Couldn't roll-back transaction");
+                        _ = send_back.send(Err(StashError::TransactionError(err)));
+                    }
+
+                    None => {
+                        let err = anyhow!("Rollback with no transaction open!?");
+
+                        error!(tt=?tt.elapsed(), ?err, "Couldn't roll-back transaction");
+                        _ = send_back.send(Err(StashError::Critical(err)));
+                    }
+                }
+            }
+
+            OperationTransaction::RollbackAbort => {
+                trace!("Rolling-back transaction (abort)");
+
+                match self.transaction.take().map(|tx| tx.rollback()) {
+                    Some(Ok(())) => {
+                        debug!(tt=?tt.elapsed(), "Transaction rolled-back (abort)");
+                    }
+
+                    Some(Err(err)) => {
+                        error!(tt=?tt.elapsed(), ?err, "Couldn't roll-back transaction (abort)");
+                    }
+
+                    None => {
+                        error!(
+                            tt=?tt.elapsed(),
+                            err="no transaction opened",
+                            "Couldn't roll-back transaction (abort)"
+                        );
+                    }
+                }
+            }
+
+            OperationTransaction::WriteBridge(sync) => {
+                trace!("Executing bridge-closure");
+
+                let Some(tx) = &self.transaction else {
+                    let e = anyhow!(
+                        "Critical error: OperationTransaction::Bridge with no transaction open!?"
+                    );
+                    let _ = sync.sender.send(Err(e.into()));
+                    return;
+                };
+
+                let res = (sync.closure)(tx);
+                let _ = sync.sender.send(res);
+            }
+
+            OperationTransaction::StartRead { .. } => {
+                unreachable!("StartRead sent to write worker");
+            }
+        }
+
+        if tt.elapsed().as_millis() > 1000 {
+            warn!("Operation took a long time (>= 1s)");
+        }
+    }
+
+    fn start_transaction(
+        &mut self,
+        transaction_tracking_policy: WriteTxTrackingPolicy,
+    ) -> Result<Transaction<'a>, SqliteError> {
+        if transaction_tracking_policy == WriteTxTrackingPolicy::Tracking
+            && let Err(e) = self
+                .state
+                .sync_tables(self.watcher)
+                .execute(self.connection)
+        {
+            return Err(e);
+        }
+
+        // We call new_unchecked() here because new() requires a mutable borrow.
+        // Being unchecked does not matter, as we perform the necessary checks
+        // ourselves.
+        Transaction::new_unchecked(
+            self.connection,
+            // This is not well-documented, but is significant. The behaviour mode of
+            // the transaction affects when a lock is acquired - this part is obvious
+            // and IS documented. NotifyRollbackTransactionFor reference:
+            //
+            //  - https://docs.rs/rusqlite/0.31.0/rusqlite/enum.TransactionBehavior.html
+            //
+            // A summary of the behaviour:
+            //
+            //  - DEFERRED means that the transaction does not actually start until the
+            //    database is first accessed.
+            //  - IMMEDIATE cause the database connection to start a new write
+            //    immediately, without waiting for a writes statement.
+            //  - EXCLUSIVE prevents other database connections from reading the
+            //    database while the transaction is underway.
+            //
+            // So far, so good. The implication is that we can leave this to DEFERRED
+            // (the default) and it will establish a higher level of locking as and when
+            // needed. This is how things are documented in SQLite and rusqlite.
+            //
+            // However, what is not mentioned (and could be considered a bug? or at
+            // least unexpected behaviour) is that if a transaction is started in
+            // DEFERRED mode and then performs a read query before a write query, then
+            // when the lock is upgraded the busy handler will not be triggered. This
+            // then leads to concurrent operations being rejected with a "database is
+            // locked" message, which does not happen under other circumstances.
+            //
+            // To state that again so that it's very clear: the busy timeout will be
+            // respected as documented and expected for all instances where there are
+            // multiple concurrent connections, transactions, queries, etc. and handle
+            // them just fine, BUT it will have NO EFFECT if there is a read query
+            // before a write query in a transaction.
+            //
+            // In order to work around this, we start the transaction in IMMEDIATE mode,
+            // which registers our intent to write. Even if we don't actually end up
+            // writing (and it is entirely valid to have transactions that only read),
+            // this is necessary in order to have the busy timeout respected, and other
+            // concurrent operations handled gracefully. This is why this appears to be
+            // a bug, or at least behaviour that is undesirable and not in keeping with
+            // the generally-described behaviour of these features.
+            TransactionBehavior::Immediate,
+        )
+    }
+
+    fn commit_transaction(
+        &mut self,
+        transaction: Transaction<'_>,
+        transaction_tracking_policy: WriteTxTrackingPolicy,
+    ) -> Result<(), rusqlite::Error> {
+        transaction.commit()?;
+
+        if transaction_tracking_policy == WriteTxTrackingPolicy::Tracking {
+            self.state
+                .publish_changes(self.watcher)
+                .execute(self.connection)
+                .inspect_err(|e| error!("Failed to report tracked changes: {e:?}"))?;
+        }
+
+        Ok(())
+    }
+
+    fn handle_exec(&mut self, operation: OperationExec) {
+        let connection: &Connection = match self.transaction {
+            Some(ref tx) => tx,
+            None => self.connection,
+        };
+
+        match operation {
+            OperationExec::Instruct(instruction) => {
+                let res = instruction.run(connection);
+                let _ = instruction.sender.send(res);
+            }
+
+            OperationExec::Batch(batch) => {
+                let res = batch.run(connection);
+                let _ = batch.sender.send(res);
+            }
+
+            OperationExec::Query(query) => {
+                query.run_and_send(connection);
+            }
+
+            OperationExec::Sync(sync) => {
+                let res = (sync.closure)(connection);
+                let _ = sync.sender.send(res);
+            }
+        }
+    }
+
+    fn handle_close(&mut self) {
+        let Some(transaction) = self.transaction.take() else {
+            return;
+        };
+
+        if transaction.rollback().is_err() {
+            error!("Failed to roll back transaction upon connection closure");
+        }
+    }
+
+    fn handle_start_sync(
+        &mut self,
+        closure: Box<dyn FnOnce(&Transaction) -> SyncClosureRetTy + Send>,
+        policy: WriteTxTrackingPolicy,
+    ) -> StashResult<Box<dyn Any + Send>> {
+        let tx = self
+            .start_transaction(policy)
+            .map_err(StashError::ExecutionError)?;
+
+        match closure(&tx) {
+            Ok(e) => {
+                self.commit_transaction(tx, policy)
+                    .map_err(StashError::TransactionError)?;
+
+                Ok(e)
+            }
+
+            Err(user_err) => {
+                tx.rollback().with_context(|| format!("Rollback error occurred when rolling back the transaction after this error: {user_err:?}"))?;
+                Err(user_err)
+            }
+        }
+    }
+}
+
+/// Value record struct used to generate the `DbRecord` glue code.
+#[derive(Debug, Clone, PartialEq)]
+struct ValueRecord<V: Clone + Debug + FromSql + ToSql + Send + Sync + PartialEq + 'static> {
+    value: V,
+}
+
+impl<V: Clone + Debug + FromSql + ToSql + Send + Sync + PartialEq + 'static> DbRecord
+    for ValueRecord<V>
+{
+    fn field_values(&self) -> impl Iterator<Item = &dyn ToSql> + '_ {
+        [&self.value as &dyn ToSql].into_iter()
+    }
+
+    fn from_row(row: &rusqlite::Row<'_>) -> Result<Self, ConversionError> {
+        Ok(Self { value: row.get(0)? })
+    }
+}

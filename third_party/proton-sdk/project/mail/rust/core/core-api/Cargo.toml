@@ -1,0 +1,76 @@
+[package]
+name = "mail-core-api"
+version = "0.8.1"
+edition.workspace = true
+rust-version.workspace = true
+keywords = ["proton", "rest", "api"]
+categories = ["api-bindings"]
+license = "AGPL-3.0-only"
+
+[dependencies]
+mail-contacts-api = { workspace = true }
+mail-account-api = { workspace = true }
+mail-api-bug-report = { workspace = true }
+mail-api-device = { workspace = true }
+mail-api-feature-flags = { workspace = true }
+mail-api-ping = { workspace = true }
+mail-api-session = { workspace = true }
+mail-api-event-types = { workspace = true }
+mail-api-labels = { workspace = true }
+mail-api-shared = { workspace = true }
+mail-account-ids = { workspace = true }
+mail-proton-ids = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+bitflags = { workspace = true }
+chrono = { workspace = true }
+cookie = { workspace = true }
+derive_more = { workspace = true }
+futures = { workspace = true }
+mail-muon = { workspace = true }
+parking_lot = { workspace = true }
+mail-api-utils = { workspace = true }
+proton-crypto-account = { workspace = true, features = ["sql"] }
+mail-task-service = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_qs = { workspace = true }
+serde_repr = { workspace = true }
+serde_with = { workspace = true }
+serde-aux = { workspace = true }
+smart-default = { workspace = true }
+mail-stash = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+mail-network-monitor-service = { workspace = true, features = ["muon"] }
+
+[dev-dependencies]
+insta = { workspace = true }
+mail-core-api = { path = ".", features = ["mocks"] }
+
+[features]
+default = []
+sql = [
+  "dep:mail-stash",
+  "mail-contacts-api/sql",
+  "mail-account-api/sql",
+  "mail-api-session/sql",
+  "mail-account-ids/sql",
+  "mail-proton-ids/sql",
+  "mail-api-event-types/sql",
+  "mail-api-labels/sql",
+]
+mocks = [
+  "mail-contacts-api/mocks",
+  "mail-api-feature-flags/mocks",
+  "mail-api-session/mocks",
+  "mail-api-shared/mocks",
+  "mail-api-event-types/mocks",
+  "mail-api-labels/mocks",
+]
+
+[lints]
+workspace = true

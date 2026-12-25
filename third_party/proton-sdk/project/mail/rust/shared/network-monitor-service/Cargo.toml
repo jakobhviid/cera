@@ -1,0 +1,25 @@
+[package]
+name = "mail-network-monitor-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[dependencies]
+async-trait = { workspace = true }
+tokio = { workspace = true }
+mail-muon = { workspace = true, optional = true }
+mail-task-service = { workspace = true }
+tracing = { workspace = true }
+futures = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+mockall = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[features]
+default = ["muon"]
+muon = ["dep:mail-muon"]
+[lints]
+workspace = true

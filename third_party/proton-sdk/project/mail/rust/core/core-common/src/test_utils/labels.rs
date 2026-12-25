@@ -1,0 +1,92 @@
+use crate::test_utils::test_context::TestContext;
+use mail_core_api::services::proton::{
+    EventId, GetLabelsResponse, Label as ApiLabel, LabelId, PatchLabelRequest, PatchLabelResponse,
+};
+use serde_json::json;
+use wiremock::matchers::{body_json, method, path};
+use wiremock::{Mock, MockBuilder, ResponseTemplate, Times};
+
+impl TestContext {
+    // Gets 3 labels called Label1, Label2, Label3
+    #[function_name::named]
+    pub async fn mock_get_all_labels(&self, labels: Vec<ApiLabel>) {
+        let response = GetLabelsResponse { labels };
+
+        Mock::given(method("GET"))
+            .and(path("/api/core/v4/labels"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .named(function_name!())
+            .mount(self.mock_server())
+            .await;
+    }
+
+    #[function_name::named]
+    pub async fn mock_get_labels_by_ids(&self, labels: Vec<ApiLabel>) {
+        let response = GetLabelsResponse { labels };
+
+        Mock::given(method("POST"))
+            .and(path("/api/core/v4/labels/by-ids"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .named(function_name!())
+            .mount(self.mock_server())
+            .await;
+    }
+
+    #[function_name::named]
+    pub async fn mock_patch_label(&self, label_id: LabelId, expand: bool) {
+        let request = PatchLabelRequest {
+            expanded: Some(expand),
+            notify: None,
+        };
+        let response = PatchLabelResponse {
+            label: ApiLabel {
+                expanded: expand,
+                id: label_id.clone(),
+                ..ApiLabel::test_default()
+            },
+        };
+        Mock::given(method("PATCH"))
+            .and(path(format!("/api/core/v4/labels/{label_id}")))
+            .and(body_json(request))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .named(function_name!())
+            .mount(self.mock_server())
+            .await;
+    }
+
+    #[function_name::named]
+    pub async fn mock_post_label_seen(
+        &self,
+        label_id: LabelId,
+        event_id: EventId,
+        response: ResponseTemplate,
+        expect: impl Into<Times>,
+    ) {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/core/v4/labels/{label_id}/seen")))
+            .and(body_json(json!({ "LastEventID": event_id })))
+            .respond_with(response)
+            .expect(expect)
+            .named(function_name!())
+            .mount(self.mock_server())
+            .await;
+    }
+
+    #[function_name::named]
+    pub async fn mock_get_labels_and(
+        &self,
+        labels: Vec<ApiLabel>,
+        fun: impl Fn(MockBuilder) -> MockBuilder,
+        expect: impl Into<Times>,
+    ) {
+        let response = GetLabelsResponse { labels };
+
+        fun(Mock::given(method("GET")).and(path("/api/core/v4/labels")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(expect)
+            .named(function_name!())
+            .mount(self.mock_server())
+            .await;
+    }
+}

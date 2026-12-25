@@ -1,0 +1,24 @@
+[package]
+name = "mail-uniffi-macros"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+cruet = "0.14.0"
+
+[dev-dependencies]
+uniffi = "0.29.5"
+
+[dependencies.syn]
+version = "2.0.96"
+features = ["fold", "visit-mut"]
+
+[lints]
+workspace = true

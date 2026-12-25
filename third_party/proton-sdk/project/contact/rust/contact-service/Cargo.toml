@@ -1,0 +1,12 @@
+[package]
+name = "contact-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+contact-database = { workspace = true }
+contact-lattice = { workspace = true }
+
+[lints]
+workspace = true
