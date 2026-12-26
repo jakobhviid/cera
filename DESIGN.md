@@ -147,10 +147,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   those. New Folder… and New Label… at their section's header.
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; a closed folder
   opens after a second's hover.
-- **Smart Mailboxes:** saved searches (the search's words and tokens, across accounts or in one), kept on this
-  computer as Favorites are and run as Proton's search each time they open: a view, holding no mail (maintainer,
-  2026-12-26; ARCHITECTURE.md, "What Cera may keep itself"). New Smart Mailbox… from a search's results or the
-  sidebar's header; each can be a Favorite.
+- **Smart Mailboxes:** not planned; far down the list (maintainer, 2026-12-26). Allowed by the rules, should they
+  ever come: saved searches kept on this computer as Favorites are, run as Proton's search each time, holding no
+  mail (ARCHITECTURE.md, "What Cera may keep itself").
 - **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
   nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
   banner.

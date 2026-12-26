@@ -12,6 +12,7 @@ that platform's lab VM.
 - **on purpose:** the platform's own way (Ctrl and ⌘, the menu bar, the top bar icon), with the reason.
 - **not yet (M2, M3):** a milestone of ROADMAP.md brings it.
 - **gap:** nothing plans it yet; each gap gets a recommendation below the tables.
+- **not planned:** allowed by the rules but kept off the list by the maintainer's choice.
 
 A blank "why" means both apps are the same there.
 
@@ -30,12 +31,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 151 | 145 |
-| Not built | 1 | 8 |
+| Designed | 150 | 144 |
+| Not built | 2 | 9 |
 | N/A | 6 | 12 |
 
-Of the 165 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 67 **on purpose**, 2
-wait on a check, and 88 are the same on both. No gaps.
+Of the 165 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 67 **on purpose**, 2
+wait on a check, and 87 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -111,7 +112,7 @@ wait on a check, and 88 are the same on both. No gaps.
 | Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
-| Smart Mailboxes: saved searches kept on this computer, run as Proton's search | Designed | Designed | |
+| Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |
