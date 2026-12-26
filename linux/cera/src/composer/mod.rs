@@ -502,6 +502,9 @@ impl Composer {
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.remove();
         }
+        if self.loading.get() || self.closing.get() {
+            return;
+        }
         let Some((draft, began_here)) = self.held.borrow().as_ref().map(|held| (Arc::clone(&held.draft), held.began_here)) else {
             return;
         };
@@ -568,8 +571,19 @@ impl Composer {
             return;
         }
         let Some(held) = self.held.borrow_mut().take() else { return };
-        let fields = self.fields();
         let draft = Arc::clone(&held.draft);
+        // Closed before the draft showed: its fields say nothing yet, and must never be saved over it.
+        if self.loading.get() {
+            if held.began_here {
+                tasks::runtime().spawn(async move {
+                    if let Ok(pending) = draft.discard().await {
+                        let _ = pending.done(Duration::from_secs(60)).await;
+                    }
+                });
+            }
+            return;
+        }
+        let fields = self.fields();
         if held.began_here && self.nothing_written(&fields) {
             tasks::runtime().spawn(async move {
                 if let Ok(pending) = draft.discard().await {
