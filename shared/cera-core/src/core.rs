@@ -237,6 +237,10 @@ impl Core {
         self.config().automatic_interval()
     }
 
+    pub(crate) fn mail(&self) -> &Arc<MailContext> {
+        &self.mail
+    }
+
     fn config(&self) -> &EventPollConfigService {
         self.mail.core_context().get_service::<EventPollConfigService>()
     }

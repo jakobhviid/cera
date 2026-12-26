@@ -97,6 +97,7 @@ paths = [
     "packages/calendar/recurrence/recurring.ts",
     "packages/calendar/tests/recurring.spec.js",
     "packages/calendar/exdate.ts",
+    "packages/calendar/icsSurgery/vevent.ts",
     "packages/calendar/vcalConverter.ts",
     "applications/calendar/src/app/containers/calendar/eventStore/cache/getRecurringEvents.ts",
 ]
@@ -220,3 +221,13 @@ source = "webclients"
 how = "ported"
 # The repeating rules Proton's apps make and keep.
 paths = ["packages/calendar/recurrence/rrule.ts", "packages/shared/lib/calendar/constants.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/pace.rs"
+source = "webclients"
+how = "ported"
+paths = [
+    "packages/shared/lib/eventManager/getTimeoutIntervalsFromUnleash.ts",
+    "packages/shared/lib/eventManager/parseTimeoutIntervals.ts",
+    "packages/shared/lib/unleash/sharedUnleashClient.ts",
+]

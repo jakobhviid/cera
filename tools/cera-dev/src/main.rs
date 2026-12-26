@@ -128,6 +128,7 @@ usage:
                                 Proton's answers to Cera's own requests against the recorded shapes (lab accounts
                                 only); record writes the shapes anew; writes makes and deletes an event too
   cera-dev diagnostics <account> [on|off]
+  cera-dev pace <account>
                                 whether the account lets Proton collect usage diagnostics, or change it
   cera-dev poll-interval <account> <seconds> <for> <then> <for>
                                 keep the account open, its event loop polling every <seconds> for <for> seconds,
@@ -173,6 +174,7 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a place ID: {place}")),
         },
         ["reaches", account] => run(reaches(account)),
+        ["pace", account] => run(pace(account)),
         ["diagnostics", account] => run(diagnostics(account, None)),
         ["diagnostics", account, "on"] => run(diagnostics(account, Some(true))),
         ["diagnostics", account, "off"] => run(diagnostics(account, Some(false))),
@@ -1259,6 +1261,26 @@ async fn diagnostics(which: &str, collect: Option<bool>) -> Result<(), String> {
     }
     let collect = account.usage_diagnostics().await.map_err(|error| error.to_string())?;
     println!("Collect usage diagnostics: {}", if collect { "on" } else { "off" });
+    Ok(())
+}
+
+/// The event loop's pace Proton asks for (its `EventLoopInterval` flag, from the flags the SDK keeps), and the
+/// intervals Cera takes from it.
+async fn pace(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for (whom, pace) in [("every client", core.proton_pace().await), ("this account", account.proton_pace().await)] {
+        match pace {
+            Some(pace) => println!("Proton asks of {whom}: {:?} in use, {:?} behind", pace.foreground, pace.background),
+            None => println!("Proton asks of {whom} no pace"),
+        }
+    }
+    let accounts = [&account];
+    println!(
+        "Cera polls: {:?} in use, {:?} behind",
+        core.poll_interval_for(true, &accounts).await,
+        core.poll_interval_for(false, &accounts).await
+    );
     Ok(())
 }
 

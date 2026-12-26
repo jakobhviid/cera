@@ -24,6 +24,7 @@ pub mod invitations;
 pub mod keyring;
 pub mod mail;
 pub mod notify;
+pub mod pace;
 mod scroll;
 pub mod places;
 pub mod problem;

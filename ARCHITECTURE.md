@@ -454,7 +454,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   elsewhere, not from a muted thread, not while that thread is open and focused) and when a reminder is due, for
   every account. The platform posts it, withdraws it when it is read elsewhere, and handles its buttons (Archive, Mark
   as Read, Snooze for reminders).
-- **The event loop slows when no window is open:** 30 s while a window is in use, longer behind (PRINCIPLES.md, 12).
+- **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
+  and never sooner than Proton asks its web app to (the `EventLoopInterval` flag's foreground and background, read
+  from the flags the SDK keeps as the web app reads them; `cera_core::pace`, `Core::poll_interval_for`). Proton set
+  none for Cera's client when first looked at (2026-12-26).
   The SDK fixes its interval when the session is made and runs one timer per account, so Cera carries a patch that
   lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
   up deleted items). The accounts' timers start together, so they wake together.

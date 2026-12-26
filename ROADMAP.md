@@ -139,8 +139,9 @@ attachments are cleared when the core opens and closes.
   message watcher, one look per burst of changes, `focus` and `set_watch` for the windows (tested: mail in through
   an event is posted, read here is withdrawn). Kept across runs as well: `OpenAccount::kept_watch` (from after the
   newest decided on, or from now on a first run, so it does not bring up every unread message) and
-  `Notifier::mute`, in two Cera tables in the account's own store. Left: each platform's posting and buttons, and the
-  background interval.
+  `Notifier::mute`, in two Cera tables in the account's own store. The interval behind the same day: 60 s, never
+  sooner than Proton's `EventLoopInterval` flag asks (`cera_core::pace`, `cera-dev pace`; none set for lab account A).
+  Left: each platform's posting and buttons, and its call to `Core::poll_interval_for` as windows come and go.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
   and `set_usage_diagnostics` (the web app's `PUT core/v4/settings/telemetry`, its answer kept, so the SDK's
