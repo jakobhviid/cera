@@ -32,7 +32,7 @@ mail-api-session = { workspace = true }
 mail-muon = { workspace = true }
 mail-issue-reporter-service = { workspace = true }
 mail-log-service = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
 regex = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -57,3 +57,4 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 wiremock = { workspace = true }
 url = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util"] }

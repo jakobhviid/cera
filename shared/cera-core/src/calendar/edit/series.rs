@@ -40,6 +40,7 @@ impl OpenAccount {
     /// What the occurrence at `moment` of the event `event_id` says, its own times included, for a window to change
     /// and give to [`Self::update_occurrences`]. Its rule is the series'.
     pub async fn occurrence(&self, calendar_id: &str, event_id: &str, moment: Moment) -> Result<EventFields, MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
@@ -62,6 +63,7 @@ impl OpenAccount {
         moment: Moment,
         which: Occurrences,
     ) -> Result<(), MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
@@ -112,7 +114,7 @@ impl OpenAccount {
                 }
                 _ => {
                     items.extend(chain.iter().map(|linked| delete_item(&linked.id)));
-                    if !chain.iter().any(|linked| linked.id == event_id) {
+                    if !chain.iter().any(|linked| linked.id == *event_id) {
                         items.push(delete_item(event_id));
                     }
                 }
@@ -136,6 +138,7 @@ impl OpenAccount {
         which: Occurrences,
         fields: &EventFields,
     ) -> Result<String, MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;

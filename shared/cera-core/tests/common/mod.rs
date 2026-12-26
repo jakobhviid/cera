@@ -165,7 +165,19 @@ impl FakeProton {
 
     /// Opens the core, signs the account in through the browser, and opens it as Cera does after a sign-in.
     pub async fn sign_in(&self) -> (Core, OpenAccount) {
-        let core = open_core(self.server(), &self.folder).await;
+        self.sign_in_at(&self.server().uri()).await
+    }
+
+    /// As [`Self::sign_in`], the core reaching Proton through `line`, which a test can cut.
+    pub async fn sign_in_through(&self, line: &Line) -> (Core, OpenAccount) {
+        self.sign_in_at(&line.url).await
+    }
+
+    async fn sign_in_at(&self, url: &str) -> (Core, OpenAccount) {
+        let paths = Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") };
+        let core = Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("{url}/api")))
+            .await
+            .expect("the core opens");
         let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
         let (_, key, _) = page_reads(&sign_in.url());
         let payload = page_encrypts(&key, &key_password(&message_body_test_user_secret()));
@@ -215,5 +227,61 @@ impl FakeProton {
             .into_iter()
             .filter(|request| request.method.as_str() == method && request.url.path().ends_with(path))
             .collect()
+    }
+}
+
+/// The connection to the fake Proton, which a test can cut to play a person going offline, and mend again.
+pub struct Line {
+    pub url: String,
+    open: Arc<std::sync::atomic::AtomicBool>,
+    connections: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    accepting: tokio::task::JoinHandle<()>,
+}
+
+impl Line {
+    pub async fn to(server: &MockServer) -> Self {
+        use std::sync::atomic::Ordering;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let url = format!("http://{}", listener.local_addr().expect("an address"));
+        let target = *server.address();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let connections = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let accepting = tokio::spawn({
+            let open = open.clone();
+            let connections = connections.clone();
+            async move {
+                while let Ok((mut inbound, _)) = listener.accept().await {
+                    if !open.load(Ordering::SeqCst) {
+                        drop(inbound);
+                        continue;
+                    }
+                    let task = tokio::spawn(async move {
+                        if let Ok(mut outbound) = tokio::net::TcpStream::connect(target).await {
+                            let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+                        }
+                    });
+                    connections.lock().expect("the connections").push(task);
+                }
+            }
+        });
+        Self { url, open, connections, accepting }
+    }
+
+    /// No connection gets through, and those open are dropped.
+    pub fn cut(&self) {
+        self.open.store(false, std::sync::atomic::Ordering::SeqCst);
+        for task in self.connections.lock().expect("the connections").drain(..) {
+            task.abort();
+        }
+    }
+
+    pub fn mend(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.accepting.abort();
     }
 }

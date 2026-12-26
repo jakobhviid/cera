@@ -1,0 +1,312 @@
+//! Changes shown before Proton answers, and kept while offline (ARCHITECTURE.md, "Calendar" and "Offline").
+//!
+//! A change goes into the calendar's store at once, as Proton will keep it, so a window shows it while the request
+//! is on its way; Proton's answer then takes its place, and a refusal puts back what was there. A new event shows
+//! under an ID of Cera's own (`cera-pending-…`) until Proton gives it one.
+//!
+//! Offline, an event made, changed or deleted by itself (no attendees, no other occurrences to ask about) waits in
+//! the calendar's outbox, already sealed, and goes before the next change or poll once the connection is back, in
+//! the order it was made: as the SDK's action queue keeps mail actions, and the last change made wins, as at
+//! Proton. A change to an event still waiting is folded into the one that makes it. One Proton refuses when it goes
+//! is undone in the store, and the log says so.
+
+use mail_calendar_api_v1::CalendarBootstrap;
+use mail_crypto_inbox::proton_crypto::generate_secure_random_bytes;
+use mail_ical as ical;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{Answer, Synced, store};
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+use crate::problem::Problem;
+
+/// The start of the IDs Cera gives new events until Proton gives them theirs.
+const PENDING: &str = "cera-pending-";
+
+pub(super) fn is_pending(id: &str) -> bool {
+    id.starts_with(PENDING)
+}
+
+/// What a change put into the store ahead of Proton's answer, to take back if Proton refuses it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct Ahead {
+    /// The events it changed or deleted, as the store kept them before (none for one it did not keep).
+    before: Vec<(String, Option<Value>)>,
+    /// The events it made: the change's place in the request, and the ID Cera gave it.
+    made: Vec<(usize, String)>,
+}
+
+/// Whether a change may wait in the outbox when Proton cannot be reached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Offline {
+    Wait,
+    Fail,
+}
+
+impl OpenAccount {
+    /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, shown in the
+    /// store first, and gives Proton's answers, or why it refused one. Changes waiting in the outbox go first; with
+    /// [`Offline::Wait`], these changes wait there too when Proton cannot be reached, and the answers are Cera's.
+    pub(super) async fn sync(
+        &self,
+        calendar_id: &str,
+        bootstrap: &CalendarBootstrap,
+        items: Vec<Value>,
+        offline: Offline,
+    ) -> Result<Vec<Answer>, MailError> {
+        if items.iter().any(|item| item["ID"].as_str().is_some_and(is_pending)) {
+            return self.fold_into_waiting(calendar_id, bootstrap, &items).await;
+        }
+        // Known to be offline (the SDK's network monitor), a change that may wait does not try Proton first, which
+        // would wait out the connection's retries.
+        let waiting = (offline == Offline::Wait && self.known_offline()) || self.send_waiting(calendar_id).await?;
+        let ahead = self.apply_ahead(calendar_id, bootstrap, &items).await?;
+        let sent = if waiting { Err(MailError::Proton(Problem::Offline)) } else { self.sync_answer(calendar_id, bootstrap, items.clone()).await };
+        match sent {
+            Ok(answer) => self.answered(calendar_id, &items, &ahead, answer).await,
+            Err(MailError::Proton(Problem::Offline)) if offline == Offline::Wait => {
+                let mut tether = self.context().user_stash().connection();
+                store::queue_change(&mut tether, calendar_id, &Value::from(items), &serde_json::to_value(&ahead).map_err(sdk)?).await?;
+                Ok(ahead.made.iter().map(|(_, id)| Answer { code: 1000, error: None, event: Some(json!({ "ID": id })) }).collect())
+            }
+            Err(error) => {
+                self.undo_ahead(calendar_id, &ahead).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Takes Proton's answer to `items`: each made event under the ID Proton gave it, or, refused, the store as it
+    /// was before.
+    async fn answered(&self, calendar_id: &str, items: &[Value], ahead: &Ahead, answer: Value) -> Result<Vec<Answer>, MailError> {
+        let synced: Synced = serde_json::from_value(answer).map_err(sdk)?;
+        // Proton answers a delete with no item at all.
+        let mut tether = self.context().user_stash().connection();
+        if let Some(refused) = synced.responses.iter().map(|item| &item.response).find(|answer| answer.code != 1000 || answer.error.is_some()) {
+            self.undo_ahead(calendar_id, ahead).await?;
+            // The change may have been sealed with a calendar key Proton has since replaced: the next one fetches the
+            // bootstrap again.
+            store::forget_bootstrap(&mut tether, calendar_id).await?;
+            let message = refused.error.clone().unwrap_or_default();
+            return Err(MailError::Proton(Problem::Refused { code: refused.code, message }));
+        }
+        for (index, pending) in &ahead.made {
+            store::forget_event(&mut tether, calendar_id, pending).await?;
+            let made = synced.responses.iter().find(|item| item.index == *index).and_then(|item| item.response.event.as_ref());
+            if let Some(id) = made.and_then(|event| event["ID"].as_str()) {
+                store::keep_pending(&mut tether, calendar_id, pending, Some(id)).await?;
+            }
+        }
+        let deleted: Vec<String> = items
+            .iter()
+            .filter(|item| item.get("DeletionReason").is_some())
+            .filter_map(|item| item["ID"].as_str().map(str::to_owned))
+            .collect();
+        let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
+        self.keep_answers(calendar_id, &deleted, &answers).await?;
+        Ok(answers)
+    }
+
+    /// Sends the changes waiting in the calendar's outbox, in order. Gives whether some still wait, Proton being out
+    /// of reach. One Proton refuses is undone in the store and dropped.
+    pub(crate) async fn send_waiting(&self, calendar_id: &str) -> Result<bool, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let waiting = store::queued_changes(&mut tether, calendar_id).await?;
+        if waiting.is_empty() {
+            return Ok(false);
+        }
+        let bootstrap = self.calendar_bootstrap(calendar_id).await?;
+        for (seq, items, ahead) in waiting {
+            let ahead: Ahead = serde_json::from_value(ahead).unwrap_or_default();
+            let all: Vec<Value> = items.as_array().cloned().unwrap_or_default();
+            // A change dropped while it waited (an event made and deleted offline) is left out; the places in the
+            // request move up.
+            let kept: Vec<(usize, Value)> = all.into_iter().enumerate().filter(|(_, item)| !item.is_null()).collect();
+            let places: Vec<usize> = kept.iter().map(|(place, _)| *place).collect();
+            let items: Vec<Value> = kept.into_iter().map(|(_, item)| item).collect();
+            let made = ahead
+                .made
+                .iter()
+                .filter_map(|(place, id)| places.iter().position(|at| at == place).map(|index| (index, id.clone())))
+                .collect();
+            let ahead = Ahead { before: ahead.before, made };
+            if !items.is_empty() {
+                match self.sync_answer(calendar_id, &bootstrap, items.clone()).await {
+                    Err(MailError::Proton(Problem::Offline)) => return Ok(true),
+                    Err(error) => return Err(error),
+                    Ok(answer) => {
+                        if let Err(error) = self.answered(calendar_id, &items, &ahead, answer).await {
+                            tracing::warn!(%error, "a calendar change made offline was refused, and undone");
+                        }
+                    }
+                }
+            }
+            store::drop_queued(&mut tether, seq).await?;
+        }
+        Ok(false)
+    }
+
+    /// A change to an event that still waits to be made: folded into the change that makes it, or, deleted, that
+    /// change dropped. A change to it that needs Proton waits for the connection.
+    async fn fold_into_waiting(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: &[Value]) -> Result<Vec<Answer>, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let waiting = store::queued_changes(&mut tether, calendar_id).await?;
+        for item in items {
+            let id = item["ID"].as_str().unwrap_or_default();
+            let found = waiting.iter().find_map(|(seq, queued, ahead)| {
+                let ahead: Ahead = serde_json::from_value(ahead.clone()).ok()?;
+                let place = ahead.made.iter().find(|(_, made)| made == id).map(|(place, _)| *place)?;
+                Some((*seq, queued.clone(), place))
+            });
+            let Some((seq, mut queued, place)) = found else {
+                return Err(MailError::Proton(Problem::Offline));
+            };
+            if item.get("DeletionReason").is_some() {
+                queued[place] = Value::Null;
+                store::forget_event(&mut tether, calendar_id, id).await?;
+            } else {
+                let packet = queued[place]["Event"]["SharedKeyPacket"].clone();
+                let mut event = item["Event"].clone();
+                event["SharedKeyPacket"] = packet;
+                queued[place]["Event"] = event;
+                let author = self.author(bootstrap).await?;
+                let previous = store::kept_event(&mut tether, calendar_id, id).await?;
+                if let Some(raw) = provisional(&queued[place], previous.as_ref(), id, calendar_id, &author) {
+                    store::keep_event(&mut tether, calendar_id, &raw).await?;
+                }
+            }
+            store::replace_queued(&mut tether, seq, &queued).await?;
+        }
+        Ok(Vec::new())
+    }
+
+    /// Puts the changes into the store as Proton will keep them, and gives what to take back.
+    async fn apply_ahead(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: &[Value]) -> Result<Ahead, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let mut ahead = Ahead::default();
+        let mut author = None;
+        for (index, item) in items.iter().enumerate() {
+            match item["ID"].as_str() {
+                Some(id) if item.get("DeletionReason").is_some() => {
+                    ahead.before.push((id.to_owned(), store::kept_event(&mut tether, calendar_id, id).await?));
+                    store::forget_event(&mut tether, calendar_id, id).await?;
+                }
+                Some(id) => {
+                    let Some(previous) = store::kept_event(&mut tether, calendar_id, id).await? else { continue };
+                    let author = match &author {
+                        Some(author) => author,
+                        None => author.insert(self.author(bootstrap).await?),
+                    };
+                    if let Some(raw) = provisional(item, Some(&previous), id, calendar_id, author) {
+                        store::keep_event(&mut tether, calendar_id, &raw).await?;
+                    }
+                    ahead.before.push((id.to_owned(), Some(previous)));
+                }
+                None => {
+                    let id = format!("{PENDING}{}", hex::encode(generate_secure_random_bytes::<8>()));
+                    let author = match &author {
+                        Some(author) => author,
+                        None => author.insert(self.author(bootstrap).await?),
+                    };
+                    if let Some(raw) = provisional(item, None, &id, calendar_id, author) {
+                        store::keep_event(&mut tether, calendar_id, &raw).await?;
+                        store::keep_pending(&mut tether, calendar_id, &id, None).await?;
+                    }
+                    ahead.made.push((index, id));
+                }
+            }
+        }
+        Ok(ahead)
+    }
+
+    /// Puts the store back as it was before a change Proton refused.
+    async fn undo_ahead(&self, calendar_id: &str, ahead: &Ahead) -> Result<(), MailError> {
+        let mut tether = self.context().user_stash().connection();
+        for (_, id) in &ahead.made {
+            store::forget_event(&mut tether, calendar_id, id).await?;
+        }
+        for (id, before) in &ahead.before {
+            match before {
+                Some(raw) => store::keep_event(&mut tether, calendar_id, raw).await?,
+                None => store::forget_event(&mut tether, calendar_id, id).await?,
+            }
+        }
+        Ok(())
+    }
+
+    /// The event's ID at Proton, for one Cera gave an ID of its own: Proton's, once the change that made it went
+    /// (sending the waiting changes first, if any), or Cera's while it waits.
+    pub(super) async fn resolved(&self, calendar_id: &str, event_id: &str) -> Result<String, MailError> {
+        if !is_pending(event_id) {
+            return Ok(event_id.to_owned());
+        }
+        let mut tether = self.context().user_stash().connection();
+        if let Some(id) = store::pending(&mut tether, event_id).await? {
+            return Ok(id);
+        }
+        if !self.known_offline() {
+            self.send_waiting(calendar_id).await?;
+        }
+        Ok(store::pending(&mut tether, event_id).await?.unwrap_or_else(|| event_id.to_owned()))
+    }
+
+    /// Whether the SDK's network monitor knows the account to be offline.
+    fn known_offline(&self) -> bool {
+        use mail_core_api::connection_status::ConnectionStatus;
+        self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
+    }
+
+    /// The address the calendar's events are signed by, as Proton names their author.
+    async fn author(&self, bootstrap: &CalendarBootstrap) -> Result<String, MailError> {
+        Ok(self.organizer(bootstrap).await?.email)
+    }
+}
+
+/// The event as Proton will keep it once it takes `item`: a new one under `id`, or `previous` with the change.
+/// None for a change whose signed part cannot be read.
+fn provisional(item: &Value, previous: Option<&Value>, id: &str, calendar_id: &str, author: &str) -> Option<Value> {
+    let event = &item["Event"];
+    let authored = |cards: &Value| -> Value {
+        cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|card| {
+                let mut card = card.clone();
+                card["Author"] = json!(author);
+                card
+            })
+            .collect()
+    };
+    let shared = event["SharedEventContent"].as_array()?;
+    let signed = shared.iter().find(|card| card["Type"] == 2).or_else(|| shared.first())?["Data"].as_str()?;
+    let vevent = ical::VCalendar::from_bytes(signed.as_bytes()).ok()?.cal.events.into_iter().next()?;
+    let seconds = |value: Option<ical::DateOrDt>| value.and_then(|value| jiff::Zoned::try_from(value).ok()).map(|at| at.timestamp().as_second());
+    let start = seconds(vevent.dtstart.as_ref().map(|start| start.value.clone()))?;
+    let end = seconds(vevent.dtend.as_ref().map(|end| end.value.clone())).unwrap_or(start);
+    let all_day = vevent.dtstart.as_ref().is_some_and(|start| matches!(start.value, ical::DateOrDt::Date(_)));
+    let rule = signed.lines().find_map(|line| line.strip_prefix("RRULE:")).map(|rule| rule.trim().to_owned());
+    let mut raw = previous.cloned().unwrap_or_else(|| {
+        json!({
+            "ID": id, "CalendarID": calendar_id, "AddressID": null, "SharedEventID": null, "RecurrenceID": null,
+            "AddressKeyPacket": null, "AttendeesEvents": [], "Attendees": [], "Color": null,
+            "IsProtonProtonInvite": 0, "IsOrganizer": 1, "ModifyTime": 0,
+        })
+    });
+    raw["UID"] = json!(vevent.uid.as_ref().map(|uid| uid.value.as_str().to_owned()));
+    raw["StartTime"] = json!(start);
+    raw["EndTime"] = json!(end);
+    raw["FullDay"] = json!(u8::from(all_day));
+    raw["RRule"] = json!(rule);
+    raw["SharedEvents"] = authored(&event["SharedEventContent"]);
+    raw["CalendarEvents"] = authored(&event["CalendarEventContent"]);
+    raw["Notifications"] = event.get("Notifications").cloned().unwrap_or(Value::Null);
+    if let Some(packet) = event.get("SharedKeyPacket") {
+        raw["SharedKeyPacket"] = packet.clone();
+    }
+    if let Some(attendees) = event.get("AttendeesEventContent") {
+        raw["AttendeesEvents"] = authored(attendees);
+    }
+    Some(raw)
+}

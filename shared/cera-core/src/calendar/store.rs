@@ -58,6 +58,18 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, \
+                 calendar_id TEXT NOT NULL, items TEXT NOT NULL, ahead TEXT NOT NULL)",
+                vec![],
+            )
+            .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_pending (pending_id TEXT PRIMARY KEY, calendar_id TEXT NOT NULL, \
+                 real_id TEXT)",
+                vec![],
+            )
+            .await?;
             Ok(())
         })
         .await
@@ -521,6 +533,100 @@ pub(crate) async fn forget_bootstrap(tether: &mut Tether, calendar_id: &str) -> 
             tx.execute("DELETE FROM cera_calendar_bootstraps WHERE calendar_id = ?", params(vec![Box::new(calendar)])).await?;
             Ok(())
         })
+        .await
+        .map_err(sdk)
+}
+
+/// Keeps a calendar change made offline, sealed, to send once the connection is back (`edit::ahead`).
+pub(crate) async fn queue_change(tether: &mut Tether, calendar_id: &str, items: &Value, ahead: &Value) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = (calendar_id.to_owned(), items.to_string(), ahead.to_string());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, items, ahead) = row;
+            tx.execute(
+                "INSERT INTO cera_calendar_outbox (calendar_id, items, ahead) VALUES (?, ?, ?)",
+                params(vec![Box::new(calendar), Box::new(items), Box::new(ahead)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The calendar's changes waiting to be sent, oldest first: each one's place in the outbox, its changes and what
+/// it put into the store ahead of Proton.
+pub(crate) async fn queued_changes(tether: &mut Tether, calendar_id: &str) -> Result<Vec<(i64, Value, Value)>, MailError> {
+    tables(tether).await?;
+    let rows = tether
+        .query_values::<_, String>(
+            "SELECT json_array(seq, items, ahead) AS value FROM cera_calendar_outbox WHERE calendar_id = ? ORDER BY seq",
+            params(vec![Box::new(calendar_id.to_owned())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let row: Value = serde_json::from_str(&row).ok()?;
+            let parsed = |at: usize| row[at].as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
+            Some((row[0].as_i64()?, parsed(1)?, parsed(2)?))
+        })
+        .collect())
+}
+
+pub(crate) async fn replace_queued(tether: &mut Tether, seq: i64, items: &Value) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = (items.to_string(), seq);
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (items, seq) = row;
+            tx.execute("UPDATE cera_calendar_outbox SET items = ? WHERE seq = ?", params(vec![Box::new(items), Box::new(seq)])).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+pub(crate) async fn drop_queued(tether: &mut Tether, seq: i64) -> Result<(), MailError> {
+    tables(tether).await?;
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("DELETE FROM cera_calendar_outbox WHERE seq = ?", params(vec![Box::new(seq)])).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Keeps the ID Cera gave a new event, and Proton's for it once Proton made it.
+pub(crate) async fn keep_pending(tether: &mut Tether, calendar_id: &str, pending_id: &str, real_id: Option<&str>) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = (pending_id.to_owned(), calendar_id.to_owned(), real_id.map(str::to_owned));
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (pending, calendar, real) = row;
+            tx.execute(
+                "INSERT INTO cera_calendar_pending (pending_id, calendar_id, real_id) VALUES (?, ?, ?) \
+                 ON CONFLICT (pending_id) DO UPDATE SET real_id = excluded.real_id",
+                params(vec![Box::new(pending), Box::new(calendar), Box::new(real)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Proton's ID for an event Cera gave an ID of its own, once Proton made it.
+pub(crate) async fn pending(tether: &mut Tether, pending_id: &str) -> Result<Option<String>, MailError> {
+    tables(tether).await?;
+    tether
+        .query_value_opt::<String>(
+            "SELECT real_id AS value FROM cera_calendar_pending WHERE pending_id = ? AND real_id IS NOT NULL",
+            params(vec![Box::new(pending_id.to_owned())]),
+        )
         .await
         .map_err(sdk)
 }

@@ -65,6 +65,19 @@ impl Problem {
             if let Some(StatusErr(status, response)) = error.downcast_ref::<StatusErr>() {
                 return Some(Self::from_status(status.as_u16(), response.body()));
             }
+            // A request Cera made itself that never reached Proton: `muon`'s own error, read as the SDK reads it for
+            // its requests (`From<mail_muon::Error> for ApiServiceError`). An answer inside it is the next cause.
+            if let Some(muon) = error.downcast_ref::<mail_muon::Error>() {
+                use mail_muon::error::ErrorKind;
+                let timed_out = muon.source().is_some_and(|source| source.is::<mail_muon::common::Timeout>());
+                let unreached = matches!(
+                    muon.kind(),
+                    ErrorKind::Tls | ErrorKind::Resolve | ErrorKind::Dial | ErrorKind::Connect | ErrorKind::Send
+                );
+                if timed_out || unreached {
+                    return Some(Self::Offline);
+                }
+            }
             match error.downcast_ref::<EventLoopError>() {
                 // Proton's events from a product whose error type the SDK keeps private: whether the network
                 // failed is all it says.

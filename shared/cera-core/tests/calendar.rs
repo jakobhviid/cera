@@ -692,6 +692,114 @@ async fn a_read_range_is_kept_and_followed_from_the_change_log() {
     assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 8, "the events kept");
 }
 
+/// A change shows in the store before Proton answers, and Proton's answer takes its place; one Proton refuses is
+/// undone. Offline, a new event, a change to it and another event's deletion wait, shown as made, and go in order
+/// once the connection is back, the new event under the ID Proton gives it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_shows_at_once_and_waits_while_offline() {
+    let fake = calendar().await;
+    let line = common::Line::to(fake.server()).await;
+    let (_core, account) = fake.sign_in_through(&line).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    let shown = async || -> Vec<(String, String)> {
+        let read = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read");
+        read.into_iter().map(|found| (found.event_id, found.summary)).collect()
+    };
+    assert!(shown().await.is_empty());
+    // Proton keeps what it is sent, under `id`, after `delay`.
+    let keeps = |id: &'static str, delay: u64| {
+        move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let responses: Vec<Value> = body["Events"]
+                .as_array()
+                .expect("changes")
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    let event = item.get("Event")?;
+                    let mut kept = kept_event(event, &event["SharedKeyPacket"]);
+                    kept["ID"] = json!(id);
+                    Some(json!({ "Index": index, "Response": { "Code": 1000, "Event": kept } }))
+                })
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "Code": 1001, "Responses": responses }))
+                .set_delay(std::time::Duration::from_millis(delay))
+        }
+    };
+
+    // Shown while the request is on its way, under an ID of Cera's own, then under Proton's.
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(keeps("ev1", 600))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let review = fields("Lab review", 10, 11);
+    let (made, early) = tokio::join!(account.create_event(CALENDAR, &review), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        shown().await
+    });
+    assert_eq!(made.expect("made"), "ev1");
+    assert_eq!(early.len(), 1);
+    assert!(early[0].0.starts_with("cera-pending-") && early[0].1 == "Lab review", "{early:?}");
+    assert_eq!(shown().await, [("ev1".to_owned(), "Lab review".to_owned())]);
+
+    // Refused: as it was.
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001,
+            "Responses": [{ "Index": 0, "Response": { "Code": 2001, "Error": "Invalid" } }] })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    assert!(account.create_event(CALENDAR, &fields("Lab refused", 12, 13)).await.is_err());
+    assert_eq!(shown().await, [("ev1".to_owned(), "Lab review".to_owned())]);
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len();
+
+    // Offline: made, changed and the other deleted, each shown at once.
+    line.cut();
+    let waiting = account.create_event(CALENDAR, &fields("Lab offline", 12, 13)).await.expect("waits");
+    assert!(waiting.starts_with("cera-pending-"), "{waiting}");
+    let renamed = fields("Lab offline renamed", 12, 13);
+    account.update_event(CALENDAR, &waiting, &renamed).await.expect("waits");
+    account.delete_event(CALENDAR, "ev1").await.expect("waits");
+    assert_eq!(shown().await, [(waiting.clone(), "Lab offline renamed".to_owned())]);
+    assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs);
+
+    // Back: the waiting changes go first, in order, the change folded into the one that made the event.
+    line.mend();
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(keeps("ev2", 0))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1", "More": 0, "Refresh": 0 })))
+        .mount(fake.server())
+        .await;
+    account.poll_calendar(CALENDAR).await.expect("polled");
+    let all = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await;
+    let syncs: Vec<Value> = all[syncs..]
+        .iter()
+        .map(|request| request.body_json().expect("JSON"))
+        .collect();
+    assert_eq!(syncs.len(), 2, "{syncs:?}");
+    assert!(syncs[0]["Events"][0]["Event"]["SharedKeyPacket"].is_string(), "made, with its key");
+    assert_eq!(syncs[1]["Events"], json!([{ "ID": "ev1", "DeletionReason": 0 }]));
+    assert_eq!(shown().await, [("ev2".to_owned(), "Lab offline renamed".to_owned())]);
+    assert_eq!(account.event(CALENDAR, &waiting).await.expect("Proton's ID for Cera's").title, "Lab offline renamed");
+}
+
 /// Cera's own change is kept from Proton's answer, which holds the event as Proton keeps it: a range read before
 /// shows it at once, without asking Proton again.
 #[tokio::test(flavor = "multi_thread")]

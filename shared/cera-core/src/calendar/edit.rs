@@ -7,11 +7,13 @@
 //! cancellations mailed to them as the web calendar mails them (`invite`). One the person was invited to is answered
 //! from its invitation (`crate::invitations`), not changed here.
 
+mod ahead;
 mod invite;
 mod reply;
 mod series;
 pub use series::Occurrences;
 pub use reply::{Reply, ReplyState};
+use ahead::{Offline, is_pending};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
@@ -137,12 +139,13 @@ impl OpenAccount {
             return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;
         }
         let item = create_item(&pgp, &keys, &event, reminders_json(fields.reminders.as_ref()), false)?;
-        let answers = self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
+        let answers = self.sync(calendar_id, &bootstrap, vec![item], Offline::Wait).await?;
         made(&answers)
     }
 
     /// What the event `event_id` says, for a window to change: one fetch of the event.
     pub async fn event(&self, calendar_id: &str, event_id: &str) -> Result<EventFields, MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
@@ -154,6 +157,10 @@ impl OpenAccount {
 
     /// The event stored as `event_id`, as Proton gives it.
     pub(super) async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+        // Kept whole in the store and followed from the change log, as the web calendar reads its own cache.
+        if let Some(kept) = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await? {
+            return Ok(kept);
+        }
         let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
         Ok(raw.get("Event").cloned().unwrap_or(Value::Null))
     }
@@ -201,6 +208,7 @@ impl OpenAccount {
     /// Changes the event `event_id` to say `fields`. Its colour stays, and its exceptions while its rule does; a
     /// series given a new time or rule loses its single edits.
     pub async fn update_event(&self, calendar_id: &str, event_id: &str, fields: &EventFields) -> Result<(), MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
@@ -235,7 +243,11 @@ impl OpenAccount {
         }
         let moved = versioned(&previous, &mut event)?;
         let notifications = reminders_json(fields.reminders.as_ref());
-        let mut items = if moved {
+        let waiting = opened.raw["ID"].as_str().is_some_and(is_pending);
+        let mut items = if waiting {
+            // Still waiting to be made: Proton holds no occurrences of it to change.
+            Vec::new()
+        } else if moved {
             self.lost_edits(calendar_id, &previous, &opened.raw, chain).await?
         } else {
             let change = Carried { previous: &previous, event: &event, notifications: &notifications, raw: &opened.raw };
@@ -243,7 +255,9 @@ impl OpenAccount {
         };
         // The event's session key stays, so the key packet Proton keeps still opens the new parts.
         items.push(update_item(pgp, keys, opened, &event, notifications)?);
-        self.sync_all(calendar_id, bootstrap, items).await?;
+        // A change to the event alone may wait offline; one asked about its occurrences was online.
+        let offline = if chain.is_none() { Offline::Wait } else { Offline::Fail };
+        self.sync(calendar_id, bootstrap, items, offline).await?;
         Ok(())
     }
 
@@ -328,6 +342,7 @@ impl OpenAccount {
     /// sealed anew to `to`'s key, Proton told where it came from), then deleted from `from` as moved. Gives its ID
     /// in `to`. An event with attendees is refused, as the web calendar refuses it while inviting.
     pub async fn move_event(&self, from: &str, event_id: &str, to: &str) -> Result<String, MailError> {
+        let event_id = &self.resolved(from, event_id).await?;
         if from == to {
             return Ok(event_id.to_owned());
         }
@@ -379,6 +394,7 @@ impl OpenAccount {
     /// organizes is cancelled for them first, by mail, as the web calendar cancels it (`getDeleteEventActions`); an
     /// invitation they had said yes or maybe to is declined first.
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
         let bootstrap = self.bootstrap(calendar_id).await?;
         let kept = {
             let mut tether = self.context().user_stash().connection();
@@ -391,7 +407,7 @@ impl OpenAccount {
         // A series goes with its single edits, as the web calendar deletes all of a series' events
         // (`getDeleteRecurringEventActions`, `RECURRING_TYPES.ALL`). One with attendees keeps them: an attendee's
         // stay there, and an organizer's would each need their own cancellation.
-        let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !invite::has_attendees(&raw))
+        let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !invite::has_attendees(&raw) && !is_pending(event_id))
             .then(|| raw["UID"].as_str().map(str::to_owned))
             .flatten();
         if invite::has_attendees(&raw) {
@@ -400,9 +416,9 @@ impl OpenAccount {
         let mut items = vec![delete_item(event_id)];
         if let Some(uid) = series_uid {
             let chain = self.chain(calendar_id, &uid).await?;
-            items.extend(chain.iter().filter(|linked| linked.id != event_id).map(|linked| delete_item(&linked.id)));
+            items.extend(chain.iter().filter(|linked| linked.id != *event_id).map(|linked| delete_item(&linked.id)));
         }
-        self.sync_all(calendar_id, &bootstrap, items).await?;
+        self.sync(calendar_id, &bootstrap, items, Offline::Wait).await?;
         Ok(())
     }
 
@@ -410,26 +426,10 @@ impl OpenAccount {
         self.calendar_bootstrap(calendar_id).await
     }
 
-    /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, and gives
-    /// Proton's answers, or why it refused one.
+    /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, shown in
+    /// the store first (`ahead`), and gives Proton's answers, or why it refused one.
     async fn sync_all(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Vec<Answer>, MailError> {
-        let deleted: Vec<String> = items
-            .iter()
-            .filter(|item| item.get("DeletionReason").is_some())
-            .filter_map(|item| item["ID"].as_str().map(str::to_owned))
-            .collect();
-        let synced: Synced = serde_json::from_value(self.sync_answer(calendar_id, bootstrap, items).await?).map_err(sdk)?;
-        // Proton answers a delete with no item at all.
-        let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
-        if let Some(refused) = answers.iter().find(|answer| answer.code != 1000 || answer.error.is_some()) {
-            // The change may have been sealed with a calendar key Proton has since replaced: the next one fetches the
-            // bootstrap again.
-            store::forget_bootstrap(&mut self.context().user_stash().connection(), calendar_id).await?;
-            let message = refused.error.clone().unwrap_or_default();
-            return Err(MailError::Proton(Problem::Refused { code: refused.code, message }));
-        }
-        self.keep_answers(calendar_id, &deleted, &answers).await?;
-        Ok(answers)
+        self.sync(calendar_id, bootstrap, items, Offline::Fail).await
     }
 
     /// Proton's answer to changes sent in one request, as it came.
@@ -609,6 +609,9 @@ struct Synced {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Item {
+    /// The change's place in the request.
+    #[serde(default)]
+    index: usize,
     response: Answer,
 }
 

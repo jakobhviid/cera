@@ -482,7 +482,7 @@ impl OpenAccount {
 
 /// The address that organizes.
 pub(super) struct Organizer {
-    email: String,
+    pub(super) email: String,
     name: String,
 }
 

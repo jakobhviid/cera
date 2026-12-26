@@ -184,7 +184,14 @@ attachments are cleared when the core opens and closes.
   `CalendarKeys` in the change log, a refused change, or keys that no longer open): a view read, a change and the
   reminders no longer ask for it each time, and a kept week reads offline; tested against the fake, and live (a
   second `cera-dev week` asked Proton for the calendar list alone).
-  Left: changes shown before Proton answers and queued while offline.
+  Changes shown before Proton answers and kept while offline the same day (`edit::ahead`, the outbox and Cera's
+  own IDs in the store; ARCHITECTURE.md, "Calendar"): tested against the fake, with a connection the test cuts (shown
+  while the request is on its way, undone when refused; offline, a new event, a change to it and another's deletion
+  shown at once and sent in order once back, the change folded into the one that made the event). Cera's own
+  requests that never reach Proton now read as offline (`Problem::of` reads `muon`'s error as the SDK does). The
+  first change after the connection drops waits out the connection's retries before it waits in the outbox (shown at
+  once all the same); after that the SDK's network monitor knows. Left: a refused change made offline is only
+  logged (a window's notice comes with the windows, M2, M3); the table of Cera's IDs is not pruned.
   The poll's cadence and a watch on the store the same day
   (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
   loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its

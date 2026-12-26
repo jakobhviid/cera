@@ -268,10 +268,12 @@ impl OpenAccount {
             .ok_or_else(|| MailError::Sdk("no CalendarModelEventID".into()))
     }
 
-    /// Brings what the store keeps of `calendar_id` up to date from its change log, as the web calendar polls it,
-    /// and says whether anything changed. Until a view has read the calendar there is nothing to keep current, and
+    /// Sends the calendar's changes made offline, then brings what the store keeps of `calendar_id` up to date
+    /// from its change log, as the web calendar polls it, and says whether anything changed. Until a view has read the calendar there is nothing to keep current, and
     /// Proton is not asked.
     pub async fn poll_calendar(&self, calendar_id: &str) -> Result<bool, MailError> {
+        // Changes made offline go first, so the log brings Proton's view of them.
+        self.send_waiting(calendar_id).await?;
         let mut tether = self.context().user_stash().connection();
         let Some(mut since) = store::since(&mut tether, calendar_id).await? else { return Ok(false) };
         let mut changed = false;
