@@ -150,7 +150,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   folder's colour where Proton has one) and **Labels** (a dot in the label's colour). The heading is a section's
   title, not a place: never selected, no leading arrow, its rows lined up with the places above; a click or Return
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
-  its folders' unread count (maintainer, 2026-12-26).
+  its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
+  of its label (so "W" once named "Work"), in its tint when it has one.
 - **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
 - **Context menus:** Mark All as Read, New Subfolder…, Rename…, Colour, Delete…; Empty Spam… and Empty Trash… on
   those. New Folder… and New Label… at their section's header.

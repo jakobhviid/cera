@@ -403,7 +403,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   count as a pill, marks on the subject line, time and account small and dim, rows dated Yesterday and by weekday in
   the desktop's clock format (`linux/cera/src/clock.rs`, copied from Vox Nubis), About with the non-affiliation
   notice, and the notice on the sign-in page. Checked on the VM.
-- Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; Proton's sender pictures
+- Left of the review: the account's avatar before its section title (DESIGN.md, "The sidebar"); naming an account ("Work", Settings, Accounts) and its optional tint; Proton's sender pictures
   in the avatars; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
   places (queued and failed sends have no row yet); rows drawn again when the clock format changes; the sections'
   open state remembered across runs (with Favorites, above).
