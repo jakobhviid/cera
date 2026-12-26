@@ -15,7 +15,9 @@ lab).
 - **No em-dashes** in anything written here: docs, code comments, commit messages.
 - **Do not commit or push unless the maintainer asks.** Conventional Commit prefixes when you do.
 - **Proton's code may be used and ported.** Cera is AGPL-3.0, so Proton's AGPL Rust SDK and GPL web clients are
-  compatible. Keep the credit (CREDITS.md, once it exists) and keep Proton's notices where code is taken.
+  compatible. Keep the credit (CREDITS.md, once it exists) and keep Proton's notices where code is taken. The other
+  way, Proton may take anything of Cera's under any terms (README.md, "For Proton"); an outside contribution is
+  accepted only under that grant.
   Record every port and every SDK crate built on in `third_party/upstream.toml`, with the upstream files it follows,
   so `cera-upstream` can say what a change at Proton touches (`third_party/README.md`); the gate checks the record.
 - **Say that we are unofficial.** The non-affiliation notice appears in the README, the About window on every
