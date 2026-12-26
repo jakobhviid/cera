@@ -30,6 +30,9 @@ lab).
   `.lab-accounts/`. Neither file is ever committed, quoted in a commit, issue or log, or copied elsewhere. Reuse a kept session rather than signing in
   again each run, since repeated sign-ins bring CAPTCHAs and rate limits. Be gentle with Proton's API (PRINCIPLES.md,
   13). Automated tests run against a fake server, never Proton.
+- **The macOS test VMs are shared** with Vox Nubis and Verso, one agent per VM across all three: take the VM's lock
+  on the workstation before touching it, never break another's, and follow the Mac rules (the `mac-test-vm` skill).
+  Building on the build Mac needs no lock.
 - **Guard every trap in Proton's SDK where Cera meets it.** Proton's requests are not Cera's to change; how and when
   Cera makes them is. A call that panics, an error that hides its cause, a stale cache, a wasted request: guard it in
   `cera-core` (a helper, a check, a clearer error, fewer or coalesced calls), test it against the fake server where it

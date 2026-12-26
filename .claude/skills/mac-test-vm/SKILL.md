@@ -1,0 +1,55 @@
+---
+name: mac-test-vm
+description: Use before touching either macOS test VM (running, installing, clicking through or screenshotting a Mac build of Cera). The two VMs are shared with Vox Nubis and Verso, one agent per VM at a time across all three projects, through the same locks on the workstation; covers taking and releasing a lock, what to check first, Dev builds' profiles, and the Mac rules. Building needs no lock (the mac-dev rules of Verso and Vox Nubis).
+---
+
+# The macOS test VMs, shared with Vox Nubis and Verso
+
+Two throwaway macOS VMs on the maintainer's Apple hardware, kept for agents to **run and check** Mac builds on. They
+never build: builds come from the build Mac (Verso's and Vox Nubis's `mac-dev` skills) and are copied over. Verso's
+`../verso/.claude/skills/mac-test-vm/SKILL.md` describes what is set up on them, how to drive and look at them, and
+their traps; read it before the first use. This skill is what Cera adds: that Cera shares them (maintainer,
+2026-12-26).
+
+| VM | From the workstation | Lock (on the workstation) | In the team's devices |
+|---|---|---|---|
+| 1 | `ssh verso-mac-vm1` | `/tmp/vox-mac-lock` | "Verso test VM 1" |
+| 2 | `ssh verso-mac-vm2` | `/tmp/vox-mac-lock-2` | "Verso test VM 2" |
+
+Both have the account `developer` and the key `~/.ssh/id_ed25519_verso_mac_vm` (in the workstation's
+`~/.ssh/config`). Their addresses are in the private stacks repository (`hosts/network/ip-allocation.md`), never in
+this one, which is to be public.
+
+## One agent on each VM, whatever the project
+
+Each VM has one screen and one session, so one agent uses it at a time, of Cera, Vox Nubis or Verso. Take the VM's
+lock before anything on it, and keep it until you are done:
+
+```sh
+lock=/tmp/vox-mac-lock                 # VM 1; /tmp/vox-mac-lock-2 for VM 2
+mkdir "$lock" && echo "cera-<task>" > "$lock/owner"   # mkdir is atomic: it fails when someone holds it
+cat "$lock/owner"                      # who holds it
+# when done, and only if the owner file is yours:
+[ "$(cat "$lock/owner")" = "cera-<task>" ] && rm "$lock/owner" && rmdir "$lock"
+```
+
+- Name yourself `cera-` and your task, so another agent can tell who holds it.
+- **Never break or remove someone else's lock.** A taken lock is someone's check under way: use the other VM, wait,
+  or ask the maintainer. A lock whose holder is surely gone is the maintainer's to clear.
+- **Look first:** once you hold the lock, check what runs on the VM. Never quit or reset another project's app there.
+- Vox Nubis's `lab/pool.sh` (`mac_lock`, lease and return) and `lab/mac-vm/vm.sh` (`MAC_VM=1|2`), and Verso's commit
+  c3224649, take the same locks; follow the convention, a script of Cera's own may come with the Mac app (M3).
+
+## Dev builds
+
+Both VMs are registered with the Apple team. If a signed Dev build fails to start with launch error 163, Xcode reused
+a cached managed profile from before a VM was added: move that `.provisionprofile` out of
+`~/Library/Developer/Xcode/UserData/Provisioning Profiles` into the checkout's git-ignored build folder, and build
+again with `-allowProvisioningUpdates`.
+
+## The Mac rules (Vox Nubis's AGENTS.md, Verso's mac-dev skill)
+
+- No `osascript` over SSH, ever.
+- No System Settings, `sudo` or `defaults write` on the build Mac. `sudo` and settings are allowed on the test VMs
+  only.
+- Never write the Mac's address or the signing team into a public repository.
