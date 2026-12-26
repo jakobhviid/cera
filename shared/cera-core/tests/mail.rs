@@ -639,7 +639,7 @@ async fn a_search_lists_what_proton_finds() {
 
 fn fields(to: &str) -> cera_core::drafts::DraftFields {
     let body = cera_core::composer::Document::from_text("A body.");
-    cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: "Hello".to_owned(), body }
+    cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: "Hello".to_owned(), body, ..Default::default() }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -774,4 +774,26 @@ async fn new_unread_mail_in_the_inbox_is_notified_from_the_store() {
     let newest = arrivals.iter().find(|arrival| arrival.subject == "Newest").expect("the newest");
     let expected = Change::Post { id: newest.id, from: "c@example.com".to_owned(), subject: "Newest".to_owned() };
     assert_eq!(changes, [expected]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_keeps_its_copies_apart() {
+    let fake = FakeProton::new().await;
+    mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let copies = cera_core::drafts::DraftFields {
+        cc: vec!["seen@example.com".to_owned()],
+        bcc: vec!["unseen@example.com".to_owned()],
+        ..fields(OUTSIDE)
+    };
+    account.save_draft(&copies).await.expect("saved").pending.done(WAIT).await.expect("Proton has it");
+    let created = &fake.requests("POST", "/mail/v4/messages").await[0];
+    let message = &created.body_json::<serde_json::Value>().expect("JSON")["Message"];
+    let addresses = |list: &str| -> Vec<String> {
+        message[list].as_array().map_or(vec![], |all| all.iter().map(|one| one["Address"].as_str().unwrap_or("").to_owned()).collect())
+    };
+    assert_eq!(addresses("ToList"), [OUTSIDE]);
+    assert_eq!(addresses("CCList"), ["seen@example.com"]);
+    assert_eq!(addresses("BCCList"), ["unseen@example.com"]);
 }

@@ -434,7 +434,8 @@ async fn save_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<
     let core = open().await?;
     let account = open_account(&core, which).await?;
     let body = cera_core::composer::Document::from_text(body);
-    let fields = cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body };
+    let fields =
+        cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body, ..Default::default() };
     let saved = account.save_draft(&fields).await.map_err(|error| error.to_string())?;
     saved.pending.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Saved: draft {}.", saved.id);
@@ -446,6 +447,11 @@ async fn draft(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     let draft = account.draft(id).await.map_err(|error| error.to_string())?;
     println!("To: {}", draft.to.join(", "));
+    for (name, list) in [("Cc", &draft.cc), ("Bcc", &draft.bcc)] {
+        if !list.is_empty() {
+            println!("{name}: {}", list.join(", "));
+        }
+    }
     println!("Subject: {}", draft.subject);
     println!();
     println!("{}", draft.body.to_text());

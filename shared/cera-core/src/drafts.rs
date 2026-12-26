@@ -22,6 +22,10 @@ use crate::mail::{MailError, Sent, sdk, send_and_wait};
 pub struct DraftFields {
     /// The addresses it goes to.
     pub to: Vec<String>,
+    /// The addresses it goes to as a copy, seen by all.
+    pub cc: Vec<String>,
+    /// The addresses it goes to as a copy no one else sees.
+    pub bcc: Vec<String>,
     pub subject: String,
     /// What the person writes, as the composer's document; written as HTML, or as plain text for an account that
     /// writes plain text.
@@ -35,8 +39,14 @@ pub struct SavedDraft {
     pub pending: Pending,
 }
 
-async fn to_list(draft: &Draft) -> Result<Vec<String>, MailError> {
-    let list = draft.to_list().await.map_err(sdk)?;
+/// The addresses in one of the draft's recipient lists, a group's members each.
+async fn addresses(draft: &Draft, group: RecipientGroupId) -> Result<Vec<String>, MailError> {
+    let list = match group {
+        RecipientGroupId::To => draft.to_list().await,
+        RecipientGroupId::Cc => draft.cc_list().await,
+        RecipientGroupId::Bcc => draft.bcc_list().await,
+    }
+    .map_err(sdk)?;
     Ok(list
         .recipients()
         .iter()
@@ -47,6 +57,18 @@ async fn to_list(draft: &Draft) -> Result<Vec<String>, MailError> {
             }
         })
         .collect())
+}
+
+/// Makes one of the draft's recipient lists `wanted`, removing and adding only what differs.
+async fn set_addresses(draft: &Draft, group: RecipientGroupId, wanted: &[String]) -> Result<(), MailError> {
+    let now = addresses(draft, group).await?;
+    for gone in now.iter().filter(|address| !wanted.contains(address)) {
+        draft.remove_single_recipient(group, gone.as_str().into()).await.map_err(sdk)?;
+    }
+    for new in wanted.iter().filter(|address| !now.contains(address)) {
+        draft.add_single_recipient(group, RecipientEntry::new(new)).await.map_err(sdk)?;
+    }
+    Ok(())
 }
 
 /// Whether `draft` is written as plain text (the account's setting), not HTML.
@@ -66,13 +88,9 @@ async fn read_body(draft: &Draft) -> Result<Document, MailError> {
 
 /// Writes `fields` into `draft`, changing only what differs.
 async fn write(draft: &Draft, fields: &DraftFields) -> Result<(), MailError> {
-    let now = to_list(draft).await?;
-    for gone in now.iter().filter(|address| !fields.to.contains(address)) {
-        draft.remove_single_recipient(RecipientGroupId::To, gone.as_str().into()).await.map_err(sdk)?;
-    }
-    for new in fields.to.iter().filter(|address| !now.contains(address)) {
-        draft.add_single_recipient(RecipientGroupId::To, RecipientEntry::new(new)).await.map_err(sdk)?;
-    }
+    set_addresses(draft, RecipientGroupId::To, &fields.to).await?;
+    set_addresses(draft, RecipientGroupId::Cc, &fields.cc).await?;
+    set_addresses(draft, RecipientGroupId::Bcc, &fields.bcc).await?;
     if draft.subject().await.map_err(sdk)? != fields.subject {
         draft.set_subject(fields.subject.clone()).await.map_err(sdk)?;
     }
@@ -97,7 +115,9 @@ impl OpenAccount {
     pub async fn draft(&self, id: u64) -> Result<DraftFields, MailError> {
         let (draft, _) = Draft::open(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
         Ok(DraftFields {
-            to: to_list(&draft).await?,
+            to: addresses(&draft, RecipientGroupId::To).await?,
+            cc: addresses(&draft, RecipientGroupId::Cc).await?,
+            bcc: addresses(&draft, RecipientGroupId::Bcc).await?,
             subject: draft.subject().await.map_err(sdk)?,
             body: read_body(&draft).await?,
         })
