@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use crate::{CONTACTS_V4, ContactId};
-use lattice::{LtApiResponseErrorInfo, LtContract, LtNoQueryParams, LtSlimAPIJSON};
+use lattice::{LtContract, LtNoQueryParams, LtSlimAPIJSON};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]
@@ -24,10 +24,23 @@ pub struct PutDeleteContactsResponse {
 #[cfg_attr(feature = "mocks", derive(Serialize))]
 #[serde(rename_all = "PascalCase")]
 pub struct PutDeleteContactResponse {
-    pub response: LtApiResponseErrorInfo<u32, serde_json::Value>,
+    pub response: PutDeleteContactResult,
     /// Remote ID of the contact.
     #[serde(rename = "ID")]
     pub id: ContactId,
+}
+
+/// One contact's answer. Proton answers a contact deleted with its code alone (`{"Code": 1000}`), and adds the error
+/// and its details only for one it could not delete, so both may be missing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[cfg_attr(feature = "mocks", derive(Serialize))]
+#[serde(rename_all = "PascalCase")]
+pub struct PutDeleteContactResult {
+    pub code: u32,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub details: serde_json::Value,
 }
 
 impl LtContract for PutDeleteContactsRequest {

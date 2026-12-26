@@ -140,6 +140,15 @@ attachments are cleared when the core opens and closes.
   with attendees (through invitations), repetition rules and notifications chosen in the window, moving an event to
   another calendar, and the queued, at-once form through the store.
 - `cera-contacts`: creating and editing.
+  The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
+  contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting
+  through the SDK's queue (`delete_contacts`; Proton's answer was unreadable to the SDK, patch 0011), and creating
+  and changing as the web app does (`create_contact`, `update_contact`: the name, UID and addresses in a card signed
+  for Proton's server, the rest encrypted and signed with the user key, the groups in the clear; a change keeps every
+  property Cera does not show, and an address kept keeps its group, so its sending preferences and contact groups).
+  Tested against the fake (read back through the SDK's decryption) and for lab account A with `cera-dev
+  create-contact`, `update-contact`, `delete-contact`. Left: postal addresses, birthdays and pictures in the window's
+  fields, contact groups, and Proton's web app showing a contact Cera made (To check).
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
@@ -237,6 +246,7 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   the alarm changes in a calendar's events.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
+- A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.
 - An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,

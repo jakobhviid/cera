@@ -1,0 +1,79 @@
+diff --git a/project/contact/rust/contact-lattice/src/put_delete_contacts.rs b/project/contact/rust/contact-lattice/src/put_delete_contacts.rs
+index 7c2a0b6..026b0bb 100644
+--- a/project/contact/rust/contact-lattice/src/put_delete_contacts.rs
++++ b/project/contact/rust/contact-lattice/src/put_delete_contacts.rs
+@@ -1,7 +1,7 @@
+ use std::borrow::Cow;
+ 
+ use crate::{CONTACTS_V4, ContactId};
+-use lattice::{LtApiResponseErrorInfo, LtContract, LtNoQueryParams, LtSlimAPIJSON};
++use lattice::{LtContract, LtNoQueryParams, LtSlimAPIJSON};
+ use serde::{Deserialize, Serialize};
+ 
+ #[derive(Clone, Debug, Serialize)]
+@@ -24,12 +24,25 @@ pub struct PutDeleteContactsResponse {
+ #[cfg_attr(feature = "mocks", derive(Serialize))]
+ #[serde(rename_all = "PascalCase")]
+ pub struct PutDeleteContactResponse {
+-    pub response: LtApiResponseErrorInfo<u32, serde_json::Value>,
++    pub response: PutDeleteContactResult,
+     /// Remote ID of the contact.
+     #[serde(rename = "ID")]
+     pub id: ContactId,
+ }
+ 
++/// One contact's answer. Proton answers a contact deleted with its code alone (`{"Code": 1000}`), and adds the error
++/// and its details only for one it could not delete, so both may be missing.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
++#[cfg_attr(feature = "mocks", derive(Serialize))]
++#[serde(rename_all = "PascalCase")]
++pub struct PutDeleteContactResult {
++    pub code: u32,
++    #[serde(default)]
++    pub error: String,
++    #[serde(default)]
++    pub details: serde_json::Value,
++}
++
+ impl LtContract for PutDeleteContactsRequest {
+     type Response = LtSlimAPIJSON<PutDeleteContactsResponse>;
+     type Body<'b> = LtSlimAPIJSON<&'b Self>;
+diff --git a/project/mail/rust/contacts/contacts-api/src/mocks.rs b/project/mail/rust/contacts/contacts-api/src/mocks.rs
+index 0dea2d7..1ee5312 100644
+--- a/project/mail/rust/contacts/contacts-api/src/mocks.rs
++++ b/project/mail/rust/contacts/contacts-api/src/mocks.rs
+@@ -1,4 +1,4 @@
+-use lattice::{LtApiCode, LtApiErrorMetadata, LtApiResponse, LtApiResponseErrorInfo};
++use lattice::{LtApiCode, LtApiResponse};
+ use wiremock::matchers::body_json;
+ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate, Times};
+ 
+@@ -6,7 +6,7 @@ use contact_lattice::{
+     ContactBasic, ContactEmail, ContactFull, ContactGroup, ContactId, GetContactGroupsRequest,
+     GetContactGroupsResponse, GetContactRequest, GetContactResponse, GetContactsEmailsRequest,
+     GetContactsEmailsResponse, GetContactsRequest, GetContactsResponse, PutDeleteContactResponse,
+-    PutDeleteContactsRequest, PutDeleteContactsResponse,
++    PutDeleteContactResult, PutDeleteContactsRequest, PutDeleteContactsResponse,
+ };
+ use mail_api_shared::ApiErrorInfo;
+ 
+@@ -172,18 +172,10 @@ impl ContactsMockServerExt for MockServer {
+                             .into_iter()
+                             .map(|id| PutDeleteContactResponse {
+                                 id,
+-                                response: LtApiResponseErrorInfo {
++                                response: PutDeleteContactResult {
+                                     code: 1000,
+                                     details: serde_json::Value::Null,
+                                     error: String::new(),
+-                                    metadata: LtApiErrorMetadata {
+-                                        exception: None,
+-                                        message: None,
+-                                        file: None,
+-                                        line: None,
+-                                        trace: None,
+-                                        previous: None,
+-                                    },
+                                 },
+                             })
+                             .collect(),

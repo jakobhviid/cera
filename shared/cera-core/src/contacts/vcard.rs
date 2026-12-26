@@ -1,0 +1,196 @@
+//! Just enough vCard for writing a contact as Proton's web app does (`packages/shared/lib/contacts/vcard.ts`,
+//! `encrypt.ts`): properties read from the cards Proton keeps, kept as written unless Cera changes them, and written
+//! back split into the cards Proton keeps.
+
+/// One property, kept as written: its group (`ITEM1` in `ITEM1.EMAIL`), its name in capitals, its parameters (raw,
+/// each with its leading `;`), and its value (raw, escaped as in the card).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Property {
+    pub group: Option<String>,
+    pub name: String,
+    pub params: Vec<String>,
+    pub value: String,
+}
+
+impl Property {
+    pub fn text(group: Option<String>, name: &str, text: &str) -> Self {
+        Self { group, name: name.to_owned(), params: Vec::new(), value: escape(text) }
+    }
+
+    /// A property whose value has parts (ORG, N, ADR), given one part: a semicolon in it is escaped too.
+    pub fn part(group: Option<String>, name: &str, text: &str) -> Self {
+        Self { group, name: name.to_owned(), params: Vec::new(), value: escape(text).replace(';', "\\;") }
+    }
+
+    /// The value as text, unescaped.
+    pub fn unescaped(&self) -> String {
+        let mut out = String::new();
+        let mut chars = self.value.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('n' | 'N') => out.push('\n'),
+                    Some(other) => out.push(other),
+                    None => {}
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Sets the `PREF` parameter to `pref`, dropping any it had.
+    pub fn with_pref(mut self, pref: usize) -> Self {
+        self.params.retain(|param| !param.to_ascii_uppercase().starts_with("PREF="));
+        self.params.push(format!("PREF={pref}"));
+        self
+    }
+}
+
+/// Text escaped for a vCard value (RFC 6350, 3.4): a semicolon is escaped only in a value with parts
+/// ([`Property::part`]), and Proton's reader takes one elsewhere as it stands.
+pub(crate) fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The properties of one card, leaving out its BEGIN, END and VERSION.
+pub(crate) fn parse(card: &str) -> Vec<Property> {
+    // Unfold: a line beginning with a space or a tab goes on the one before it.
+    let mut lines: Vec<String> = Vec::new();
+    for line in card.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        match (line.strip_prefix([' ', '\t']), lines.last_mut()) {
+            (Some(rest), Some(last)) => last.push_str(rest),
+            _ if line.is_empty() => {}
+            _ => lines.push(line.to_owned()),
+        }
+    }
+    lines.iter().filter_map(|line| property(line)).collect()
+}
+
+fn property(line: &str) -> Option<Property> {
+    // The value begins at the first colon outside quotes; parameters are split at semicolons outside quotes.
+    let mut quoted = false;
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut colon = None;
+    for (at, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                parts.push(&line[start..at]);
+                start = at + 1;
+            }
+            ':' if !quoted => {
+                parts.push(&line[start..at]);
+                colon = Some(at);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let colon = colon?;
+    let value = line[colon + 1..].to_owned();
+    let mut parts = parts.into_iter();
+    let full_name = parts.next()?;
+    let (group, name) = match full_name.rsplit_once('.') {
+        Some((group, name)) => (Some(group.to_owned()), name),
+        None => (None, full_name),
+    };
+    let name = name.to_ascii_uppercase();
+    if matches!(name.as_str(), "BEGIN" | "END" | "VERSION") {
+        return None;
+    }
+    Some(Property { group, name, params: parts.map(str::to_owned).collect(), value })
+}
+
+/// One card of `properties`, after `VERSION:4.0`, lines ending in CRLF and folded at 75 bytes.
+pub(crate) fn write(properties: &[Property]) -> String {
+    let mut out = String::from("BEGIN:VCARD\r\nVERSION:4.0\r\n");
+    for property in properties {
+        let mut line = String::new();
+        if let Some(group) = &property.group {
+            line.push_str(&group.to_ascii_uppercase());
+            line.push('.');
+        }
+        line.push_str(&property.name);
+        for param in &property.params {
+            line.push(';');
+            line.push_str(param);
+        }
+        line.push(':');
+        line.push_str(&property.value);
+        fold(&line, &mut out);
+    }
+    out.push_str("END:VCARD");
+    out
+}
+
+/// Folds `line` into `out`. A fold never follows a space, since a signed card's signature is made with each line's
+/// trailing spaces taken off (`remove_trailing_spaces`), which would lose that space.
+fn fold(line: &str, out: &mut String) {
+    let mut rest = line;
+    let mut limit = 75;
+    while rest.len() > limit {
+        let mut at = limit;
+        while !rest.is_char_boundary(at) || rest[..at].ends_with([' ', '\t']) {
+            at -= 1;
+        }
+        if at == 0 {
+            break;
+        }
+        out.push_str(&rest[..at]);
+        out.push_str("\r\n ");
+        rest = &rest[at..];
+        // A folded line's leading space counts.
+        limit = 74;
+    }
+    out.push_str(rest);
+    out.push_str("\r\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_reads_back_as_written() {
+        let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\\, Countess\r\nITEM1.EMAIL;PREF=1;TYPE=\"home,x:y\":ada@example.com\r\nNOTE:a long note that goes on and on and on and on and on and on and on and on and on and on\r\nEND:VCARD";
+        let properties = parse(card);
+        assert_eq!(properties.len(), 3);
+        assert_eq!(properties[0].unescaped(), "Ada, Countess");
+        assert_eq!(properties[1].group.as_deref(), Some("ITEM1"));
+        assert_eq!(properties[1].params, ["PREF=1", "TYPE=\"home,x:y\""]);
+        assert_eq!(properties[1].value, "ada@example.com");
+        let written = write(&properties);
+        assert!(written.lines().all(|line| line.len() <= 75), "{written}");
+        assert!(written.lines().all(|line| !line.trim_end_matches('\r').ends_with(' ')), "{written}");
+        assert_eq!(parse(&written), properties);
+    }
+
+    #[test]
+    fn text_is_escaped_and_unescaped() {
+        let property = Property::text(None, "NOTE", "one; two, three\\four\nfive");
+        assert_eq!(property.value, "one; two\\, three\\\\four\\nfive");
+        assert_eq!(Property::part(None, "ORG", "A; B").value, "A\\; B");
+        assert_eq!(property.unescaped(), "one; two, three\\four\nfive");
+    }
+
+    #[test]
+    fn many_bytes_fold_on_a_character() {
+        let property = Property::text(None, "NOTE", &"æøå ".repeat(40));
+        let written = write(std::slice::from_ref(&property));
+        assert_eq!(parse(&written), [property]);
+    }
+}

@@ -66,6 +66,15 @@ usage:
                                 changes an event the same way
   cera-dev delete-event <account> <calendar> <event>
                                 deletes an event
+  cera-dev contacts <account>   the account's contacts
+  cera-dev contact <account> <id>
+                                one contact's card
+  cera-dev create-contact <account> <name> [email...]
+                                makes a contact
+  cera-dev update-contact <account> <id> <name> [email...]
+                                changes a contact's name and addresses, keeping the rest
+  cera-dev delete-contact <account> <id>
+                                deletes a contact
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
@@ -134,6 +143,20 @@ fn main() -> ExitCode {
             run(create_event(account, calendar, Some(event), title, start, end))
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
+        ["contacts", account] => run(contacts(account)),
+        ["contact", account, id] => match id.parse() {
+            Ok(id) => run(contact(account, id)),
+            Err(_) => fail(format!("not a contact ID: {id}")),
+        },
+        ["create-contact", account, name, ref emails @ ..] => run(save_contact(account, None, name, emails)),
+        ["update-contact", account, id, name, ref emails @ ..] => match id.parse() {
+            Ok(id) => run(save_contact(account, Some(id), name, emails)),
+            Err(_) => fail(format!("not a contact ID: {id}")),
+        },
+        ["delete-contact", account, id] => match id.parse() {
+            Ok(id) => run(delete_contact(account, id)),
+            Err(_) => fail(format!("not a contact ID: {id}")),
+        },
         ["calendar-changes", account, calendar] => run(calendar_changes(account, calendar, None)),
         ["calendar-changes", account, calendar, since] => run(calendar_changes(account, calendar, Some(since))),
         ["read", account, id] => match id.parse() {
@@ -599,6 +622,66 @@ async fn delete_event(which: &str, calendar: &str, event: &str) -> Result<(), St
     let core = open().await?;
     let account = open_account(&core, which).await?;
     account.delete_event(calendar, event).await.map_err(|error| error.to_string())
+}
+
+async fn contacts(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for row in account.contacts().await.map_err(|error| error.to_string())? {
+        println!("{:>6}  {}  {}", row.id, row.name, row.emails.join(", "));
+    }
+    Ok(())
+}
+
+async fn contact(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let card = account.contact(id).await.map_err(|error| error.to_string())?;
+    println!("Name: {}", card.name);
+    for (label, values) in [
+        ("Email", &card.emails),
+        ("Phone", &card.phones),
+        ("Address", &card.addresses),
+        ("Organization", &card.organizations),
+        ("Note", &card.notes),
+    ] {
+        for value in values {
+            println!("{label}: {value}");
+        }
+    }
+    Ok(())
+}
+
+/// Makes a contact, or changes `id`'s name and addresses, keeping what else its card says.
+async fn save_contact(which: &str, id: Option<u64>, name: &str, emails: &[&str]) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let emails = emails.iter().map(|&email| email.to_owned()).collect();
+    match id {
+        None => {
+            let fields = cera_core::contacts::ContactFields { name: name.to_owned(), emails, ..Default::default() };
+            println!("{}", account.create_contact(&fields).await.map_err(|error| error.to_string())?);
+        }
+        Some(id) => {
+            let card = account.contact(id).await.map_err(|error| error.to_string())?;
+            let fields = cera_core::contacts::ContactFields {
+                name: name.to_owned(),
+                emails,
+                phones: card.phones,
+                organizations: card.organizations,
+                notes: card.notes,
+            };
+            account.update_contact(id, &fields).await.map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+async fn delete_contact(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let pending = account.delete_contacts(&[id]).await.map_err(|error| error.to_string())?;
+    pending.done(std::time::Duration::from_secs(30)).await.map_err(|error| error.to_string())
 }
 
 async fn calendar_changes(which: &str, calendar: &str, since: Option<&str>) -> Result<(), String> {

@@ -1,4 +1,4 @@
-use lattice::{LtApiCode, LtApiErrorMetadata, LtApiResponse, LtApiResponseErrorInfo};
+use lattice::{LtApiCode, LtApiResponse};
 use wiremock::matchers::body_json;
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate, Times};
 
@@ -6,7 +6,7 @@ use contact_lattice::{
     ContactBasic, ContactEmail, ContactFull, ContactGroup, ContactId, GetContactGroupsRequest,
     GetContactGroupsResponse, GetContactRequest, GetContactResponse, GetContactsEmailsRequest,
     GetContactsEmailsResponse, GetContactsRequest, GetContactsResponse, PutDeleteContactResponse,
-    PutDeleteContactsRequest, PutDeleteContactsResponse,
+    PutDeleteContactResult, PutDeleteContactsRequest, PutDeleteContactsResponse,
 };
 use mail_api_shared::ApiErrorInfo;
 
@@ -172,18 +172,10 @@ impl ContactsMockServerExt for MockServer {
                             .into_iter()
                             .map(|id| PutDeleteContactResponse {
                                 id,
-                                response: LtApiResponseErrorInfo {
+                                response: PutDeleteContactResult {
                                     code: 1000,
                                     details: serde_json::Value::Null,
                                     error: String::new(),
-                                    metadata: LtApiErrorMetadata {
-                                        exception: None,
-                                        message: None,
-                                        file: None,
-                                        line: None,
-                                        trace: None,
-                                        previous: None,
-                                    },
                                 },
                             })
                             .collect(),

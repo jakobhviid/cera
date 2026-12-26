@@ -1,0 +1,165 @@
+//! An account's contacts against a fake Proton (`cera_core::contacts`).
+
+mod common;
+
+use std::time::Duration;
+
+use common::FakeProton;
+use mail_common::test_utils::message_body::message_body_test_params;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// An account with two contacts, as Proton lists them at the account's opening.
+async fn two_contacts() -> FakeProton {
+    let mut params = message_body_test_params();
+    let contact = |id: &str, name: &str| {
+        json!({ "ID": id, "Name": name, "UID": format!("proton-web-{id}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] })
+    };
+    let email = |id: &str, contact: &str, address: &str, name: &str| {
+        json!({
+            "ID": id, "ContactID": contact, "Email": address, "CanonicalEmail": address, "Name": name, "Type": [],
+            "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+        })
+    };
+    params.contacts =
+        serde_json::from_value(json!([contact("c-bob", "Bob Builder"), contact("c-alice", "alice Liddell")])).expect("contacts");
+    params.emails = serde_json::from_value(json!([
+        email("e-bob", "c-bob", "bob@example.com", "Bob Builder"),
+        email("e-alice", "c-alice", "alice@example.com", "alice Liddell"),
+    ]))
+    .expect("emails");
+    FakeProton::with(params).await
+}
+
+/// The list comes from the store, by name whatever its case, with each contact's addresses.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_are_listed_by_name() {
+    let fake = two_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let contacts = account.contacts().await.expect("the contacts");
+    let names: Vec<(&str, &[String])> = contacts.iter().map(|row| (row.name.as_str(), row.emails.as_slice())).collect();
+    assert_eq!(
+        names,
+        [("alice Liddell", &["alice@example.com".to_owned()][..]), ("Bob Builder", &["bob@example.com".to_owned()][..])]
+    );
+}
+
+/// A deleted contact leaves the list at once, and Proton is asked to delete it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_contact_goes() {
+    let fake = two_contacts().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            // As Proton answers: the code alone (`third_party/patches/0011`).
+            "Responses": [{ "ID": "c-bob", "Response": { "Code": 1000 } }],
+        })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let bob = account.contacts().await.expect("the contacts").into_iter().find(|row| row.name == "Bob Builder").expect("Bob");
+
+    let pending = account.delete_contacts(&[bob.id]).await.expect("deleted");
+    let left: Vec<String> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.name).collect();
+    assert_eq!(left, ["alice Liddell"]);
+    pending.done(WAIT).await.expect("Proton has it");
+    let asked = &fake.requests("PUT", "/contacts/v4/contacts/delete").await[0];
+    assert_eq!(asked.body_json::<serde_json::Value>().expect("JSON"), json!({ "IDs": ["c-bob"] }));
+}
+
+/// What the fake Proton keeps of the one contact made: the cards last sent.
+#[derive(Clone, Default)]
+struct Kept(std::sync::Arc<std::sync::Mutex<Value>>);
+
+impl wiremock::Respond for Kept {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let body: Value = request.body_json().expect("JSON");
+        let creating = request.method.as_str() == "POST";
+        let cards = if creating { body["Contacts"][0]["Cards"].clone() } else { body["Cards"].clone() };
+        *self.0.lock().expect("kept") = cards;
+        let contact = json!({ "ID": "c-new", "Name": "", "UID": "u", "Size": 1, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [], "ContactEmails": [] });
+        if creating {
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Contact": contact } }] }))
+        } else {
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": contact }))
+        }
+    }
+}
+
+/// Proton's answer for the contact: its name and addresses as its server reads them from the signed card.
+struct Serve(Kept);
+
+impl wiremock::Respond for Serve {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let cards = self.0 .0.lock().expect("kept").clone();
+        let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
+        let text = signed["Data"].as_str().expect("text").to_owned();
+        let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
+        let emails: Vec<Value> = text
+            .lines()
+            .filter(|line| line.contains(".EMAIL"))
+            .map(|line| line.rsplit(':').next().unwrap_or_default().trim().to_owned())
+            .enumerate()
+            .map(|(n, address)| json!({
+                "ID": format!("e{n}"), "ContactID": "c-new", "Email": address, "CanonicalEmail": address, "Name": name,
+                "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n + 1,
+            }))
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": {
+            "ID": "c-new", "Name": name, "UID": "u", "Size": 1, "CreateTime": 1, "ModifyTime": 2, "LabelIDs": [],
+            "ContactEmails": emails, "Cards": cards,
+        } }))
+    }
+}
+
+/// A contact made and changed: the name and addresses signed for Proton's server, the rest encrypted, and both read
+/// back through the SDK's decryption; a change keeps what Cera does not show.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_is_made_and_changed() {
+    use cera_core::contacts::ContactFields;
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let ada = ContactFields {
+        name: "Ada Lovelace".to_owned(),
+        emails: vec!["ada@example.com".to_owned()],
+        phones: vec!["+44 20 7946 0000".to_owned()],
+        organizations: vec!["Analytical Engines".to_owned()],
+        notes: vec!["Met at the lab; likes numbers, mostly".to_owned()],
+    };
+    let id = account.create_contact(&ada).await.expect("made");
+    let sent = kept.0.lock().expect("kept").clone();
+    let types: Vec<u64> = sent.as_array().expect("cards").iter().map(|card| card["Type"].as_u64().expect("a type")).collect();
+    assert_eq!(types, [2, 3]);
+    let signed = sent[0]["Data"].as_str().expect("the signed card");
+    assert!(signed.contains("FN:Ada Lovelace\r\n") && signed.contains("ITEM1.EMAIL;PREF=1:ada@example.com\r\n"), "{signed}");
+    assert!(!sent.to_string().contains("Analytical"), "words in the clear");
+
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!(card.name, "Ada Lovelace");
+    assert_eq!(card.emails, ["ada@example.com"]);
+    assert_eq!(card.phones, ["+44 20 7946 0000"]);
+    assert_eq!(card.organizations, ["Analytical Engines"]);
+    assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
+    assert!(account.contacts().await.expect("the list").iter().any(|row| row.id == id && row.name == "Ada Lovelace"));
+
+    let changed = ContactFields { emails: vec!["ada@example.com".to_owned(), "countess@example.com".to_owned()], phones: vec![], ..ada };
+    account.update_contact(id, &changed).await.expect("changed");
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!(card.emails, ["ada@example.com", "countess@example.com"]);
+    assert!(card.phones.is_empty());
+    assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
+    let sent = kept.0.lock().expect("kept").clone();
+    let signed = sent[0]["Data"].as_str().expect("the signed card");
+    assert!(signed.contains("UID:cera-"), "the UID kept: {signed}");
+    assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
+}
