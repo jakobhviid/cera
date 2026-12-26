@@ -12,4 +12,5 @@ pub use self::event::*;
 pub use self::event_id::*;
 pub(crate) use self::keys::*;
 pub(crate) use self::mail::*;
+pub use self::mail::{ics_send_preferences, send_ics};
 pub(crate) use self::service::*;

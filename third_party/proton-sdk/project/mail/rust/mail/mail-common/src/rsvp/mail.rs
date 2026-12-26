@@ -238,3 +238,156 @@ impl EncryptableDraft for RsvpBody<'_> {
         self.0.as_bytes()
     }
 }
+
+/// How each of `to` gets an event's `invite.ics` ([`send_ics`]): asked of Proton once, so the organizer's client
+/// also finds in it the Proton attendees' keys it seals the event's session key to, as the web calendar uses one
+/// lookup for both (`inviteActions.ts`).
+///
+/// (Cera, patch 0012.)
+pub async fn ics_send_preferences<P>(
+    ctx: &MailUserContext,
+    pgp: &P,
+    to: &[String],
+) -> Result<
+    std::collections::HashMap<mail_core_api::services::proton::PrivateEmail, mail_crypto_inbox::keys::SendPreferences<P::PublicKey>>,
+    MailContextError,
+>
+where
+    P: PGPProviderSync,
+{
+    let tether = ctx.user_stash().connection();
+    let crypto = MailSettings::get(&tether).await?.unwrap_or_default().crypto_mail_settings();
+    let recipients: Vec<_> = to.iter().map(|to| PrivateEmailRef::new(to).to_owned()).collect();
+    send::load_prefs(ctx, pgp, &tether, &recipients, crypto, ComposerPreference::new(EmailMimeType::Text)).await
+}
+
+/// Sends an event's `invite.ics` (`text/calendar; method=<method>`, the method in lower case: `request`, `cancel`)
+/// with a plain-text body from the person's address `address_id` to those `prefs` were asked for
+/// ([`ics_send_preferences`]), as Proton's web calendar sends an organizer's invitations, updates and cancellations
+/// (`useSendIcs`: `mail/v4/messages/send/direct`), and keeps the sent message as [`RsvpMail`] keeps a reply.
+///
+/// (Cera, patch 0012.)
+#[allow(clippy::too_many_arguments)]
+pub async fn send_ics<P>(
+    ctx: &MailUserContext,
+    pgp: &P,
+    address_id: &mail_core_api::services::proton::AddressId,
+    prefs: std::collections::HashMap<mail_core_api::services::proton::PrivateEmail, mail_crypto_inbox::keys::SendPreferences<P::PublicKey>>,
+    subject: &str,
+    body: &str,
+    ics: &str,
+    method: &str,
+) -> Result<(), MailContextError>
+where
+    P: PGPProviderSync,
+{
+    use mail_core_common::models::{Address, ModelIdExtension};
+    use proton_crypto_account::keys::AddressKeySelector;
+
+    let mut tether = ctx.user_stash().connection();
+    let keys_tether = ctx.user_stash().connection();
+
+    let addr = Address::find_by_remote_id(address_id.clone(), &keys_tether)
+        .await?
+        .context("No such address")
+        .map_err(MailContextError::Other)?;
+
+    let addr_keys = ctx
+        .user_context()
+        .crypto_key_service()
+        .load_with_tether(ctx.user_context(), &keys_tether)
+        .address_keys(pgp, address_id)
+        .await
+        .map(AddressKeySelector::into_raw_keys)?;
+
+    let key = addr_keys
+        .primary_for_mail()
+        .context("Couldn't get primary key")
+        .map_err(MailContextError::Other)?;
+
+    let encrypted = RsvpAttachment(ics).attachment_encrypt_and_sign(pgp, &key)?;
+
+    let message = {
+        let body = RsvpBody(body).encrypt_draft_body(pgp, &key).map_err(|err| {
+            error!("Failed to encrypt the invitation: {err:?}");
+            MailContextError::Crypto
+        })?;
+
+        DirectParams {
+            subject: subject.to_owned(),
+            sender: DraftSender {
+                address: addr.email.clone().into(),
+                name: addr.display_name.clone().into(),
+            },
+            to_list: prefs
+                .keys()
+                .map(|to| DraftRecipient {
+                    address: to.clone(),
+                    name: PrivateString::default(),
+                    group: None,
+                })
+                .collect(),
+            body,
+            attachments: vec![DirectAttachment::new(
+                DirectAttachment::INVITE_ICS,
+                &format!("text/calendar; method={method}"),
+                &encrypted,
+            )],
+        }
+    };
+
+    let mut ics = tether
+        .write_tx(async |bond| {
+            Attachment::create(
+                ctx,
+                bond,
+                encrypted,
+                DirectAttachment::INVITE_ICS,
+                attachment::MimeType::text_plain(),
+            )
+            .await
+        })
+        .await?;
+
+    let packages = send::build_packages(
+        ctx,
+        MailType::Direct,
+        pgp,
+        &addr_keys,
+        prefs,
+        MimeType::TextPlain,
+        body,
+        slice::from_ref(&ics),
+        None,
+        &mut tether,
+    )
+    .await
+    .map_err(SendError::SendMessage)?;
+
+    let resp = ctx.session().send_direct(message, None, packages, false).await?;
+
+    let result = tether
+        .write_tx::<_, _, anyhow::Error>(async move |tx| {
+            if let Some(remote_att) = resp.sent.body.attachments.first() {
+                ics.attachment_type = AttachmentType::Remote(Some(remote_att.id.clone()));
+            }
+
+            let (mut msg, mut body, _) = Message::from_api_data(resp.sent, tx)
+                .await
+                .context("Couldn't create message from API response")?;
+
+            msg.save(tx).await.context("Couldn't save message")?;
+            body.save(tx).await.context("Couldn't save message body")?;
+            ics.save(tx).await.context("Couldn't save ics attachment")?;
+
+            Ok(())
+        })
+        .await;
+
+    if let Err(err) = result {
+        // Sent already: the event loop brings the message.
+        warn!("The invitation was sent, but not saved into the database: {err:?}");
+    }
+
+    Ok(())
+}
