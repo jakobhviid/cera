@@ -242,7 +242,8 @@ attachments are cleared when the core opens and closes.
   lab account A ("Cera move check", kept for moving events), with `cera-dev create-calendar`. Moving an event
   between calendars tried live with it (made in one, moved, read back in the other). Left: a window making the first
   calendar when `calendars` finds none (M2, M3); deleting a calendar, which Proton refuses without the password
-  (9101, a password-scoped action) and Cera never holds the password, so it waits for a way to unlock that scope.
+  (9101, `SCOPE_REAUTH_LOCKED`): decided 2026-12-26, the person is asked for their password (and 2FA code) then,
+  as the web app's `AuthModal` unlocks the scope (`core/v4/users/unlock`), used once and never kept.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting
