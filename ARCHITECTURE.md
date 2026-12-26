@@ -450,8 +450,9 @@ whole.
 ## Proton's features only, and view state on the computer
 
 Cera offers no feature whose behaviour needs Cera running (maintainer, 2026-12-26): a snooze, a scheduled send or a
-mail rule that Proton itself does not hold would fail while the app is closed, so each such feature is Proton's or
-is not offered. Smart Mailboxes are Proton's own views alone, for the same reason kept simple.
+mail rule that Proton itself does not hold would fail while the app is closed, and mail clients that keep such
+features themselves have lost people's mail; Cera does not take that responsibility, so each such feature is Proton's
+or is not offered. Smart Mailboxes are Proton's own views alone, for the same reason kept simple.
 
 View state is fine and is the app's: Favorites in Mail's sidebar, the window's place, column widths, Go To's learned
 ranking, kept in the platform's own settings on this computer, never in Proton and never in the core's stores; Cera
