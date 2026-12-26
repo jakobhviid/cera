@@ -9,6 +9,7 @@ mod goto;
 mod mail_window;
 mod message_list;
 mod model;
+mod pickers;
 mod pictures;
 mod sidebar;
 mod sign_in;

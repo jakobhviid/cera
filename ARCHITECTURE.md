@@ -341,6 +341,17 @@ opened, a week never fetched) pretends to work.
   revision it came from (`shared/quickpick/NOTICE.md`; it keeps Vox Nubis's Rust edition so the copy stays verbatim).
   The table of commands is `cera_core::commands`; GNOME's accelerators are read from it. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
   carried over by hand.
+- **Move to… and Label As…** take what they offer from the core (`cera_core::pickers`): for the rows selected, the
+  folders and the system places a move makes sense to (not the rows' own place; no Inbox or Spam for messages moved
+  out of Sent, as the SDK's `MoveTo`), and the labels with each one's state over every row (all, some, none), from the
+  SDK's store with no request. A selection spanning accounts is merged by name, compared without case, as the sidebar
+  merges the system places: a name is offered only when every account the selection touches has it, and each
+  account's rows go to its own place of that name. What applying the checks changes is the core's too
+  (`label_changes`: only the labels turned, each account's own), so both apps label alike. New Folder and New Label
+  use an account's place of that name where it has one and make it where it has not, in one colour per name
+  (`colour_for`). The windows rank the rows with `quickpick` and learn what is picked in a store of their own
+  (`pickers.json` on GNOME), as Go To does. Flatpak impact: none (no new permission; the store sits in the app's data
+  folder).
 - **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
   core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
   Calendar window.

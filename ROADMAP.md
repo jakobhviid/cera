@@ -10,7 +10,8 @@ Contacts reached through Proton's SDK, encrypted stores, the action queue, the f
 window's first four steps (below, M2): the sidebar with merged places, the list (conversations, merged accounts,
 sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
 newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
-selection) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). Cera's
+selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
+and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). Cera's
 icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
 Mac app, the Calendar and Contacts windows, the composer and packaging beyond the Linux tarball are not built.
 
@@ -20,23 +21,22 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-1. **Move to… and Label As…** as searchable pickers on Go To's engine (Ctrl+Shift+M, Ctrl+B), with "New Folder…"
-   and "New Label…" at their foot (DESIGN.md, "Go To and the keyboard").
-2. **The composer** (step 5): a new message in its own window, the inline reply at the top of the conversation,
+1. **The composer** (step 5): a new message in its own window, the inline reply at the top of the conversation,
    recipients as tokens with Proton's encryption state, drafts saved as one types, Send through the action queue with
    Undo Send (DESIGN.md, "The composer"; the core has `drafts`, `composer` and `send` already).
-3. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
-4. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
+2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
+3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
-5. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks.
-6. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+4. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks.
+5. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
 
 **Before testing on the lab accounts:** opening a message marks it read at Proton, and triage moves mail. Put the lab
 mail back as found afterwards (`cera-dev threads <account>` marks unread with `*`; `cera-dev act-thread <account> 1
-unread <id>`), so the next round starts from the same 21 unread conversations.
+unread <id>`), so the next round starts from the same 23 unread conversations (Jane's 9 and John's 14, every one
+unread), no folders or labels, and Archive, Spam and Trash empty.
 
 ## Priority: following Proton's changes, the API's part
 
@@ -479,7 +479,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   toast has Undo. Archive and Trash in the conversation's header bar, the rest in its menu, worded as the selection
   stands. The core gained `OpenAccount::system_place` and `kind_of` (tested on the fake Proton). Checked on the VM:
   each command, its undo, the next selection, several selected, the confirmation, the pane emptied when the list is.
-- Left of step 3: Move to… and Label As… (the pickers come with Go To's engine in step 4); Snooze; the setting for
+- Left of step 3: Snooze; the setting for
   what is selected after a move (Previous, Back to the List); Escape to clear a selection; context menus on rows;
   Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report Phishing; opening a message marks it read
   with no Undo (as Proton's apps); the Mac.
@@ -502,8 +502,19 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   place; kept per mailbox (`list-views.json`), the subtitle saying it. Tested: the shapes, the commands and a stored
   place sorted, filtered and changed on the fake Proton; on the VM, each part, including fast typing into Go To.
 - Left of step 4: the search field's suggestions (Go To's message mode under it), the current mailbox as a search
-  scope, and the note on searching content; To Me; Move to… and Label As… as pickers on the engine; Go To's Settings
-  rows and Forget (Privacy); Calendar's and Contacts' rows; the shortcuts window read from the table; the Mac.
+  scope, and the note on searching content; To Me; Go To's Settings rows and Forget (Privacy); Calendar's and
+  Contacts' rows; the shortcuts window read from the table; the Mac.
+- **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
+  To and the keyboard"): dialogs on Go To's engine, the most used first and "Suggested" (Ctrl+Shift+M, Return), checks
+  for all, some or none, several turned and applied as one change, New Folder and New Label, a selection across
+  accounts merged by name (made in each account, found where an account has the name), the next row selected, Undo;
+  in the conversation's header bar and menu, and in Go To ("Move to Receipts" before "Go to Receipts", "Label As
+  Travel"). The core gained `label_checks`, `label_as` (only the labels turned change) and `made` (a new place usable
+  at once), each tested on the fake Proton. Checked on the VM with Jane and John: one and several moved, across both
+  accounts, New Folder in one account and then in both, labels made in both, added, taken off (out of the label's own
+  list) and undone, Go To's rows, Escape, the header bar and menu; the lab mail put back as found after. Left:
+  Favorites first (with Favorites), messages (the lab accounts list conversations, so message mode is tested only on
+  the fake), the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
@@ -619,5 +630,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
   Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
+- A selection spanning accounts in Move to… and Label As… (decided by the coordinator 2026-12-26 and built; DESIGN.md,
+  "Go To and the keyboard"): places merged by name without case, a name offered only when every account of the
+  selection has it, New Folder and New Label made in each account. To confirm, or change.
+- Whether to ask Proton why the SDK labels and moves conversations one per request (ARCHITECTURE.md, "Using the
+  SDK", open): twenty conversations moved are twenty requests.
 - Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever
   comes first (recommended: tell them, now that each build names its own version to their API).

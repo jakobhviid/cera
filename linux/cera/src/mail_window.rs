@@ -13,13 +13,14 @@ use gtk::{gio, glib};
 use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
 use crate::goto::{GoTo, Picked, Sources};
+use crate::pickers::{self, Pickers};
 use crate::message_list::{MessageList, Source};
 use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
 use crate::{sign_in, tasks, triage};
 use cera_core::commands::{COMMANDS, Context};
-use cera_core::places::Kind;
+use cera_core::places::{Kind, Places};
 use cera_core::views::feed::FeedRow;
 use cera_core::views::shape::{Shape, Sort};
 
@@ -92,6 +93,9 @@ pub struct MailWindow {
     /// Each mailbox's filter and order.
     shapes: Rc<RefCell<Shapes>>,
     goto: Rc<GoTo>,
+    pickers: Rc<Pickers>,
+    /// Each open account's places as last read, in the accounts' order, for Move to… and Label As….
+    places: Rc<RefCell<Vec<Places>>>,
     /// The contacts of every open account, as Go To finds them: name and address.
     people: Rc<RefCell<Vec<(String, String)>>>,
 }
@@ -135,6 +139,8 @@ impl MailWindow {
             searching: Rc::default(),
             shapes: Rc::new(RefCell::new(Shapes::load())),
             goto: GoTo::new(),
+            pickers: Pickers::new(),
+            places: Rc::default(),
             people: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
@@ -215,6 +221,13 @@ impl MailWindow {
         let this = self.clone();
         undo.connect_activate(move |_, _| triage::undo(&this));
         self.window.add_action(&undo);
+        for (name, open) in [("move-to", pickers::move_to as fn(&MailWindow)), ("label-as", pickers::label_as)] {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let this = self.clone();
+            action.connect_activate(move |_, _| open(&this));
+            self.window.add_action(&action);
+        }
     }
 
     /// Search, the filter and Go To (DESIGN.md, "Search", "The list", "Go To and the keyboard").
@@ -368,7 +381,12 @@ impl MailWindow {
             searching: self.searching.borrow().is_some(),
             shaped,
         };
-        let sources = Sources { places, context, people: self.people.borrow().clone() };
+        // With rows selected, the folders and labels they can go to: "Move to Receipts", "Label As Travel".
+        let (moves, labels) = match triage::selection(self) {
+            Some(selection) => (pickers::move_targets_for(self, &selection), pickers::label_names_for(self, &selection)),
+            None => (Vec::new(), Vec::new()),
+        };
+        let sources = Sources { places, context, people: self.people.borrow().clone(), moves, labels };
         let this = self.clone();
         self.goto.open(&self.window, sources, text, move |picked| this.picked(picked));
         self.read_people();
@@ -391,6 +409,8 @@ impl MailWindow {
             Picked::Command(name) => {
                 let _ = WidgetExt::activate_action(&self.window, &format!("win.{}", action_of(&name)), None);
             }
+            Picked::Move(key) => pickers::move_by_key(self, &key),
+            Picked::Label(key) => pickers::label_by_key(self, &key),
             Picked::Person(words) | Picked::Search(words) => {
                 if let Some(content) = &*self.content.borrow() {
                     content.search.set_text(&words);
@@ -486,6 +506,20 @@ impl MailWindow {
         self.kind.get()
     }
 
+    /// Each open account's places as last read, in the accounts' order.
+    pub fn account_places(&self) -> Vec<Places> {
+        self.places.borrow().clone()
+    }
+
+    /// The place of `account` among the open accounts.
+    pub fn account_index(&self, account: &Arc<OpenAccount>) -> Option<usize> {
+        self.opened.borrow().iter().position(|(_, open)| Arc::ptr_eq(open, account))
+    }
+
+    pub fn pickers(&self) -> Rc<Pickers> {
+        Rc::clone(&self.pickers)
+    }
+
     pub fn push_undo(&self, undo: Undo) {
         if let Some(toast) = self.undo_toast.take() {
             toast.dismiss();
@@ -528,7 +562,7 @@ impl MailWindow {
     /// The triage commands as the rows selected allow: enabled with a selection, the menu's words turned around.
     fn triage_follows(&self, rows: &[FeedRow]) {
         let some = !rows.is_empty();
-        for name in ["archive", "trash", "spam", "read", "star"] {
+        for name in ["archive", "trash", "spam", "read", "star", "move-to", "label-as"] {
             self.enable(name, some);
         }
         self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
@@ -540,6 +574,10 @@ impl MailWindow {
             marks.append(Some(star), Some("win.star"));
             marks.append(Some(spam), Some("win.spam"));
             reading.menu.append_section(None, &marks);
+            let pick = gio::Menu::new();
+            pick.append(Some("Move to…"), Some("win.move-to"));
+            pick.append(Some("Label As…"), Some("win.label-as"));
+            reading.menu.append_section(None, &pick);
             if triage::deletes_forever(self.kind()) {
                 let delete = gio::Menu::new();
                 delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
@@ -646,6 +684,7 @@ impl MailWindow {
                 }
                 match read {
                     Ok(places) => {
+                        window.places.replace(places.clone());
                         let named: Vec<(String, cera_core::places::Places)> = names.iter().cloned().zip(places).collect();
                         if let Some(first) = sidebar.show(&named) {
                             window.open_list(&first, false);
@@ -936,10 +975,13 @@ impl MailWindow {
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
-        // menu. Reply, Move to, Label As and Snooze come with the composer and the pickers.
-        for (icon, tip, action) in
-            [("package-x-generic-symbolic", "Archive", "win.archive"), ("user-trash-symbolic", "Move to Trash", "win.trash")]
-        {
+        // menu, as are Move to… and Label As…. Reply and Snooze come with the composer and Snooze.
+        for (icon, tip, action) in [
+            ("package-x-generic-symbolic", "Archive", "win.archive"),
+            ("user-trash-symbolic", "Move to Trash", "win.trash"),
+            ("folder-symbolic", "Move to… (Ctrl+Shift+M)", "win.move-to"),
+            ("user-bookmarks-symbolic", "Label As… (Ctrl+B)", "win.label-as"),
+        ] {
             let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
             reading_header.pack_start(&button);
         }

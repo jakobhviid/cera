@@ -99,9 +99,9 @@ means no key on purpose.
 | Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified |
 | Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | Mac verified |
 | Archive | Ctrl+E | ⌃⌘A | Mail; Geary's Ctrl+K is Go To and Ctrl+A selects all; E is Gmail's and Superhuman's archive letter | verified (GNOME on the VM, 2026-12-26) |
-| Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share | unverified |
-| Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row; no ⌃⌘ on GNOME | Mac verified |
-| Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules | GNOME verified |
+| Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |
+| Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row, the place picked most lately, marked Suggested; no ⌃⌘ on GNOME | verified (GNOME on the VM, 2026-12-26) |
+| Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules; in the picker Shift+Return turns a check, Return applies | GNOME verified (on the VM, 2026-12-26) |
 | Snooze… | Ctrl+H | ⌃⌘H | new; Proton's snooze; H is Superhuman's; the HIG's Ctrl+H (replace) has no use in a list | unverified |
 | Mark as Read or Unread | Ctrl+U | ⇧⌘U | Geary; Mail (⌘U is underline) | verified |
 | Mark All as Read | Ctrl+Alt+Shift+C | ⌥⇧⌘C | Mail; GNOME the Mac's | unverified |

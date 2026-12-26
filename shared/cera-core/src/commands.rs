@@ -108,6 +108,13 @@ pub const COMMANDS: &[Definition] = &[
         ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
     },
     Definition {
+        aliases: "file, folder",
+        linux: &["<Control><Shift>m"],
+        mac: Some("⇧⌘M"),
+        ..command("move-to", "Move to…", some)
+    },
+    Definition { aliases: "tag", linux: &["<Control>b"], mac: Some("⌃⌘L"), ..command("label-as", "Label As…", some) },
+    Definition {
         aliases: "seen",
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
@@ -202,11 +209,12 @@ mod tests {
     fn commands_apply_as_the_selection_stands() {
         let nothing = titles(&Context { place: Some(PlaceKind::Inbox), ..Context::default() });
         assert!(!nothing.contains(&"Archive".to_owned()), "nothing selected");
+        assert!(!nothing.contains(&"Move to…".to_owned()) && !nothing.contains(&"Label As…".to_owned()));
         assert!(nothing.contains(&"Next Message".to_owned()));
 
         let unread = Context { selected: 2, any_unread: true, any_read: true, any_unstarred: true, place: Some(PlaceKind::Inbox), ..Context::default() };
         let offered = titles(&unread);
-        for title in ["Archive", "Move to Trash", "Move to Spam", "Mark as Read", "Star"] {
+        for title in ["Archive", "Move to Trash", "Move to Spam", "Mark as Read", "Star", "Move to…", "Label As…"] {
             assert!(offered.contains(&title.to_owned()), "{title}");
         }
         for title in ["Mark as Unread", "Unstar", "Not Spam", "Delete Forever…", "Show All Messages"] {

@@ -710,7 +710,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 | Undo send | Undo for the delay | Toast | Sidebar foot, ⌘Z |
 | Schedule Send | Send's menu; the Scheduled place | Split button | Send's menu; Message menu |
 | Snooze | Header action, hover, context menu; Snoozed place | Header button | Toolbar; Message ▸ Snooze |
-| Labels, nested folders | Sidebar sections; Move to, Label As; chips | Popovers | Mailbox and Message menus |
+| Labels, nested folders | Sidebar sections; Move to…, Label As… as searchable pickers; chips | Dialogs on Go To's engine, header buttons, the menu | Mailbox and Message menus |
 | Categories | Switcher above the Inbox; Reading setting | `AdwToggleGroup` | Mail's category buttons; View ▸ Show Mail Categories |
 | All Mail or Almost All Mail | One place, Proton's setting | | |
 | Conversation mode | Proton's setting | | |
@@ -760,10 +760,31 @@ Open in New Window. Typing a folder's name offers both "Move to Receipts" and "G
 messages are selected. In Calendar the same for the selected event (Accept, Maybe, Decline, Move to Calendar,
 Duplicate, Join); in Contacts for the selected cards (Add to Group, New Message, New Event With).
 
-**Move to… and Label As… are searchable pickers** on the same engine: Move to… (⇧⌘M, Ctrl+Shift+M, the maintainer's
-habit) opens a field over the account's folders, favourites and the most used first; type, Enter moves, Escape
-leaves. Label As… (⌃⌘L, Ctrl+B) the same with a check per label, several at once, Enter applies. Each ends with
-"New Folder “…”" or "New Label “…”" for the text typed.
+**Move to… and Label As… are searchable pickers** on the same engine, over the rows selected (one or several
+conversations or messages, as each account's Proton setting lists them), through the action queue, undone with ⌘Z or
+Ctrl+Z and the toast's Undo as any triage:
+- **Move to…** (⇧⌘M, Ctrl+Shift+M, the maintainer's habit; on GNOME also in the conversation's header bar and menu)
+  opens a field over the account's folders and the system places a move makes sense to from where the rows are
+  (Inbox, Archive, Spam, Trash, never the rows' own place, and no Inbox or Spam for messages moved out of Sent, as
+  Proton's apps), the most used first, ranked as Go To ranks. Type, Enter moves, Escape leaves with the focus back
+  where it was; a move selects the next row. Before anything is used the person's folders come first, then Inbox,
+  Archive, Spam and Trash, so a first Enter never moves to Spam or Trash. The first row before anything is typed, once
+  a place has been picked, is marked "Suggested": ⇧⌘M or Ctrl+Shift+M then Return is Move to Suggested Folder. The
+  last row is "New Folder “…”" for the text typed, which makes the folder and moves into it. Favorites come first
+  once Favorites are built.
+- **Label As…** (⌃⌘L, Ctrl+B; on GNOME also in the header bar and menu) the same over the labels, a check per label
+  showing it on every row, some or none. A click (on GNOME also Shift+Return) turns the highlighted check: off and on,
+  and back to "some" for a label only some rows had. Enter applies every check turned, labels added and taken off
+  together as one change, one Undo; with nothing turned yet Enter checks the highlighted label first, so Ctrl+B, a
+  name, Enter labels the rows with it. Apply does the same by pointer. A label taken off the rows of its own list
+  takes them out of it, and the next row is selected. The last row is "New Label “…”", made and added.
+- **A selection spanning accounts** (decided by the coordinator, 2026-12-26, for the maintainer to confirm): folders
+  and labels are offered merged by name, as the sidebar merges places, a name compared without case; each account's
+  rows go to its own folder or label of that name. A name only some of the accounts have is offered only when every
+  selected row's account has it. New Folder and New Label make it in each account the selection touches, using an
+  account's own of that name where it has one, in the same colour in each.
+- **In Go To,** with rows selected, typing a folder's name offers "Move to Receipts" before "Go to Receipts", and a
+  label's name "Label As Travel", which adds it.
 
 **The triage flow:**
 - After Archive, Move, Trash or Spam the next message is selected (Settings: Next, Previous, or Back to the List;

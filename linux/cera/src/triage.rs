@@ -1,7 +1,8 @@
 //! Triage (DESIGN.md, "Go To and the keyboard", the triage flow; `docs/shortcuts.md`, "Mail list and triage"): what
 //! the person does to the rows selected, by key, header bar or menu. Each change is in the store at once (the SDK's
 //! queue takes it to Proton, and puts the store back if Proton refuses); rows that leave the list hand the selection
-//! to the next row; every change is undone with Ctrl+Z, and a move also by its toast's Undo.
+//! to the next row; every change is undone with Ctrl+Z, and a move also by its toast's Undo. Move to… and Label As…
+//! (`crate::pickers`) act through here too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use adw::prelude::*;
 use cera_core::actions::{Act, Pending, TakeBack};
 use cera_core::core::OpenAccount;
 use cera_core::mail::MailError;
+use cera_core::pickers::{LabelChange, Touched, colour_for, named};
 use cera_core::places::Kind;
 use cera_core::views::feed::FeedRow;
 
@@ -39,9 +41,9 @@ pub enum Verb {
 
 /// What Ctrl+Z takes back.
 pub enum Undo {
-    /// Moves, taken back by the SDK (cancelled if Proton has not got them yet); the first row moved is selected
-    /// again once it is back.
-    Moves { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey> },
+    /// Moves and changes of labels, taken back by the SDK (cancelled if Proton has not got them yet); the first row
+    /// moved is selected again once it is back.
+    TakeBack { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey> },
     /// Marks, taken back by the opposite mark.
     Marks { groups: Vec<Group>, act: Act },
 }
@@ -49,10 +51,41 @@ pub enum Undo {
 /// The selected rows of one account and one kind (conversations or messages), and the place they are listed in.
 #[derive(Clone)]
 pub struct Group {
-    account: Arc<OpenAccount>,
-    place: u64,
-    threads: bool,
-    ids: Vec<u64>,
+    pub account: Arc<OpenAccount>,
+    pub place: u64,
+    pub threads: bool,
+    pub ids: Vec<u64>,
+}
+
+/// The rows selected in the window's list, as the commands and the pickers take them.
+pub struct Selection {
+    pub groups: Vec<Group>,
+    pub keys: Vec<RowKey>,
+    /// Every row is a conversation.
+    pub threads: bool,
+    /// Each group as the core's pickers take it (`cera_core::pickers`), its account by its place among the window's
+    /// open accounts ([`MailWindow::account_places`]); in the order of `groups`.
+    pub touched: Vec<Touched>,
+}
+
+/// The rows selected in the window's list; none when no row is.
+pub fn selection(window: &MailWindow) -> Option<Selection> {
+    let (rows, places) = window.with_list(|list| (list.selected(), list.places()))?;
+    if rows.is_empty() {
+        return None;
+    }
+    let groups = groups(&rows, &places);
+    let touched = groups
+        .iter()
+        .map(|group| Touched {
+            account: window.account_index(&group.account).unwrap_or(usize::MAX),
+            shown_in: group.place,
+            threads: group.threads,
+        })
+        .collect();
+    let keys = rows.iter().map(key_of).collect();
+    let threads = rows.iter().all(|row| row.row.conversation);
+    Some(Selection { groups, keys, threads, touched })
 }
 
 fn groups(rows: &[FeedRow], places: &[(Arc<OpenAccount>, u64)]) -> Vec<Group> {
@@ -136,7 +169,7 @@ pub fn run(window: &MailWindow, verb: Verb) {
             let changed: Vec<FeedRow> = rows.iter().filter(|row| changes(act, row)).cloned().collect();
             mark(window, groups, act, opposite(act).map(|back| (self::groups(&changed, &places), back)));
         }
-        Meaning::Move(kind) => move_to(window, groups, keys, kind, threads),
+        Meaning::Move(kind) => move_to(window, groups, keys, To::System(kind), threads),
         Meaning::Delete => delete(window, groups, keys, threads),
     }
 }
@@ -189,22 +222,73 @@ fn opposite(act: Act) -> Option<Act> {
     }
 }
 
-/// Moves the rows to the account's own place of `kind`, the next row selected once they leave the list.
-fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, kind: Kind, threads: bool) {
+/// Where a move goes.
+#[derive(Clone, Debug)]
+pub enum To {
+    /// Each account's own Inbox, Archive, Spam or Trash.
+    System(Kind),
+    /// A place for each group, in the order of the groups, `name` for the toast (Move to…).
+    Each { ids: Vec<u64>, name: String },
+    /// A folder of this name in each account, made where the account has none (Move to…'s New Folder).
+    New(String),
+}
+
+/// How long making a folder or label may take before the move or the labels wait no longer.
+const MAKING: Duration = Duration::from_secs(30);
+
+/// The account's top-level folder or label of `name` (`kind` Folder or Label), made where it has none; `made` holds
+/// what one picker made already, so an account with two groups gets one.
+async fn place_named(
+    account: &Arc<OpenAccount>,
+    kind: Kind,
+    name: &str,
+    made: &mut Vec<(Arc<OpenAccount>, u64)>,
+) -> Result<u64, MailError> {
+    if let Some((_, id)) = made.iter().find(|(known, _)| Arc::ptr_eq(known, account)) {
+        return Ok(*id);
+    }
+    let places = account.places().await?;
+    let id = match named(&places, kind, name) {
+        Some(id) => id,
+        None => {
+            let created = if kind == Kind::Label {
+                account.create_label(name.trim(), colour_for(name)).await?
+            } else {
+                account.create_folder(name.trim(), colour_for(name), None, true).await?
+            };
+            account.made(created, MAKING).await?
+        }
+    };
+    made.push((Arc::clone(account), id));
+    Ok(id)
+}
+
+/// Moves the rows `to` a place, the next row selected once they leave the list.
+pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: To, threads: bool) {
     window.with_list(|list| list.select_after(&keys));
     let (window, count, first) = (window.clone(), keys.len(), keys.first().copied());
+    let words = match &to {
+        To::System(kind) => moved_words(*kind, count, threads),
+        To::Each { name, .. } | To::New(name) => format!("{} moved to {}", counted(count, threads, false), name.trim()),
+    };
     tasks::run(
         async move {
             let mut back = Vec::new();
             let mut pending = Vec::new();
             let mut failed = None;
-            for group in &groups {
-                let target = match group.account.system_place(kind).await {
-                    Ok(Some(target)) => target,
-                    Ok(None) => {
-                        failed = Some(format!("the account has no {kind:?} yet"));
-                        continue;
+            let mut made = Vec::new();
+            for (at, group) in groups.iter().enumerate() {
+                let target = match &to {
+                    To::System(kind) => group.account.system_place(*kind).await.and_then(|found| {
+                        found.ok_or_else(|| MailError::Sdk(format!("the account has no {kind:?} yet")))
+                    }),
+                    To::Each { ids, .. } => {
+                        ids.get(at).copied().ok_or_else(|| MailError::Sdk("no place for the account".into()))
                     }
+                    To::New(name) => place_named(&group.account, Kind::Folder, name, &mut made).await,
+                };
+                let target = match target {
+                    Ok(target) => target,
                     Err(error) => {
                         failed = Some(error.to_string());
                         continue;
@@ -227,8 +311,61 @@ fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, kind: Kin
                 window.toast(&format!("Could not move the mail: {problem}"));
             }
             if !back.is_empty() {
-                window.push_undo(Undo::Moves { back, first });
-                window.toast_with_undo(&moved_words(kind, count, threads));
+                window.push_undo(Undo::TakeBack { back, first });
+                window.toast_with_undo(&words);
+            }
+            hear(&window, pending);
+        },
+    );
+}
+
+/// Changes the rows' labels (Label As…): each group's change, in the order of the groups, and `new` a label made (or
+/// found) in each account and added; `words` is the toast's. Rows listed under a label taken off them leave the list,
+/// and the next row is selected.
+pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option<String>, keys: Vec<RowKey>, words: String) {
+    let leaving = groups.iter().any(|(group, change)| change.remove.contains(&group.place));
+    if leaving {
+        window.with_list(|list| list.select_after(&keys));
+    }
+    // Undo selects the first row again when it comes back, as after a move.
+    let first = if leaving { keys.first().copied() } else { None };
+    let window = window.clone();
+    tasks::run(
+        async move {
+            let mut back = Vec::new();
+            let mut pending = Vec::new();
+            let mut failed = None;
+            let mut made = Vec::new();
+            for (group, mut change) in groups {
+                if let Some(name) = &new {
+                    match place_named(&group.account, Kind::Label, name, &mut made).await {
+                        Ok(id) if !change.add.contains(&id) => change.add.push(id),
+                        Ok(_) => {}
+                        Err(error) => {
+                            failed = Some(error.to_string());
+                            continue;
+                        }
+                    }
+                }
+                match group.account.label_as(group.threads, group.place, &group.ids, &change.add, &change.remove).await {
+                    Ok(mut done) => {
+                        if let Some(take_back) = done.take_back() {
+                            back.push((Arc::clone(&group.account), take_back));
+                        }
+                        pending.push(done);
+                    }
+                    Err(error) => failed = Some(error.to_string()),
+                }
+            }
+            (back, pending, failed)
+        },
+        move |(back, pending, failed)| {
+            if let Some(problem) = failed {
+                window.toast(&format!("Could not label the mail: {problem}"));
+            }
+            if !back.is_empty() {
+                window.push_undo(Undo::TakeBack { back, first });
+                window.toast_with_undo(&words);
             }
             hear(&window, pending);
         },
@@ -279,7 +416,7 @@ fn delete(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, threads: b
 pub fn undo(window: &MailWindow) {
     let Some(last) = window.pop_undo() else { return };
     match last {
-        Undo::Moves { back, first } => {
+        Undo::TakeBack { back, first } => {
             if let Some(first) = first {
                 window.with_list(|list| list.select_when_listed(first));
             }
@@ -328,7 +465,7 @@ fn hear(window: &MailWindow, pending: Vec<Pending>) {
 }
 
 /// "Conversation", "3 messages": the rows a command acted on, `capital` at the start of a sentence.
-fn counted(count: usize, threads: bool, capital: bool) -> String {
+pub fn counted(count: usize, threads: bool, capital: bool) -> String {
     match (count, threads, capital) {
         (1, true, true) => "The conversation".to_owned(),
         (1, false, true) => "The message".to_owned(),

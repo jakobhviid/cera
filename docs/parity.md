@@ -61,10 +61,10 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
 | Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Partly | Designed | not yet: built in Mail on GNOME (mailboxes, people, commands, learning, a letter typed in the list opens it, the last row searches mail), on `quickpick` copied from Vox Nubis; Calendar's and Contacts' rows, settings and Forget later; the Mac's in M3 |
-| Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, filter and sort built on GNOME from the core's table (`cera_core::commands`); move, label, snooze and reply with their pickers and the composer |
+| Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, Move to…, Label As…, filter and sort built on GNOME from the core's table (`cera_core::commands`), and with rows selected "Move to <folder>" before "Go to <folder>" and "Label As <label>"; snooze and reply with Snooze and the composer |
 | Go To's message mode (search mail from any window) | Designed | Designed | |
 | A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Partly | Designed | not yet: the field and Return's results over every mailbox built in Mail on GNOME (Escape gives the mailbox back); the suggestions under it, the current mailbox as scope and the content-search note later; on purpose: a `GtkSearchEntry` over the list on GNOME; the toolbar's search field on the Mac |
-| Move to… and Label As… as searchable pickers | Designed | Designed | |
+| Move to… and Label As… as searchable pickers (most used first, Suggested, New Folder and New Label, checks for all, some or none, a selection across accounts merged by name, Undo) | Built | Designed | not yet: the Mac (M3); the targets, the merge and the checks are the core's (`cera_core::pickers`); on purpose: dialogs on Go To's engine on GNOME, with Shift+Return to turn a check |
 | The next message selected after a triage action (Next, Previous, Back to the List) | Partly | Designed | not yet: Next built on GNOME; the setting for Previous and Back to the List later; the Mac |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
@@ -115,7 +115,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |
 | Sent, Drafts and Scheduled name the recipients | Built | Not built | not yet (M3) |
 | Favorites in the sidebar, first nine on keys | Designed | Designed | |
-| Folder and label management: new, subfolder, rename, colour, delete | Designed | Designed | |
+| Folder and label management: new, subfolder, rename, colour, delete | Partly | Designed | not yet: a new folder or label from Move to…'s and Label As…'s last row built on GNOME (made in each account the selection touches); the sidebar's New Subfolder…, Rename…, Colour and Delete… later |
 | Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
@@ -135,7 +135,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Row context menu, grouped by meaning | Designed | Designed | |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Partly | Designed | not yet: newest at the top built on GNOME, read ones folded; the setting with the Settings window; the Mac's in M3 |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
-| Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Archive, Trash and the menu (Mark as Read or Unread, Star, Spam or Not Spam, Delete Forever… in Trash and Spam) built on GNOME; Reply, Move to, Label As and Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
+| Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Archive, Trash, Move to…, Label As… and the menu (Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Delete Forever… in Trash and Spam) built on GNOME; Reply and Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
 | Forward as Attachment | Designed | Designed | |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |

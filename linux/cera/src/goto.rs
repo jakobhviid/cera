@@ -1,7 +1,8 @@
 //! Go To on GNOME (DESIGN.md, "Go To and the keyboard"; Vox Nubis's palette): Ctrl+K, or a letter typed in the list.
 //! One flat list of mailboxes, people and commands, ranked by the shared engine (`quickpick`, copied from Vox Nubis),
 //! learning what is picked for what was typed, on this device only. A leading `>` lists commands alone. The last row
-//! searches mail for what was typed.
+//! searches mail for what was typed. With rows selected, a folder's name also offers "Move to <name>", ranked before
+//! "Go to" it, and a label's "Label As <name>".
 //!
 //! - **The window** is an `AdwDialog`: a search entry, and a `GtkListView` under it. The focus stays in the entry; Up
 //!   and Down move the selection, Return picks, Escape closes. Each row shows its kind and its key, dimly, at the end.
@@ -13,6 +14,7 @@ use std::time::SystemTime;
 
 use adw::prelude::*;
 use cera_core::commands::{Context, Platform, registry};
+use cera_core::pickers::{LabelTarget, Target, fold_name};
 use cera_core::places::Kind as PlaceKind;
 use gtk::{gdk, gio, glib};
 use quickpick::{Candidate, Entry, FileStore, Hit, Kind, Query, Ranker};
@@ -29,6 +31,10 @@ pub enum Picked {
     Person(String),
     /// Mail searched for the text typed.
     Search(String),
+    /// The rows selected moved to a place, by its key in `cera_core::pickers`.
+    Move(String),
+    /// A label added to the rows selected, by its key.
+    Label(String),
 }
 
 /// What Go To finds, gathered by the window as it opens.
@@ -37,6 +43,9 @@ pub struct Sources {
     pub context: Context,
     /// Each contact's name and address, across the accounts.
     pub people: Vec<(String, String)>,
+    /// Where the rows selected can be moved, and the labels they can be given; empty with no row selected.
+    pub moves: Vec<Target>,
+    pub labels: Vec<LabelTarget>,
 }
 
 /// One row of the list.
@@ -133,6 +142,8 @@ impl GoTo {
                     Some(("place", key)) => Picked::Place(key.to_owned()),
                     Some(("cmd", name)) => Picked::Command(name.to_owned()),
                     Some(("person", address)) => Picked::Person(address.to_owned()),
+                    Some(("move", key)) => Picked::Move(key.to_owned()),
+                    Some(("label", key)) => Picked::Label(key.to_owned()),
                     _ => Picked::Search(typed.trim().to_owned()),
                 };
                 picked(choice);
@@ -278,10 +289,24 @@ impl GoTo {
     }
 }
 
-/// Everything Go To finds, folded once.
+/// Everything Go To finds, folded once. With rows selected, "Move to Receipts" and "Label As Travel" match the
+/// place's name as its title would, and the mailbox of that name ranks a tier lower, so the move comes first (DESIGN.md,
+/// "Go To and the keyboard").
 fn candidates(sources: &Sources) -> Vec<Candidate> {
+    // Archive, Move to Trash and Move to Spam are commands of their own, with their keys.
+    let moves: Vec<&Target> = sources
+        .moves
+        .iter()
+        .filter(|target| !matches!(target.kind, PlaceKind::Archive | PlaceKind::Trash | PlaceKind::Spam))
+        .collect();
+    let twins: Vec<String> = moves
+        .iter()
+        .map(|target| fold_name(&target.name))
+        .chain(sources.labels.iter().map(|target| fold_name(&target.name)))
+        .collect();
     let places = sources.places.iter().map(|place| {
         let entry = Entry::new(format!("place:{}", place.key), Kind::Place, place.title.clone());
+        let entry = if twins.contains(&fold_name(&place.title)) { entry.rank_offset(1) } else { entry };
         match &place.subtitle {
             Some(whose) => entry.detail(whose.clone()).terms([whose.clone()]),
             None => entry,
@@ -291,8 +316,18 @@ fn candidates(sources: &Sources) -> Vec<Candidate> {
         let title = if name.trim().is_empty() { address.clone() } else { name.clone() };
         Entry::new(format!("person:{address}"), Kind::Place, title).detail(address.clone()).aliases([address.clone()])
     });
+    let moves = moves.iter().map(|target| {
+        let entry = Entry::new(format!("move:{}", target.key), Kind::Command, format!("Move to {}", target.name)).other_title(target.name.clone());
+        match target.within.is_empty() {
+            true => entry,
+            false => entry.detail(format!("in {}", target.within.join(" ▸ "))),
+        }
+    });
+    let labels = sources.labels.iter().map(|target| {
+        Entry::new(format!("label:{}", target.key), Kind::Command, format!("Label As {}", target.name)).other_title(target.name.clone())
+    });
     let commands = registry(Platform::Linux).applicable(&sources.context).cloned().collect::<Vec<_>>();
-    places.chain(people).chain(commands).map(Candidate::new).collect()
+    places.chain(people).chain(moves).chain(labels).chain(commands).map(Candidate::new).collect()
 }
 
 /// Each place's and person's kind as a row says it.
