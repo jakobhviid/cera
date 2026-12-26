@@ -259,7 +259,7 @@ impl OpenAccount {
         })
     }
 
-    /// Sends a plain message from the account's default address, and waits until Proton has it (or refused it).
+    /// Sends a message from the account's default address, `body` plain text (a paragraph per line), and waits until Proton has it (or refused it).
     pub async fn send(&self, to: &str, subject: &str, body: &str, wait: Duration) -> Result<Sent, MailError> {
         let context = self.context();
         let results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
@@ -268,7 +268,8 @@ impl OpenAccount {
         let draft = Draft::empty(context).await.map_err(sdk)?;
         draft.add_single_recipient(RecipientGroupId::To, RecipientEntry::new(to)).await.map_err(sdk)?;
         draft.set_subject(subject.to_owned()).await.map_err(sdk)?;
-        draft.set_body(body.to_owned()).await.map_err(sdk)?;
+        let body = crate::drafts::written(&draft, &crate::composer::Document::from_text(body)).await?;
+        draft.set_body(body).await.map_err(sdk)?;
         send_and_wait(draft, results, wait).await
     }
 

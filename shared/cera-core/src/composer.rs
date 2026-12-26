@@ -143,6 +143,50 @@ impl Document {
         html
     }
 
+    /// A plain-text body as a document: a paragraph per line, an empty line an empty paragraph.
+    pub fn from_text(text: &str) -> Self {
+        let lines = text.strip_suffix('\n').unwrap_or(text).split('\n');
+        let blocks = lines
+            .map(|line| {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                let content = if line.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Inline::Text(Text { text: line.replace('\t', "    "), ..Text::default() })]
+                };
+                Block::Paragraph(Paragraph { style: None, content })
+            })
+            .collect();
+        Self { blocks }
+    }
+
+    /// The document as plain text, for an account that writes plain text: a line per paragraph or list item (an
+    /// item after "- " or its number, two spaces deeper per level), a link's address after its text when they
+    /// differ, a picture as its description, and a kept block as its text.
+    pub fn to_text(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for block in &self.blocks {
+            match block {
+                Block::Paragraph(paragraph) => lines.push(line_text(&paragraph.content)),
+                Block::List(list) => {
+                    let mut numbers = [0_usize; 256];
+                    for item in &list.items {
+                        let depth = usize::from(item.depth);
+                        numbers[depth] += 1;
+                        numbers[depth + 1..].fill(0);
+                        let marker = if list.ordered { format!("{}.", numbers[depth]) } else { "-".to_owned() };
+                        lines.push(format!("{}{marker} {}", "  ".repeat(depth), line_text(&item.content)));
+                    }
+                }
+                Block::Kept(kept) => {
+                    let text = kuchikiki::parse_html().one(kept.html.as_str()).text_contents();
+                    lines.extend(text.trim_matches('\n').lines().map(str::to_owned));
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
     /// The same document with each run of text merged with its neighbours of the same look and empty runs
     /// dropped, as reading it back from HTML gives it.
     #[must_use]
@@ -475,6 +519,26 @@ fn normalize(content: &[Inline]) -> Vec<Inline> {
     out
 }
 
+/// A paragraph's or item's content as plain text, a break as a new line.
+fn line_text(content: &[Inline]) -> String {
+    let mut line = String::new();
+    for inline in content {
+        match inline {
+            Inline::Text(text) => {
+                line.push_str(&text.text);
+                if let Some(link) = &text.link
+                    && link.strip_prefix("mailto:").unwrap_or(link) != text.text
+                {
+                    line.push_str(&format!(" <{link}>"));
+                }
+            }
+            Inline::Break => line.push('\n'),
+            Inline::Picture(picture) => line.push_str(picture.alt.as_deref().unwrap_or("")),
+        }
+    }
+    line
+}
+
 fn write_list(html: &mut String, list: &List) {
     let tag = if list.ordered { "ol" } else { "ul" };
     let mut open: Vec<u8> = Vec::new();
@@ -596,6 +660,23 @@ fn escape_char_into(html: &mut String, character: char, attribute: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_is_a_paragraph_per_line() {
+        let document = Document::from_text("Hello,\n\nA < B & C.\n");
+        assert_eq!(document.blocks.len(), 3);
+        assert_eq!(document.to_html(), "<div>Hello,</div><div><br></div><div>A &lt; B &amp; C.</div>");
+        assert_eq!(document.to_text(), "Hello,\n\nA < B & C.");
+    }
+
+    #[test]
+    fn a_document_as_plain_text() {
+        let html = "<div>See <a href=\"https://proton.me\">Proton</a> and <b>this</b>.</div>\
+                    <ol><li>One</li><li>Two<ol><li>Deeper</li></ol></li></ol>\
+                    <blockquote class=\"protonmail_quote\"><div>Earlier words.</div></blockquote>";
+        let text = Document::from_html(html).to_text();
+        assert_eq!(text, "See Proton <https://proton.me> and this.\n1. One\n2. Two\n  1. Deeper\nEarlier words.");
+    }
     use crate::testing::Random;
 
     const FONT: &str = "font-family: Arial, sans-serif; font-size: 14px;";

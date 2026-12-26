@@ -638,7 +638,8 @@ async fn a_search_lists_what_proton_finds() {
 }
 
 fn fields(to: &str) -> cera_core::drafts::DraftFields {
-    cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: "Hello".to_owned(), body: "A body.".to_owned() }
+    let body = cera_core::composer::Document::from_text("A body.");
+    cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: "Hello".to_owned(), body }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -651,6 +652,8 @@ async fn a_draft_is_saved_and_reads_back() {
     let saved = account.save_draft(&fields(OUTSIDE)).await.expect("saved");
     saved.pending.done(WAIT).await.expect("Proton has it");
     let read = account.draft(saved.id).await.expect("the draft");
+    // Proton's copy is the one read back: the fake answers with its own body, read into the composer's document.
+    assert_eq!(read.body.to_text(), "This is a test body.");
     assert_eq!((read.to, read.subject), (vec![OUTSIDE.to_owned()], "Hello".to_owned()));
 }
 

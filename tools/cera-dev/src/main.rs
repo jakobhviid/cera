@@ -433,7 +433,8 @@ async fn undo(which: &str, id: u64) -> Result<(), String> {
 async fn save_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    let fields = cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body: body.to_owned() };
+    let body = cera_core::composer::Document::from_text(body);
+    let fields = cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body };
     let saved = account.save_draft(&fields).await.map_err(|error| error.to_string())?;
     saved.pending.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Saved: draft {}.", saved.id);
@@ -447,7 +448,7 @@ async fn draft(which: &str, id: u64) -> Result<(), String> {
     println!("To: {}", draft.to.join(", "));
     println!("Subject: {}", draft.subject);
     println!();
-    println!("{}", draft.body);
+    println!("{}", draft.body.to_text());
     Ok(())
 }
 

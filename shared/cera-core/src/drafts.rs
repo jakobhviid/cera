@@ -9,9 +9,11 @@ use mail_common::datatypes::LocalMessageId;
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::recipients::{Recipient, RecipientEntry};
 use mail_common::draft::{Draft, RecipientGroupId};
+use mail_common::models::MessageMimeType;
 use mail_core_common::Origin;
 
 use crate::actions::{Pending, failed};
+use crate::composer::Document;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, Sent, sdk, send_and_wait};
 
@@ -21,7 +23,9 @@ pub struct DraftFields {
     /// The addresses it goes to.
     pub to: Vec<String>,
     pub subject: String,
-    pub body: String,
+    /// What the person writes, as the composer's document; written as HTML, or as plain text for an account that
+    /// writes plain text.
+    pub body: Document,
 }
 
 /// A draft saved in the store and on its way to Proton.
@@ -45,6 +49,21 @@ async fn to_list(draft: &Draft) -> Result<Vec<String>, MailError> {
         .collect())
 }
 
+/// Whether `draft` is written as plain text (the account's setting), not HTML.
+pub(crate) async fn writes_plain(draft: &Draft) -> Result<bool, MailError> {
+    Ok(draft.mime_type().await.map_err(sdk)? == MessageMimeType::TextPlain)
+}
+
+/// `body` as `draft` is written: HTML, or plain text.
+pub(crate) async fn written(draft: &Draft, body: &Document) -> Result<String, MailError> {
+    Ok(if writes_plain(draft).await? { body.to_text() } else { body.to_html() })
+}
+
+async fn read_body(draft: &Draft) -> Result<Document, MailError> {
+    let body = draft.body().await.map_err(sdk)?;
+    Ok(if writes_plain(draft).await? { Document::from_text(&body) } else { Document::from_html(&body) })
+}
+
 /// Writes `fields` into `draft`, changing only what differs.
 async fn write(draft: &Draft, fields: &DraftFields) -> Result<(), MailError> {
     let now = to_list(draft).await?;
@@ -57,8 +76,9 @@ async fn write(draft: &Draft, fields: &DraftFields) -> Result<(), MailError> {
     if draft.subject().await.map_err(sdk)? != fields.subject {
         draft.set_subject(fields.subject.clone()).await.map_err(sdk)?;
     }
-    if draft.body().await.map_err(sdk)? != fields.body {
-        draft.set_body(fields.body.clone()).await.map_err(sdk)?;
+    let body = written(draft, &fields.body).await?;
+    if draft.body().await.map_err(sdk)? != body {
+        draft.set_body(body).await.map_err(sdk)?;
     }
     Ok(())
 }
@@ -79,7 +99,7 @@ impl OpenAccount {
         Ok(DraftFields {
             to: to_list(&draft).await?,
             subject: draft.subject().await.map_err(sdk)?,
-            body: draft.body().await.map_err(sdk)?,
+            body: read_body(&draft).await?,
         })
     }
 

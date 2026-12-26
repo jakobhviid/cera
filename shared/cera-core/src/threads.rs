@@ -67,7 +67,7 @@ impl OpenAccount {
         Ok(messages)
     }
 
-    /// Replies to the sender of one message, above the quoted original the SDK puts in, and waits until Proton has
+    /// Replies to the sender of one message, `body` plain text (a paragraph per line), above the quoted original the SDK puts in, and waits until Proton has
     /// it. The reply joins the message's thread.
     pub async fn reply(&self, message_id: u64, body: &str, wait: Duration) -> Result<Sent, MailError> {
         let context = self.context();
@@ -78,7 +78,9 @@ impl OpenAccount {
             .await
             .map_err(sdk)?;
         let quoted = draft.body().await.map_err(sdk)?;
-        draft.set_body(format!("{body}{quoted}")).await.map_err(sdk)?;
+        let mine = crate::drafts::written(&draft, &crate::composer::Document::from_text(body)).await?;
+        let separator = if crate::drafts::writes_plain(&draft).await? { "\n\n" } else { "" };
+        draft.set_body(format!("{mine}{separator}{quoted}")).await.map_err(sdk)?;
         send_and_wait(draft, results, wait).await
     }
 
