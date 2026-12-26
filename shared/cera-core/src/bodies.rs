@@ -4,7 +4,8 @@
 
 use mail_common::datatypes::LocalMessageId;
 use mail_common::datatypes::message_banner::MessageBanner;
-use mail_common::decrypted_message::TransformOpts;
+use mail_common::datatypes::theme::MailTheme;
+use mail_common::decrypted_message::{ThemeOpts, TransformOpts};
 use mail_common::ImagePolicy;
 use mail_common::models::Message;
 
@@ -20,6 +21,9 @@ pub struct Showing {
     pub remote_content: Option<bool>,
     /// Pictures sent inside the message.
     pub embedded_images: Option<bool>,
+    /// The body in its own light colours even when the system is dark, for a body hard to read with Proton's dark
+    /// colours put on it: what Proton's apps offer as viewing a message in light mode.
+    pub light: bool,
 }
 
 /// A message's body, cleaned, for a web view with JavaScript off and no network.
@@ -108,8 +112,14 @@ impl OpenAccount {
             show_block_quote: showing.quote,
             hide_remote_images: showing.remote_content.map(|show| !show),
             hide_embedded_images: showing.embedded_images.map(|show| !show),
-            // The web views follow the system's light or dark look themselves (`prefers-color-scheme`).
-            theme: None,
+            // The web views follow the system's light or dark look themselves (`prefers-color-scheme`), unless the
+            // person asked for this body light: then only the light colours are put in, as Proton's apps put them
+            // in for a light override on a device without that media query.
+            theme: showing.light.then_some(ThemeOpts {
+                current_theme: MailTheme::DarkMode,
+                theme_override: Some(MailTheme::LightMode),
+                supports_dark_mode_via_media_query: false,
+            }),
             highlight_query: None,
         };
         let tether = context.user_stash().connection();

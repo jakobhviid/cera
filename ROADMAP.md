@@ -115,8 +115,8 @@ attachments are cleared when the core opens and closes.
   authenticated, and the rest of the SDK's banners); tested against the fake with bodies encrypted to the test
   account, and opened for lab account A with `cera-dev open`. A body's pictures come from `OpenAccount::picture`
   for the window's own URL scheme: inline ones from the message, remote ones over `https` through Proton's image
-  proxy when the person has it on (tested against the fake). Left: the theme override for a body hard to read in
-  dark mode.
+  proxy when the person has it on (tested against the fake). A body hard to read in dark mode shown light on asking
+  (`Showing::light`, Proton's light override: only the light colours put in; tested), the same day.
 - Notifications' decisions and the background interval.
   The decisions done in the core (2026-12-26): `cera_core::notify` (new unread mail in the inbox or a chosen place,
   from when watching began, not in a muted thread or the one open and focused; posted once, withdrawn when read

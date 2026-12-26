@@ -111,6 +111,19 @@ async fn a_quote_is_left_out_until_asked_for() {
     assert!(shown.html.contains("Earlier words."), "{}", shown.html);
 }
 
+/// A body asked for light has only light colours put on it; otherwise the web view's own light or dark look
+/// chooses.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_can_be_shown_light() {
+    let html = "<p style=\"color: #222\">Hard to read in the dark.</p>";
+    let either = opening(html, Showing::default()).await;
+    assert!(either.html.contains("prefers-color-scheme: dark"), "{}", either.html);
+    let light = opening(html, Showing { light: true, ..Showing::default() }).await;
+    assert!(!light.html.contains("prefers-color-scheme"), "{}", light.html);
+    assert!(light.html.contains("color-scheme: light"), "{}", light.html);
+    assert!(light.html.contains("Hard to read in the dark."));
+}
+
 /// A remote picture comes through Proton's image proxy when the person has it on, over `https`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_picture_comes_through_protons_proxy() {
