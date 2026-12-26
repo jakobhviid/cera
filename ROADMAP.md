@@ -130,6 +130,15 @@ attachments are cleared when the core opens and closes.
   tested against the fake, and turned off and on again for lab account A with `cera-dev diagnostics`. Left: the
   switch in Preferences.
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
+  Creating, changing and deleting an event done in the core (2026-12-26): `OpenAccount::create_event`,
+  `update_event`, `delete_event` (`cera_core::calendar::edit`), one `PUT calendar/v1/{id}/events/sync` each, the
+  event split into Proton's parts as the web calendar splits it (times and rule signed, the words encrypted, the
+  calendar's status signed), signed with the member's address key; a change keeps the event's session key, its
+  repetition, notifications and colour, and moves SEQUENCE on when the time changes. Tested against the fake (read
+  back through the SDK's decryption, all-day dates) and for lab account A with `cera-dev create-event`,
+  `update-event`, `delete-event` (timed, then all day, then gone; Proton reads the times as written). Left: events
+  with attendees (through invitations), repetition rules and notifications chosen in the window, moving an event to
+  another calendar, and the queued, at-once form through the store.
 - `cera-contacts`: creating and editing.
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
@@ -228,6 +237,7 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   the alarm changes in a calendar's events.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
+- An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.

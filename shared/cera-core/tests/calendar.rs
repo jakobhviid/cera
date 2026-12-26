@@ -1,0 +1,214 @@
+//! Writing to a calendar against a fake Proton (`cera_core::calendar::edit`): what Cera sends is read back through
+//! the same decryption Cera reads Proton's events with, which is the SDK's.
+
+mod common;
+
+use cera_core::calendar::{EventFields, When};
+use common::FakeProton;
+use jiff::Zoned;
+use mail_calendar_api_v1::{
+    CalendarBootstrap, CalendarKey, CalendarKeyFlags, CalendarMember, CalendarMemberPassphrase, CalendarPassphrase,
+};
+use mail_common::test_utils::message_body::{
+    message_body_test_addresses, message_body_test_user_info, message_body_test_user_secret,
+};
+use mail_crypto_calendar::UnlockedCalendarKey;
+use mail_crypto_inbox::proton_crypto::new_pgp_provider;
+use mail_crypto_inbox::proton_crypto_account::keys::{LocalAddressKey, LocalUserKey};
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+const CALENDAR: &str = "cal1";
+
+/// The calendar's bootstrap: a new calendar key, its passphrase for the test account's address.
+fn bootstrap() -> CalendarBootstrap {
+    let pgp = new_pgp_provider();
+    let user = &message_body_test_user_info().keys.0[0];
+    let user_key = LocalUserKey { private_key: user.private_key.clone() }
+        .unlock_and_assign_key_id(&pgp, user.id.clone(), &message_body_test_user_secret().0)
+        .expect("the user key");
+    let address = &message_body_test_addresses()[0];
+    let key = &address.keys.0[0];
+    let address_key = LocalAddressKey {
+        private_key: key.private_key.clone(),
+        token: key.token.clone(),
+        signature: key.signature.clone(),
+        flags: key.flags.unwrap_or_default(),
+        primary: key.primary,
+    }
+    .unlock_and_assign_key_id(&pgp, key.id.clone(), &user_key)
+    .expect("the address key");
+    let locked = UnlockedCalendarKey::generate(&pgp).expect("a calendar key").export(&pgp, &address_key).expect("exported");
+    CalendarBootstrap {
+        keys: vec![CalendarKey {
+            id: "key1".into(),
+            private_key: locked.key().into(),
+            flags: CalendarKeyFlags::ActiveAndPrimary,
+        }],
+        passphrase: CalendarPassphrase {
+            member_passphrases: vec![CalendarMemberPassphrase {
+                member_id: "member1".into(),
+                passphrase: locked.passphrase().into(),
+                signature: locked.signature().into(),
+            }],
+        },
+        members: [CalendarMember {
+            id: "member1".into(),
+            name: "My calendar".into(),
+            color: "#273EB2".into(),
+            address_id: address.id.clone(),
+        }],
+    }
+}
+
+async fn calendar() -> FakeProton {
+    let fake = FakeProton::new().await;
+    let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
+    answer["Code"] = json!(1000);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev1" } } }],
+        })))
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// The `n`th change Cera sent.
+async fn sent(fake: &FakeProton, n: usize) -> Value {
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await;
+    syncs[n].body_json().expect("JSON")
+}
+
+/// The event as Proton would keep it from what Cera sent, with its key packet.
+fn kept(sent: &Value, key_packet: &Value) -> Value {
+    let event = &sent["Events"][0]["Event"];
+    let authored = |cards: &Value| -> Value {
+        cards.as_array().expect("cards").iter().map(|card| {
+            let mut card = card.clone();
+            card["Author"] = json!(message_body_test_addresses()[0].email);
+            card
+        }).collect()
+    };
+    json!({
+        "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null,
+        "SharedEvents": authored(&event["SharedEventContent"]),
+        "CalendarEvents": authored(&event["CalendarEventContent"]),
+        "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
+        "AttendeesEvents": [], "Attendees": [], "Notifications": null, "Color": null, "IsProtonProtonInvite": 0,
+    })
+}
+
+/// Proton lists `event` for a range, for the next `times` asks (one per event kind).
+async fn listing(fake: &FakeProton, event: &Value, times: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+fn at(hour: i8) -> Zoned {
+    jiff::civil::date(2026, 12, 28).at(hour, 0, 0, 0).in_tz("Europe/Copenhagen").expect("a time")
+}
+
+fn fields(title: &str, start: i8, end: i8) -> EventFields {
+    EventFields {
+        title: title.to_owned(),
+        location: "The lab".to_owned(),
+        description: String::new(),
+        when: When::Timed { start: at(start), end: at(end) },
+    }
+}
+
+/// An event made, changed and deleted: what Proton gets is split as the web calendar splits it, the words never in
+/// the clear, and reads back as written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_is_made_changed_and_deleted() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+
+    let id = account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    assert_eq!(id, "ev1");
+    let created = sent(&fake, 0).await;
+    assert_eq!(created["MemberID"], "member1");
+    let event = &created["Events"][0]["Event"];
+    assert!(event["Notifications"].is_null(), "the calendar's own notifications");
+    let types = |cards: &Value| -> Vec<u64> { cards.as_array().expect("cards").iter().map(|card| card["Type"].as_u64().expect("a type")).collect() };
+    assert_eq!(types(&event["SharedEventContent"]), [2, 3]);
+    assert_eq!(types(&event["CalendarEventContent"]), [2]);
+    let clear = event["SharedEventContent"][0]["Data"].as_str().expect("the signed part");
+    assert!(clear.contains("DTSTART;TZID=Europe/Copenhagen:20261228T100000"), "{clear}");
+    assert!(clear.contains("SEQUENCE:0"), "{clear}");
+    assert!(!clear.contains("Lab review") && !created.to_string().contains("The lab"), "words in the clear");
+    assert!(event["CalendarEventContent"][0]["Data"].as_str().expect("the calendar part").contains("STATUS:CONFIRMED"));
+
+    let first = kept(&created, &event["SharedKeyPacket"]);
+    listing(&fake, &first, 4).await;
+    let read = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read back");
+    assert_eq!(read.len(), 1);
+    assert_eq!((read[0].summary.as_str(), read[0].location.as_deref()), ("Lab review", Some("The lab")));
+
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": first })))
+        .mount(fake.server())
+        .await;
+    account.update_event(CALENDAR, "ev1", &fields("Lab review, later", 12, 13)).await.expect("changed");
+    let changed = sent(&fake, 1).await;
+    let item = &changed["Events"][0];
+    assert_eq!(item["ID"], "ev1");
+    assert!(item["Event"].get("SharedKeyPacket").is_none(), "the event keeps its key");
+    assert_eq!(item["Event"]["IsOrganizer"], 1);
+    let clear = item["Event"]["SharedEventContent"][0]["Data"].as_str().expect("the signed part");
+    assert!(clear.contains("SEQUENCE:1"), "a new time is a new version: {clear}");
+
+    // The parts read with the key Proton already holds.
+    let second = kept(&changed, &event["SharedKeyPacket"]);
+    listing(&fake, &second, 4).await;
+    let read = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read back");
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].summary, "Lab review, later");
+    assert_eq!(read[0].occurrence.moment, cera_calendar::recurrence::Moment::At(at(12).timestamp()));
+
+    // Proton answers a delete with no item.
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    account.delete_event(CALENDAR, "ev1").await.expect("deleted");
+    let deleted = sent(&fake, 2).await;
+    assert_eq!(deleted, json!({ "MemberID": "member1", "Events": [{ "ID": "ev1", "DeletionReason": 0 }] }));
+}
+
+/// An all-day event: dates, with the day after as its end, and none for a single day.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_all_day_event_is_written_in_dates() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let day = jiff::civil::date(2026, 12, 28);
+    let mut trip = fields("Trip", 0, 0);
+    trip.when = When::AllDay { first: day, last: day.checked_add(jiff::Span::new().days(2)).expect("a date") };
+    account.create_event(CALENDAR, &trip).await.expect("made");
+    trip.when = When::AllDay { first: day, last: day };
+    account.create_event(CALENDAR, &trip).await.expect("made");
+
+    let signed = |sent: &Value| sent["Events"][0]["Event"]["SharedEventContent"][0]["Data"].as_str().expect("signed").to_owned();
+    let three = signed(&sent(&fake, 0).await);
+    assert!(three.contains("DTSTART;VALUE=DATE:20261228\r\n") && three.contains("DTEND;VALUE=DATE:20261231\r\n"), "{three}");
+    let one = signed(&sent(&fake, 1).await);
+    assert!(one.contains("DTSTART;VALUE=DATE:20261228\r\n") && !one.contains("DTEND"), "{one}");
+}

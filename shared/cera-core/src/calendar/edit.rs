@@ -1,0 +1,304 @@
+//! Creating, changing and deleting an event in one of the person's own calendars, as Proton's web calendar does
+//! (`getSyncMultipleEventsPayload.ts`, `packages/calendar/serialize.ts`, `veventHelper.ts`): one
+//! `PUT calendar/v1/{id}/events/sync` with the event split into Proton's parts, each signed with the calendar
+//! member's address key, the private ones encrypted with the event's session key, which the calendar's key opens.
+//!
+//! Events with attendees are changed through invitations, which travel as mail; Cera does not change them yet.
+
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use jiff::Zoned;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent, CalendarId, ProtonCalendar as _};
+use mail_crypto_inbox::proton_crypto::crypto::{
+    DataEncoding, Decryptor as _, DecryptorSync as _, Encryptor as _, EncryptorSync as _, PGPMessage as _,
+    PGPProviderSync, SessionKeyAlgorithm, Signer as _, SignerSync as _,
+};
+use mail_crypto_inbox::proton_crypto::generate_secure_random_bytes;
+use mail_ical as ical;
+use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::Keys;
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+use crate::problem::Problem;
+
+/// When an event is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum When {
+    /// From the start of `first` to the end of `last`, in whatever zone the person is in.
+    AllDay { first: Date, last: Date },
+    /// From `start` to `end`, each in its own zone (an event can end in another zone than it starts in).
+    Timed { start: Zoned, end: Zoned },
+}
+
+/// What the person writes about an event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventFields {
+    pub title: String,
+    pub location: String,
+    pub description: String,
+    pub when: When,
+}
+
+/// The web calendar's `CALENDAR_CARD_TYPE`.
+const SIGNED: u8 = 2;
+const ENCRYPTED_AND_SIGNED: u8 = 3;
+
+/// The web calendar's `DEFAULT_ATTENDEE_PERMISSIONS` (see the event).
+const PERMISSIONS: u8 = 1;
+
+impl OpenAccount {
+    /// Creates an event in the calendar `calendar_id`, with the calendar's default notifications, and gives its ID.
+    pub async fn create_event(&self, calendar_id: &str, fields: &EventFields) -> Result<String, MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let session_key = pgp.session_key_generate(SessionKeyAlgorithm::default()).map_err(sdk)?;
+        let key_packet =
+            pgp.new_encryptor().with_encryption_key(&keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
+
+        let mut event = ical::VEvent::new(new_uid(), now_stamp()?);
+        event.status = Some(ical::Status::Confirmed);
+        event.sequence = Some(ical::Sequence::from(0));
+        written(&mut event, fields)?;
+        let parts = Sealer::new(&pgp, &keys, session_key)?.parts(&event)?;
+
+        let mut body = parts;
+        body["Permissions"] = json!(PERMISSIONS);
+        body["IsPersonalSingleEdit"] = json!(false);
+        body["Notifications"] = Value::Null;
+        body["Color"] = Value::Null;
+        body["VideoConferencingData"] = Value::Null;
+        body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
+        let item = json!({ "Overwrite": 0, "Event": body });
+        let answer = self.sync(calendar_id, &bootstrap, item).await?;
+        answer
+            .as_ref()
+            .and_then(|answer| answer.event.as_ref())
+            .and_then(|event| event["ID"].as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| MailError::Sdk("Proton made the event but did not say its ID".to_owned()))
+    }
+
+    /// Changes the event `event_id` to say `fields`. Its repetition, its notifications and its colour stay.
+    pub async fn update_event(&self, calendar_id: &str, event_id: &str, fields: &EventFields) -> Result<(), MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
+        let raw = raw.get("Event").cloned().unwrap_or(Value::Null);
+        let old: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+        let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
+            return Err(MailError::Unsupported("changing an event with attendees"));
+        };
+        let previous = keys.decrypt(self, &pgp, &bootstrap, &old).await?;
+        if !previous.attendees.is_empty() {
+            return Err(MailError::Unsupported("changing an event with attendees"));
+        }
+        // The event's session key stays, so the key packet Proton keeps still opens the new parts.
+        let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
+        let session_key =
+            pgp.new_decryptor().with_decryption_key(&keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
+
+        let mut event = previous.clone();
+        written(&mut event, fields)?;
+        // As the web calendar (`withVeventSequence`, `dtstamp.ts`): a new time is a new version of the event, and
+        // any change to what it says is stamped anew.
+        let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend;
+        let old_sequence = previous.sequence.as_ref().map_or(0, |sequence| sequence.value);
+        event.sequence = Some(ical::Sequence::from(if moved { old_sequence + 1 } else { old_sequence }));
+        if event != previous {
+            event.dtstamp = Some(now_stamp()?);
+        }
+        let parts = Sealer::new(&pgp, &keys, session_key)?.parts(&event)?;
+
+        let mut body = parts;
+        body["Permissions"] = json!(PERMISSIONS);
+        body["IsOrganizer"] = json!(1);
+        body["IsBreakingChange"] = json!(0);
+        body["IsPersonalSingleEdit"] = json!(raw.get("IsPersonalSingleEdit").and_then(Value::as_bool).unwrap_or(false));
+        body["Notifications"] = raw.get("Notifications").cloned().unwrap_or(Value::Null);
+        body["Color"] = raw.get("Color").cloned().unwrap_or(Value::Null);
+        body["VideoConferencingData"] = Value::Null;
+        self.sync(calendar_id, &bootstrap, json!({ "ID": event_id, "Event": body })).await?;
+        Ok(())
+    }
+
+    /// Deletes the event `event_id`, every occurrence of it.
+    pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        self.sync(calendar_id, &bootstrap, json!({ "ID": event_id, "DeletionReason": 0 })).await?;
+        Ok(())
+    }
+
+    async fn bootstrap(&self, calendar_id: &str) -> Result<CalendarBootstrap, MailError> {
+        let id = CalendarId::from(calendar_id.to_owned());
+        self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)
+    }
+
+    /// Sends one change to Proton and gives its answer, if it gave one, or why Proton refused it.
+    async fn sync(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, item: Value) -> Result<Option<Answer>, MailError> {
+        let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": [item] });
+        let request =
+            HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+        let synced: Synced = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+        // Proton answers a delete with no item at all.
+        let Some(answer) = synced.responses.into_iter().next().map(|item| item.response) else {
+            return Ok(None);
+        };
+        if answer.code != 1000 || answer.error.is_some() {
+            let message = answer.error.clone().unwrap_or_default();
+            return Err(MailError::Proton(Problem::Refused { code: answer.code, message }));
+        }
+        Ok(Some(answer))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Synced {
+    #[serde(default)]
+    responses: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Item {
+    response: Answer,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Answer {
+    code: u32,
+    error: Option<String>,
+    event: Option<Value>,
+}
+
+/// Makes `event` say `fields`.
+fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailError> {
+    let text = |text: &str| Some(text.trim()).filter(|text| !text.is_empty()).map(ical::Text::new);
+    event.summary = text(&fields.title).map(ical::Summary::from);
+    event.location = text(&fields.location).map(ical::Location::from);
+    event.description = text(&fields.description).map(ical::Description::from);
+    let (start, end): (ical::DateOrDt, Option<ical::DateOrDt>) = match &fields.when {
+        When::AllDay { first, last } => {
+            // DTEND is the day after, and left out for one day, as the web calendar writes it.
+            let end = (last > first).then(|| last.tomorrow()).transpose().map_err(sdk)?;
+            (ical::Date::from(*first).into(), end.map(|end| ical::Date::from(end).into()))
+        }
+        When::Timed { start, end } => {
+            let at = |zoned: &Zoned| ical::DateTime::try_from(zoned.clone()).map(ical::DateOrDt::from).map_err(sdk);
+            (at(start)?, (end != start).then(|| at(end)).transpose()?)
+        }
+    };
+    event.dtstart = Some(ical::DtStart::from(start));
+    event.dtend = end.map(ical::DtEnd::from);
+    event.duration = None;
+    Ok(())
+}
+
+/// A new event's UID, as the web calendar makes one (`packages/calendar/helper.ts`): 21 random bytes.
+fn new_uid() -> String {
+    let random = generate_secure_random_bytes::<21>();
+    format!("{}@proton.me", base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(random))
+}
+
+fn now_stamp() -> Result<ical::DtStamp, MailError> {
+    let now = Zoned::now().with_time_zone(TimeZone::UTC);
+    Ok(ical::DtStamp::from(ical::DateTime::try_from(now).map_err(sdk)?))
+}
+
+/// One part as a calendar of its own. Its zones are named by TZID alone, with no VTIMEZONE, as the web calendar
+/// writes them, so the check finds them unknown; that is expected.
+fn ics(part: ical::VEvent) -> String {
+    match ical::VCalendar::new(prodid()).with_event(part).validate() {
+        ical::ValidatedVCalendar::Clean(calendar) => calendar.to_string(),
+        ical::ValidatedVCalendar::Dirty(calendar) => calendar.to_string(),
+    }
+}
+
+fn prodid() -> String {
+    format!("-//Cera//cera-core {}//EN", env!("CARGO_PKG_VERSION"))
+}
+
+/// Signs and encrypts an event's parts.
+struct Sealer<'a, P: PGPProviderSync> {
+    pgp: &'a P,
+    session_key: P::SessionKey,
+    signing_key: &'a P::PrivateKey,
+}
+
+impl<'a, P: PGPProviderSync> Sealer<'a, P> {
+    fn new(pgp: &'a P, keys: &'a Keys<P>, session_key: P::SessionKey) -> Result<Self, MailError> {
+        // The member's address's primary key signs, as in the web calendar (`getCreationKeys`).
+        let address_key =
+            keys.member.primary_default().ok_or_else(|| MailError::Sdk("the calendar's address has no key".to_owned()))?;
+        Ok(Self { pgp, session_key, signing_key: &address_key.private_key })
+    }
+
+    /// The parts of `event` as the sync request takes them (`veventHelper.ts`, `getVeventParts`): the shared ones
+    /// (times and the rule signed, the words encrypted) and the calendar's (its status).
+    fn parts(&self, event: &ical::VEvent) -> Result<Value, MailError> {
+        let base = || {
+            let mut part = ical::VEvent::default();
+            part.uid.clone_from(&event.uid);
+            part.dtstamp.clone_from(&event.dtstamp);
+            part
+        };
+        let mut shared_signed = base();
+        shared_signed.dtstart.clone_from(&event.dtstart);
+        shared_signed.dtend.clone_from(&event.dtend);
+        shared_signed.recurrence_id.clone_from(&event.recurrence_id);
+        shared_signed.rrule.clone_from(&event.rrule);
+        shared_signed.exdates.clone_from(&event.exdates);
+        shared_signed.organizer.clone_from(&event.organizer);
+        shared_signed.sequence.clone_from(&event.sequence);
+
+        let mut shared_encrypted = base();
+        shared_encrypted.created.clone_from(&event.created);
+        shared_encrypted.description.clone_from(&event.description);
+        shared_encrypted.summary.clone_from(&event.summary);
+        shared_encrypted.location.clone_from(&event.location);
+
+        let mut calendar_signed = base();
+        calendar_signed.exdates.clone_from(&event.exdates);
+        calendar_signed.status = event.status;
+        calendar_signed.transp = event.transp;
+
+        Ok(json!({
+            "SharedEventContent": [self.signed(shared_signed)?, self.sealed(shared_encrypted)?],
+            "CalendarEventContent": [self.signed(calendar_signed)?],
+            "Attendees": [],
+        }))
+    }
+
+    fn signed(&self, part: ical::VEvent) -> Result<Value, MailError> {
+        let ics = ics(part);
+        let signature = self.signature(&ics)?;
+        Ok(json!({ "Type": SIGNED, "Data": ics, "Signature": signature }))
+    }
+
+    fn sealed(&self, part: ical::VEvent) -> Result<Value, MailError> {
+        let ics = ics(part);
+        let signature = self.signature(&ics)?;
+        let encrypted = self.pgp.new_encryptor().with_session_key_ref(&self.session_key).encrypt(&ics).map_err(sdk)?;
+        let data = BASE64_STANDARD.encode(encrypted.as_data_packet());
+        Ok(json!({ "Type": ENCRYPTED_AND_SIGNED, "Data": data, "Signature": signature }))
+    }
+
+    fn signature(&self, ics: &str) -> Result<String, MailError> {
+        let signature = self
+            .pgp
+            .new_signer()
+            .with_signing_key(self.signing_key)
+            .sign_detached(ics.as_bytes(), DataEncoding::Armor)
+            .map_err(sdk)?;
+        String::from_utf8(signature).map_err(sdk)
+    }
+}

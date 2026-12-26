@@ -59,6 +59,13 @@ usage:
                                 reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars
   cera-dev week <account>       this week's occurrences in every calendar, in the local zone
+  cera-dev create-event <account> <calendar> <title> <start> <end>
+                                makes an event: 2026-12-28T10:00[Europe/Copenhagen] (or in the
+                                local zone without one), or 2026-12-28 for all day
+  cera-dev update-event <account> <calendar> <event> <title> <start> <end>
+                                changes an event the same way
+  cera-dev delete-event <account> <calendar> <event>
+                                deletes an event
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
@@ -122,6 +129,11 @@ fn main() -> ExitCode {
         },
         ["calendars", account] => run(calendars(account)),
         ["week", account] => run(week(account)),
+        ["create-event", account, calendar, title, start, end] => run(create_event(account, calendar, None, title, start, end)),
+        ["update-event", account, calendar, event, title, start, end] => {
+            run(create_event(account, calendar, Some(event), title, start, end))
+        }
+        ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
         ["calendar-changes", account, calendar] => run(calendar_changes(account, calendar, None)),
         ["calendar-changes", account, calendar, since] => run(calendar_changes(account, calendar, Some(since))),
         ["read", account, id] => match id.parse() {
@@ -539,9 +551,54 @@ async fn week(which: &str) -> Result<(), String> {
         };
         let repeats = if event.recurring { " (repeats)" } else { "" };
         let place = event.location.map(|place| format!(" at {place}")).unwrap_or_default();
-        println!("{when}  {}{place}{repeats}", event.summary);
+        println!("{when}  {}{place}{repeats}  [{} {}]", event.summary, event.calendar_id, event.event_id);
     }
     Ok(())
+}
+
+/// Makes the event, or changes `event`, from the command line's words.
+async fn create_event(
+    which: &str,
+    calendar: &str,
+    event: Option<&str>,
+    title: &str,
+    start: &str,
+    end: &str,
+) -> Result<(), String> {
+    use cera_core::calendar::{EventFields, When};
+    // A date alone is all day; jiff would read a date out of a date and time as well, so look for the time.
+    let day = |text: &str| if text.contains('T') { None } else { text.parse::<jiff::civil::Date>().ok() };
+    let when = match (day(start), day(end)) {
+        (Some(first), Some(last)) => When::AllDay { first, last },
+        _ => {
+            let at = |text: &str| -> Result<jiff::Zoned, String> {
+                if let Ok(zoned) = text.parse::<jiff::Zoned>() {
+                    return Ok(zoned);
+                }
+                let local: jiff::civil::DateTime = text.parse().map_err(|error| format!("{text}: {error}"))?;
+                let zone = jiff::tz::TimeZone::system();
+                if zone.iana_name().is_none() {
+                    return Err(format!("{text}: the system's zone has no name; add one, as {text}[Europe/Copenhagen]"));
+                }
+                local.to_zoned(zone).map_err(|error| error.to_string())
+            };
+            When::Timed { start: at(start)?, end: at(end)? }
+        }
+    };
+    let fields = EventFields { title: title.to_owned(), location: String::new(), description: String::new(), when };
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    match event {
+        None => println!("{}", account.create_event(calendar, &fields).await.map_err(|error| error.to_string())?),
+        Some(event) => account.update_event(calendar, event, &fields).await.map_err(|error| error.to_string())?,
+    }
+    Ok(())
+}
+
+async fn delete_event(which: &str, calendar: &str, event: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.delete_event(calendar, event).await.map_err(|error| error.to_string())
 }
 
 async fn calendar_changes(which: &str, calendar: &str, since: Option<&str>) -> Result<(), String> {

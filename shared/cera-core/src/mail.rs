@@ -71,6 +71,9 @@ pub enum MailError {
     /// Proton delivered the message already: its undo-send delay ran out.
     #[error("the send can no longer be undone")]
     TooLateToUndo,
+    /// Something Cera cannot do yet, named for the window.
+    #[error("Cera cannot do this yet: {0}")]
+    Unsupported(&'static str),
 }
 
 impl MailError {
@@ -80,7 +83,7 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo => false,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) => false,
         }
     }
 }

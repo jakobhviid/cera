@@ -377,6 +377,11 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   and month views are custom drawing on both platforms; no toolkit has them. Being custom, they are made accessible
   on purpose: each event is an accessible element with its title, time and calendar, in reading order, and the views
   work from the keyboard alone (GTK's accessible API, AppKit's accessibility elements).
+- **Writing an event** is the web calendar's one request (`calendar/v1/{id}/events/sync`): the event split into the
+  parts Proton keeps (the times and rule signed in the clear for Proton's server, the title, place and description
+  encrypted with the event's session key, the calendar's status signed), each a calendar of its own, signed with the
+  member's address key; the session key goes to Proton once, encrypted to the calendar's key, and a change reuses
+  it. Zones are named by TZID alone, as the web calendar writes them (`cera_core::calendar::edit`).
 - **Invitations:** sent and answered as encrypted mail through the SDK's sending, the attendee's answer applied to the
   event.
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
