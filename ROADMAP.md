@@ -10,11 +10,16 @@ Contacts reached through Proton's SDK, encrypted stores, the action queue, the f
 window's first four steps (below, M2): the sidebar with merged places, the list (conversations, merged accounts,
 sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
 newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
-selection) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). The
+selection) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). Cera's
+icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
 Mac app, the Calendar and Contacts windows, the composer and packaging beyond the Linux tarball are not built.
 
-**Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit), beside the
-app icon, which the maintainer made a high priority (`linux/packaging/icons/`, drawn in its own session):
+**Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
+and 202612261752, with the icon), each a pre-release with its tarball, and `jakobhviid/tap/cera@beta` on the newest.
+The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` once the maintainer says so; its notes
+come from the commit subjects (Conventional Commits from 0.1.0 on).
+
+**Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **Move to… and Label As…** as searchable pickers on Go To's engine (Ctrl+Shift+M, Ctrl+B), with "New Folder…"
    and "New Label…" at their foot (DESIGN.md, "Go To and the keyboard").
 2. **The composer** (step 5): a new message in its own window, the inline reply at the top of the conversation,
