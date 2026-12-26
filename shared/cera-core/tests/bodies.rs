@@ -5,7 +5,7 @@ mod common;
 
 use cera_core::bodies::{Notice, Showing};
 use common::FakeProton;
-use mail_api::services::proton::response_data::{Message as ApiMessage, MessageCount};
+use mail_api::services::proton::response_data::{MailSettings as ApiMailSettings, Message as ApiMessage, MessageCount};
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::message_body::{
     message_body_test_addresses, message_body_test_message_simple, message_body_test_params,
@@ -56,16 +56,24 @@ fn encrypted_with<P: PGPProviderSync>(provider: &P, html: &str) -> ApiMessage {
     message
 }
 
-/// The one message in the inbox, opened as `showing` says.
-async fn opening(html: &str, showing: Showing) -> cera_core::bodies::Opened {
-    let message = message_with(html);
+/// An account with `message` in its inbox, its mail settings as `settings` changes them.
+async fn inbox_holding(message: &ApiMessage, settings: impl FnOnce(&mut ApiMailSettings)) -> FakeProton {
+    let mut mail_settings = message_body_test_params().mail_settings.expect("mail settings");
+    settings(&mut mail_settings);
     let params = mail_common::test_utils::init::Params {
         message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
+        mail_settings: Some(mail_settings),
         ..message_body_test_params()
     };
     let fake = FakeProton::with(params).await;
     fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
     fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    fake
+}
+
+/// The one message in the inbox, opened as `showing` says.
+async fn opening(html: &str, showing: Showing) -> cera_core::bodies::Opened {
+    let fake = inbox_holding(&message_with(html), |_| {}).await;
     let (_core, account) = fake.sign_in().await;
     let inbox = account.inbox(10, WAIT).await.expect("the inbox");
     account.open(inbox[0].id, showing).await.expect("opened")
@@ -101,4 +109,19 @@ async fn a_quote_is_left_out_until_asked_for() {
     let shown = opening(html, Showing { quote: true, ..Showing::default() }).await;
     assert!(!shown.quote_hidden);
     assert!(shown.html.contains("Earlier words."), "{}", shown.html);
+}
+
+/// A remote picture comes through Proton's image proxy when the person has it on, over `https`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_picture_comes_through_protons_proxy() {
+    let message = message_with(&format!("<img src=\"{PICTURE}\">"));
+    // Proton's flag for the proxy being on is 2.
+    let fake = inbox_holding(&message, |settings| settings.image_proxy = 2).await;
+    fake.proton.mock_proxy_img(PICTURE, vec![1, 2, 3], "image/png").await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+
+    let picture = account.picture(inbox[0].id, &PICTURE.replace("https:", "http:")).await.expect("the picture");
+    assert_eq!(picture, cera_core::bodies::Picture { data: vec![1, 2, 3], mime: "image/png".to_owned() });
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 1);
 }

@@ -5,6 +5,7 @@
 use mail_common::datatypes::LocalMessageId;
 use mail_common::datatypes::message_banner::MessageBanner;
 use mail_common::decrypted_message::TransformOpts;
+use mail_common::ImagePolicy;
 use mail_common::models::Message;
 
 use crate::core::OpenAccount;
@@ -77,7 +78,25 @@ impl From<MessageBanner> for Notice {
     }
 }
 
+/// A picture in a body, for the window's own URL scheme: its bytes and type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub data: Vec<u8>,
+    pub mime: String,
+}
+
 impl OpenAccount {
+    /// A picture the opened body of message `id` asks for at `url`: one sent inside the message (`cid:`), or one
+    /// from the web, through Proton's image proxy when the person has it on (and over `https`), as the web app
+    /// loads it. A window asks only for what [`Opened::html`] shows, so remote pictures come only once the person
+    /// let them ([`Showing::remote_content`]). An empty `url` (a picture hidden) gives no bytes.
+    pub async fn picture(&self, id: u64, url: &str) -> Result<Picture, MailError> {
+        let context = self.context();
+        let (_, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+        let loaded = body.load_image(context, url, ImagePolicy::Safe).await.map_err(sdk)?;
+        Ok(Picture { data: loaded.data, mime: loaded.mime })
+    }
+
     /// A message's body, cleaned, with its notices; fetched from Proton when the SDK has not got it yet.
     pub async fn open(&self, id: u64, showing: Showing) -> Result<Opened, MailError> {
         let context = self.context();
