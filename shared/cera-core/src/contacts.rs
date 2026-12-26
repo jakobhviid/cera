@@ -17,9 +17,11 @@ use crate::mail::{MailError, sdk};
 
 mod edit;
 mod groups;
+mod picture;
 mod vcard;
 pub use edit::ContactFields;
 pub use groups::{AddressGroups, ContactGroupRow};
+pub use picture::PictureLoad;
 
 /// One contact in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]

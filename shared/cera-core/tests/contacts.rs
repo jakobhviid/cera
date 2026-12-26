@@ -271,3 +271,43 @@ async fn contact_groups_are_made_filled_and_deleted() {
     account.delete_contact_group("g-work").await.expect("deleted");
     assert_eq!(groups(&account).await, [("Friends".to_owned(), 0)]);
 }
+
+/// A contact's picture on the web comes through Proton's image proxy when the person has it on, the proxy's empty
+/// answer saying it could not get it; only `http(s)` pictures load; and whether a window shows one at once follows
+/// the person's remote-content setting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_picture_comes_through_protons_proxy() {
+    use cera_core::contacts::PictureLoad;
+    use mail_common::test_utils::init::DEFAULT_MAIL_SETTINGS;
+    let mut params = message_body_test_params();
+    let mut settings = DEFAULT_MAIL_SETTINGS.clone();
+    settings.image_proxy = 2; // `ImageProxy::ENABLED`: with it off, the SDK would ask the site itself.
+    settings.hide_remote_images = true;
+    params.mail_settings = Some(settings);
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+    assert!(!account.shows_remote_pictures().await, "remote content asked for first");
+
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .and(wiremock::matchers::query_param("Url", "https://example.com/bob.jpg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(b"jpeg".to_vec()))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let picture = account.remote_contact_picture("http://example.com/bob.jpg", PictureLoad::AsSet).await.expect("loaded");
+    let picture = picture.expect("through the proxy, over https");
+    assert_eq!((picture.data.as_slice(), picture.mime.as_str()), (&b"jpeg"[..], "image/jpeg"));
+
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .and(wiremock::matchers::query_param("Url", "https://example.com/gone.jpg"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(fake.server())
+        .await;
+    let gone = account.remote_contact_picture("https://example.com/gone.jpg", PictureLoad::AsSet).await.expect("asked");
+    assert_eq!(gone, None, "the proxy could not get it");
+
+    assert!(account.remote_contact_picture("file:///etc/passwd", PictureLoad::Direct).await.is_err());
+    assert!(account.remote_contact_picture("cid:part1", PictureLoad::AsSet).await.is_err());
+}

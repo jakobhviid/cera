@@ -83,6 +83,9 @@ usage:
                                 ones, or the series from it; prints the ID of the event that says it
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
+  cera-dev remote-picture <account> <url> [direct]
+                                a contact's picture on the web, through Proton's image proxy if
+                                the account has it on (or from the site with direct): its type and size
   cera-dev contact <account> <id>
                                 one contact's card
   cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> ...]
@@ -194,6 +197,8 @@ fn main() -> ExitCode {
         ["contract", account] => run(contract(account, false)),
         ["contract", account, "record"] => run(contract(account, true)),
         ["contacts", account] => run(contacts(account)),
+        ["remote-picture", account, url] => run(remote_picture(account, url, false)),
+        ["remote-picture", account, url, "direct"] => run(remote_picture(account, url, true)),
         ["contact", account, id] => match id.parse() {
             Ok(id) => run(contact(account, id)),
             Err(_) => fail(format!("not a contact ID: {id}")),
@@ -848,6 +853,19 @@ async fn move_event(which: &str, calendar: &str, event: &str, to: &str) -> Resul
     let core = open().await?;
     let account = open_account(&core, which).await?;
     println!("{}", account.move_event(calendar, event, to).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn remote_picture(which: &str, url: &str, direct: bool) -> Result<(), String> {
+    use cera_core::contacts::PictureLoad;
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    println!("shown without asking: {}", account.shows_remote_pictures().await);
+    let how = if direct { PictureLoad::Direct } else { PictureLoad::AsSet };
+    match account.remote_contact_picture(url, how).await.map_err(|error| error.to_string())? {
+        Some(picture) => println!("{}, {} bytes", picture.mime, picture.data.len()),
+        None => println!("the proxy could not get it"),
+    }
     Ok(())
 }
 
