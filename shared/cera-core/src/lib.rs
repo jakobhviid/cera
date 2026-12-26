@@ -15,6 +15,7 @@ pub mod api;
 pub mod bodies;
 pub mod calendar;
 pub mod composer;
+pub mod contract;
 pub mod contacts;
 pub mod drafts;
 pub mod core;

@@ -1,0 +1,124 @@
+{
+  "Code": "number",
+  "UserSettings": {
+    "2FA": {
+      "Allowed": "number",
+      "Enabled": "number",
+      "ExpirationTime": "null",
+      "MaxRegisteredKeys": "number",
+      "RegisteredKeys": [],
+      "U2FKeys": []
+    },
+    "AIAssistantFlags": "number",
+    "AppWelcome": {
+      "Calendar": [
+        "string"
+      ],
+      "Mail": [
+        "string"
+      ]
+    },
+    "BreachAlerts": {
+      "Eligible": "number",
+      "EmailNotifications": "number",
+      "Value": "number"
+    },
+    "Checklists": [
+      "string"
+    ],
+    "CrashReports": "number",
+    "DateFormat": "number",
+    "Density": "number",
+    "DeviceRecovery": "number",
+    "EarlyAccess": "number",
+    "Email": {
+      "Notify": "number",
+      "Reset": "number",
+      "Status": "number",
+      "UpdateTime": "null",
+      "Value": "null"
+    },
+    "EmailLastVerifiedTime": "null",
+    "EmergencyContactsLastModifiedTime": "null",
+    "Flags": {
+      "DisplayTrialEndModal": "number",
+      "EdmOptOut": "number",
+      "Fido2CredentialsPinOptIn": "number",
+      "PasswordReminderOptOut": "number",
+      "SupportPgpV6Keys": "number",
+      "Welcomed": "number"
+    },
+    "HideSidePanel": "number",
+    "HighSecurity": {
+      "Eligible": "number",
+      "SummaryEmail": "number",
+      "Value": "number"
+    },
+    "InvoiceText": "string",
+    "LastAuthenticationTime": "number",
+    "LastPasswordReminderTime": "number",
+    "LastPasswordValidatedTime": "null",
+    "Locale": "string",
+    "LogAuth": "number",
+    "LoginIdentifierPolicy": "number",
+    "Mnemonic": {
+      "LastValidateTime": "number",
+      "UpdateTime": "number"
+    },
+    "News": "number",
+    "NextPasswordReminderTime": "number",
+    "OrganizationPolicy": {
+      "Enforced": "number"
+    },
+    "Password": {
+      "ExpirationTime": "null",
+      "Mode": "number"
+    },
+    "PasswordMode": "number",
+    "Phone": {
+      "Notify": "number",
+      "Reset": "number",
+      "Status": "number",
+      "UpdateTime": "null",
+      "Value": "null"
+    },
+    "PhoneLastVerifiedTime": "null",
+    "ProductDisabled": {
+      "Authenticator": "number",
+      "Drive": "number",
+      "Lumo": "number",
+      "Mail": "number",
+      "Meet": "number",
+      "Pass": "number",
+      "Spaces": "number",
+      "VPN": "number",
+      "Wallet": "number"
+    },
+    "QrCodeSignInLastModifiedTime": "null",
+    "RecoveryContactsLastModifiedTime": "null",
+    "RecoveryProgressCounter": "null",
+    "Referral": {
+      "Eligible": "boolean",
+      "Link": "string",
+      "Links": {
+        "b2c": "string",
+        "b2c2b": "string"
+      }
+    },
+    "SessionAccountRecovery": "number",
+    "SignedInResetLastModifiedTime": "null",
+    "TOTP": "number",
+    "Telemetry": "number",
+    "Theme": "null",
+    "ThemeType": "number",
+    "TimeFormat": "number",
+    "TwoFactor": "number",
+    "UsedClientFlags": "number",
+    "UsedClients": [
+      "string"
+    ],
+    "WeekStart": "number",
+    "Welcome": "number",
+    "WelcomeFlag": "number"
+  }
+}

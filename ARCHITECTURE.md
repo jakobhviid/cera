@@ -463,6 +463,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 - **Contract checks against the lab's Proton accounts:** two throwaway accounts the maintainer made, run locally with
   `cera-dev` and the contract tests, never against a person's own account. A kept session is reused, so a run does not
   sign in again (AGENTS.md). Sending between the two accounts covers invitations and shared calendars.
+  `cera-dev contract <account>` makes each read Cera builds itself once, reads each answer with Cera's type, and
+  compares its shape (keys and JSON types, never a value, so the recording can be committed) with the one in
+  `shared/cera-core/tests/contract/`; `record` writes them anew after a change has been looked at. The tests check
+  their mocks against the same shapes (`contract::fits`): a mock may leave keys out, never invent one.
 - **Mocks in Rust for tests that must not touch Proton,** with what the SDK already has for its own tests: wiremock
   mocks and fixtures (the `test-utils` and `mocks` features; conversations, the scroller, v6 events, drafts and
   sending, contacts, calendar requests) and `muon`'s small SRP server. The SDK is pointed at them with

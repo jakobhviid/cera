@@ -248,3 +248,28 @@ async fn a_repeating_event_with_reminders_reads_back_as_written() {
     let refused = EventFields { repeat: Some("FREQ=SOMETIMES".to_owned()), ..weekly };
     assert!(account.create_event(CALENDAR, &refused).await.is_err(), "a rule that is not one");
 }
+
+/// The calendar mocks fit the shapes of Proton's real answers, recorded from a lab account (`cera-dev contract`): a
+/// key a mock has that Proton never sent, or a type Proton never used, is a drift to fix in the mock.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mocks_fit_protons_recorded_answers() {
+    let fits = |name: &str, mock: Value| {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
+        let recorded = cera_core::contract::recorded(&folder, name).expect("a recorded shape");
+        let drift = cera_core::contract::fits(&recorded, &cera_core::contract::shape(&mock));
+        assert!(drift.is_empty(), "{name}: {drift:?}");
+    };
+    let mut bootstrap = serde_json::to_value(bootstrap()).expect("JSON");
+    bootstrap["Code"] = json!(1000);
+    fits("calendar-bootstrap", bootstrap);
+
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let made = fields("Lab review", 10, 11);
+    let made = EventFields { reminders: Some(vec![cera_core::calendar::Reminder { minutes_before: 10, by_email: false }]), ..made };
+    account.create_event(CALENDAR, &made).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    fits("calendar-events", json!({ "Code": 1000, "Events": [event], "More": 0 }));
+    fits("calendar-event", json!({ "Code": 1000, "Event": event }));
+}

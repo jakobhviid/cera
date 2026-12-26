@@ -1,0 +1,57 @@
+{
+  "CalendarSettings": {
+    "CalendarID": "string",
+    "DefaultEventDuration": "number",
+    "DefaultFullDayNotifications": [
+      {
+        "Trigger": "string",
+        "Type": "number"
+      }
+    ],
+    "DefaultPartDayNotifications": [
+      {
+        "Trigger": "string",
+        "Type": "number"
+      }
+    ],
+    "ID": "string",
+    "MakesUserBusy": "number"
+  },
+  "Code": "number",
+  "Keys": [
+    {
+      "CalendarID": "string",
+      "Flags": "number",
+      "ID": "string",
+      "PassphraseID": "string",
+      "PrivateKey": "string"
+    }
+  ],
+  "Members": [
+    {
+      "AddressID": "string",
+      "CalendarID": "string",
+      "Color": "string",
+      "Description": "string",
+      "Display": "number",
+      "Email": "string",
+      "Flags": "number",
+      "ID": "string",
+      "Name": "string",
+      "Permissions": "number",
+      "Priority": "number"
+    }
+  ],
+  "Passphrase": {
+    "CalendarID": "string",
+    "Flags": "number",
+    "ID": "string",
+    "MemberPassphrases": [
+      {
+        "MemberID": "string",
+        "Passphrase": "string",
+        "Signature": "string"
+      }
+    ]
+  }
+}

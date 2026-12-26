@@ -9,7 +9,13 @@ keeps it).
 Left:
 - **The API itself:** contract tests that make the requests Cera's mocks stand in for (sign-in, calendar, alarms)
   against the lab accounts and compare the answers' shapes with the mocks', so a change at Proton's servers shows
-  before a person meets it. Needs the lab accounts.
+  before a person meets it. The reads Cera builds itself done (2026-12-26, `cera_core::contract`, `cera-dev
+  contract <account> [record]`): settings, calendars, a calendar's bootstrap, events, one event, its change log and
+  alarms, eight reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
+  with the one recorded in `shared/cera-core/tests/contract/`; the calendar tests check their mocks fit the
+  recorded shapes. Recorded from lab account A, and clean on a second run. Left: the SDK's own requests (sign-in,
+  mail; Proton's SDK carries those, and its updates through `cera-upstream`), and Cera's writes (an event's sync, a
+  contact's cards), checked by hand against lab account A so far.
 - **Which SDK revisions to follow:** decided 2026-12-25, Proton's release tags (`mail-uniffi-v…`), never `main`
   between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
   (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears (`third_party/README.md`).
@@ -253,7 +259,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - Proton's rate limits for the event loop with several accounts.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
-- The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields as WebClients reads them, that
+- The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
+  `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`); left: that
   `Occurrence` keeps the trigger on the clock across a change to summer time as `cera_calendar::alarms` assumes, and
   the alarm changes in a calendar's events.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those

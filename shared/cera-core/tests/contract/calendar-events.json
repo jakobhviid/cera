@@ -1,0 +1,57 @@
+{
+  "Code": "number",
+  "Events": [
+    {
+      "AddressID": "null",
+      "AddressKeyPacket": "null",
+      "Attendees": [],
+      "AttendeesEvents": [],
+      "AttendeesInfo": {
+        "Attendees": [],
+        "Code": "number",
+        "MoreAttendees": "number"
+      },
+      "CalendarEvents": [
+        {
+          "Author": "string",
+          "Data": "string",
+          "Signature": "string",
+          "Type": "number"
+        }
+      ],
+      "CalendarID": "string",
+      "CalendarKeyPacket": "null",
+      "Color": "null",
+      "CreateTime": "number",
+      "EndTime": "number",
+      "EndTimezone": "string",
+      "Exdates": [],
+      "FullDay": "number",
+      "ID": "string",
+      "IsOrganizer": "number",
+      "IsPersonalSingleEdit": "boolean",
+      "IsProtonProtonInvite": "number",
+      "LastEditTime": "number",
+      "ModifyTime": "number",
+      "NotificationOccurrences": [],
+      "Notifications": "null",
+      "Permissions": "number",
+      "RRule": "null|string",
+      "RecurrenceID": "null",
+      "SharedEventID": "string",
+      "SharedEvents": [
+        {
+          "Author": "string",
+          "Data": "string",
+          "Signature": "string",
+          "Type": "number"
+        }
+      ],
+      "SharedKeyPacket": "string",
+      "StartTime": "number",
+      "StartTimezone": "string",
+      "UID": "string"
+    }
+  ],
+  "More": "number"
+}

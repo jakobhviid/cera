@@ -11,7 +11,7 @@ use crate::mail::{MailError, sdk};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Answer {
+pub(crate) struct Answer {
     user_settings: ApiUserSettings,
 }
 

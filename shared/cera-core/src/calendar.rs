@@ -51,7 +51,7 @@ const PAGE_SIZE: &str = "100";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Calendars {
+pub(crate) struct Calendars {
     calendars: Vec<RawCalendar>,
 }
 
@@ -72,7 +72,7 @@ struct RawMember {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct EventsPage {
+pub(crate) struct EventsPage {
     events: Vec<CalendarEvent>,
     more: u8,
 }
@@ -248,7 +248,7 @@ impl OpenAccount {
         })
     }
 
-    async fn calendar_get(&self, path: &str) -> Result<serde_json::Value, MailError> {
+    pub(crate) async fn calendar_get(&self, path: &str) -> Result<serde_json::Value, MailError> {
         let request = crate::api::get(path, &[]).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         response.ok().map_err(sdk)?.into_body_json().map_err(sdk)

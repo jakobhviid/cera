@@ -1,0 +1,15 @@
+{
+  "Alarms": [
+    {
+      "Action": "number",
+      "CalendarID": "string",
+      "EventID": "string",
+      "EventOccurrence": "number",
+      "ID": "string",
+      "MemberID": "string",
+      "Occurrence": "number",
+      "Trigger": "string"
+    }
+  ],
+  "Code": "number"
+}

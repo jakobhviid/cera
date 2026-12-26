@@ -85,6 +85,9 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+  cera-dev contract <account> [record]
+                                Proton's answers to Cera's own requests against the recorded shapes (lab accounts
+                                only); record writes the shapes anew
   cera-dev diagnostics <account> [on|off]
                                 whether the account lets Proton collect usage diagnostics, or change it
   cera-dev poll-interval <account> <seconds> <for> <then> <for>
@@ -160,6 +163,8 @@ fn main() -> ExitCode {
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
         ["senders", account] => run(senders(account)),
+        ["contract", account] => run(contract(account, false)),
+        ["contract", account, "record"] => run(contract(account, true)),
         ["contacts", account] => run(contacts(account)),
         ["contact", account, id] => match id.parse() {
             Ok(id) => run(contact(account, id)),
@@ -688,6 +693,44 @@ async fn delete_event(which: &str, calendar: &str, event: &str) -> Result<(), St
     let core = open().await?;
     let account = open_account(&core, which).await?;
     account.delete_event(calendar, event).await.map_err(|error| error.to_string())
+}
+
+/// Where the core's tests keep the recorded shapes.
+fn shapes() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/cera-core/tests/contract")
+}
+
+async fn contract(which: &str, record: bool) -> Result<(), String> {
+    use cera_core::contract::{Difference, compare, recorded, written};
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let probes = account.contract().await.map_err(|error| error.to_string())?;
+    let folder = shapes();
+    let mut broken = false;
+    for probe in &probes {
+        println!("{}  ({})", probe.name, probe.request);
+        if let Some(why) = &probe.unreadable {
+            broken = true;
+            println!("  Cera cannot read it: {why}");
+        }
+        match recorded(&folder, probe.name) {
+            Some(old) => {
+                for difference in compare(&old, &probe.shape) {
+                    broken |= !matches!(difference, Difference::New(_));
+                    println!("  {difference}");
+                }
+            }
+            None => println!("  no recorded shape"),
+        }
+        if record {
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            std::fs::write(folder.join(format!("{}.json", probe.name)), written(&probe.shape)).map_err(|error| error.to_string())?;
+        }
+    }
+    if record {
+        println!("Recorded {} shapes.", probes.len());
+    }
+    if broken && !record { Err("Proton's answers moved from the recorded shapes".into()) } else { Ok(()) }
 }
 
 async fn senders(which: &str) -> Result<(), String> {

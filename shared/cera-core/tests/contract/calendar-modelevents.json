@@ -1,0 +1,6 @@
+{
+  "CalendarModelEventID": "string",
+  "Code": "number",
+  "More": "number",
+  "Refresh": "number"
+}
