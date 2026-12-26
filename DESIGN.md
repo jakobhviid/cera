@@ -175,7 +175,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   account's place); New Message; the search
   field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
   active while it hides anything.
-- **A row:** an avatar (32 points: the sender's initials, Proton's sender picture where it has one), sender
+- **A row:** an avatar (32 points; "Sender pictures" below), sender
   (recipients in Sent and Drafts) with the conversation's count beside it as a pill (a bare number would read as
   an unread count; Proton's and Apple's mail apps draw it so), time at the end in the desktop's clock format (GNOME's
   setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac): the time
@@ -199,6 +199,48 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   and a bottom action bar for touch. No swipes: GTK lists have no swipe-action pattern.
 - **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:
   archive or trash; chosen in Settings; never deletes for good).
+
+### Sender pictures
+
+Who sent a message, at a glance, for big companies and small ones alike (maintainer, 2026-12-26). The picture is the
+first of these that the rules below allow:
+
+1. **The contact's photo**, when a contact with that exact address has one: the person's own data at Proton, and the
+   way to fix any sender, since it shows in Proton's apps too. A photo given as a web address loads through Proton's
+   proxy or not at all.
+2. **Proton's logo** (its logo service, BIMI among its sources), with a **verified mark** on the avatar's corner: the
+   one picture Proton vouches for.
+3. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
+   the basics).
+4. **The domain's website icon**, so small companies one knows have theirs too.
+5. **Initials**, in libadwaita's colours.
+
+The rules, since a picture that vouches for an identity nobody checked helps phishing. A picture says two things:
+that the mail comes from its domain, which Proton checks (DMARC), and that the domain is the company one thinks,
+which only a certificate (Proton's logo) or one's own history with it shows. So:
+
+1. **Authenticated or nothing.** Any picture but initials needs the message to have passed its domain's DMARC check
+   (or to be Proton-to-Proton mail), and Proton not to have marked it phishing or spam.
+2. **Website icons and the registry only for domains one knows:** someone at the domain is a contact, one has
+   written to it, or it mailed one earlier (outside Spam). A company's first message shows initials, its later ones
+   its icon. A new domain never gets a picture, however good the icon it copied.
+3. **A lookalike gets a warning, never a picture:** a domain one does not know that nearly matches one one knows or
+   one with a verified logo (a letter swapped or turned into a digit, a confusable character, the name with words
+   added: `paypa1.com`, `paypal-support.com`). The conversation says "This looks like paypal.com, but is not."
+4. **Only the verified logo is marked.** Website icons, registry icons and contact photos show plainly. The lock and
+   Proton's verdict stay the trust signals; the picture never replaces the address.
+5. **Shared mail providers never give a domain icon** (gmail.com, outlook.com, proton.me and the like): their
+   senders are millions of people.
+6. **The display name counts for nothing.** "PayPal <x@random.com>" is judged by random.com alone.
+7. **A domain is its organisation:** `mail.shop.dk` is `shop.dk`, by the public list of domain suffixes (so
+   `amazon.co.uk` is one).
+
+Fetching: through Proton's image proxy, never from the person's computer, so no sender learns who read its mail or
+from where; when a row first shows, kept for a month, and its absence kept as well, so a domain is asked about at
+most once a month. Proton's "hide sender images" setting turns off every picture but contact photos. Whether one
+knows a domain is answered from the contacts and two small questions to Proton per domain (its earliest message to
+one, and whether one wrote to it), kept on this computer and asked again at most daily while the answer is no. All
+of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself").
 
 ### The conversation
 

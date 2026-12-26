@@ -91,6 +91,10 @@ listview.cera-places > row .cera-section-toggle { transition: opacity 150ms ease
 listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:not(.closed) { opacity: 0; }
 /* A conversation's count of messages, as a pill (DESIGN.md, \"The list\"). */
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
+/* Proton's verified mark on a sender's avatar (DESIGN.md, \"Sender pictures\"): the accent's check in a ring of the
+   window's colour, so it stands off any picture. */
+.cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;
+  box-shadow: 0 0 0 2px @window_bg_color; }
 ";
 
 fn style() {

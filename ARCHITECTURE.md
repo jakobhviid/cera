@@ -368,6 +368,16 @@ opened, a week never fetched) pretends to work.
   platform shows it in its web view with JavaScript off and no network at all; inline pictures are served from the
   core through a custom URL scheme. Remote pictures load only when the person allows it, fetched by the core through
   Proton's image proxy (the SDK's `image_loader`, which the web app's proxy matches) and served the same way.
+- **Sender pictures** are the core's (`cera_core::senders`, DESIGN.md, "Sender pictures"): it reads the message's
+  flags from the store, so a picture shows only for mail that passed its domain's DMARC check (or came between
+  Proton addresses) and that Proton has not flagged. It tries the contact's photo, then Proton's logo
+  (`image_for_sender`, which keeps the logo itself and honours "hide sender images"), then Cera's registry (empty for
+  now), then the domain's website icon, fetched through Proton's image proxy (`/core/v4/images`) only for a domain
+  the person knows. Whether they know one comes from the contacts and two searches per domain (sent mail to it, and
+  earlier mail from it), asked again at most daily while the answer is no. The caches sit under the cache folder:
+  `sender-icons/` (a month, absences too) and `senders/<hash of the account>/known.json`. A look-up asks Proton at most
+  twice at once, and one domain only once at a time. The window keeps what it drew for the process; "no picture" is
+  asked again after ten minutes, in case Cera was offline.
 - **The composer's document is Rust's:** a small model (paragraphs, bold, italic, underline, links, lists, inline
   pictures) for what the person writes, which converts to and from HTML in the core. The platform edits it natively:
   `GtkTextView` with tags on GNOME, `NSTextView` on the Mac. One converter means a message written on either looks

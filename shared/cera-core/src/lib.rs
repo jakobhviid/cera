@@ -28,6 +28,7 @@ pub mod pace;
 mod scroll;
 pub mod places;
 pub mod problem;
+pub mod senders;
 pub mod settings;
 pub mod sign_in;
 mod stores;

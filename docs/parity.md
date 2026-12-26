@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 16 | 0 |
-| Partly | 8 | 0 |
-| Designed | 155 | 155 |
+| Built | 18 | 0 |
+| Partly | 7 | 0 |
+| Designed | 155 | 156 |
 | Not built | 3 | 20 |
 | N/A | 8 | 15 |
 
-Of the 190 rows, 25 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 74 **on purpose**, 2
+Of the 191 rows, 26 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 74 **on purpose**, 2
 wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -109,7 +109,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | A message read | Designed | Designed | |
 | The composer | Designed | Designed | |
 | Merged places with a disclosure to each account, shown on hover and focus and while open | Built | Not built | not yet (M3) |
-| Account sections: a heading that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
+| Account sections: a heading with the account's avatar that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |
 | Sent, Drafts and Scheduled name the recipients | Built | Not built | not yet (M3) |
 | Favorites in the sidebar, first nine on keys | Designed | Designed | |
@@ -121,7 +121,8 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
-| Row avatars: the sender's initials, Proton's sender picture where it has one | Partly | Designed | not yet: initials built on GNOME (`AdwAvatar`); Proton's pictures later |
+| Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`) |
+| A lookalike sender's warning in the conversation | Built | Designed | not yet: the Mac |
 | Rows dated: the time today, Yesterday, the weekday, the day, the date | Built | Not built | not yet (M3) |
 | Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
 | Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |

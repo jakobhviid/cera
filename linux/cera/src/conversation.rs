@@ -165,8 +165,21 @@ fn card(
 ) -> gtk::Widget {
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     card.add_css_class("card");
-    let head = head(&message, account_name);
+    // A lookalike's warning (DESIGN.md, "Sender pictures", rule 3), under the head whether the message is open or not.
+    let warning = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).margin_bottom(12).visible(false).build();
+    warning.add_css_class("warning");
+    warning.append(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    let warning_text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
+    warning.append(&warning_text);
+    let told = warning.clone();
+    let head = head(account, &message, account_name, move |shown| {
+        if let Some(domain) = &shown.lookalike {
+            warning_text.set_label(&crate::pictures::lookalike_words(domain));
+            told.set_visible(true);
+        }
+    });
     card.append(&head);
+    card.append(&warning);
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
     card.append(&body);
 
@@ -211,9 +224,18 @@ fn card(
     card.upcast()
 }
 
-/// The head: the sender by name with the address dim, who it went to, and when.
-fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
+/// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. `told` hears
+/// what the picture says, for the lookalike's warning.
+fn head(
+    account: &Arc<OpenAccount>,
+    message: &MessageRow,
+    account_name: Option<String>,
+    told: impl Fn(&crate::pictures::Shown) + 'static,
+) -> gtk::Widget {
     let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
+    let avatar = crate::pictures::avatar(40);
+    avatar.set_valign(gtk::Align::Start);
+    crate::pictures::show(&avatar, account, message, name, told);
     let sender = gtk::Label::builder().label(name.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     sender.add_css_class("heading");
     let address = gtk::Label::builder()
@@ -238,6 +260,7 @@ fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
     who.append(&first);
     who.append(&to);
     let line = gtk::Box::builder().spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
+    line.append(&avatar);
     line.append(&who);
     if let Some(name) = account_name {
         let account = gtk::Label::new(Some(&name));

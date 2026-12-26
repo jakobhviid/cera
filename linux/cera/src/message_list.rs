@@ -42,6 +42,7 @@ impl MessageList {
     ) -> Self {
         let store = gio::ListStore::new::<RowObject>();
         let names = Rc::new(names);
+        let accounts = Rc::new(places.iter().map(|(account, _)| Arc::clone(account)).collect::<Vec<_>>());
         let selection = gtk::SingleSelection::builder().model(&store).autoselect(false).can_unselect(true).build();
         selection.connect_selected_item_notify(move |selection| {
             let Some(object) = selection.selected_item().and_downcast::<RowObject>() else { return };
@@ -50,7 +51,7 @@ impl MessageList {
         });
         let list = gtk::ListView::builder()
             .model(&selection)
-            .factory(&factory(names, recipients))
+            .factory(&factory(names, accounts, recipients))
             .build();
         list.add_css_class("navigation-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
@@ -165,11 +166,11 @@ fn apply(store: &gio::ListStore, taken: Taken) {
 }
 
 /// The row: the sender and the time on one line, the subject under them; unread rows in bold.
-fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListItemFactory {
+fn factory(names: Rc<Vec<Option<String>>>, accounts: Rc<Vec<Arc<OpenAccount>>>, recipients: bool) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let avatar = adw::Avatar::builder().size(32).show_initials(true).valign(gtk::Align::Center).build();
+        let avatar = crate::pictures::avatar(32);
         let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         // A conversation's count of messages as a pill beside its senders, as Proton's and Apple's mail apps show
         // it; a bare number would read as an unread count.
@@ -207,7 +208,7 @@ fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListI
         row.append(&column);
         item.set_child(Some(&row));
     });
-    let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, recipients));
+    let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, &accounts, recipients));
     {
         let draw = Rc::clone(&draw);
         // The row redraws when its item changes in place, through the item it holds now.
@@ -240,7 +241,7 @@ fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListI
 }
 
 /// Fills a row's widgets from its item.
-fn draw(item: &gtk::ListItem, names: &[Option<String>], recipients: bool) {
+fn draw(item: &gtk::ListItem, names: &[Option<String>], accounts: &[Arc<OpenAccount>], recipients: bool) {
     {
         let (Some(object), Some(child)) = (item.item().and_downcast::<RowObject>(), item.child()) else { return };
         let Some(parts) = RowParts::of(&child) else { return };
@@ -256,9 +257,13 @@ fn draw(item: &gtk::ListItem, names: &[Option<String>], recipients: bool) {
             parts.from.set_label(from.unwrap_or("(No Sender)"));
             parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
         }
-        // The avatar is the first sender's (or recipient's), by initials in libadwaita's colours.
+        // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
+        // where the rules allow one (none for recipients, whose mail this is not).
         let first = parts.from.label().split(", ").next().unwrap_or_default().to_owned();
-        parts.avatar.set_text(Some(&first));
+        match accounts.get(feed.account).filter(|_| !recipients) {
+            Some(account) => crate::pictures::show(&parts.avatar, account, row, &first, |_| {}),
+            None => crate::pictures::initials(&parts.avatar, &first),
+        }
         parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
         parts.time.set_label(&when(row.time));
         parts.count.set_label(&row.messages.to_string());
@@ -345,7 +350,7 @@ impl RowObject {
 
 /// The widgets of a row, found again from its widget.
 struct RowParts {
-    avatar: adw::Avatar,
+    avatar: gtk::Overlay,
     from: gtk::Label,
     count: gtk::Label,
     account: gtk::Label,

@@ -33,7 +33,8 @@ enum Mark {
     Icon(&'static str),
     /// A dot in a label's colour (`#rrggbb`).
     Dot(String),
-    None,
+    /// An account's avatar before its section's title: the initials of its label.
+    Avatar(String),
 }
 
 /// One row of the tree.
@@ -270,7 +271,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             name: name.clone(),
             title: name.clone(),
             subtitle: None,
-            mark: Mark::None,
+            mark: Mark::Avatar(name.clone()),
             count: places.folders.iter().map(unread_within).sum(),
             places: Vec::new(),
             recipients: false,
@@ -351,6 +352,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let icon = gtk::Image::new();
         let dot = gtk::Label::builder().width_request(16).build();
+        let avatar = adw::Avatar::builder().size(20).show_initials(true).visible(false).build();
         let name = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let count = gtk::Label::new(None);
         count.add_css_class("dimmed");
@@ -362,6 +364,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let line = gtk::Box::builder().spacing(12).margin_top(3).margin_bottom(3).build();
         line.append(&icon);
         line.append(&dot);
+        line.append(&avatar);
         line.append(&name);
         line.append(&count);
         line.append(&toggle);
@@ -411,22 +414,16 @@ fn factory() -> gtk::SignalListItemFactory {
         let Some(entry) = entry_of(&row) else { return };
         expander.set_list_row(Some(&row));
         let Some(line) = expander.child() else { return };
-        let (Some(icon), Some(dot), Some(name), _, _) = parts(&line) else { return };
+        let (Some(icon), Some(dot), Some(avatar), Some(name), _, _) = parts(&line) else { return };
+        icon.set_visible(matches!(entry.mark, Mark::Icon(_)));
+        dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
+        avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
         match &entry.mark {
-            Mark::Icon(named) => {
-                icon.set_icon_name(Some(named));
-                icon.set_visible(true);
-                dot.set_visible(false);
-            }
+            Mark::Icon(named) => icon.set_icon_name(Some(named)),
             Mark::Dot(color) => {
                 dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
-                dot.set_visible(true);
-                icon.set_visible(false);
             }
-            Mark::None => {
-                icon.set_visible(false);
-                dot.set_visible(false);
-            }
+            Mark::Avatar(label) => avatar.set_text(Some(label)),
         }
         name.set_label(&entry.name);
         let heading = entry.places.is_empty();
@@ -453,7 +450,7 @@ fn factory() -> gtk::SignalListItemFactory {
 fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     let Some(entry) = entry_of(row) else { return };
     let Some(line) = expander.child() else { return };
-    let (_, _, _, Some(count), Some(toggle)) = parts(&line) else { return };
+    let (_, _, _, _, Some(count), Some(toggle)) = parts(&line) else { return };
     let heading = entry.places.is_empty();
     let open = row.is_expanded();
     let shown = entry.count > 0 && (!heading || !open);
@@ -491,16 +488,25 @@ fn heading_above(row: &gtk::TreeListRow) -> bool {
     false
 }
 
-type Parts = (Option<gtk::Image>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Button>);
+type Parts =
+    (Option<gtk::Image>, Option<gtk::Label>, Option<adw::Avatar>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Button>);
 
 /// A row's widgets, found again by their place in its line.
 fn parts(line: &gtk::Widget) -> Parts {
     let icon = line.first_child();
     let dot = icon.as_ref().and_then(gtk::Widget::next_sibling);
-    let name = dot.as_ref().and_then(gtk::Widget::next_sibling);
+    let avatar = dot.as_ref().and_then(gtk::Widget::next_sibling);
+    let name = avatar.as_ref().and_then(gtk::Widget::next_sibling);
     let count = name.as_ref().and_then(gtk::Widget::next_sibling);
     let toggle = count.as_ref().and_then(gtk::Widget::next_sibling);
-    (icon.and_downcast(), dot.and_downcast(), name.and_downcast(), count.and_downcast(), toggle.and_downcast())
+    (
+        icon.and_downcast(),
+        dot.and_downcast(),
+        avatar.and_downcast(),
+        name.and_downcast(),
+        count.and_downcast(),
+        toggle.and_downcast(),
+    )
 }
 
 #[cfg(test)]

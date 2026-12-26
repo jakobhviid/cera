@@ -403,8 +403,15 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   count as a pill, marks on the subject line, time and account small and dim, rows dated Yesterday and by weekday in
   the desktop's clock format (`linux/cera/src/clock.rs`, copied from Vox Nubis), About with the non-affiliation
   notice, and the notice on the sign-in page. Checked on the VM.
-- Left of the review: the account's avatar before its section title (DESIGN.md, "The sidebar"); naming an account ("Work", Settings, Accounts) and its optional tint; Proton's sender pictures
-  in the avatars; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
+- Sender pictures (DESIGN.md, "Sender pictures"; ARCHITECTURE.md, "Mail"): the contact's photo, Proton's logo with
+  the verified mark, the website icon of a domain the person knows, else initials; lookalikes warned in the
+  conversation ("This looks like paypal.com, but is not"); the account's avatar before its section title. Tested
+  against the fake Proton (unchecked senders, a known domain's icon kept, a lookalike of a verified sender); Proton's
+  logo and mark checked on the VM, in the list and the message head. Left: Cera's registry (prepared, empty); the
+  website-icon and lookalike paths seen only in tests (the lab has no outside senders); avatars drawn again when
+  the system turns dark or light (new rows already ask for the right look); a contact's photo changed while Cera
+  runs shows after five minutes; the Mac.
+- Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
   places (queued and failed sends have no row yet); rows drawn again when the clock format changes; the sections'
   open state remembered across runs (with Favorites, above).
 - Left for the Mail window: the accounts in the main menu (and signing

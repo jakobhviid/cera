@@ -7,6 +7,7 @@ mod conversation;
 mod mail_window;
 mod message_list;
 mod model;
+mod pictures;
 mod sidebar;
 mod sign_in;
 mod tasks;

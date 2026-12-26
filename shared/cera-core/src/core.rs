@@ -81,6 +81,7 @@ pub struct OpenAccount {
     pub user_id: String,
     context: Arc<MailUserContext>,
     paths: Paths,
+    senders: crate::senders::Senders,
 }
 
 impl OpenAccount {
@@ -88,10 +89,18 @@ impl OpenAccount {
         &self.context
     }
 
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    pub(crate) fn senders(&self) -> &crate::senders::Senders {
+        &self.senders
+    }
+
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
     /// it leaves the list of accounts. (An account Proton signs out stays listed, for Sign In Again.)
     pub async fn sign_out(self) -> Result<(), crate::mail::MailError> {
-        let Self { user_id, context, paths } = self;
+        let Self { user_id, context, paths, .. } = self;
         context.sign_out().await.map_err(crate::mail::sdk)?;
         // Its stores close before their files go (`third_party/patches/0009`).
         drop(context);
@@ -330,7 +339,7 @@ impl Core {
         let options =
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
-        Ok(OpenAccount { user_id: user_id.to_owned(), context, paths: self.paths.clone() })
+        Ok(OpenAccount { user_id: user_id.to_owned(), context, paths: self.paths.clone(), senders: Default::default() })
     }
 }
 
