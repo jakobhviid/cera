@@ -33,12 +33,15 @@ pub struct Taken {
     pub complete: bool,
     /// Accounts that failed since the last take; the others go on.
     pub failed: Vec<AccountFailed>,
+    /// A list read from the store that does not hold the place whole yet: how many rows it has, of how many.
+    pub partial: Option<(u64, u64)>,
 }
 
 struct Shared {
     /// The rows now.
     latest: Vec<FeedRow>,
     complete: bool,
+    partial: Option<(u64, u64)>,
     /// The rows as last taken, by key and fingerprint.
     taken: Vec<((usize, u64), u64)>,
     /// The window was woken and has not taken since.
@@ -62,6 +65,7 @@ impl Feed {
         let shared = Arc::new(Mutex::new(Shared {
             latest: Vec::new(),
             complete: false,
+            partial: None,
             taken: Vec::new(),
             woken: false,
             failed: Vec::new(),
@@ -87,6 +91,7 @@ impl Feed {
             count: shared.latest.len(),
             complete: shared.complete,
             failed: std::mem::take(&mut shared.failed),
+            partial: shared.partial,
         }
     }
 
@@ -137,11 +142,16 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
 fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Option<AccountFailed>) {
     let latest: Vec<FeedRow> = view.rows().into_iter().map(|(account, row)| FeedRow { account, row }).collect();
     let complete = view.complete();
+    let partial = view.partial();
     let wakes = {
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let moved = keyed(&latest) != keyed(&shared.latest) || complete != shared.complete || failed.is_some();
+        let moved = keyed(&latest) != keyed(&shared.latest)
+            || complete != shared.complete
+            || partial != shared.partial
+            || failed.is_some();
         shared.latest = latest;
         shared.complete = complete;
+        shared.partial = partial;
         shared.failed.extend(failed);
         let wakes = moved && !shared.woken;
         shared.woken |= wakes;

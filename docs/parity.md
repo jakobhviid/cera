@@ -31,13 +31,13 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 20 | 0 |
-| Partly | 9 | 0 |
-| Designed | 152 | 157 |
+| Partly | 13 | 0 |
+| Designed | 148 | 157 |
 | Not built | 3 | 20 |
 | N/A | 8 | 15 |
 
-Of the 192 rows, 30 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 72 **on purpose**, 2
-wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. No gaps.
+Of the 192 rows, 34 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 71 **on purpose**, 2
+wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -60,10 +60,10 @@ wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. N
 | Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
 | Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
-| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Designed | Designed | |
-| Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Designed | Designed | |
+| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Partly | Designed | not yet: built in Mail on GNOME (mailboxes, people, commands, learning, a letter typed in the list opens it, the last row searches mail), on `quickpick` copied from Vox Nubis; Calendar's and Contacts' rows, settings and Forget later; the Mac's in M3 |
+| Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, filter and sort built on GNOME from the core's table (`cera_core::commands`); move, label, snooze and reply with their pickers and the composer |
 | Go To's message mode (search mail from any window) | Designed | Designed | |
-| A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Designed | Designed | on purpose: a `GtkSearchEntry` over the list on GNOME; the toolbar's search field on the Mac |
+| A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Partly | Designed | not yet: the field and Return's results over every mailbox built in Mail on GNOME (Escape gives the mailbox back); the suggestions under it, the current mailbox as scope and the content-search note later; on purpose: a `GtkSearchEntry` over the list on GNOME; the toolbar's search field on the Mac |
 | Move to… and Label As… as searchable pickers | Designed | Designed | |
 | The next message selected after a triage action (Next, Previous, Back to the List) | Partly | Designed | not yet: Next built on GNOME; the setting for Previous and Back to the List later; the Mac |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
@@ -120,7 +120,7 @@ wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. N
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
-| Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Designed | Designed | |
+| Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Partly | Designed | not yet: built on GNOME but To Me (Unread by Proton's own filter, the rest and every other order over the store, kept per mailbox); the Mac's in M3 |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
 | Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`) |
 | A lookalike sender's warning in the conversation | Built | Designed | not yet: the Mac |

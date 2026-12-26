@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
+members = ["shared/cera-core", "shared/quickpick", "shared/cera-calendar", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
 # Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
 exclude = ["third_party/proton-sdk"]
 
@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 cera-core = { path = "shared/cera-core" }
+quickpick = { path = "shared/quickpick" }
 regex = "1.12"
 # The SDK's SQLite, built as SQLCipher: every store on disk is encrypted (ARCHITECTURE.md, "What is kept, and where").
 # Linux links the system's libcrypto (OpenSSL, updated by the distribution); the Mac uses CommonCrypto.

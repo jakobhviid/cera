@@ -333,7 +333,8 @@ opened, a week never fetched) pretends to work.
   menus, the shortcuts window and the MCP server all read it, so none drifts from another, as in Vox Nubis.
 - **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
   recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
-  revision it came from. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
+  revision it came from (`shared/quickpick/NOTICE.md`; it keeps Vox Nubis's Rust edition so the copy stays verbatim).
+  The table of commands is `cera_core::commands`; GNOME's accelerators are read from it. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
   carried over by hand.
 - **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
   core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the

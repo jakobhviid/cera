@@ -5,3 +5,4 @@ pub mod diff;
 pub mod feed;
 pub mod live;
 pub mod merged;
+pub mod shape;

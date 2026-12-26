@@ -181,6 +181,56 @@ impl Sidebar {
         chosen
     }
 
+    /// Every row that lists something, closed sections' too, for Go To.
+    pub fn places(&self) -> Vec<Selected> {
+        fn walk(entry: &Entry, found: &mut Vec<Selected>) {
+            if !entry.places.is_empty() {
+                found.push(entry.clone().selected());
+            }
+            for child in &entry.children {
+                walk(child, found);
+            }
+        }
+        let mut found = Vec::new();
+        for at in 0..self.root.n_items() {
+            if let Some(item) = self.root.item(at).and_downcast::<glib::BoxedAnyObject>() {
+                walk(&item.borrow::<Entry>(), &mut found);
+            }
+        }
+        found
+    }
+
+    /// Selects the row with `key`, opening the rows above it first, as if the person chose it (Go To).
+    pub fn choose(&self, key: &str) {
+        fn path(entry: &Entry, key: &str, above: &mut Vec<String>) -> bool {
+            if entry.key == key {
+                return true;
+            }
+            above.push(entry.key.clone());
+            if entry.children.iter().any(|child| path(child, key, above)) {
+                return true;
+            }
+            above.pop();
+            false
+        }
+        let mut above = Vec::new();
+        for at in 0..self.root.n_items() {
+            if let Some(item) = self.root.item(at).and_downcast::<glib::BoxedAnyObject>()
+                && path(&item.borrow::<Entry>(), key, &mut above)
+            {
+                break;
+            }
+        }
+        for parent in &above {
+            if let Some(row) = self.find(parent).and_then(|at| self.tree.item(at)).and_downcast::<gtk::TreeListRow>() {
+                row.set_expanded(true);
+            }
+        }
+        if let Some(at) = self.find(key) {
+            self.selection.set_selected(at);
+        }
+    }
+
     /// Selects the first row that lists something, and gives it.
     fn first_place(&self) -> Option<Selected> {
         (0..self.tree.n_items()).find_map(|at| {

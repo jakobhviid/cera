@@ -11,23 +11,29 @@ use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
 use crate::conversation::{ConversationView, Opening};
-use crate::message_list::MessageList;
+use crate::finding::{Saved, Shapes, sort_name, sort_named};
+use crate::goto::{GoTo, Picked, Sources};
+use crate::message_list::{MessageList, Source};
 use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
 use crate::{sign_in, tasks, triage};
+use cera_core::commands::{COMMANDS, Context};
 use cera_core::places::Kind;
 use cera_core::views::feed::FeedRow;
+use cera_core::views::shape::{Shape, Sort};
 
 /// The open accounts the mail shows, in the core's order: a sidebar row's account is its place here.
 type Opened = Vec<(Account, Arc<OpenAccount>)>;
 
-/// The pane beside the sidebar, where a place's list goes.
+/// The pane beside the sidebar, where a place's list goes, under the search field and with the filter's button.
 #[derive(Clone)]
 struct Content {
     toolbar: adw::ToolbarView,
     title: adw::WindowTitle,
     page: adw::NavigationPage,
+    search: gtk::SearchEntry,
+    filter: gtk::MenuButton,
 }
 
 /// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
@@ -78,6 +84,16 @@ pub struct MailWindow {
     undos: Rc<RefCell<Vec<Undo>>>,
     /// The toast offering Undo for the last move, dismissed once that is undone.
     undo_toast: Rc<RefCell<Option<adw::Toast>>>,
+    /// The sidebar shown, and its row whose list shows (or showed, under search results).
+    sidebar: Rc<RefCell<Option<Sidebar>>>,
+    selected: Rc<RefCell<Option<Selected>>>,
+    /// The words the list shows search results for.
+    searching: Rc<RefCell<Option<String>>>,
+    /// Each mailbox's filter and order.
+    shapes: Rc<RefCell<Shapes>>,
+    goto: Rc<GoTo>,
+    /// The contacts of every open account, as Go To finds them: name and address.
+    people: Rc<RefCell<Vec<(String, String)>>>,
 }
 
 impl MailWindow {
@@ -114,6 +130,12 @@ impl MailWindow {
             kind: Rc::default(),
             undos: Rc::default(),
             undo_toast: Rc::default(),
+            sidebar: Rc::default(),
+            selected: Rc::default(),
+            searching: Rc::default(),
+            shapes: Rc::new(RefCell::new(Shapes::load())),
+            goto: GoTo::new(),
+            people: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -125,7 +147,9 @@ impl MailWindow {
             .activate(|window: &adw::ApplicationWindow, _, _| about(window))
             .build();
         this.window.add_action_entries([add_account, about]);
-        this.add_triage(app);
+        this.add_triage();
+        this.add_finding();
+        this.add_keys(app);
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
         // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
         // and the next applied folds as it says.
@@ -157,43 +181,299 @@ impl MailWindow {
     }
 
     /// The triage commands, by key (`docs/shortcuts.md`, "Mail list and triage"), header bar and menu.
-    fn add_triage(&self, app: &adw::Application) {
+    fn add_triage(&self) {
         let verbs = [
-            ("archive", Verb::Archive, &["<Control>e"][..]),
-            ("trash", Verb::Trash, &["Delete", "BackSpace"][..]),
-            ("spam", Verb::Spam, &["<Control>j"][..]),
-            ("read", Verb::Read, &["<Control>u"][..]),
-            ("star", Verb::Star, &["<Control>d"][..]),
-            ("delete-forever", Verb::DeleteForever, &["<Shift>Delete"][..]),
+            ("archive", Verb::Archive),
+            ("trash", Verb::Trash),
+            ("spam", Verb::Spam),
+            ("read", Verb::Read),
+            ("star", Verb::Star),
+            ("delete-forever", Verb::DeleteForever),
         ];
-        for (name, verb, keys) in verbs {
+        for (name, verb) in verbs {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
             let this = self.clone();
             action.connect_activate(move |_, _| triage::run(&this, verb));
             self.window.add_action(&action);
-            app.set_accels_for_action(&format!("win.{name}"), keys);
         }
         let steps = [
-            ("next-message", true, false, "<Alt>Down"),
-            ("previous-message", false, false, "<Alt>Up"),
-            ("next-unread", true, true, "<Alt><Shift>Down"),
-            ("previous-unread", false, true, "<Alt><Shift>Up"),
+            ("next-message", true, false),
+            ("previous-message", false, false),
+            ("next-unread", true, true),
+            ("previous-unread", false, true),
         ];
-        for (name, forward, unread, key) in steps {
+        for (name, forward, unread) in steps {
             let action = gio::SimpleAction::new(name, None);
             let this = self.clone();
             action.connect_activate(move |_, _| {
                 this.with_list(|list| list.step(forward, unread));
             });
             self.window.add_action(&action);
-            app.set_accels_for_action(&format!("win.{name}"), &[key]);
         }
         let undo = gio::SimpleAction::new("undo", None);
         let this = self.clone();
         undo.connect_activate(move |_, _| triage::undo(&this));
         self.window.add_action(&undo);
-        app.set_accels_for_action("win.undo", &["<Control>z"]);
+    }
+
+    /// Search, the filter and Go To (DESIGN.md, "Search", "The list", "Go To and the keyboard").
+    fn add_finding(&self) {
+        let plain = |name: &str, run: fn(&MailWindow)| {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
+            self.window.add_action(&action);
+        };
+        plain("go-to", |this| this.go_to(""));
+        plain("search", |this| {
+            if let Some(content) = &*this.content.borrow() {
+                content.search.grab_focus();
+                content.search.select_region(0, -1);
+            }
+        });
+        plain("filter", |this| {
+            if let Some(content) = &*this.content.borrow() {
+                content.filter.popup();
+            }
+        });
+        plain("clear-filter", |this| this.reshape(|_| Saved::default()));
+        for (name, set) in [
+            ("show-unread", (|shape: &mut Shape| shape.unread = true) as fn(&mut Shape)),
+            ("show-starred", |shape| shape.starred = true),
+            ("show-attachments", |shape| shape.attachments = true),
+            ("sort-date", |shape| shape.sort = Sort::Date),
+            ("sort-sender", |shape| shape.sort = Sort::Sender),
+            ("sort-subject", |shape| shape.sort = Sort::Subject),
+            ("sort-size", |shape| shape.sort = Sort::Size),
+            ("sort-unread", |shape| shape.sort = Sort::UnreadFirst),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| {
+                this.reshape(|mut saved| {
+                    set(&mut saved.shape);
+                    saved
+                });
+            });
+            self.window.add_action(&action);
+        }
+        // The filter's menu: switches, and radio choices over strings.
+        for (name, set) in [
+            ("filter-unread", (|shape: &mut Shape, on: bool| shape.unread = on) as fn(&mut Shape, bool)),
+            ("filter-starred", |shape, on| shape.starred = on),
+            ("filter-attachments", |shape, on| shape.attachments = on),
+            ("sort-reversed", |shape, on| shape.reversed = on),
+        ] {
+            let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
+            let this = self.clone();
+            action.connect_activate(move |action, _| {
+                let on = !action.state().and_then(|state| state.get::<bool>()).unwrap_or(false);
+                this.reshape(|mut saved| {
+                    set(&mut saved.shape, on);
+                    saved
+                });
+            });
+            self.window.add_action(&action);
+        }
+        let sort = gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &"date".to_variant());
+        let this = self.clone();
+        sort.connect_activate(move |_, chosen| {
+            let Some(sort) = chosen.and_then(|chosen| chosen.get::<String>()).as_deref().and_then(sort_named) else { return };
+            this.reshape(|mut saved| {
+                saved.shape.sort = sort;
+                saved
+            });
+        });
+        self.window.add_action(&sort);
+        let account = gio::SimpleAction::new_stateful("filter-account", Some(glib::VariantTy::STRING), &"".to_variant());
+        let this = self.clone();
+        account.connect_activate(move |_, chosen| {
+            let Some(chosen) = chosen.and_then(|chosen| chosen.get::<String>()) else { return };
+            this.reshape(|mut saved| {
+                saved.account = (!chosen.is_empty()).then_some(chosen);
+                saved
+            });
+        });
+        self.window.add_action(&account);
+    }
+
+    /// GNOME's keys, from the core's table of commands (`cera_core::commands`), so a key and its command never drift
+    /// apart; Go To's Ctrl+K besides.
+    fn add_keys(&self, app: &adw::Application) {
+        let mut keys: Vec<(String, Vec<&'static str>)> = Vec::new();
+        for definition in COMMANDS {
+            let action = format!("win.{}", action_of(definition.name));
+            match keys.iter_mut().find(|(known, _)| *known == action) {
+                Some((_, known)) => {
+                    for key in definition.linux {
+                        if !known.contains(key) {
+                            known.push(key);
+                        }
+                    }
+                }
+                None => keys.push((action, definition.linux.to_vec())),
+            }
+        }
+        for (action, accels) in keys.into_iter().filter(|(_, accels)| !accels.is_empty()) {
+            app.set_accels_for_action(&action, &accels);
+        }
+        app.set_accels_for_action("win.go-to", &["<Control>k"]);
+    }
+
+    /// Changes the shown mailbox's filter and order with `change`, keeps it, and lists the mailbox anew.
+    fn reshape(&self, change: impl FnOnce(Saved) -> Saved) {
+        let Some(selected) = self.selected.borrow().clone() else { return };
+        let saved = change(self.shapes.borrow().get(&selected.key));
+        self.shapes.borrow_mut().set(&selected.key, saved);
+        self.open_list(&selected, false);
+    }
+
+    /// Shows the filter's state: its menu's checks, and its button marked while anything differs from the default.
+    fn show_shape(&self, saved: &Saved) {
+        let set = |name: &str, state: glib::Variant| {
+            if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_state(&state);
+            }
+        };
+        set("filter-unread", saved.shape.unread.to_variant());
+        set("filter-starred", saved.shape.starred.to_variant());
+        set("filter-attachments", saved.shape.attachments.to_variant());
+        set("sort-reversed", saved.shape.reversed.to_variant());
+        set("sort", sort_name(saved.shape.sort).to_variant());
+        set("filter-account", saved.account.clone().unwrap_or_default().to_variant());
+        if let Some(content) = &*self.content.borrow() {
+            if saved.is_default() {
+                content.filter.remove_css_class("cera-shaped");
+            } else {
+                content.filter.add_css_class("cera-shaped");
+            }
+        }
+        self.enable("clear-filter", !saved.is_default());
+    }
+
+    /// Go To over the window, `text` typed in it.
+    pub fn go_to(&self, text: &str) {
+        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
+        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let shaped =
+            self.selected.borrow().as_ref().is_some_and(|selected| !self.shapes.borrow().get(&selected.key).is_default());
+        let context = Context {
+            selected: rows.len(),
+            any_unread: rows.iter().any(|row| row.row.unread),
+            any_read: rows.iter().any(|row| !row.row.unread),
+            any_starred: rows.iter().any(|row| row.row.starred),
+            any_unstarred: rows.iter().any(|row| !row.row.starred),
+            place: self.kind(),
+            searching: self.searching.borrow().is_some(),
+            shaped,
+        };
+        let sources = Sources { places, context, people: self.people.borrow().clone() };
+        let this = self.clone();
+        self.goto.open(&self.window, sources, text, move |picked| this.picked(picked));
+        self.read_people();
+    }
+
+    /// What Go To's pick does.
+    fn picked(&self, picked: Picked) {
+        match picked {
+            Picked::Place(key) => {
+                let Some(sidebar) = self.sidebar.borrow().clone() else { return };
+                let current = self.selected.borrow().clone();
+                match current {
+                    // The sidebar says nothing of a row chosen again: its list opens anew from here (search results
+                    // give their place back).
+                    Some(selected) if selected.key == key => self.open_list(&selected, true),
+                    _ => sidebar.choose(&key),
+                }
+                self.with_list(MessageList::focus);
+            }
+            Picked::Command(name) => {
+                let _ = WidgetExt::activate_action(&self.window, &format!("win.{}", action_of(&name)), None);
+            }
+            Picked::Person(words) | Picked::Search(words) => {
+                if let Some(content) = &*self.content.borrow() {
+                    content.search.set_text(&words);
+                }
+                self.search(&words);
+            }
+        }
+    }
+
+    /// Reads the open accounts' contacts for Go To, in the background; the next opening finds them.
+    fn read_people(&self) {
+        let accounts: Vec<Arc<OpenAccount>> = self.opened.borrow().iter().map(|(_, open)| Arc::clone(open)).collect();
+        let people = Rc::clone(&self.people);
+        tasks::run(
+            async move {
+                let mut found = Vec::new();
+                for account in accounts {
+                    for contact in account.contacts().await.unwrap_or_default() {
+                        found.extend(contact.emails.into_iter().map(|email| (contact.name.clone(), email)));
+                    }
+                }
+                found.sort();
+                found.dedup();
+                found
+            },
+            move |found| {
+                people.replace(found);
+            },
+        );
+    }
+
+    /// Shows Proton's search for `words` over every mailbox of every open account in the list's pane; empty words
+    /// give the mailbox back.
+    fn search(&self, words: &str) {
+        let words = words.trim();
+        if words.is_empty() {
+            self.end_search();
+            return;
+        }
+        let Some(content) = self.content.borrow().clone() else { return };
+        self.searching.replace(Some(words.to_owned()));
+        self.kind.set(None);
+        let opened = self.opened.borrow().clone();
+        let merged = opened.len() > 1;
+        let places: Vec<(Arc<OpenAccount>, u64)> = opened.iter().map(|(_, open)| (Arc::clone(open), 0)).collect();
+        let names: Vec<Option<String>> = opened.iter().map(|(account, _)| merged.then(|| label(account))).collect();
+        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> =
+            opened.iter().enumerate().map(|(at, (_, open))| (at, Arc::clone(open), 0, names[at].clone())).collect();
+        content.title.set_title("Search");
+        content.title.set_subtitle(&format!("“{words}” in All Mailboxes"));
+        content.page.set_title("Search");
+        content.filter.set_sensitive(false);
+        let window = self.clone();
+        let list = MessageList::new(self, places, names, false, Source::Search(words.to_owned()), move |rows| {
+            window.chosen(rows, &accounts)
+        });
+        self.put_list(&content, list);
+    }
+
+    /// Leaves search results for the mailbox they replaced.
+    fn end_search(&self) {
+        let searching = self.searching.borrow().is_some();
+        if !searching {
+            return;
+        }
+        let selected = self.selected.borrow().clone();
+        if let Some(selected) = selected {
+            self.open_list(&selected, false);
+        }
+    }
+
+    /// Puts `list` in the pane, the conversation pane empty.
+    fn put_list(&self, content: &Content, list: MessageList) {
+        let typed = self.clone();
+        // After the key's own handling, so the focus moves to Go To's field cleanly.
+        list.on_typed(move |text| {
+            let (typed, text) = (typed.clone(), text.to_owned());
+            glib::idle_add_local_once(move || typed.go_to(&text));
+        });
+        content.toolbar.set_content(Some(list.widget()));
+        self.list.replace(Some(list));
+        self.clear_reading();
+        self.triage_follows(&[]);
     }
 
     /// Runs `with` on the list shown, if one is.
@@ -315,7 +595,9 @@ impl MailWindow {
         let window = self.clone();
         let sidebar = Sidebar::new(move |selected| window.open_list(selected, true));
         self.set_split(&sidebar, self.signed_out_banner(&model, &closed));
+        self.sidebar.replace(Some(sidebar.clone()));
         self.follow_places(sidebar);
+        self.read_people();
     }
 
     /// Ends what followed the mail shown before.
@@ -378,34 +660,58 @@ impl MailWindow {
     /// Opens a sidebar row's list in the pane beside it; when the person chose it, shows the pane on a narrow window.
     fn open_list(&self, selected: &Selected, chosen: bool) {
         let Some(content) = self.content.borrow().clone() else { return };
+        self.selected.replace(Some(selected.clone()));
+        // Taken before the field is cleared: clearing it is heard at once, and comes back here.
+        let was_searching = self.searching.borrow_mut().take();
+        if was_searching.is_some() {
+            content.search.set_text("");
+        }
+        content.filter.set_sensitive(true);
+        let saved = self.shapes.borrow().get(&selected.key);
         let opened = self.opened.borrow();
+        // One account's mail alone, where the filter asks it of a merged mailbox.
+        let shown: Vec<(usize, u64)> = selected
+            .places
+            .iter()
+            .copied()
+            .filter(|(account, _)| {
+                saved.account.as_ref().is_none_or(|only| opened.get(*account).is_some_and(|(kept, _)| &kept.user_id == only))
+            })
+            .collect();
+        let shown = if shown.is_empty() { selected.places.clone() } else { shown };
         // Rows name their account only where accounts mix: a merged place.
-        let merged = selected.places.len() > 1;
+        let merged = shown.len() > 1;
         let mut places = Vec::new();
         let mut names = Vec::new();
-        for &(account, place) in &selected.places {
+        for &(account, place) in &shown {
             let Some((kept, open)) = opened.get(account) else { continue };
             places.push((Arc::clone(open), place));
             names.push(merged.then(|| label(kept)));
         }
+        let only = saved
+            .account
+            .as_ref()
+            .and_then(|only| opened.iter().find(|(kept, _)| &kept.user_id == only))
+            .map(|(kept, _)| label(kept));
         drop(opened);
         self.kind.set(selected.kind);
         content.title.set_title(&selected.title);
-        content.title.set_subtitle(selected.subtitle.as_deref().unwrap_or_default());
+        let shape_words = crate::finding::words(&saved, only.as_deref());
+        let subtitle = [selected.subtitle.clone(), shape_words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        content.title.set_subtitle(&subtitle);
         content.page.set_title(&selected.title);
+        self.show_shape(&saved);
         let window = self.clone();
-        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = selected
-            .places
+        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = shown
             .iter()
             .zip(&places)
             .zip(&names)
             .map(|((&(account, _), (open, place)), name)| (account, Arc::clone(open), *place, name.clone()))
             .collect();
-        let list = MessageList::new(self, places, names, selected.recipients, move |rows| window.chosen(rows, &accounts));
-        content.toolbar.set_content(Some(list.widget()));
-        self.list.replace(Some(list));
-        self.clear_reading();
-        self.triage_follows(&[]);
+        let list = MessageList::new(self, places, names, selected.recipients, Source::Places(saved.shape), move |rows| {
+            window.chosen(rows, &accounts)
+        });
+        self.put_list(&content, list);
         if chosen {
             if let Some(overlay) = &*self.overlay.borrow()
                 && overlay.is_collapsed()
@@ -511,6 +817,43 @@ impl MailWindow {
         self.toasts.set_child(Some(&toolbar));
     }
 
+    /// The filter's menu (DESIGN.md, "The list"): what to show, one account's mail in a merged mailbox, the order.
+    fn filter_menu(&self) -> gio::Menu {
+        let menu = gio::Menu::new();
+        let show = gio::Menu::new();
+        show.append(Some("Unread Only"), Some("win.filter-unread"));
+        show.append(Some("Starred Only"), Some("win.filter-starred"));
+        show.append(Some("With Attachments"), Some("win.filter-attachments"));
+        menu.append_section(Some("Show"), &show);
+        let opened = self.opened.borrow();
+        if opened.len() > 1 {
+            let accounts = gio::Menu::new();
+            let all = gio::MenuItem::new(Some("All Accounts"), None);
+            all.set_action_and_target_value(Some("win.filter-account"), Some(&"".to_variant()));
+            accounts.append_item(&all);
+            for (account, _) in opened.iter() {
+                let item = gio::MenuItem::new(Some(&label(account)), None);
+                item.set_action_and_target_value(Some("win.filter-account"), Some(&account.user_id.to_variant()));
+                accounts.append_item(&item);
+            }
+            menu.append_section(Some("Account"), &accounts);
+        }
+        let sort = gio::Menu::new();
+        for (title, by) in
+            [("Date", Sort::Date), ("Sender", Sort::Sender), ("Subject", Sort::Subject), ("Size", Sort::Size), ("Unread First", Sort::UnreadFirst)]
+        {
+            let item = gio::MenuItem::new(Some(title), None);
+            item.set_action_and_target_value(Some("win.sort"), Some(&sort_name(by).to_variant()));
+            sort.append_item(&item);
+        }
+        sort.append(Some("Reverse Order"), Some("win.sort-reversed"));
+        menu.append_section(Some("Sort By"), &sort);
+        let clear = gio::Menu::new();
+        clear.append(Some("Show All Messages"), Some("win.clear-filter"));
+        menu.append_section(None, &clear);
+        menu
+    }
+
     fn set_split(&self, places: &Sidebar, banner: Option<adw::Banner>) {
         let menu = gio::Menu::new();
         menu.append(Some("Add Account…"), Some("win.add-account"));
@@ -536,14 +879,59 @@ impl MailWindow {
         // The places, when they overlay.
         let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Mailboxes").build();
         content_header.pack_start(&show_places);
+        let filter = gtk::MenuButton::builder()
+            .icon_name("view-sort-descending-symbolic")
+            .menu_model(&self.filter_menu())
+            .tooltip_text("Filter and Sort (Ctrl+L)")
+            .build();
+        content_header.pack_end(&filter);
+        // The search field, always in sight over the list (DESIGN.md, "Search").
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search Mail")
+            .tooltip_text("Search Mail (Ctrl+Shift+K)")
+            .hexpand(true)
+            .build();
+        {
+            let this = self.clone();
+            search.connect_activate(move |entry| this.search(&entry.text()));
+            let this = self.clone();
+            search.connect_stop_search(move |entry| {
+                entry.set_text("");
+                this.end_search();
+            });
+            // Escape in the field ends the search before anything above it takes the key.
+            let escape = gtk::EventControllerKey::new();
+            escape.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let (this, entry) = (self.clone(), search.downgrade());
+            escape.connect_key_pressed(move |_, key, _, _| {
+                if key != gtk::gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                if let Some(entry) = entry.upgrade() {
+                    entry.set_text("");
+                }
+                this.end_search();
+                glib::Propagation::Stop
+            });
+            search.add_controller(escape);
+            let this = self.clone();
+            search.connect_search_changed(move |entry| {
+                if entry.text().is_empty() {
+                    this.end_search();
+                }
+            });
+        }
+        let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
+        search_bar.append(&search);
         let content_toolbar = adw::ToolbarView::new();
         content_toolbar.add_top_bar(&content_header);
+        content_toolbar.add_top_bar(&search_bar);
         if let Some(banner) = banner {
             content_toolbar.add_top_bar(&banner);
         }
         content_toolbar.set_content(Some(&waiting("Loading…")));
         let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
-        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone() }));
+        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone(), search, filter }));
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
@@ -600,6 +988,18 @@ impl MailWindow {
         self.split.replace(Some(split));
         self.fold(self.folded.get());
         self.toasts.set_child(Some(&overlay));
+    }
+}
+
+/// The window's action for the core's command `name` (`cera_core::commands`): a pair of commands that turn around
+/// (Mark as Read and Unread) share one.
+fn action_of(name: &str) -> &str {
+    match name {
+        "not-spam" => "spam",
+        "mark-read" | "mark-unread" => "read",
+        "unstar" => "star",
+        "search-messages" | "search-field" => "search",
+        other => other,
     }
 }
 

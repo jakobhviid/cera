@@ -48,6 +48,8 @@ pub struct MessageRow {
     pub messages: u64,
     pub starred: bool,
     pub attachments: bool,
+    /// Bytes: a message's, or a conversation's messages' in this place together (Sort by Size).
+    pub size: u64,
 }
 
 /// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
@@ -389,6 +391,7 @@ pub(crate) fn row(message: Message) -> MessageRow {
         time: message.time.as_u64(),
         unread: message.unread,
         messages: 1,
+        size: message.size,
     }
 }
 
@@ -410,5 +413,6 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
         messages: conversation.num_messages,
         starred: conversation.is_starred,
         attachments: conversation.num_attachments > 0,
+        size: conversation.size,
     }
 }

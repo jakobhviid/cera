@@ -9,7 +9,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use mail_common::datatypes::ContextualConversation;
+use mail_common::datatypes::{ContextualConversation, ReadFilter, SearchOptions};
 use mail_common::models::Message;
 use mail_common::{MailScroller, MailScrollerHandle, MailScrollerItem, ScrollerListUpdate, ScrollerUpdate};
 use tokio::sync::mpsc;
@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 
 use super::diff::{Changes, changes};
 use super::merged::{Loaded, merge};
+use super::shape::{Shape, stored_rows};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, conversation_row, row, sdk};
 
@@ -28,10 +29,12 @@ pub(crate) fn fingerprint(row: &MessageRow) -> u64 {
     hasher.finish()
 }
 
-/// One account's scroller: of conversations or of messages, as the account's Proton setting has it.
+/// One account's scroller: of conversations or of messages, as the account's Proton setting has it; or none, for a
+/// place read whole from the store ([`Shape::paged`]).
 enum Scroller {
     Messages(MailScroller<Message>),
     Conversations(MailScroller<ContextualConversation>),
+    Stored,
 }
 
 impl Scroller {
@@ -39,6 +42,7 @@ impl Scroller {
         match self {
             Self::Messages(scroller) => scroller.has_more().await.map_err(sdk),
             Self::Conversations(scroller) => scroller.has_more().await.map_err(sdk),
+            Self::Stored => Ok(false),
         }
     }
 
@@ -46,6 +50,7 @@ impl Scroller {
         match self {
             Self::Messages(scroller) => scroller.fetch_more(None).map_err(sdk),
             Self::Conversations(scroller) => scroller.fetch_more(None).map_err(sdk),
+            Self::Stored => Ok(()),
         }
     }
 }
@@ -57,6 +62,8 @@ pub(crate) enum Change {
     /// Rows added at the end.
     Append(Vec<MessageRow>),
     Failed(MailError),
+    /// A stored place read again: all its rows, shaped, and how many of the place's the store has of how many.
+    Stored { rows: Vec<MessageRow>, have: u64, total: u64 },
     /// Nothing the rows show (the scroller's status, its categories).
     Other,
 }
@@ -113,24 +120,95 @@ pub struct PlaceView {
     /// The last ask brought no new row though the scroller says there is more: no more asks until rows come in
     /// some other way, so a list that is not full never asks Proton again and again.
     stalled: bool,
+    /// A stored place the store does not hold whole yet: how many it has, of how many.
+    partial: Option<(u64, u64)>,
 }
 
 impl OpenAccount {
     /// Opens `place` as a view kept current, of conversations or messages as the account's Proton setting has it, and
     /// asks for its first page (from the store at once, then Proton's).
     pub async fn open_place(&self, place: u64, page: usize) -> Result<PlaceView, MailError> {
+        self.open_shaped(place, page, Shape::default()).await
+    }
+
+    /// Opens `place` shaped as `shape` says: from Proton's pages when they give it (Proton filters unread itself),
+    /// else read whole from the store and read again each time the store changes.
+    pub async fn open_shaped(&self, place: u64, page: usize, shape: Shape) -> Result<PlaceView, MailError> {
         let context = Arc::downgrade(self.context());
-        let (scroller, (updates, forwarder)) = if self.reading().await?.conversations {
+        let conversations = self.reading().await?.conversations;
+        if !shape.paged() {
+            let (updates, forwarder) = read_stored(Arc::clone(self.context()), place, conversations, shape);
+            return Ok(PlaceView::new(Scroller::Stored, updates, forwarder));
+        }
+        let filter = if shape.unread { ReadFilter::Unread } else { ReadFilter::All };
+        let (scroller, (updates, forwarder)) = if conversations {
             let (scroller, handle) =
                 MailScroller::conversations(context, place.into(), page, None).await.map_err(sdk)?;
+            if shape.unread {
+                scroller.change_filter(filter).await.map_err(sdk)?;
+            }
             (Scroller::Conversations(scroller), forward(handle, conversation_row))
         } else {
             let (scroller, handle) = MailScroller::messages(context, place.into(), page, None).await.map_err(sdk)?;
+            if shape.unread {
+                scroller.change_filter(filter).await.map_err(sdk)?;
+            }
             (Scroller::Messages(scroller), forward(handle, row))
         };
         scroller.fetch_more()?;
-        Ok(PlaceView { scroller, updates, forwarder, rows: Vec::new(), complete: false, asking: true, stalled: false })
+        Ok(PlaceView::new(scroller, updates, forwarder))
     }
+
+    /// Opens Proton's search for `words` over every place (the SDK's search scroller), as a view kept current.
+    pub async fn open_search(&self, words: &str, page: usize) -> Result<PlaceView, MailError> {
+        let context = Arc::downgrade(self.context());
+        let (scroller, handle) =
+            MailScroller::search(context, SearchOptions::from(words), page, None).await.map_err(sdk)?;
+        let scroller = Scroller::Messages(scroller);
+        let (updates, forwarder) = forward(handle, row);
+        scroller.fetch_more()?;
+        Ok(PlaceView::new(scroller, updates, forwarder))
+    }
+}
+
+/// Reads a stored place whole, shaped, and again each time the store's messages or conversations change (a burst of
+/// changes read once, a fifth of a second after it began), for as long as the view lasts.
+fn read_stored(
+    context: Arc<mail_common::MailUserContext>,
+    place: u64,
+    conversations: bool,
+    shape: Shape,
+) -> (mpsc::UnboundedReceiver<Change>, AbortHandle) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        let watch = if conversations {
+            ContextualConversation::watch(context.user_stash()).await
+        } else {
+            Message::watch(context.user_stash()).await
+        };
+        let watch = match watch {
+            Ok(watch) => watch,
+            Err(error) => {
+                let _ = sender.send(Change::Failed(sdk(error)));
+                return;
+            }
+        };
+        loop {
+            let change = match stored_rows(&context, place, conversations).await {
+                Ok((rows, total)) => {
+                    let have = rows.len() as u64;
+                    Change::Stored { rows: shape.apply(rows), have, total }
+                }
+                Err(error) => Change::Failed(error),
+            };
+            if sender.send(change).is_err() || watch.receiver.recv_async().await.is_err() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            while watch.receiver.try_recv().is_ok() {}
+        }
+    });
+    (receiver, task.abort_handle())
 }
 
 impl Drop for PlaceView {
@@ -140,6 +218,16 @@ impl Drop for PlaceView {
 }
 
 impl PlaceView {
+    fn new(scroller: Scroller, updates: mpsc::UnboundedReceiver<Change>, forwarder: AbortHandle) -> Self {
+        let stored = matches!(scroller, Scroller::Stored);
+        Self { scroller, updates, forwarder, rows: Vec::new(), complete: false, asking: !stored, stalled: false, partial: None }
+    }
+
+    /// A stored place the store does not hold whole yet: how many rows it has, of how many Proton says.
+    pub fn partial(&self) -> Option<(u64, u64)> {
+        self.partial
+    }
+
     /// The rows shown, newest first.
     pub fn rows(&self) -> Vec<MessageRow> {
         self.rows.clone()
@@ -190,6 +278,10 @@ impl PlaceView {
                 self.complete = true;
                 return Err(error);
             }
+            Change::Stored { rows, have, total } => {
+                self.rows = rows;
+                self.partial = (have < total).then_some((have, total));
+            }
             Change::Other => {}
         }
         self.complete = !self.scroller.has_more().await?;
@@ -228,13 +320,21 @@ pub struct AccountFailed {
 /// bring one before it.
 pub struct MergedView {
     places: Vec<PlaceView>,
+    /// The order across accounts when it is not Proton's (newest first): every account's rows sorted together.
+    shape: Option<Shape>,
     updates: mpsc::UnboundedReceiver<(usize, Change)>,
     forwarders: Vec<AbortHandle>,
 }
 
 impl MergedView {
     /// Merges `places`, one per account (the order is the tie-break between rows of one time).
-    pub fn new(mut places: Vec<PlaceView>) -> Self {
+    pub fn new(places: Vec<PlaceView>) -> Self {
+        Self::shaped(places, Shape::default())
+    }
+
+    /// Merges `places`, opened with `shape` ([`OpenAccount::open_shaped`]): newest first as Proton pages them, or for
+    /// any other order every account's rows sorted together.
+    pub fn shaped(mut places: Vec<PlaceView>, shape: Shape) -> Self {
         let (sender, updates) = mpsc::unbounded_channel();
         let forwarders = places
             .iter_mut()
@@ -253,12 +353,24 @@ impl MergedView {
                 .abort_handle()
             })
             .collect();
-        Self { places, updates, forwarders }
+        Self { places, shape: (!shape.paged()).then_some(shape), updates, forwarders }
+    }
+
+    /// The stored places the store does not hold whole yet: how many rows they have, of how many, together.
+    pub fn partial(&self) -> Option<(u64, u64)> {
+        let partial: Vec<(u64, u64)> = self.places.iter().filter_map(PlaceView::partial).collect();
+        (!partial.is_empty()).then(|| partial.iter().fold((0, 0), |(have, total), (h, t)| (have + h, total + t)))
     }
 
     /// The rows shown, newest first, each with its account.
     pub fn rows(&self) -> Vec<(usize, MessageRow)> {
         let rows: Vec<Vec<MessageRow>> = self.places.iter().map(PlaceView::rows).collect();
+        if let Some(shape) = self.shape {
+            let mut all: Vec<(usize, MessageRow)> =
+                rows.into_iter().enumerate().flat_map(|(account, rows)| rows.into_iter().map(move |row| (account, row))).collect();
+            all.sort_by(|(a_account, a), (b_account, b)| shape.compare(a, b).then(a_account.cmp(b_account)));
+            return all;
+        }
         self.merged(&rows).rows.into_iter().map(|(account, at)| (account, rows[account][at].clone())).collect()
     }
 

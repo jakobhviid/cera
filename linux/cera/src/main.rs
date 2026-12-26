@@ -4,6 +4,8 @@ mod application;
 mod body_view;
 mod clock;
 mod conversation;
+mod finding;
+mod goto;
 mod mail_window;
 mod message_list;
 mod model;

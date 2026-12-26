@@ -294,3 +294,50 @@ async fn conversation_mode_lists_conversations() {
     assert!(row.unread);
     assert_eq!(row.time, 1_700_000_000);
 }
+
+/// A place sorted other than newest first is read whole from the store (once the inbox has loaded it), and sorted
+/// there; a filter Proton's pages do not have hides the rest; marking a row changes the list as the store changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shaped_place_is_read_from_the_store() {
+    use cera_core::views::shape::{Shape, Sort};
+    let fake = inbox_with(vec![
+        inbox_message("m-3", "Cherries", 300, false),
+        inbox_message("m-2", "Re: apples", 200, true),
+        inbox_message("m-1", "Bananas", 100, false),
+    ])
+    .await;
+    fake.proton.mock_put_messages_read(vec![MessageId::from("m-2".to_owned())], vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    // The inbox loads into the store as it does for a window.
+    let mut paged = inbox_view(&account).await;
+    settled(&mut paged, 3).await;
+    let inbox = account.places().await.expect("places").system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
+
+    let mut by_subject = account.open_shaped(inbox, 10, Shape { sort: Sort::Subject, ..Shape::default() }).await.expect("open");
+    tokio::time::timeout(WAIT, by_subject.next_change()).await.expect("in time").expect("rows");
+    assert_eq!(subjects(&by_subject.rows()), ["Re: apples", "Bananas", "Cherries"]);
+    assert!(by_subject.complete());
+    assert_eq!(by_subject.partial(), None, "the store holds the whole inbox");
+
+    let mut unread_oldest = account
+        .open_shaped(inbox, 10, Shape { unread: true, reversed: true, ..Shape::default() })
+        .await
+        .expect("open");
+    tokio::time::timeout(WAIT, unread_oldest.next_change()).await.expect("in time").expect("rows");
+    assert_eq!(subjects(&unread_oldest.rows()), ["Re: apples"]);
+
+    // Read in the store: the unread list empties without Proton being asked for the list again.
+    let apples = by_subject.rows()[0].clone();
+    if apples.conversation {
+        account.act_on_threads(Act::Read, inbox, &[apples.id]).await.expect("read");
+    } else {
+        account.act(Act::Read, &[apples.id]).await.expect("read");
+    }
+    tokio::time::timeout(WAIT, async {
+        while !unread_oldest.rows().is_empty() {
+            unread_oldest.next_change().await.expect("a change");
+        }
+    })
+    .await
+    .expect("the change in time");
+}

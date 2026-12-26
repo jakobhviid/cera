@@ -372,6 +372,7 @@ mod tests {
                 messages: 1,
                 starred,
                 attachments: false,
+                size: 0,
             },
         }
     }

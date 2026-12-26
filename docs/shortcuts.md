@@ -61,8 +61,8 @@ means no key on purpose.
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer | unverified |
-| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | unverified |
+| Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer | GNOME verified (VM, 2026-12-26) |
+| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | unverified |
@@ -112,7 +112,7 @@ means no key on purpose.
 | Delete Forever… | Shift+Delete | ⌥⌘⌫ | Geary; Finder's Delete Immediately; asks first | GNOME verified |
 | Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | unverified |
 | Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | unverified |
-| List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | Mac verified |
+| List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
 | New Folder… | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | unverified |
 
 After Archive, Move, Snooze, Trash or Spam the next message is selected (Settings: next, previous, the list), and

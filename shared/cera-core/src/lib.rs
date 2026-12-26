@@ -14,6 +14,7 @@ pub mod agents;
 pub mod api;
 pub mod bodies;
 pub mod calendar;
+pub mod commands;
 pub mod composer;
 pub mod contract;
 pub mod contacts;

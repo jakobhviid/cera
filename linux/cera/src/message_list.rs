@@ -12,6 +12,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
+use cera_core::views::shape::Shape;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
@@ -20,6 +21,13 @@ use crate::tasks;
 
 /// Rows asked for at a time: about two screens of a tall window.
 const PAGE: usize = 50;
+
+/// What a list shows: places, shaped (DESIGN.md, "The list": Filter and Sort By), or Proton's search over every place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Places(Shape),
+    Search(String),
+}
 
 /// A row as the list finds it again: its account's place in the list's places, its ID, and whether a conversation.
 pub type RowKey = (usize, u64, bool);
@@ -53,11 +61,13 @@ impl MessageList {
     /// with one account open, ARCHITECTURE.md, "Accounts"); with `recipients`, rows name who the mail went to.
     /// `chosen` is told the rows the person selects, each with its place's position in `places`, each time they
     /// change.
+    /// For search results, `places` are the accounts searched, each with no place (0).
     pub fn new(
         window: &MailWindow,
         places: Vec<(Arc<OpenAccount>, u64)>,
         names: Vec<Option<String>>,
         recipients: bool,
+        source: Source,
         chosen: impl Fn(&[FeedRow]) + 'static,
     ) -> Self {
         let store = gio::ListStore::new::<RowObject>();
@@ -91,10 +101,38 @@ impl MessageList {
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
-        let empty = adw::StatusPage::builder().icon_name("mail-unread-symbolic").title("No Messages").build();
+        let empty = match &source {
+            Source::Search(_) => adw::StatusPage::builder()
+                .icon_name("system-search-symbolic")
+                .title("No Results")
+                .description("Proton searched the senders and subjects of every mailbox.")
+                .build(),
+            Source::Places(shape) if !shape.is_default() => adw::StatusPage::builder()
+                .icon_name("mail-unread-symbolic")
+                .title("No Messages")
+                .description("Nothing here matches the filter.")
+                .build(),
+            Source::Places(_) => adw::StatusPage::builder().icon_name("mail-unread-symbolic").title("No Messages").build(),
+        };
+        // A list read from the store before it holds the whole place says so, so a partial order is never taken for
+        // the whole (DESIGN.md, "Sorting is Cera's").
+        let note = gtk::Label::builder()
+            .wrap(true)
+            .xalign(0.0)
+            .visible(false)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        note.add_css_class("dimmed");
+        note.add_css_class("caption");
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        column.append(&note);
+        column.append(&scrolled);
         let widget = gtk::Stack::new();
         widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
-        widget.add_named(&scrolled, Some("list"));
+        widget.add_named(&column, Some("list"));
         widget.add_named(&empty, Some("empty"));
         widget.set_visible_child_name("loading");
 
@@ -112,12 +150,20 @@ impl MessageList {
             async move {
                 let mut views = Vec::new();
                 for (account, place) in opening.iter() {
-                    views.push(account.open_place(*place, PAGE).await.map_err(|error| error.to_string())?);
+                    let view = match &source {
+                        Source::Places(shape) => account.open_shaped(*place, PAGE, *shape).await,
+                        Source::Search(words) => account.open_search(words, PAGE).await,
+                    };
+                    views.push(view.map_err(|error| error.to_string())?);
                 }
                 let wake = move || {
                     let _ = woken.try_send(());
                 };
-                Ok::<_, String>(Feed::new(MergedView::new(views), wake))
+                let merged = match source {
+                    Source::Places(shape) => MergedView::shaped(views, shape),
+                    Source::Search(_) => MergedView::new(views),
+                };
+                Ok::<_, String>(Feed::new(merged, wake))
             },
             move |made| match made {
                 Ok(made) => {
@@ -128,6 +174,15 @@ impl MessageList {
                             let Some(feed) = feed.upgrade() else { break };
                             let Some(taken) = feed.borrow().as_ref().map(Feed::take) else { break };
                             let complete = taken.complete;
+                            match taken.partial {
+                                Some((have, total)) => {
+                                    note.set_label(&format!(
+                                        "Sorted from the {have} of {total} on this computer so far; the rest are still coming."
+                                    ));
+                                    note.set_visible(true);
+                                }
+                                None => note.set_visible(false),
+                            }
                             for failed in &taken.failed {
                                 window.toast(&format!("Some mail could not load: {}", failed.error));
                             }
@@ -178,6 +233,11 @@ impl MessageList {
         &self.widget
     }
 
+    /// The keyboard's focus in the list, as after Go To opened its mailbox.
+    pub fn focus(&self) {
+        self.view.grab_focus();
+    }
+
     /// No row selected.
     pub fn unselect(&self) {
         self.selection.unselect_all();
@@ -186,6 +246,23 @@ impl MessageList {
     /// The rows selected, in the list's order.
     pub fn selected(&self) -> Vec<FeedRow> {
         selected_rows(&self.selection)
+    }
+
+    /// `typed` is told a letter or digit typed while the list has the focus, with no Ctrl or Alt: Go To opens with it,
+    /// as Vox Nubis's list does.
+    pub fn on_typed(&self, typed: impl Fn(&str) + 'static) {
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let held = gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK | gtk::gdk::ModifierType::SUPER_MASK;
+            match key.to_unicode() {
+                Some(letter) if letter.is_alphanumeric() && !modifiers.intersects(held) => {
+                    typed(&letter.to_string());
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        self.view.add_controller(keys);
     }
 
     /// Each account's place the list shows, by the account's place in it.
@@ -590,6 +667,7 @@ mod tests {
                 messages: 1,
                 starred: false,
                 attachments: false,
+                size: 0,
             },
         }
     }
@@ -611,6 +689,7 @@ mod tests {
             count: 3,
             complete: true,
             failed: Vec::new(),
+            partial: None,
         };
         apply(&store, first);
         assert_eq!(subjects(&store), ["c", "b", "a"]);
@@ -622,6 +701,7 @@ mod tests {
             count: 3,
             complete: true,
             failed: Vec::new(),
+            partial: None,
         };
         apply(&store, next);
         assert_eq!(subjects(&store), ["d", "c", "a, read"]);

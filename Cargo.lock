@@ -626,6 +626,9 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "quickpick",
+ "serde",
+ "serde_json",
  "tokio",
  "webkit6",
 ]
@@ -674,6 +677,7 @@ dependencies = [
  "mail-vcard",
  "proton-crypto-subtle",
  "psl",
+ "quickpick",
  "regex",
  "secrecy",
  "serde",
@@ -5804,6 +5808,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "quickpick"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7602,6 +7616,15 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-properties"

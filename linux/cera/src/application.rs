@@ -93,6 +93,8 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
 /* Proton's verified mark on a sender's avatar (DESIGN.md, \"Sender pictures\"): the accent's check in a ring of the
    window's colour, so it stands off any picture. */
+/* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
+.cera-shaped { color: @accent_color; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;
   box-shadow: 0 0 0 2px @window_bg_color; }
 ";

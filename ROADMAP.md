@@ -433,6 +433,21 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   `open` on the fake Proton). Designed, not built: the list's filter and Cera's own sorting over the store
   (DESIGN.md, "The list"), with how far the SDK's sync has come; Settings ▸ Viewing's two switches; the inline
   reply at the top, with the composer.
+- Step 4 built the same day: **Go To** (`linux/cera/src/goto.rs`, Ctrl+K, or a letter typed in the list) over
+  Vox Nubis's engine, copied whole as `shared/quickpick` (revision `ad7d15e`, its MIT notice), ranking every mailbox
+  (merged and per account), the contacts of every account and the commands that apply, learning picks per typed
+  text in `goto.json`; its last row searches mail. **The core's table of commands** (`cera_core::commands`): titles,
+  words, GNOME's and the Mac's keys, when each applies; GNOME's accelerators are read from it. **The search field**
+  over the list, always shown (Ctrl+Shift+K, Ctrl+Alt+F): Return lists Proton's search over every mailbox of every
+  account (`OpenAccount::open_search`), triaged as any list; Escape or clearing gives the mailbox back. **Filter and
+  Sort** (Ctrl+L): Unread (Proton's own filter on its pages), Starred, With Attachments, one account, Sort By Date,
+  Sender, Subject, Size, Unread First, reversed; every shape but Proton's pages read from the store and read again
+  as it changes (`views::shape`, `OpenAccount::open_shaped`), with a note while the store does not hold the whole
+  place; kept per mailbox (`list-views.json`), the subtitle saying it. Tested: the shapes, the commands and a stored
+  place sorted, filtered and changed on the fake Proton; on the VM, each part, including fast typing into Go To.
+- Left of step 4: the search field's suggestions (Go To's message mode under it), the current mailbox as a search
+  scope, and the note on searching content; To Me; Move to… and Label As… as pickers on the engine; Go To's Settings
+  rows and Forget (Privacy); Calendar's and Contacts' rows; the shortcuts window read from the table; the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

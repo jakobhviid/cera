@@ -47,6 +47,7 @@ base64 = { workspace = true }
 sha1 = { workspace = true }
 hex = { workspace = true }
 idna = { workspace = true }
+quickpick = { workspace = true }
 psl = { workspace = true }
 mail-api = { workspace = true }
 

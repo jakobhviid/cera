@@ -1,0 +1,22 @@
+[package]
+name = "quickpick"
+description = "Go To's engine: folding, matching and ranking a few thousand entries, learning what is picked"
+version.workspace = true
+# Vox Nubis's edition, so the copy stays verbatim.
+edition = "2021"
+rust-version.workspace = true
+# Vox Nubis's own licence: the crate is copied whole from it (ARCHITECTURE.md, "Commands, Go To and typed times";
+# see NOTICE.md), not written for Cera.
+license = "MIT"
+publish = false
+
+# Generic on purpose: nothing of Cera or Vox Nubis, no toolkit, no OS code.
+[dependencies]
+# Folding: compatibility decomposition, with the marks dropped.
+unicode-normalization = "0.1"
+# The store's file.
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
