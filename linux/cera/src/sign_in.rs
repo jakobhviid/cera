@@ -34,7 +34,7 @@ pub fn page(window: &MailWindow, model: Rc<Model>, closed: &[(Account, String)])
     button.add_css_class("pill");
     button.add_css_class("suggested-action");
     let page = adw::StatusPage::builder()
-        .icon_name("mail-unread-symbolic")
+        .icon_name(cera_linux::ICON)
         .title(if closed.is_empty() { "Sign In to Proton" } else { "Sign In Again" })
         .description(description)
         .child(&with_notice(&button))

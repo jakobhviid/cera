@@ -26,6 +26,7 @@ pub fn run() -> glib::ExitCode {
         app.set_accels_for_action("app.quit", &["<Control>q"]);
         app.set_accels_for_action("window.close", &["<Control>w"]);
         style();
+        icons_from_checkout();
         // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
         crate::clock::follow_clock_format(|| {});
     });
@@ -38,6 +39,19 @@ pub fn run() -> glib::ExitCode {
     app.add_action_entries([mail]);
     app.connect_activate(move |app| present_mail(app, &held));
     app.run()
+}
+
+/// Lets a build run from the checkout find Cera's icon (`cera_linux::ICON`), which nothing has installed in the icon
+/// theme there: the drawings' own folder, `linux/packaging/icons`, added to the theme, as Vox Nubis adds its. An
+/// installed Cera has its icons in the theme, so a release build adds nothing and carries no path of the checkout.
+fn icons_from_checkout() {
+    #[cfg(debug_assertions)]
+    {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/icons");
+        if let (Some(display), true) = (gtk::gdk::Display::default(), folder.is_dir()) {
+            gtk::IconTheme::for_display(&display).add_search_path(folder);
+        }
+    }
 }
 
 /// Shows the Mail window, opening it (and the core, the first time) if it is not open.

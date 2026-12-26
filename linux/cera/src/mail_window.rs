@@ -1012,7 +1012,7 @@ pub fn waiting(title: &str) -> adw::StatusPage {
 fn about(window: &adw::ApplicationWindow) {
     let dialog = adw::AboutDialog::builder()
         .application_name("Cera")
-        .application_icon(cera_linux::APP_ID)
+        .application_icon(cera_linux::ICON)
         .developer_name("Jakob Hviid")
         .version(cera_core::product::version_line())
         .comments(cera_core::NOTICE)

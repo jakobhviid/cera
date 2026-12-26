@@ -52,6 +52,27 @@ Left:
   between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
   (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears (`third_party/README.md`).
 
+## Priority: the app icon
+
+The maintainer's priority (2026-12-26). Drawn the same day and chosen from prototypes: eight designs, four of a sealed
+Roman tablet and four of a sealed envelope, each by day and by night and with a red seal or a violet one, so
+thirty-two looks, and the symbolic icon (DESIGN.md, "The icon"; `linux/packaging/icons/draw.py`). Tablet is GNOME's
+default and Square Tablet the Mac's, the seal red; every look is to be offered under App Icon on both apps. Left, in
+this order:
+- **GNOME:** the other looks among the app's own icons, installed beside the program, for App Icon's choice to show
+  in the window, About and the sign-in page; the symbolic icon's states for the tray (a dot for unread mail,
+  the sign-in badge, faded while Proton cannot be reached) and their colour versions, drawn by `draw.py` as Vox
+  Nubis's are; Preferences, Appearance, App Icon (a design, by day or by night, for each style, and the wax), applied
+  through the launcher entry's `Icon` as Vox Nubis's `app_icon` (ARCHITECTURE.md, "Linux"), hidden in the Flatpak.
+- **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: Square Tablet as the Icon Composer document
+  and an asset catalogue for macOS 15; every look on Apple's rounded square for Settings, General, App Icon; the menu
+  bar item's template images from the symbolic icon and its states.
+- **The Dev build's icon** (`dev.hviid.Cera.Dev`), on both, to draw: Verso's has a blue corner, Vox Nubis's an orange
+  tag. Recommended: the seal in a third wax (blue), which marks the Dev build without adding anything to the drawing.
+- **The seal's C** (copperplate, pressed in) is the choice for now and may change; to look at again at 128 pixels and
+  up (About, the sign-in page, a store's listing), where its detail shows, and in the Mac's tinted and clear icons,
+  where the seal turns one tone.
+
 ## M0: the core's foundation, proved end to end
 
 The first real step: Rust that talks to Proton from end to end, with no window. Each item settles a claim
@@ -483,7 +504,8 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
-  Inbox shows `mail-unread-symbolic` for now; the app has no icon of its own yet), and the MCP server with Interface.
+  Inbox shows `mail-unread-symbolic` for now; the app icon is under "Priority: the app icon"), and the MCP server
+  with Interface.
 
 - KDE Plasma as Vox Nubis has it (ARCHITECTURE.md, Linux): the tray icons in Plasma's colours, the icons Breeze
   lacks carried, notifications and their buttons on Plasma's server, a KRunner runner beside the search provider,

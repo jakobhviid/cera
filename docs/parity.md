@@ -32,11 +32,11 @@ platform's own apps' keys (on purpose).
 |---|---|---|
 | Built | 20 | 0 |
 | Partly | 13 | 0 |
-| Designed | 148 | 157 |
+| Designed | 149 | 158 |
 | Not built | 3 | 20 |
 | N/A | 8 | 15 |
 
-Of the 192 rows, 34 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 71 **on purpose**, 2
+Of the 193 rows, 34 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 72 **on purpose**, 2
 wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -93,7 +93,8 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Password-scoped actions open Proton's page | Designed | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons |
 | Sign Out asks, with no default button | Designed | Designed | |
 | AI Agents page for the MCP server | Designed | Designed | |
-| App icon and top bar icon choice | Designed | N/A | on purpose: Vox Nubis's Appearance page on GNOME; on the Mac the menu bar item's template icon follows the system |
+| App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
+| Top bar icon choice | Designed | N/A | on purpose: Vox Nubis's Appearance page on GNOME; on the Mac the menu bar item's template icon follows the system |
 | KDE Plasma: the same GTK window, no Plasma interface of its own | Designed | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later |
 | KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Designed | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar |
 | KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Designed | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols |

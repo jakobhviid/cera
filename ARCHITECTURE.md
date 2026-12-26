@@ -635,6 +635,19 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
   deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its
   Flatpak impact).
+- **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Tablet, red, by day) is the app
+  icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
+  `dev.hviid.Cera-symbolic.svg` the symbolic one; the other thirty-one looks go among the app's own icons, where the
+  window finds them. The sign-in page and About show the icon by its name, `cera_linux::ICON`, the release's in every
+  build until the Dev build has a drawing of its own; a build run from the checkout adds `linux/packaging/icons` to
+  the icon theme, since nothing is installed there. App Icon is applied as Vox Nubis's is (its ARCHITECTURE.md, "The app
+  icon's choice", where the alternatives were weighed): GNOME Shell shows an app's icon from its launcher entry and
+  knows the window by its app ID, and a desktop entry has one `Icon` and none per style, so the choice writes the
+  entry's `Icon` line with the look of the desktop's current style, and writes it again when the style changes.
+  KDE Plasma's launcher and task manager show a change at once; GNOME Shell when Cera starts again, its app grid from
+  the next login. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak exports, so the
+  Flatpak hides App Icon, exports Tablet, and carries Tablet by night among the app's own icons for the window, About
+  and the sign-in page, as Vox Nubis's Flatpak does with its tile.
 
 ## The Mac
 
@@ -649,6 +662,12 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
 - Signed and notarized, updated with Sparkle, as Vox Nubis.
+- The app icon (DESIGN.md, "The icon"): Square Tablet with its red seal, an Icon Composer document for macOS 26 and
+  later (its day and night drawings the light and dark appearances, the seal a glass layer) and an asset catalogue
+  for macOS 15, made from `linux/packaging/icons/draw.py`'s drawings by a `mac/make-icons.py`, as Verso's and Vox
+  Nubis's are. Every other look is an image in the app, set as the Dock's and the app switcher's icon while Cera runs
+  (`NSApplication.applicationIconImage`), at launch and when the choice or the appearance changes, as Vox Nubis's
+  `AppIconChoice` does. The menu bar item's template images are the symbolic icon and its states.
 
 ## Testing
 

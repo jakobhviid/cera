@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Cera's icon: a letter closed with wax (DESIGN.md, "The icon"). Drawn for Cera, under its license. Never Proton's shapes. --><g transform="translate(-9.142857 -9.142857) scale(1.142857)">
+  <defs>
+    <linearGradient id="e-body" gradientUnits="userSpaceOnUse" x1="0" y1="8" x2="0" y2="120">
+      <stop offset="0" stop-color="#505057"/><stop offset="1" stop-color="#38383e"/></linearGradient>
+    <linearGradient id="e-bottom" gradientUnits="userSpaceOnUse" x1="0" y1="60.64" x2="0" y2="120">
+      <stop offset="0" stop-color="#48484f"/><stop offset="1" stop-color="#313136"/></linearGradient>
+    <linearGradient id="e-flap" gradientUnits="userSpaceOnUse" x1="0" y1="8" x2="0" y2="75.2">
+      <stop offset="0" stop-color="#5c5c63"/><stop offset="1" stop-color="#424248"/></linearGradient>
+    <clipPath id="e-clip"><rect x="8" y="8" width="112" height="112" rx="20"/></clipPath>
+    <filter id="e-fs" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="1.79" stdDeviation="2.24" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="e-bs" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="-0.67" stdDeviation="1.34" flood-color="#000000" flood-opacity="0.33"/>
+    </filter>
+  </defs>
+  
+  <rect x="8" y="8" width="112" height="112" rx="20" fill="url(#e-body)"/>
+  <g clip-path="url(#e-clip)">
+    <path d="M 6 122 L 64.0 60.64 L 122 122 Z" fill="url(#e-bottom)" filter="url(#e-bs)"/>
+    <path d="M 6 6 L 122 6 L 70.05 70.66 Q 64.0 77.22 57.95 70.66 Z"
+          fill="url(#e-flap)" filter="url(#e-fs)"/>
+  </g>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="19.5" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  
+  <defs>
+    <radialGradient id="e-seal-wax" gradientUnits="userSpaceOnUse" cx="56.64" cy="66.46" r="34.50">
+      <stop offset="0" stop-color="#9a82ff"/><stop offset="0.5" stop-color="#6d4aff"/><stop offset="1" stop-color="#3b2596"/>
+    </radialGradient>
+    <linearGradient id="e-seal-groove" gradientUnits="userSpaceOnUse" x1="64.0" y1="63.70" x2="64.0" y2="86.70">
+      <stop offset="0" stop-color="#3b2596"/><stop offset="1" stop-color="#6d4aff"/>
+    </linearGradient>
+    <filter id="e-seal-drop" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="2.07" stdDeviation="1.84" flood-color="#140a33" flood-opacity="0.45"/>
+    </filter>
+    <filter id="e-seal-pressed" x="-20%" y="-20%" width="140%" height="140%">
+      <feOffset in="SourceAlpha" dx="0.81" dy="0.81" result="down"/>
+      <feComposite in="SourceAlpha" in2="down" operator="out" result="upper"/>
+      <feGaussianBlur in="upper" stdDeviation="0.41" result="upper-soft"/>
+      <feFlood flood-color="#22145c" flood-opacity="0.95"/>
+      <feComposite in2="upper-soft" operator="in"/>
+      <feComposite in2="SourceAlpha" operator="in" result="shade"/>
+      <feOffset in="SourceAlpha" dx="-0.81" dy="-0.81" result="up"/>
+      <feComposite in="SourceAlpha" in2="up" operator="out" result="lower"/>
+      <feGaussianBlur in="lower" stdDeviation="0.41" result="lower-soft"/>
+      <feFlood flood-color="#c9bdff" flood-opacity="0.9"/>
+      <feComposite in2="lower-soft" operator="in"/>
+      <feComposite in2="SourceAlpha" operator="in" result="light"/>
+      <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/><feMergeNode in="light"/></feMerge>
+    </filter>
+  </defs>
+  <path d="M 88.08 75.20 C 88.13 75.98 88.12 76.79 88.03 77.57 C 87.93 78.35 87.75 79.13 87.52 79.88 C 87.28 80.63 86.95 81.36 86.61 82.06 C 86.26 82.76 85.84 83.42 85.43 84.08 C 85.03 84.73 84.58 85.35 84.18 85.99 C 83.79 86.63 83.41 87.26 83.04 87.92 C 82.66 88.57 82.34 89.27 81.93 89.92 C 81.52 90.56 81.08 91.20 80.57 91.77 C 80.05 92.33 79.45 92.83 78.85 93.30 C 78.25 93.77 77.61 94.20 76.96 94.60 C 76.31 94.99 75.64 95.37 74.95 95.68 C 74.26 95.99 73.53 96.25 72.80 96.45 C 72.07 96.64 71.31 96.77 70.57 96.86 C 69.83 96.96 69.08 96.98 68.34 97.02 C 67.60 97.05 66.88 97.05 66.15 97.06 C 65.43 97.08 64.72 97.09 64.00 97.11 C 63.28 97.14 62.57 97.17 61.83 97.21 C 61.10 97.24 60.36 97.29 59.60 97.31 C 58.84 97.33 58.07 97.35 57.29 97.33 C 56.50 97.31 55.70 97.27 54.90 97.18 C 54.09 97.09 53.27 96.97 52.46 96.79 C 51.65 96.61 50.82 96.40 50.04 96.09 C 49.26 95.79 48.47 95.43 47.78 94.97 C 47.08 94.51 46.42 93.96 45.85 93.35 C 45.29 92.73 44.81 92.01 44.40 91.29 C 43.99 90.56 43.68 89.75 43.39 88.97 C 43.11 88.18 42.90 87.37 42.71 86.58 C 42.52 85.79 42.36 85.00 42.23 84.22 C 42.11 83.43 42.01 82.66 41.95 81.89 C 41.88 81.12 41.85 80.36 41.85 79.61 C 41.84 78.85 41.88 78.11 41.92 77.37 C 41.96 76.64 42.02 75.92 42.08 75.20 C 42.13 74.48 42.19 73.77 42.25 73.06 C 42.30 72.34 42.34 71.63 42.40 70.90 C 42.46 70.18 42.50 69.44 42.59 68.70 C 42.67 67.97 42.76 67.21 42.92 66.47 C 43.08 65.73 43.27 64.98 43.54 64.26 C 43.81 63.55 44.14 62.84 44.53 62.19 C 44.92 61.54 45.39 60.92 45.90 60.35 C 46.41 59.78 46.98 59.26 47.57 58.77 C 48.16 58.29 48.79 57.86 49.42 57.43 C 50.05 57.01 50.69 56.63 51.33 56.24 C 51.97 55.85 52.61 55.48 53.25 55.09 C 53.90 54.71 54.54 54.32 55.20 53.95 C 55.86 53.57 56.52 53.18 57.22 52.84 C 57.91 52.50 58.63 52.16 59.37 51.90 C 60.10 51.64 60.87 51.41 61.64 51.28 C 62.42 51.15 63.22 51.09 64.00 51.11 C 64.78 51.13 65.58 51.25 66.34 51.42 C 67.11 51.59 67.86 51.86 68.58 52.16 C 69.31 52.45 70.00 52.82 70.68 53.19 C 71.35 53.55 71.99 53.97 72.63 54.36 C 73.27 54.75 73.88 55.16 74.51 55.54 C 75.13 55.92 75.76 56.29 76.40 56.64 C 77.04 57.00 77.72 57.32 78.37 57.69 C 79.02 58.07 79.70 58.44 80.29 58.91 C 80.88 59.38 81.44 59.92 81.91 60.50 C 82.38 61.09 82.74 61.77 83.11 62.43 C 83.48 63.09 83.78 63.78 84.11 64.45 C 84.44 65.13 84.76 65.79 85.09 66.46 C 85.42 67.14 85.77 67.81 86.09 68.50 C 86.41 69.19 86.73 69.90 87.00 70.62 C 87.27 71.35 87.53 72.10 87.70 72.87 C 87.88 73.63 88.03 74.42 88.08 75.20 Z" fill="url(#e-seal-wax)" filter="url(#e-seal-drop)"/>
+  <path d="M 45.19 69.09 L 45.66 67.79 L 46.22 66.53 L 46.87 65.31 L 47.60 64.14 L 48.41 63.02 L 49.30 61.96 L 50.26 60.97 L 51.29 60.05 L 52.37 59.20 L 53.52 58.43 L 54.71 57.74 L 55.95 57.13 L 57.23 56.61 L 58.55 56.19 L 59.89 55.85" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.61" stroke-linecap="round"/>
+  <path d="M 53.80 68.60 L 53.37 69.53 L 53.01 70.52 L 52.73 71.55 L 52.62 72.07 L 52.48 73.12 L 52.45 73.64 L 52.51 74.97 L 52.57 75.47 L 52.67 75.97 L 52.95 76.99 L 53.33 78.00 L 53.81 78.96 L 54.42 79.98 L 55.00 80.81 L 56.25 82.21 L 57.37 83.25 L 57.74 83.55 L 58.95 84.46 L 60.09 85.16 L 60.93 85.60 L 61.37 85.79 L 62.35 86.14 L 63.22 86.36 L 64.09 86.46 L 65.03 86.45 L 66.00 86.33 L 66.98 86.10 L 68.19 85.69 L 69.04 85.27 L 69.43 85.02 L 69.80 84.73 L 70.17 84.38 L 70.87 83.54 L 71.50 82.58 L 71.75 82.07 L 72.04 81.63 L 73.04 80.44 L 73.14 80.20 L 73.11 79.91 L 72.95 79.60 L 72.69 79.32 L 72.36 79.11 L 72.03 79.01 L 71.73 79.02 L 71.52 79.16 L 70.51 80.35 L 70.14 80.72 L 68.28 82.09 L 67.80 82.39 L 67.05 82.77 L 66.11 83.06 L 65.58 83.18 L 64.48 83.37 L 63.35 83.47 L 62.79 83.49 L 61.70 83.44 L 60.67 83.29 L 59.81 83.06 L 59.24 82.84 L 58.45 82.45 L 58.18 82.00 L 57.96 81.55 L 57.59 80.61 L 57.44 80.12 L 57.21 79.15 L 57.14 78.66 L 57.10 78.04 L 57.12 77.55 L 57.23 76.54 L 57.33 76.03 L 57.59 75.00 L 57.75 74.50 L 58.12 73.52 L 58.56 72.60 L 58.80 72.16 L 59.07 71.72 L 59.68 70.85 L 60.71 69.63 L 61.85 68.55 L 62.63 67.94 L 63.04 67.68 L 63.91 67.22 L 64.84 66.85 L 65.78 66.55 L 67.96 65.93 L 69.96 65.31 L 70.02 65.80 L 70.01 66.09 L 69.87 66.44 L 69.68 66.76 L 68.68 68.07 L 68.38 68.34 L 67.38 69.04 L 67.28 69.28 L 67.31 69.57 L 67.47 69.88 L 67.73 70.16 L 68.06 70.37 L 68.39 70.47 L 68.69 70.46 L 69.73 69.74 L 70.07 69.56 L 70.52 69.39 L 70.94 69.20 L 71.57 68.87 L 72.24 68.43 L 72.48 68.22 L 72.65 68.00 L 72.76 67.78 L 72.82 67.53 L 72.88 66.99 L 72.81 66.42 L 72.62 65.86 L 72.26 65.15 L 72.10 64.91 L 71.45 64.13 L 70.61 63.36 L 69.67 62.68 L 69.01 62.30 L 68.74 62.18 L 67.91 61.93 L 67.59 61.88 L 66.88 61.87 L 65.71 62.02 L 62.35 62.63 L 60.85 62.95 L 59.85 63.23 L 58.89 63.60 L 58.01 64.06 L 57.19 64.63 L 56.39 65.31 L 55.63 66.06 L 55.27 66.46 L 54.61 67.30 L 54.32 67.73 Z" fill-rule="evenodd" fill="url(#e-seal-groove)" filter="url(#e-seal-pressed)"/></g>
+</svg>

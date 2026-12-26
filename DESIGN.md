@@ -65,6 +65,61 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
   for the Mac's own frame (Settings, Get Info, Quick Look, Invitees in the event form as Calendar.app says it).
 - Custom times are **Custom…** everywhere (snooze, schedule send, expiry), as Proton's web app says it.
 
+## The icon
+
+A letter closed with wax: *cera* is the wax the Romans wrote their letters on and the wax that seals a letter, and a
+sealed letter is what Proton's encryption is. Eight designs, each drawn by day and by night and with its seal in red
+or in violet wax, so thirty-two looks, all offered under App Icon. The drawings are
+`linux/packaging/icons/dev.hviid.Cera.svg` and `dev.hviid.Cera-<look>.svg`, written by
+`linux/packaging/icons/draw.py`, which also lays them side by side at 192, 48 and 16 pixels on light and dark
+(`--sheet`). The maintainer chose them from prototypes (2026-12-26); a change to the drawings needs the maintainer.
+
+- **Never Proton's shapes** (PRINCIPLES.md, 9): no gradient envelope like Proton Mail's, no calendar page, nothing
+  like Proton's mark (a P), no P in the seal. Proton's violet is used only as the alternative wax, its colour and
+  never its shapes, as Verso takes Immich's colours and Vox Nubis Nextcloud's blue.
+- **The seal** is the same in every look: a disc of sealing wax that ran a little, and a copperplate C pressed into
+  it, its upper left inside edge in shadow and its lower right catching the light (the maintainer's choice, open to
+  change; the same C raised out of the wax was drawn beside it). No ring or pressed face round the letter: a letter
+  centred in a thin circle is read as a sign (a C as ©, a P as ℗, the sound recording's), and a first drawing's Roman
+  C in a ring read so, most of all in one colour. A calligraphic C straight in the wax reads as a monogram.
+- **The wax:** red by default (`#b8322a`, lighter and darker round it), sealing wax's own, deeper and browner than a
+  badge's red so it is not taken for an unread count. Violet (`#6d4aff`, Proton's) is the alternative, a nod to the
+  service that keeps the letter sealed; Boxwood Tablet's cord follows its seal.
+
+| Design (its name in files and settings) | What it is | Default on |
+|---|---|---|
+| Tablet (`tablet`) | A shut Roman wax tablet, the object alone, GNOME's way: honey wood, the two boards' edges and the black wax between them below it, a linen cord across with the seal on it, an address in ink | GNOME |
+| Square Tablet (`tablet-square`) | The tablet's board is the icon, edge to edge as Verso's print is, the seal large | The Mac |
+| Tablet on a Tile (`tablet-tile`) | The tablet on Vox Nubis's light tile, without the address | |
+| Boxwood Tablet (`tablet-boxwood`) | The tablet turned a little, in pale boxwood, its cord in the seal's colour | |
+| Envelope (`envelope`) | The back of an ivory envelope, its flap closed with the seal, the object alone with its paper's edge below it | |
+| Square Envelope (`envelope-square`) | A square envelope is the icon, edge to edge | |
+| Envelope on a Tile (`envelope-tile`) | The envelope on the tile | |
+| Blue Envelope (`envelope-blue`) | The envelope turned a little, in Verso's Mist blue-grey paper | |
+
+- **A look's name** is its design's, with `-night` for its night drawing and `-violet` for its violet seal
+  (`tablet-square-night-violet`). By night, for the dark style, the wood is walnut and the paper slate; on a tile, the
+  tile goes charcoal and what stands on it stays, as Vox Nubis's tile does.
+- **Defaults:** on GNOME, Tablet by day in the light style and by night in the dark; `dev.hviid.Cera.svg`, Tablet by
+  day, is the app icon in the icon theme. On the Mac, Square Tablet, its day and night drawings the light and dark
+  appearances of the app icon. The seal red on both.
+- **On the Mac** every look stands in Apple's rounded square on Apple's grid (the square 824 wide on a 1024 canvas):
+  the edge-to-edge looks fill it, the tile looks take it as their tile, and the others stand on it filled light
+  grey by day and charcoal by night, as Vox Nubis's cloud does. On macOS 26 and later the app icon is an Icon
+  Composer document with the seal as a glass layer.
+- **App Icon:** in Preferences, Appearance on GNOME, and Settings, General on the Mac (Mail has no Appearance tab):
+  a design for the light style and one for the dark, each by day or by night, and the seal's wax, Red or Violet,
+  defaulting to the platform's design by day and by night, in red. On GNOME it names the launcher's icon, so the
+  dash, the overview and the app grid show it, and the window, About and the sign-in page show it too; the Flatpak
+  hides it and shows the defaults (ARCHITECTURE.md, "Linux"). On the Mac it is the icon in the Dock and the app
+  switcher while Cera runs.
+- **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
+  notifications and empty states: the envelope's outline and flap, wider than tall, the seal solid at the flap's
+  point and hanging over its bottom edge, cut clear of the lines. The same whichever look is chosen. Not the seal
+  alone (its letter is a speck at 16 pixels and a sign in one colour, a plain one a dot), and not the tablet (drawn so,
+  a board with the cord and the seal across its middle reads as a banknote). A squarer, heavier frame with the seal
+  in its middle was read as a camera. One evenodd path with KDE's `current-color-scheme` stylesheet, as Vox Nubis's are.
+
 ## Information architecture
 
 ### Accounts
@@ -529,7 +584,8 @@ too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.
 
 A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
 Neither the tray nor the menu bar item is a drop target: neither protocol has drops.
-- **Icon:** Cera's symbolic mark in the bar's colour; a dot for unread mail that notifies; a sign-in badge while an
+- **Icon:** Cera's symbolic icon, the envelope with its seal ("The icon"), in the bar's colour; a dot for unread
+  mail that notifies; a sign-in badge while an
   account must sign in again; faded while Proton cannot be reached.
 - **Menu, top to bottom:** the next event ("Design review, 14:00 to 15:00, in 12 min") with Join as its own item,
   the rest of today (up to three) and "Tomorrow: 2 events"; Invitations (2)…; Inbox: 12 Unread; New Message, New
@@ -611,6 +667,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Confirm Links (Proton's) · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
@@ -619,8 +676,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Notifications, Privacy and Security, Appearance (app icon, top bar icon), AI Agents; Ctrl+,. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
 - **On the Mac:** the `Settings` scene with Mail's tabs (General, Accounts, Notifications, Reading, Composing,
-  Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's) and the attachments' Downloads folder in
-  General; Filters as Mail's Rules pane.
+  Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App
+  Icon in General; Filters as Mail's Rules pane.
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."
 
