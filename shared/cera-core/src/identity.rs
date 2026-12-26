@@ -12,12 +12,13 @@ pub const PLATFORM: &str = "linux";
 /// Mail, with Cera's section: one session serves Mail, Calendar and Contacts.
 pub const PRODUCT: &str = "mail-cera";
 
-/// What the SDK puts in `x-pm-appversion` (`linux-mail-cera@<version>`) and the fork's client ID.
+/// What the SDK puts in `x-pm-appversion` (`linux-mail-cera@<version>`) and the fork's client ID. The version is the
+/// build's own (`product::VERSION`), never Cargo's 0.0.0, so Proton can tell one release from another.
 pub fn app_details() -> AppDetails {
     AppDetails {
         platform: PLATFORM.to_owned(),
         product: PRODUCT.to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::product::VERSION.to_owned(),
     }
 }
 
@@ -38,7 +39,14 @@ mod tests {
 
     #[test]
     fn muon_parses_the_identity() {
-        let version = format!("{}@{}", client_id(), env!("CARGO_PKG_VERSION"));
-        assert!(mail_muon::App::new(&version).is_ok(), "{version}");
+        for version in [crate::product::VERSION, "0.1.0", "1.12.3"] {
+            let version = format!("{}@{}", client_id(), version);
+            assert!(mail_muon::App::new(&version).is_ok(), "{version}");
+        }
+    }
+
+    #[test]
+    fn the_identity_carries_the_builds_version() {
+        assert_eq!(app_details().version, crate::product::VERSION);
     }
 }

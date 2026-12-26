@@ -112,7 +112,8 @@ and passkeys and SSO would never work. It stays in the SDK; Cera does not use it
 Proton accepts. The API refuses the `external` platform for Mail (`external-mail`, `external-mail-cera`: 5002,
 "Invalid app version"; it takes `external-drive-…`, which rclone sends for Drive), and refuses an unknown product
 (`external-cera`: 2064). It accepts the real platform with Mail and a section, so Cera sends `linux-mail-cera` or
-`macos-mail-cera` with its own version (checked 2026-12-25). The section keeps Cera apart from Proton's `linux-mail`
+`macos-mail-cera` with its own version, the build's (`cera_core::product::VERSION`, 0.0.0 only for a build of one's
+own; checked 2026-12-25). The section keeps Cera apart from Proton's `linux-mail`
 in every request, so Proton can tell the two apart and refuse Cera alone. Proton's confirm page, though, names only
 the platform and product: "Proton Mail for GNU/Linux requested to sign in", which the maintainer accepts (2026-12-25).
 `muon` parses a product with a section only with its `other-product` feature, which Cera turns on. The session reaches

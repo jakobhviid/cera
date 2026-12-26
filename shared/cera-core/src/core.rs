@@ -366,6 +366,6 @@ fn install_log(logs: &LogService) {
         }
     };
     if tracing_subscriber::registry().with(layer).try_init().is_ok() {
-        tracing::info!(path = ?logs.default_log_path(), version = env!("CARGO_PKG_VERSION"), "Cera's log");
+        tracing::info!(path = ?logs.default_log_path(), version = crate::product::VERSION, "Cera's log");
     }
 }

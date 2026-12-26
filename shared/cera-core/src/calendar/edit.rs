@@ -751,7 +751,7 @@ fn ics(part: ical::VEvent) -> String {
 }
 
 fn prodid() -> String {
-    format!("-//Cera//cera-core {}//EN", env!("CARGO_PKG_VERSION"))
+    format!("-//Cera//cera-core {}//EN", crate::product::VERSION)
 }
 
 /// Signs and encrypts an event's parts.
