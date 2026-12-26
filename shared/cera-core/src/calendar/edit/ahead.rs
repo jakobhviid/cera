@@ -37,6 +37,26 @@ pub(super) struct Ahead {
     made: Vec<(usize, String)>,
 }
 
+/// A change made offline that Proton refused once the connection was back, and which Cera undid, for a window to
+/// tell the person (`OpenAccount::refused_calendar_changes`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedChange {
+    pub calendar_id: String,
+    /// The event's ID: Proton's, or for one made offline, the one Cera gave it.
+    pub event_id: String,
+    pub kind: OfflineChange,
+    /// Why, in Proton's words when it gave any.
+    pub why: String,
+}
+
+/// What a change made offline did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OfflineChange {
+    Made,
+    Changed,
+    Deleted,
+}
+
 /// Whether a change may wait in the outbox when Proton cannot be reached.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Offline {
@@ -138,6 +158,18 @@ impl OpenAccount {
                     Ok(answer) => {
                         if let Err(error) = self.answered(calendar_id, &items, &ahead, answer).await {
                             tracing::warn!(%error, "a calendar change made offline was refused, and undone");
+                            let (kind, event_id) = match items.first() {
+                                Some(item) if item.get("DeletionReason").is_some() => (OfflineChange::Deleted, item["ID"].as_str()),
+                                Some(item) if item.get("ID").is_some() => (OfflineChange::Changed, item["ID"].as_str()),
+                                _ => (OfflineChange::Made, ahead.made.first().map(|(_, id)| id.as_str())),
+                            };
+                            let refusal = RefusedChange {
+                                calendar_id: calendar_id.to_owned(),
+                                event_id: event_id.unwrap_or_default().to_owned(),
+                                kind,
+                                why: error.to_string(),
+                            };
+                            store::keep_refusal(&mut tether, &serde_json::to_value(&refusal).map_err(sdk)?).await?;
                         }
                     }
                 }
@@ -249,6 +281,12 @@ impl OpenAccount {
             self.send_waiting(calendar_id).await?;
         }
         Ok(store::pending(&mut tether, event_id).await?.unwrap_or_else(|| event_id.to_owned()))
+    }
+
+    /// The changes made offline that Proton refused since the last ask, oldest first; each is given once.
+    pub async fn refused_calendar_changes(&self) -> Result<Vec<RefusedChange>, MailError> {
+        let kept = store::take_refusals(&mut self.context().user_stash().connection()).await?;
+        Ok(kept.into_iter().filter_map(|refusal| serde_json::from_value(refusal).ok()).collect())
     }
 
     /// Whether the SDK's network monitor knows the account to be offline.

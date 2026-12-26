@@ -364,7 +364,8 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   gives it one, Proton's answer taking its place and a refusal putting back what was there. Offline, an event made,
   changed or deleted by itself waits in the calendar's outbox, sealed, and goes first at the next change or poll,
   in order (the last change wins, as at Proton); a change to an event still waiting is folded into the one that
-  makes it, and an ID of Cera's own is read as Proton's once Proton made the event. A change that needs Proton
+  makes it, and an ID of Cera's own is read as Proton's once Proton made the event. One Proton refuses once back
+  is undone and kept for a window to tell (`refused_calendar_changes`). A change that needs Proton
   (attendees, other occurrences) is refused offline. An event to change is read from the store when it is kept
   whole, as the web calendar reads its cache.
 - **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each

@@ -70,6 +70,11 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_refusals (seq INTEGER PRIMARY KEY AUTOINCREMENT, refusal TEXT NOT NULL)",
+                vec![],
+            )
+            .await?;
             Ok(())
         })
         .await
@@ -629,4 +634,34 @@ pub(crate) async fn pending(tether: &mut Tether, pending_id: &str) -> Result<Opt
         )
         .await
         .map_err(sdk)
+}
+
+/// Keeps a change made offline that Proton refused, for a window to tell the person.
+pub(crate) async fn keep_refusal(tether: &mut Tether, refusal: &Value) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = refusal.to_string();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("INSERT INTO cera_calendar_refusals (refusal) VALUES (?)", params(vec![Box::new(row)])).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The refusals kept, oldest first, forgotten as they are given.
+pub(crate) async fn take_refusals(tether: &mut Tether) -> Result<Vec<Value>, MailError> {
+    tables(tether).await?;
+    let rows = tether
+        .query_values::<_, String>("SELECT refusal AS value FROM cera_calendar_refusals ORDER BY seq", vec![])
+        .await
+        .map_err(sdk)?;
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("DELETE FROM cera_calendar_refusals", vec![]).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)?;
+    Ok(rows.into_iter().filter_map(|row| serde_json::from_str(&row).ok()).collect())
 }

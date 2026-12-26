@@ -190,8 +190,9 @@ attachments are cleared when the core opens and closes.
   shown at once and sent in order once back, the change folded into the one that made the event). Cera's own
   requests that never reach Proton now read as offline (`Problem::of` reads `muon`'s error as the SDK does). The
   first change after the connection drops waits out the connection's retries before it waits in the outbox (shown at
-  once all the same); after that the SDK's network monitor knows. Left: a refused change made offline is only
-  logged (a window's notice comes with the windows, M2, M3); the table of Cera's IDs is not pruned.
+  once all the same); after that the SDK's network monitor knows. A change made offline that Proton refuses once
+  back is undone and kept (`OpenAccount::refused_calendar_changes`, given once each; tested). Left: the window's
+  notice for it (M2, M3); the table of Cera's IDs is not pruned.
   The poll's cadence and a watch on the store the same day
   (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
   loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its

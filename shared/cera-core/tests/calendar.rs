@@ -774,11 +774,21 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     assert_eq!(shown().await, [(waiting.clone(), "Lab offline renamed".to_owned())]);
     assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs);
 
-    // Back: the waiting changes go first, in order, the change folded into the one that made the event.
+    // Back: the waiting changes go first, in order, the change folded into the one that made the event. Proton
+    // refuses the deletion: it is undone, and kept for a window to tell.
     line.mend();
+    let made_keeps = keeps("ev2", 0);
     Mock::given(method("PUT"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
-        .respond_with(keeps("ev2", 0))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            if body["Events"][0].get("DeletionReason").is_some() {
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001,
+                    "Responses": [{ "Index": 0, "Response": { "Code": 2011, "Error": "Not allowed" } }] }))
+            } else {
+                made_keeps(request)
+            }
+        })
         .with_priority(1)
         .mount(fake.server())
         .await;
@@ -796,8 +806,15 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     assert_eq!(syncs.len(), 2, "{syncs:?}");
     assert!(syncs[0]["Events"][0]["Event"]["SharedKeyPacket"].is_string(), "made, with its key");
     assert_eq!(syncs[1]["Events"], json!([{ "ID": "ev1", "DeletionReason": 0 }]));
-    assert_eq!(shown().await, [("ev2".to_owned(), "Lab offline renamed".to_owned())]);
+    let mut now = shown().await;
+    now.sort();
+    assert_eq!(now, [("ev1".to_owned(), "Lab review".to_owned()), ("ev2".to_owned(), "Lab offline renamed".to_owned())]);
     assert_eq!(account.event(CALENDAR, &waiting).await.expect("Proton's ID for Cera's").title, "Lab offline renamed");
+    let refused = account.refused_calendar_changes().await.expect("refusals");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!((refused[0].event_id.as_str(), refused[0].kind), ("ev1", cera_core::calendar::OfflineChange::Deleted));
+    assert!(refused[0].why.contains("Not allowed"), "{refused:?}");
+    assert!(account.refused_calendar_changes().await.expect("refusals").is_empty(), "given once");
 }
 
 /// Cera's own change is kept from Proton's answer, which holds the event as Proton keeps it: a range read before
