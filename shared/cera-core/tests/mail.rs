@@ -926,6 +926,73 @@ async fn a_file_attached_to_a_draft_reaches_proton() {
     assert_eq!(files[0].state, cera_core::drafts::FileState::Uploaded);
 }
 
+/// A picture put in a draft's body is uploaded as Proton's apps upload one (inline, by its content ID), shows from
+/// the SDK's copy, and goes when taken out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_in_a_draft_reaches_proton_and_goes() {
+    use mail_api::services::proton::prelude::{
+        AttachmentId, ContentDisposition, Disposition as ApiDisposition, MessageAttachmentHeaders,
+        NewAttachmentResponse, PostAttachmentResponse,
+    };
+    const PNG: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D,
+        0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let fake = FakeProton::new().await;
+    mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let uploaded = PostAttachmentResponse {
+        attachment: NewAttachmentResponse {
+            id: AttachmentId::from("picture-1".to_owned()),
+            file_name: "dot.png".to_owned(),
+            file_size: 67,
+            disposition: ApiDisposition::Inline,
+            key_packets: mail_crypto_inbox::attachment::KeyPackets::from(""),
+            signature: None,
+            enc_signature: None,
+            headers: MessageAttachmentHeaders {
+                content_disposition: ContentDisposition::One("inline".to_owned()),
+                content_id: None,
+                content_transfer_encoding: None,
+                image_height: None,
+                image_width: None,
+            },
+        },
+    };
+    Mock::given(method("POST"))
+        .and(path("/api/mail/v4/attachments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(uploaded))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/mail/v4/attachments/picture-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("dot.png");
+    std::fs::write(&file, PNG).expect("the file");
+
+    let draft = account.new_draft().await.expect("a new draft");
+    draft.save(&fields(OUTSIDE)).await.expect("saved").done(WAIT).await.expect("Proton has the draft");
+    let (cid, pending) = draft.attach_picture(&file).await.expect("put in");
+    let shown = draft.picture(&format!("cid:{cid}")).await.expect("shown at once");
+    assert_eq!((shown.data.as_slice(), shown.mime.as_str()), (PNG.as_slice(), "image/png"));
+    pending.done(WAIT).await.expect("Proton has the picture");
+    let upload = &fake.requests("POST", "/mail/v4/attachments").await[0];
+    let form = String::from_utf8_lossy(&upload.body);
+    assert!(form.contains("inline") && form.contains(&cid), "sent inline by its content ID");
+    let files = draft.files().await.expect("the files");
+    assert!(files.len() == 1 && files[0].inline && files[0].state == cera_core::drafts::FileState::Uploaded, "{files:?}");
+
+    draft.detach_picture(&cid).await.expect("taken out").done(WAIT).await.expect("Proton let it go");
+    assert!(draft.files().await.expect("the files").is_empty());
+}
+
 /// A new draft begins with the address's signature, as the web app's does, below room to write.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_draft_begins_with_the_signature() {

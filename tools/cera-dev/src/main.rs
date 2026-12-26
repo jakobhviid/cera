@@ -51,6 +51,8 @@ usage:
                                 send a saved draft
   cera-dev discard-draft <account> <id>
                                 discard a draft, here and at Proton
+  cera-dev attach-picture <account> <id> <path>
+                                put a picture at the end of a draft's body, and wait until Proton has it
 
   cera-dev threads <account>    the newest threads in the account's inbox
   cera-dev thread <account> <id>
@@ -198,6 +200,10 @@ fn main() -> ExitCode {
         },
         ["discard-draft", account, id] => match id.parse() {
             Ok(id) => run(discard_draft(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["attach-picture", account, id, path] => match id.parse() {
+            Ok(id) => run(attach_picture(account, id, path)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["poll-interval", account, every, lasting, then, then_lasting] => {
@@ -521,6 +527,25 @@ async fn discard_draft(which: &str, id: u64) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     account.discard_draft(id).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Discarded draft {id}.");
+    Ok(())
+}
+
+async fn attach_picture(which: &str, id: u64, path: &str) -> Result<(), String> {
+    use cera_core::composer::{Block, Inline, Paragraph, Picture};
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let draft = account.open_draft(id).await.map_err(|error| error.to_string())?;
+    let (cid, pending) = draft.attach_picture(std::path::Path::new(path)).await.map_err(|error| error.to_string())?;
+    pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    let mut fields = draft.fields().await.map_err(|error| error.to_string())?;
+    let picture = Inline::Picture(Picture { cid: cid.clone(), alt: Some("a picture".to_owned()) });
+    fields.body.blocks.push(Block::Paragraph(Paragraph { content: vec![picture], ..Paragraph::default() }));
+    draft.save(&fields).await.map_err(|error| error.to_string())?.done(WAIT).await.map_err(|error| error.to_string())?;
+    let shown = draft.picture(&format!("cid:{cid}")).await.map_err(|error| error.to_string())?;
+    println!("Put in {cid} ({}, {} bytes).", shown.mime, shown.data.len());
+    for file in draft.files().await.map_err(|error| error.to_string())? {
+        println!("{}  {} bytes  {:?}{}", file.name, file.size, file.state, if file.inline { "  in the body" } else { "" });
+    }
     Ok(())
 }
 

@@ -102,8 +102,12 @@ attachments are cleared when the core opens and closes.
   SDK writes it, and Proton's footer where the plan has it; tested through `OpenDraft::fields`). The From address
   chosen the same day (`OpenDraft::senders`, `sender`, `change_sender`: the SDK swaps the signature by its marked
   block, which the composer's document keeps as a block of its own, and the public key where the account attaches
-  one; tested with two addresses; lab account A has one address, so `cera-dev senders` lists only it). Left: inline
-  pictures.
+  one; tested with two addresses; lab account A has one address, so `cera-dev senders` lists only it). Pictures in
+  the body the same day (`OpenDraft::attach_picture`, `detach_picture`, `picture`: put in as Proton's apps put one,
+  inline by a content ID the SDK makes, shown from the SDK's copy before it reaches Proton; `DraftFile::inline`
+  keeps them out of the list of files; tested, and put in a draft, read back and discarded for lab account A with
+  `cera-dev attach-picture`). Taking a picture out of the draft's files when the composer takes it out of
+  the body is the window's call (`detach_picture`), so an undo can put it back.
   Bodies cleaned, the core's part done (2026-12-26): `OpenAccount::open(id, Showing)` (`cera_core::bodies`) gives
   the body through the SDK's HTML transformer (scripts and tracking parameters out, remote content and embedded
   pictures as the person's mail settings say unless the window asks, the quote left out until asked for, as

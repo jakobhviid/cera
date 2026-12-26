@@ -18,7 +18,11 @@ use mail_common::draft::{Draft, RecipientGroupId};
 use mail_common::models::MessageMimeType;
 use mail_core_common::Origin;
 
+use mail_common::ImagePolicy;
+use mail_common::datatypes::attachment::ContentId;
+
 use crate::actions::{Pending, failed};
+use crate::bodies::Picture;
 use crate::composer::Document;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, Sent, sdk, send_and_wait};
@@ -46,6 +50,8 @@ pub struct DraftFile {
     pub name: String,
     pub size: u64,
     pub state: FileState,
+    /// Whether it is a picture in the body (shown there, not in the list of files).
+    pub inline: bool,
 }
 
 /// Where a draft's file is on its way to Proton.
@@ -253,6 +259,35 @@ impl OpenDraft {
         Ok(Pending::new(finished, queued, failed::<AttachmentUpload>))
     }
 
+    /// Puts the picture at `path` in the body, as Proton's apps do (`add_inline`): the SDK keeps a copy and uploads
+    /// it from its queue. Gives its content ID, for the document's [`crate::composer::Picture`].
+    pub async fn attach_picture(&self, path: &Path) -> Result<(String, Pending), MailError> {
+        let address = self.draft.address_id().await.map_err(sdk)?;
+        let mut tether = self.context.user_stash().connection();
+        let picture = Attachment::create_local(&self.context, address, Disposition::Inline, path, None, &mut tether)
+            .await
+            .map_err(sdk)?;
+        let cid = picture.content_id.clone().ok_or_else(|| MailError::Sdk("the picture has no content ID".to_owned()))?;
+        let finished = ActionAwaiter::new(self.context.action_queue());
+        let queued = self.draft.add_attachment(&picture).await.map_err(sdk)?;
+        Ok((cid.into_inner(), Pending::new(finished, queued, failed::<AttachmentUpload>)))
+    }
+
+    /// Takes the picture `cid` out of the draft's files, once the composer has taken it out of the body.
+    pub async fn detach_picture(&self, cid: &str) -> Result<Pending, MailError> {
+        let finished = ActionAwaiter::new(self.context.action_queue());
+        let queued = self.draft.remove_attachment_with_cid(ContentId::from(cid.to_owned())).await.map_err(sdk)?;
+        Ok(Pending::new(finished, queued, failed::<AttachmentRemove>))
+    }
+
+    /// A picture the body shows at `url`, for the composer's own URL scheme: one of the draft's own (`cid:`, from
+    /// the SDK's copy, so a picture just put in shows before it reaches Proton), or one from the web through Proton's
+    /// image proxy when the person has it on.
+    pub async fn picture(&self, url: &str) -> Result<Picture, MailError> {
+        let loaded = self.draft.load_image(url.to_owned(), ImagePolicy::Safe).await.map_err(sdk)?;
+        Ok(Picture { data: loaded.data, mime: loaded.mime })
+    }
+
     /// The files attached.
     pub async fn files(&self) -> Result<Vec<DraftFile>, MailError> {
         Ok(self
@@ -272,6 +307,7 @@ impl OpenDraft {
                     DraftAttachmentState::Offline => FileState::Offline,
                     DraftAttachmentState::Error(error) => FileState::Failed(format!("{error:?}")),
                 },
+                inline: file.metadata.disposition == Disposition::Inline,
             })
             .collect())
     }
