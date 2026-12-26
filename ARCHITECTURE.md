@@ -323,6 +323,19 @@ already fetched, the contacts), says that it is offline, and keeps what the pers
 events) in the action queues to send when the connection is back. Nothing that needs Proton (search, a folder never
 opened, a week never fetched) pretends to work.
 
+### Commands, Go To and typed times
+
+- **One list of commands in the core:** each command's ID, the key its words have (each platform words it), its keys
+  on GNOME and on the Mac (`docs/shortcuts.md`), and when it applies (what is selected, which window). Go To, the
+  menus, the shortcuts window and the MCP server all read it, so none drifts from another, as in Vox Nubis.
+- **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
+  recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
+  revision it came from. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
+  carried over by hand.
+- **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
+  core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
+  Calendar window.
+
 ## Mail
 
 - **Lists come from the SDK's scrollers and live queries,** per account and folder or label. Neither says what
@@ -335,7 +348,17 @@ opened, a week never fetched) pretends to work.
 - **What M1 exposes from the SDK,** which has all of it: folders and labels, attachments (sending, opening, saving),
   choosing the sending address, undo send, scheduled send, snooze, messages to non-Proton addresses with a password
   and an expiry, blocking a sender, unsubscribe. Each reaches both apps in the same piece of work.
-- **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting).
+- **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
+  `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it.
+- **Checked in the SDK and against Proton on 2026-12-26:**
+  - **Snooze** is the SDK's, on conversations only: in message mode it offers none, so neither does Cera. Its times
+    are Proton's, by the day (Tomorrow, Later This Week, This Weekend, Next Week, each at 9:00), and Custom… only on a
+    paid plan (`SnoozeOptions`).
+  - **Categories** are the SDK's: the Inbox's scroller filters by one (`change_category_view`), only in the Inbox,
+    when Proton's `CategoryView` flag and the person's setting are both on. Both lab accounts, free ones, have both.
+  - **No preview text:** Proton's list answers (`/mail/v4/conversations`, `/mail/v4/messages`) carry none, since
+    bodies are end-to-end encrypted. A preview would mean fetching and decrypting every body (PRINCIPLES.md, 13), so
+    rows have none, as in Proton's apps.
 - **A message's body** comes cleaned by the SDK's HTML transformer: scripts, trackers and remote content removed. The
   platform shows it in its web view with JavaScript off and no network at all; inline pictures are served from the
   core through a custom URL scheme. Remote pictures load only when the person allows it, fetched by the core through

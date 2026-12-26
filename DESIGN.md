@@ -167,12 +167,13 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   accounts; in fixed places: attachment, expiring (hourglass with the time left), snoozed or scheduled (clock with
   the time), the conversation's count, star; label chips under the subject, the first two then "+3"; "Not Sent" with
   Retry for a failed send; a clock for an action still queued.
-- **A preview** of the body only when the core holds one without fetching and decrypting every body (PRINCIPLES.md,
-  13); then a setting for lines (None to 5). **Unverified** whether Proton's list carries a snippet; until it does,
-  rows have none, on both.
+- **No preview** of the body: Proton's list carries none, since bodies are end-to-end encrypted, and fetching and
+  decrypting every body would go against PRINCIPLES.md, 13 (checked 2026-12-26). Rows have none, on both, as in
+  Proton's apps.
 - **Categories** (Proton's: Primary, Social, Promotions, Newsletters, Transactions, Updates), when an account uses
   them: the Inbox shows them as a switcher above the list, as Apple Mail places its own; hidden when no account uses
-  them. Proton's setting decides which show.
+  them. Proton's setting decides which show. Only the Inbox has them. Free accounts have them too, on by default
+  (both lab accounts, 2026-12-26).
 - **Hover actions** (Spark, Gmail; neither GNOME nor Mail has them): Archive, Trash, Snooze, Mark as Read or Unread
   replace the time on hover and on keyboard focus, with tooltips naming their keys. A setting turns them off.
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
@@ -187,9 +188,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 - **Order:** Proton's, oldest at the top and the newest at the foot; the newest and every unread message open, read
   ones folded to one line, a long thread's middle folded to "5 more messages". A setting gives Mail's newest-first.
-  Conversation or single-message mode follows Proton's setting.
+  Conversation or single-message mode follows Proton's setting (conversations by default).
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
-  Label As, Snooze (Later Today, Tomorrow, This Weekend, Next Week, Custom…), and the rest in menus: Mark as Unread,
+  Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
+  a paid plan; in conversation mode only, as Proton's SDK offers it), and the rest in menus: Mark as Unread,
   Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
   File…, New Event from Message…, Open in New Window, Delete.
 - **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to
@@ -518,7 +520,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Message order · Preview lines (when available) · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages |
+| Reading | Conversation mode (Proton's) · Message order · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Confirm Links (Proton's) · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
@@ -604,11 +606,12 @@ modifier, and Go To finds each by name.
 - Destructive commands are in, with the usual confirmation. Settings are found by name and open their page with the
   row highlighted.
 - **Message mode** (⇧⌘K, Ctrl+Shift+K): search mail, local results first, Proton's below ("Search" above).
-- The engine is Vox Nubis's palette engine (a Rust crate with no Vox dependencies), taken into Cera's core.
+- The engine is a copy of Vox Nubis's palette engine (`quickpick`, a Rust crate with no Vox dependencies), kept in
+  Cera's tree (ARCHITECTURE.md, "Commands, Go To and typed times").
 
 **Commands act on what is selected** (a message, a conversation, several): Move to "Receipts", Label As "Travel",
 Remove Label, Archive, Move to Trash, Delete Forever…, Move to Spam, Not Spam, Mark as Read or Unread, Star, Snooze
-Until (Tomorrow, Next Week, or typed: "friday 9"), Reply, Reply All, Forward, Block Sender, Add Sender to Contacts,
+Until (Proton's times, or typed: "friday 9", where the plan has Custom…), Reply, Reply All, Forward, Block Sender, Add Sender to Contacts,
 Open in New Window. Typing a folder's name offers both "Move to Receipts" and "Go to Receipts", the move first while
 messages are selected. In Calendar the same for the selected event (Accept, Maybe, Decline, Move to Calendar,
 Duplicate, Join); in Contacts for the selected cards (Add to Group, New Message, New Event With).
@@ -679,7 +682,7 @@ Checked on 2026-12-26:
   Mail and Calendar keep custom sidebars, and the 1.8 floor holds.
 - **Proton Mail's Categories** (Primary, Social, Promotions, Newsletters, Transactions, Updates; Primary always on,
   Transactions and Updates off by default) launched in August 2026, on the web and mobile apps (Proton's support page
-  and blog; It's FOSS, AlternativeTo). **Unverified:** that the SDK exposes them.
+  and blog; It's FOSS, AlternativeTo). The SDK exposes them, for the Inbox only (checked 2026-12-26).
 - **Proton Calendar's booking pages** exist on paid plans (one page on Mail Essentials, Plus, Unlimited, Duo, Family;
   25 on Workspace and Meet Professional), made in the web calendar's sidebar, links under
   `calendar.proton.me/bookings#` (Proton's support page). **Unverified:** an API Cera can read them from.

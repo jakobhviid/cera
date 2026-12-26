@@ -24,6 +24,7 @@ usage:
   cera-dev sign-in-url <code>   the page's address for a device code
   cera-dev inbox <account>      the newest messages in the account's inbox
   cera-dev places <account>     the account's system places, folders and labels, with their counts
+  cera-dev reading <account>    how the account reads mail at Proton: conversation mode, Categories
   cera-dev make-folder <account> <name> <colour>
   cera-dev make-label <account> <name> <colour>
                                 make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
@@ -153,6 +154,7 @@ fn main() -> ExitCode {
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
         ["places", account] => run(places(account)),
+        ["reading", account] => run(reading(account)),
         ["search", account, words] => run(search(account, words)),
         ["make-folder", account, name, colour] => run(make_place(account, name, colour, true)),
         ["make-label", account, name, colour] => run(make_place(account, name, colour, false)),
@@ -526,6 +528,17 @@ async fn places(which: &str) -> Result<(), String> {
         println!("{heading}:");
         print(list, 1);
     }
+    Ok(())
+}
+
+async fn reading(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    let reading = account.reading().await.map_err(|error| error.to_string())?;
+    println!("conversation mode: {}", reading.conversations);
+    println!("categories offered: {}", reading.categories_offered);
+    println!("categories on: {}", reading.categories_on);
     Ok(())
 }
 

@@ -356,6 +356,14 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   within a poll, and its Sign In… brought her back); accounts named by display name; senders by name, the address
   for the pointer; a main menu with Add Account…, its sign-in page with a way back (lab account B added in the VM,
   the merged inbox labelled by account).
+- Checked in the SDK the same day (ARCHITECTURE.md, Mail): Snooze is on conversations only, with Proton's times and
+  Custom… on paid plans; Categories filter the Inbox; Proton's lists carry no preview text. `OpenAccount::reading`
+  and `cera-dev reading` give Proton's conversation mode and Categories (both lab accounts: conversations,
+  Categories on). So the Mail window lists conversations by default, as Proton does.
+- The Mail window's order, each step checked on the VM: (1) each account's places in the sidebar, and Favourites;
+  (2) a message read; (3) triage: actions, keys, undo, the next selection; (4) the search field and Go To, with the
+  core's command list and the copy of `quickpick` (ARCHITECTURE.md, "Commands, Go To and typed times"); (5) the
+  composer. Typed times in English and Danish come with Snooze's Custom… and the Calendar window.
 - Left for the Mail window: the places of each account in the sidebar, the accounts in the main menu (and signing
   one out), a message read (WebKitGTK 6, sandboxed), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
@@ -448,8 +456,7 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
     Ctrl+Alt+I and Shift+Alt+arrows are free in GNOME Shell and Plasma;
   - on Plasma: whether its clock reads Akonadi's events through its events plugin; the Flatpak permissions writing to
     EDS or Akonadi needs;
-  - in the SDK and Proton's API: whether the message list carries a snippet (until then no previews, on both);
-    whether the SDK has Categories; whether booking pages can be listed and edited through the API; whether Proton
+  - in the SDK and Proton's API: whether booking pages can be listed and edited through the API; whether Proton
     keeps working hours and a default event length per calendar; whether Hide-My-Email aliases can be made through
     the SDK; where Proton's apps show mail waiting to be sent.
 

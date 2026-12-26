@@ -31,12 +31,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 151 | 145 |
+| Designed | 150 | 144 |
 | Not built | 2 | 9 |
-| N/A | 6 | 12 |
+| N/A | 7 | 13 |
 
-Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 68 **on purpose**, 2
-wait on a check, and 87 are the same on both. No gaps.
+Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 68 **on purpose**, 1
+waits on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -117,7 +117,7 @@ wait on a check, and 87 are the same on both. No gaps.
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |
-| Body preview lines, when the core holds a snippet | Designed | Designed | depends on a check: Proton's list may carry none |
+| Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
 | Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |
 | Hover actions: Archive, Trash, Snooze, Read or Unread | Designed | Designed | |
 | Swipes on rows | N/A | Designed | on purpose: GTK lists have no swipe-action pattern; Mail's trackpad swipes on the Mac |
@@ -127,7 +127,7 @@ wait on a check, and 87 are the same on both. No gaps.
 | Conversation oldest first, newest at the foot; Mail's order as a setting | Designed | Designed | |
 | Conversation or single-message mode, Proton's setting | Designed | Designed | |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Designed | Designed | on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
-| Snooze: Later Today, Tomorrow, This Weekend, Next Week, Custom… | Designed | Designed | |
+| Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
 | Forward as Attachment | Designed | Designed | |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
 | Proton badge; trackers shield with its list | Designed | Designed | |
