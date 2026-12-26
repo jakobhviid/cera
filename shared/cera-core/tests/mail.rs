@@ -797,3 +797,50 @@ async fn a_draft_keeps_its_copies_apart() {
     assert_eq!(addresses("CCList"), ["seen@example.com"]);
     assert_eq!(addresses("BCCList"), ["unseen@example.com"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_attached_to_a_draft_reaches_proton() {
+    use mail_api::services::proton::prelude::{
+        AttachmentId, ContentDisposition, Disposition as ApiDisposition, MessageAttachmentHeaders,
+        NewAttachmentResponse, PostAttachmentResponse,
+    };
+    let fake = FakeProton::new().await;
+    mock_draft(&fake, OUTSIDE, no_keys()).await;
+    let uploaded = PostAttachmentResponse {
+        attachment: NewAttachmentResponse {
+            id: AttachmentId::from("attachment-1".to_owned()),
+            file_name: "note.txt".to_owned(),
+            file_size: 12,
+            disposition: ApiDisposition::Attachment,
+            key_packets: mail_crypto_inbox::attachment::KeyPackets::from(""),
+            signature: None,
+            enc_signature: None,
+            headers: MessageAttachmentHeaders {
+                content_disposition: ContentDisposition::One("attachment".to_owned()),
+                content_id: None,
+                content_transfer_encoding: None,
+                image_height: None,
+                image_width: None,
+            },
+        },
+    };
+    Mock::given(method("POST"))
+        .and(path("/api/mail/v4/attachments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(uploaded))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("note.txt");
+    std::fs::write(&file, "A small note").expect("the file");
+
+    // A composer window holds its draft open, so attaching and listing ask Proton nothing more.
+    let draft = account.new_draft().await.expect("a new draft");
+    draft.save(&fields(OUTSIDE)).await.expect("saved").done(WAIT).await.expect("Proton has the draft");
+    draft.attach(&file).await.expect("attached").done(WAIT).await.expect("Proton has the file");
+    let files = draft.files().await.expect("the files");
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].name, "note.txt");
+    assert_eq!(files[0].state, cera_core::drafts::FileState::Uploaded);
+}

@@ -1,10 +1,16 @@
 //! Drafts: saved, opened again, changed, sent or thrown away. The SDK keeps a draft in its store and saves it to
 //! Proton from its queue, so a draft written offline reaches Proton when the account is online again.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mail_action_queue::observers::ActionAwaiter;
-use mail_common::actions::draft::{Discard, Save};
+use mail_common::actions::draft::{AttachmentRemove, AttachmentUpload, Discard, Save};
+use mail_common::datatypes::Disposition;
+use mail_common::draft::attachments::DraftAttachmentState;
+use mail_common::MailUserContext;
+use mail_common::models::Attachment;
 use mail_common::datatypes::LocalMessageId;
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::recipients::{Recipient, RecipientEntry};
@@ -30,6 +36,28 @@ pub struct DraftFields {
     /// What the person writes, as the composer's document; written as HTML, or as plain text for an account that
     /// writes plain text.
     pub body: Document,
+}
+
+/// A file attached to a draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftFile {
+    /// Its local ID, for [`OpenAccount::detach`].
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub state: FileState,
+}
+
+/// Where a draft's file is on its way to Proton.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Waiting,
+    Uploading,
+    Uploaded,
+    /// Out of reach; it goes when the account is online again.
+    Offline,
+    /// It failed, in the SDK's words.
+    Failed(String),
 }
 
 /// A draft saved in the store and on its way to Proton.
@@ -101,43 +129,46 @@ async fn write(draft: &Draft, fields: &DraftFields) -> Result<(), MailError> {
     Ok(())
 }
 
+/// A draft open for composing: what a composer window holds. Opening a draft Proton has fetches it once; everything
+/// after works on the SDK's copy, which it saves to Proton from its queue.
+pub struct OpenDraft {
+    context: Arc<MailUserContext>,
+    draft: Draft,
+}
+
 impl OpenAccount {
+    /// A new draft from the account's default address, not saved yet.
+    pub async fn new_draft(&self) -> Result<OpenDraft, MailError> {
+        let draft = Draft::empty(self.context()).await.map_err(sdk)?;
+        Ok(OpenDraft { context: Arc::clone(self.context()), draft })
+    }
+
+    /// The draft `id`, open for composing.
+    pub async fn open_draft(&self, id: u64) -> Result<OpenDraft, MailError> {
+        let (draft, _) = Draft::open(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
+        Ok(OpenDraft { context: Arc::clone(self.context()), draft })
+    }
+
     /// Saves a new draft from the account's default address.
     pub async fn save_draft(&self, fields: &DraftFields) -> Result<SavedDraft, MailError> {
-        let draft = Draft::empty(self.context()).await.map_err(sdk)?;
-        write(&draft, fields).await?;
-        let pending = self.save(&draft).await?;
-        let id = draft.message_id().await.map_err(sdk)?.ok_or_else(|| MailError::Sdk("the draft has no ID".into()))?;
-        Ok(SavedDraft { id: id.as_u64(), pending })
+        let draft = self.new_draft().await?;
+        let pending = draft.save(fields).await?;
+        Ok(SavedDraft { id: draft.id().await?, pending })
     }
 
     /// What the draft `id` says.
     pub async fn draft(&self, id: u64) -> Result<DraftFields, MailError> {
-        let (draft, _) = Draft::open(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
-        Ok(DraftFields {
-            to: addresses(&draft, RecipientGroupId::To).await?,
-            cc: addresses(&draft, RecipientGroupId::Cc).await?,
-            bcc: addresses(&draft, RecipientGroupId::Bcc).await?,
-            subject: draft.subject().await.map_err(sdk)?,
-            body: read_body(&draft).await?,
-        })
+        self.open_draft(id).await?.fields().await
     }
 
     /// Changes the draft `id` to say `fields`, and saves it.
     pub async fn update_draft(&self, id: u64, fields: &DraftFields) -> Result<Pending, MailError> {
-        let (draft, _) = Draft::open(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
-        write(&draft, fields).await?;
-        self.save(&draft).await
+        self.open_draft(id).await?.save(fields).await
     }
 
     /// Sends the draft `id`, and waits until Proton has it (or refused it).
     pub async fn send_draft(&self, id: u64, wait: Duration) -> Result<Sent, MailError> {
-        let context = self.context();
-        let results = DraftSendResultWatcher::new(context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
-            .await
-            .map_err(sdk)?;
-        let (draft, _) = Draft::open(context, LocalMessageId::from(id)).await.map_err(sdk)?;
-        send_and_wait(draft, results, wait).await
+        self.open_draft(id).await?.send(wait).await
     }
 
     /// Throws the draft `id` away, here and at Proton.
@@ -149,10 +180,83 @@ impl OpenAccount {
         let queued = Draft::action_discard(LocalMessageId::from(id), &tether, queue, Origin::App).await.map_err(sdk)?;
         Ok(Pending::new(finished, queued.id, failed::<Discard>))
     }
+}
 
-    async fn save(&self, draft: &Draft) -> Result<Pending, MailError> {
-        let finished = ActionAwaiter::new(self.context().action_queue());
-        let queued = draft.save().await.map_err(sdk)?;
+impl OpenDraft {
+    /// Its local ID, for [`OpenAccount::open_draft`] and the rest; it has one once saved.
+    pub async fn id(&self) -> Result<u64, MailError> {
+        let id = self.draft.message_id().await.map_err(sdk)?;
+        Ok(id.ok_or_else(|| MailError::Sdk("the draft has no ID".into()))?.as_u64())
+    }
+
+    /// What it says.
+    pub async fn fields(&self) -> Result<DraftFields, MailError> {
+        let draft = &self.draft;
+        Ok(DraftFields {
+            to: addresses(draft, RecipientGroupId::To).await?,
+            cc: addresses(draft, RecipientGroupId::Cc).await?,
+            bcc: addresses(draft, RecipientGroupId::Bcc).await?,
+            subject: draft.subject().await.map_err(sdk)?,
+            body: read_body(draft).await?,
+        })
+    }
+
+    /// Makes it say `fields`, changing only what differs, and saves it.
+    pub async fn save(&self, fields: &DraftFields) -> Result<Pending, MailError> {
+        write(&self.draft, fields).await?;
+        let finished = ActionAwaiter::new(self.context.action_queue());
+        let queued = self.draft.save().await.map_err(sdk)?;
         Ok(Pending::new(finished, queued.id, failed::<Save>))
+    }
+
+    /// Attaches the file at `path`: the SDK keeps a copy and uploads it from its queue.
+    pub async fn attach(&self, path: &Path) -> Result<Pending, MailError> {
+        let address = self.draft.address_id().await.map_err(sdk)?;
+        let mut tether = self.context.user_stash().connection();
+        let file = Attachment::create_local(&self.context, address, Disposition::Attachment, path, None, &mut tether)
+            .await
+            .map_err(sdk)?;
+        let finished = ActionAwaiter::new(self.context.action_queue());
+        let queued = self.draft.add_attachment(&file).await.map_err(sdk)?;
+        Ok(Pending::new(finished, queued, failed::<AttachmentUpload>))
+    }
+
+    /// The files attached.
+    pub async fn files(&self) -> Result<Vec<DraftFile>, MailError> {
+        Ok(self
+            .draft
+            .attachments()
+            .await
+            .map_err(sdk)?
+            .into_iter()
+            .map(|file| DraftFile {
+                id: file.metadata.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+                name: file.metadata.filename,
+                size: file.metadata.size,
+                state: match file.state {
+                    DraftAttachmentState::Pending => FileState::Waiting,
+                    DraftAttachmentState::Uploading => FileState::Uploading,
+                    DraftAttachmentState::Uploaded => FileState::Uploaded,
+                    DraftAttachmentState::Offline => FileState::Offline,
+                    DraftAttachmentState::Error(error) => FileState::Failed(format!("{error:?}")),
+                },
+            })
+            .collect())
+    }
+
+    /// Takes the file `file` off.
+    pub async fn detach(&self, file: u64) -> Result<Pending, MailError> {
+        let finished = ActionAwaiter::new(self.context.action_queue());
+        let queued = self.draft.remove_attachment(file.into()).await.map_err(sdk)?;
+        Ok(Pending::new(finished, queued, failed::<AttachmentRemove>))
+    }
+
+    /// Sends it, and waits until Proton has it (or refused it).
+    pub async fn send(self, wait: Duration) -> Result<Sent, MailError> {
+        let results =
+            DraftSendResultWatcher::new(self.context.user_stash().clone(), DraftSendResultWatcherMode::SentOnly)
+                .await
+                .map_err(sdk)?;
+        send_and_wait(self.draft, results, wait).await
     }
 }

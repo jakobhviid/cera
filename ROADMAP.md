@@ -95,7 +95,11 @@ attachments are cleared when the core opens and closes.
   `DraftFields::body` the same day: written as HTML or, for an account that writes plain text, as text
   (`Document::from_text`, `to_text`), so text with `<` or `&` is no longer taken for markup (`send` and `reply`
   too; tested, and a draft with "A < B & C" saved, read back and discarded for lab account A). Cc and Bcc the same
-  day (`DraftFields::cc`, `bcc`; tested). Left: attachments, a new draft's signature as the window's starting point.
+  day (`DraftFields::cc`, `bcc`; tested). A draft held open (`OpenDraft`, from `new_draft` or
+  `open_draft`), as a composer window holds it, so saving, attaching and listing ask Proton nothing past the one
+  fetch when it opens; files attached and taken off from the SDK's queue (`attach`, `files`, `detach`; tested: the
+  upload reaches Proton and the file shows uploaded). Left: a new draft's signature as the window's starting point,
+  inline pictures.
   Bodies cleaned, the core's part done (2026-12-26): `OpenAccount::open(id, Showing)` (`cera_core::bodies`) gives
   the body through the SDK's HTML transformer (scripts and tracking parameters out, remote content and embedded
   pictures as the person's mail settings say unless the window asks, the quote left out until asked for, as
