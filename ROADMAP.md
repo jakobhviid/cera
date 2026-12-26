@@ -378,10 +378,14 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    has nothing for them, so the API and its encryption are ported from Proton's WebClients (GPL-3.0, compatible);
    first, find in WebClients how the web calendar makes, shares and answers them, and record it in
    `third_party/upstream.toml`.
-2. **The system's calendar, opt-in:** the mirror into EDS (GNOME's top bar), Akonadi (Plasma's clock) and EventKit,
+2. **Contacts synced one way into Proton** (the maintainer would use it, 2026-12-26): from the system's contacts,
+   iCloud's among them, as the source of truth, into a Proton address book, with the guards of ARCHITECTURE.md,
+   "The system's calendars and contacts" (an empty source never empties Proton, large deletions ask and back up
+   first, waiting changes kept and resumed).
+3. **The system's calendar, opt-in:** the mirror into EDS (GNOME's top bar), Akonadi (Plasma's clock) and EventKit,
    off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
-3. **Syncing contacts and calendars with the system's own:** the same mirror for address books, one-way from Proton
-   first; two-way designed before it is built.
+4. **The rest of syncing with the system's own:** contacts out from Proton, calendars either way, two-way designed
+   before it is built.
 
 ## M3: the Mac
 
