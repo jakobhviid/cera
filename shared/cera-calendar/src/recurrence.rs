@@ -493,6 +493,23 @@ DTSTART;TZID=Europe/Zurich:20190130T023000
 DTEND;TZID=Europe/Zurich:20190130T033000
 RRULE:FREQ=DAILY";
 
+    /// An invitation's rule may carry BYHOUR and BYMINUTE (Proton keeps them there), up to an occurrence each minute.
+    /// The web calendar shows every one, uncapped, and so does Cera: a month of them is read whole, years after the start.
+    #[test]
+    fn an_occurrence_each_minute_for_a_month() {
+        let hours = (0..24).map(|hour| hour.to_string()).collect::<Vec<_>>().join(",");
+        let minutes = (0..60).map(|minute| minute.to_string()).collect::<Vec<_>>().join(",");
+        let each_minute = series(&format!(
+            "
+DTSTART;TZID=Europe/Zurich:20190130T000000
+DTEND;TZID=Europe/Zurich:20190130T000100
+RRULE:FREQ=DAILY;BYHOUR={hours};BYMINUTE={minutes}"
+        ));
+        // About two thirds of a second on the maintainer's machine (2026-12-26), debug or release.
+        let found = each_minute.between(&utc(2026, 2, 1, 0, 0), &utc(2026, 2, 28, 23, 59)).unwrap();
+        assert_eq!(found.len(), 28 * 24 * 60 + 1, "the minute before the range ends at its start");
+    }
+
     #[test]
     fn nothing_outside_the_range() {
         let found = series(DAILY_IN_ZURICH).between(&utc(2018, 4, 1, 0, 0), &utc(2018, 4, 2, 0, 0)).unwrap();
