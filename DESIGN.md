@@ -147,8 +147,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   those. New Folder… and New Label… at their section's header.
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; a closed folder
   opens after a second's hover.
-- **Smart Mailboxes** (saved searches, kept on this computer, marked as Cera's own): later, on both (a decision for
-  the maintainer).
+- **Smart Mailboxes:** only the views Proton itself has (Starred, Snoozed, Scheduled, All Mail or Almost All Mail,
+  Categories, labels), never saved searches of Cera's own: Cera keeps no state Proton does not (maintainer,
+  2026-12-26).
 - **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
   nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
   banner.
@@ -276,7 +277,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   Folded to one pane, a pushed page. libspelling for spelling.
 - **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
   the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,
-  substitutions, Dictation, Services and (a decision for the maintainer) Writing Tools.
+  substitutions, Dictation, Services and Writing Tools (maintainer, 2026-12-26), which run only when asked.
 
 ## The Calendar window
 
@@ -310,7 +311,8 @@ dragging mail in.
   Alt to copy; keys move a selected event by 15 minutes or a day (Calendar.app's ⌃⌥-arrows; GNOME's keys
   **unverified** as free, see the shortcuts table). Each change goes through the core at once.
 - **New Event** opens a one-line field: "Lunch with Anna Friday 12:30 at Café Noir", parsed by the core into title,
-  time, place and invitees, the result shown live before Return; Add Details… for the full form.
+  time, place and invitees, the result shown live before Return; Add Details… for the full form. English and Danish
+  first (maintainer, 2026-12-26).
 - **The popover** (click, Return): title, time with its zone where it differs, calendar (grouped by account, with
   colours), place, Join, the person's answer when invited, invitees summarised, notes; simple fields edit in place and
   save as one leaves them. Its menu: Edit…, Duplicate, Delete.
@@ -420,7 +422,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    duplicated.
 
 **What an event made from a message keeps:** a plain line in its notes naming the message, visible on Proton's web
-too (to decide with the maintainer). Cera finds the message from it for Show Message.
+too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.
 
 ## The tray and the menu bar item
 
@@ -477,7 +479,7 @@ buttons. A click opens the right window at the message, event or account.
   the rows opens Go To with the words. **On GNOME:** GNOME Shell's search provider, switched in GNOME Settings,
   Search. **On KDE Plasma:** a KRunner runner (`org.kde.krunner1`) beside it on the same connection, with the same
   rows. **On the Mac:** Spotlight through Core Spotlight, opt-in per kind, since its index lives outside Cera's
-  encrypted store (a decision for the maintainer).
+  encrypted store (maintainer, 2026-12-26).
 - **Default apps:** Cera can be the handler for `mailto:` (a composer), `webcal:` (Subscribe to Calendar…), `.ics`
   (import or the invitation) and `.vcf` (import). **On GNOME and KDE Plasma** through the desktop file, chosen in
   the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's.

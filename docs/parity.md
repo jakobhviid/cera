@@ -30,12 +30,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 152 | 146 |
+| Designed | 151 | 145 |
 | Not built | 1 | 8 |
 | N/A | 6 | 12 |
 
-Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 66 **on purpose**, 5
-wait on a check or a decision for the maintainer, and 87 are the same on both. No gaps.
+Of the 165 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 67 **on purpose**, 2
+wait on a check, and 88 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -69,7 +69,7 @@ wait on a check or a decision for the maintainer, and 87 are the same on both. N
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
 | Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac |
 | Unread count on the dock icon (Inbox Only, All Unread, None) | Designed | Designed | on purpose: the Unity count for docks that read it on GNOME (GNOME's dash shows none); the Dock badge on the Mac |
-| Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (ARCHITECTURE.md to change); GNOME's dash shows running apps on its own |
+| Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (maintainer, 2026-12-26); GNOME's dash shows running apps on its own |
 | First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
 | Quit in the main menu | Designed | N/A | on purpose: without a tray GNOME has no other visible Quit; the Mac has ⌘Q and the Cera menu |
 | Desktop search: contacts, events, messages by subject and sender, never bodies | Designed | Designed | on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings; Spotlight on the Mac, opt-in, since its index lives outside Cera |
@@ -111,7 +111,7 @@ wait on a check or a decision for the maintainer, and 87 are the same on both. N
 | Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
-| Smart Mailboxes (saved searches, kept locally) | Designed | Designed | later on both; a decision for the maintainer |
+| Smart Mailboxes: Proton's own views only, no saved searches of Cera's | Designed | Designed | |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |
@@ -156,9 +156,8 @@ wait on a check or a decision for the maintainer, and 87 are the same on both. N
 | Undo send | Designed | Designed | on purpose: a toast on GNOME; the sidebar's foot and ⌘Z on the Mac |
 | Not sent: Open Draft, Retry | Designed | Designed | |
 | Signatures per address from Proton | Designed | Designed | |
-| Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; a decision for the maintainer |
+| Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
 | Spelling in the composer | Designed | Designed | on purpose: libspelling on GNOME; the system's text services on the Mac |
-| Single-key shortcuts following Proton's setting | Designed | Designed | a decision for the maintainer |
 | Filters, auto-reply, blocked senders edited in the app | Designed | Designed | on purpose: the account's page on GNOME; a Filters tab and the Accounts tab on the Mac (Mail's Rules) |
 | New-mail notification: Archive, Mark as Read, Reply | Designed | Designed | on purpose: many at once summarised on GNOME (HIG); grouped by conversation on the Mac |
 
@@ -179,7 +178,7 @@ wait on a check or a decision for the maintainer, and 87 are the same on both. N
 | Events waiting offline or refused, marked | Designed | Designed | |
 | Drag to make, move, resize, copy | Designed | Designed | |
 | Move a selected event by keys | Designed | Designed | |
-| New Event in natural language, parsed by the core | Designed | Designed | |
+| New Event in natural language, parsed by the core, English and Danish first | Designed | Designed | |
 | Event popover that edits simple fields in place | Designed | Designed | |
 | Full event form | Designed | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac |
 | Get Info for a calendar or event | Designed | Designed | on purpose: Calendar Settings… on GNOME; Calendar.app's Get Info (⌘I) on the Mac |

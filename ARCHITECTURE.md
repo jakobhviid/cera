@@ -451,7 +451,8 @@ whole.
 
 Favorites in Mail's sidebar, the window's place, column widths and the like are views, kept in the platform's own
 settings on this computer, never in Proton and never in the core's stores; Cera keeps no copy of anything Proton
-keeps (PRINCIPLES.md, 4). Smart Mailboxes, if chosen, would be the same.
+keeps (PRINCIPLES.md, 4). No saved searches of Cera's own: Smart Mailboxes are Proton's own views alone (maintainer,
+  2026-12-26).
 
 ## The system's calendars and contacts
 
@@ -558,8 +559,10 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 
 - SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing if SwiftUI's is
   too slow). A `MenuBarExtra`, a `WindowGroup` for Mail (more than one Mail window, and composers in windows of their
-  own), and a single `Window` each for Calendar and Contacts. With every window closed the
-  Dock icon goes (the activation policy turns to accessory) and Cera runs on in the menu bar, as Vox Nubis does.
+  own), and a single `Window` each for Calendar and Contacts. With every window closed Cera
+  runs on in the menu bar, and the Dock icon stays by default with Mail's unread badge, as Mail's does (maintainer,
+  2026-12-26); "Stay in the Dock without a Window" turned off makes it go (the activation policy turns to accessory),
+  as Vox Nubis does.
 - `cera-bridge` through UniFFI, built by `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
 - Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
 - The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, opt-in
