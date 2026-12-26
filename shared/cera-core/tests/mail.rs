@@ -105,13 +105,12 @@ async fn an_empty_inbox_is_an_empty_list() {
     assert_eq!(account.inbox(10, WAIT).await.expect("the inbox"), []);
 }
 
-/// One message in the inbox, whose body Proton gives: the SDK fetches it once or twice, as listing a page also
-/// queues a prefetch of every listed message's body, which a read right after can race (ARCHITECTURE.md, "Using the
-/// SDK").
+/// One message in the inbox, whose body Proton gives, once: listing a page also queues a prefetch of every listed
+/// message's body, and a read right after waits for it (`third_party/patches/0010`).
 async fn one_in_the_inbox(message: &ApiMessage) -> FakeProton {
     let fake = FakeProton::with(inbox_of(1, 0)).await;
     fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
-    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1..=2).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
     fake
 }
 
@@ -232,11 +231,11 @@ async fn slowing_down_is_worth_trying_again() {
     let (fake, result) = reading_when_proton_answers(answer).await;
     assert!(matches!(&result, Err(MailError::Proton(Problem::SlowDown))), "{result:?}");
     assert!(result.unwrap_err().worth_retrying());
-    // Each of the SDK's two fetches of the body (its prefetch of the listed page, and the read) tries four times
-    // at most (muon's retry policy), waiting as asked; nothing in Cera adds to that.
+    // The SDK's fetch of the body tries four times at most (muon's retry policy), waiting as asked; its prefetch of
+    // the listed page and the read share one fetch (`third_party/patches/0010`), and nothing in Cera adds to that.
     let body = format!("/mail/v4/messages/{}", message_body_test_message_simple().metadata.id);
     let asked = fake.requests("GET", &body).await.len();
-    assert!(asked <= 8, "Proton was asked for the body {asked} times");
+    assert!(asked <= 4, "Proton was asked for the body {asked} times");
 }
 
 /// No keys: someone outside Proton, sent to in the clear.
@@ -732,4 +731,18 @@ async fn a_send_to_a_proton_address_that_does_not_exist_says_so() {
 
     let result = account.send(missing, "Hello", "A body.", WAIT).await;
     assert!(matches!(&result, Err(MailError::Send(SendFailure::RecipientDoesNotExist(to))) if to == missing), "{result:?}");
+}
+
+/// A body opened while the SDK's prefetch of it is still on its way is fetched once: the read waits for the
+/// prefetch and finds the body kept (`third_party/patches/0010`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_opened_while_it_is_prefetched_is_fetched_once() {
+    let message = message_body_test_message_simple();
+    let slow = ResponseTemplate::new(200)
+        .set_body_json(json!({"Code": 1000, "Message": message}))
+        .set_delay(Duration::from_millis(500));
+    let (fake, result) = reading_when_proton_answers(slow).await;
+    assert_eq!(result.expect("the body").body, TEST_MESSAGE_BODY_DECRYPTED);
+    let body = format!("/mail/v4/messages/{}", message.metadata.id);
+    assert_eq!(fake.requests("GET", &body).await.len(), 1);
 }

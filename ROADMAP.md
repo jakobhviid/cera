@@ -109,8 +109,8 @@ attachments are cleared when the core opens and closes.
   password, else Proton's words), and no connection as `Problem::Offline`; tested (an address Proton says is
   missing, a refusal). Left: the windows' words for each; the core retries nothing itself, as `muon` already does.
 - **Bodies ready before they are opened:** the SDK already does it: each page a scroller syncs from Proton queues a
-  prefetch of every listed message's body (`mail_scroller`, `PrefetchJob`, at the lowest priority). Left: the double
-  fetch when a body is opened while its prefetch is in flight (ARCHITECTURE.md, "Using the SDK").
+  prefetch of every listed message's body (`mail_scroller`, `PrefetchJob`, at the lowest priority). A body opened while
+  its prefetch is on its way is fetched once (2026-12-26, `third_party/patches/0010`, tested).
 - **No limit on the person's own use** (decided 2026-12-25: a human is slow, and Proton limits accounts itself).
   `muon` already honours Proton's "slow down": a `429` waits for its `Retry-After` and tries again, as do server
   errors and dropped connections, each within the request's retry policy. Cera adds only the agents' budget (below),

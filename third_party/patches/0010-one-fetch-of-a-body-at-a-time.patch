@@ -1,0 +1,91 @@
+diff --git a/project/mail/rust/mail/mail-common/src/models/message.rs b/project/mail/rust/mail/mail-common/src/models/message.rs
+index b74aaad..8e23633 100644
+--- a/project/mail/rust/mail/mail-common/src/models/message.rs
++++ b/project/mail/rust/mail/mail-common/src/models/message.rs
+@@ -1081,12 +1081,37 @@ impl Message {
+             .await
+     }
+ 
++    /// One fetch of a body at a time: a read while the prefetch of the same body is on its way waits for it and
++    /// finds the body in the cache, rather than asking Proton for it again. When that fetch failed for Proton's
++    /// answer or its absence (after its retries), the read that waited fails the same way at once.
+     async fn fetch_message_body_impl(
+         &self,
+         ctx: &MailUserContext,
+         tether: &mut Tether,
+         with_attachment_prefetching: bool,
+         with_network_check: bool,
++    ) -> Result<DecryptedMessageBody, MailContextError> {
++        let fetch = body_fetch(ctx, self.id());
++        let mut failed = fetch.lock().await;
++        if let Some(error) = failed.as_ref().and_then(copy_api_error) {
++            return Err(MailContextError::Api(error));
++        }
++        let result = self
++            .fetch_message_body_alone(ctx, tether, with_attachment_prefetching, with_network_check)
++            .await;
++        *failed = match &result {
++            Err(MailContextError::Api(error)) => copy_api_error(error),
++            _ => None,
++        };
++        result
++    }
++
++    async fn fetch_message_body_alone(
++        &self,
++        ctx: &MailUserContext,
++        tether: &mut Tether,
++        with_attachment_prefetching: bool,
++        with_network_check: bool,
+     ) -> Result<DecryptedMessageBody, MailContextError> {
+         if let Some(decrypted) = Self::load_decrypted_message_from_cache(
+             ctx.as_arc(),
+@@ -3271,3 +3296,48 @@ impl From<ApiMessageReplyTo> for MessageReplyTo {
+         }
+     }
+ }
++
++/// The lock each fetch of a message's body holds, one per account context and message while any fetch of it runs,
++/// with the failure of the fetch that held it last, for the fetches that waited. Keyed by the context itself, so two
++/// contexts of one account (or tests in one process) never share a fetch; a context outlives every fetch that holds
++/// its lock, so its address is not reused while the lock is.
++fn body_fetch(
++    ctx: &MailUserContext,
++    message: LocalMessageId,
++) -> std::sync::Arc<tokio::sync::Mutex<Option<ApiServiceError>>> {
++    type Fetch = tokio::sync::Mutex<Option<ApiServiceError>>;
++    type Fetches = HashMap<(usize, LocalMessageId), std::sync::Weak<Fetch>>;
++    static FETCHES: std::sync::LazyLock<parking_lot::Mutex<Fetches>> = std::sync::LazyLock::new(Default::default);
++    let mut fetches = FETCHES.lock();
++    fetches.retain(|_, fetch| fetch.strong_count() > 0);
++    let key = (std::ptr::from_ref(ctx) as usize, message);
++    if let Some(fetch) = fetches.get(&key).and_then(std::sync::Weak::upgrade) {
++        return fetch;
++    }
++    let fetch = std::sync::Arc::new(Fetch::new(None));
++    fetches.insert(key, std::sync::Arc::downgrade(&fetch));
++    fetch
++}
++
++/// A copy of an API error made of Proton's answer or its absence; `None` for the rest, which the next fetch meets
++/// for itself.
++fn copy_api_error(error: &ApiServiceError) -> Option<ApiServiceError> {
++    use ApiServiceError as E;
++    Some(match error {
++        E::ConnectionError(text) => E::ConnectionError(text.clone()),
++        E::NetworkError(text) => E::NetworkError(text.clone()),
++        E::Timeout(text) => E::Timeout(text.clone()),
++        E::BadRequest(text, info) => E::BadRequest(text.clone(), info.clone()),
++        E::Unauthorized(text, info) => E::Unauthorized(text.clone(), info.clone()),
++        E::Forbidden(text, info) => E::Forbidden(text.clone(), info.clone()),
++        E::NotFound(text, info) => E::NotFound(text.clone(), info.clone()),
++        E::UnprocessableEntity(text, info) => E::UnprocessableEntity(text.clone(), info.clone()),
++        E::TooManyRequests(text, info) => E::TooManyRequests(text.clone(), info.clone()),
++        E::InternalServerError(text, info) => E::InternalServerError(text.clone(), info.clone()),
++        E::NotImplemented(text, info) => E::NotImplemented(text.clone(), info.clone()),
++        E::BadGateway(text, info) => E::BadGateway(text.clone(), info.clone()),
++        E::ServiceUnavailable(text, info) => E::ServiceUnavailable(text.clone(), info.clone()),
++        E::OtherHttpError(status, text, info) => E::OtherHttpError(*status, text.clone(), info.clone()),
++        _ => return None,
++    })
++}
