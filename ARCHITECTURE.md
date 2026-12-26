@@ -447,12 +447,15 @@ person wrote, reads the contact fresh (one request, on saving), and keeps Proton
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
 
-## View state kept on the computer
+## Proton's features only, and view state on the computer
 
-Favorites in Mail's sidebar, the window's place, column widths and the like are views, kept in the platform's own
-settings on this computer, never in Proton and never in the core's stores; Cera keeps no copy of anything Proton
-keeps (PRINCIPLES.md, 4). No saved searches of Cera's own: Smart Mailboxes are Proton's own views alone (maintainer,
-  2026-12-26).
+Cera offers no feature whose behaviour needs Cera running (maintainer, 2026-12-26): a snooze, a scheduled send or a
+mail rule that Proton itself does not hold would fail while the app is closed, so each such feature is Proton's or
+is not offered. Smart Mailboxes are Proton's own views alone, for the same reason kept simple.
+
+View state is fine and is the app's: Favorites in Mail's sidebar, the window's place, column widths, Go To's learned
+ranking, kept in the platform's own settings on this computer, never in Proton and never in the core's stores; Cera
+keeps no copy of anything Proton keeps (PRINCIPLES.md, 4).
 
 ## The system's calendars and contacts
 

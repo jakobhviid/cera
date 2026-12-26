@@ -148,7 +148,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; a closed folder
   opens after a second's hover.
 - **Smart Mailboxes:** only the views Proton itself has (Starred, Snoozed, Scheduled, All Mail or Almost All Mail,
-  Categories, labels), never saved searches of Cera's own: Cera keeps no state Proton does not (maintainer,
+  Categories, labels), never saved searches of Cera's own: Cera offers no feature that needs it running (maintainer,
   2026-12-26).
 - **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
   nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
