@@ -12,7 +12,7 @@ use gtk::{gio, glib};
 
 use crate::conversation::{ConversationView, Opening};
 use crate::message_list::MessageList;
-use crate::model::{Model, shown_name};
+use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
 use crate::{sign_in, tasks};
 
@@ -108,7 +108,10 @@ impl MailWindow {
                 move |_: &adw::ApplicationWindow, _, _| this.add_account()
             })
             .build();
-        this.window.add_action_entries([add_account]);
+        let about = gio::ActionEntry::builder("about")
+            .activate(|window: &adw::ApplicationWindow, _, _| about(window))
+            .build();
+        this.window.add_action_entries([add_account, about]);
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
         // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
         // and the next applied folds as it says.
@@ -196,7 +199,7 @@ impl MailWindow {
             self.following.borrow_mut().push(task.abort_handle());
         }
         let _ = ring.try_send(());
-        let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| shown_name(account)).collect();
+        let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| label(account)).collect();
         let (window, shown) = (self.clone(), self.shown.get());
         glib::spawn_future_local(async move {
             while rings.recv().await.is_ok() {
@@ -231,18 +234,18 @@ impl MailWindow {
     fn open_list(&self, selected: &Selected, chosen: bool) {
         let Some(content) = self.content.borrow().clone() else { return };
         let opened = self.opened.borrow();
-        let several = opened.len() > 1;
+        // Rows name their account only where accounts mix: a merged place.
+        let merged = selected.places.len() > 1;
         let mut places = Vec::new();
         let mut names = Vec::new();
         for &(account, place) in &selected.places {
             let Some((kept, open)) = opened.get(account) else { continue };
             places.push((Arc::clone(open), place));
-            names.push(several.then(|| shown_name(kept)));
+            names.push(merged.then(|| label(kept)));
         }
         drop(opened);
-        let merged = selected.places.len() > 1;
         content.title.set_title(&selected.title);
-        content.title.set_subtitle(if merged { "All Accounts" } else { "" });
+        content.title.set_subtitle(selected.subtitle.as_deref().unwrap_or_default());
         content.page.set_title(&selected.title);
         let window = self.clone();
         let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = selected
@@ -368,6 +371,9 @@ impl MailWindow {
     fn set_split(&self, places: &Sidebar, banner: Option<adw::Banner>) {
         let menu = gio::Menu::new();
         menu.append(Some("Add Account…"), Some("win.add-account"));
+        let about = gio::Menu::new();
+        about.append(Some("About Cera"), Some("win.about"));
+        menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .menu_model(&menu)
@@ -442,4 +448,17 @@ impl MailWindow {
 /// A page saying Cera is at work, with a spinner.
 pub fn waiting(title: &str) -> adw::StatusPage {
     adw::StatusPage::builder().title(title).paintable(&adw::SpinnerPaintable::new(None::<&gtk::Widget>)).build()
+}
+
+/// About Cera, with the non-affiliation notice (DESIGN.md, principle 10).
+fn about(window: &adw::ApplicationWindow) {
+    let dialog = adw::AboutDialog::builder()
+        .application_name("Cera")
+        .application_icon(cera_linux::APP_ID)
+        .developer_name("Jakob Hviid")
+        .version(env!("CARGO_PKG_VERSION"))
+        .comments(cera_core::NOTICE)
+        .license_type(gtk::License::Agpl30Only)
+        .build();
+    dialog.present(Some(window));
 }

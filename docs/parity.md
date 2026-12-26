@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 13 | 0 |
-| Partly | 5 | 0 |
-| Designed | 157 | 154 |
-| Not built | 3 | 17 |
+| Built | 16 | 0 |
+| Partly | 8 | 0 |
+| Designed | 155 | 155 |
+| Not built | 3 | 20 |
 | N/A | 8 | 15 |
 
-Of the 186 rows, 19 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 76 **on purpose**, 2
+Of the 190 rows, 25 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 74 **on purpose**, 2
 wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -53,7 +53,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Designed | Designed | |
 | An account already in Cera said so when added again | Designed | Designed | |
 | Open at Login offered once after the first sign-in, saying why | Designed | Designed | on purpose: the Background portal on GNOME, `SMAppService` on the Mac |
-| Account labels in merged views, optional tint per account | Designed | Designed | |
+| Account labels in merged views (the primary address until the person names the account), optional tint per account | Partly | Designed | not yet: the primary address built on GNOME (merged lists' rows, the sidebar's sections); naming and the tint later |
 | New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
@@ -79,7 +79,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Designed | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma; Mail's Default Email App setting on the Mac |
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Designed | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar), Akonadi on KDE Plasma (its clock; unverified), EventKit on the Mac |
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
-| Times in the desktop's clock format | Designed | Designed | on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
+| Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
 | Settings or Preferences, one set of settings (DESIGN.md's table) | Designed | Designed | on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
 | Proton's settings read from and written to Proton, marked so | Designed | Designed | |
@@ -108,7 +108,9 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Each account's folders (nested) and labels, with live counts | Built | Not built | not yet (M3) |
 | A message read | Designed | Designed | |
 | The composer | Designed | Designed | |
-| Merged places with a disclosure to each account | Built | Not built | not yet (M3) |
+| Merged places with a disclosure to each account, shown on hover and focus and while open | Built | Not built | not yet (M3) |
+| Account sections: a heading that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
+| About, with the non-affiliation notice | Built | Not built | not yet (M3) |
 | Sent, Drafts and Scheduled name the recipients | Built | Not built | not yet (M3) |
 | Favorites in the sidebar, first nine on keys | Designed | Designed | |
 | Folder and label management: new, subfolder, rename, colour, delete | Designed | Designed | |
@@ -118,7 +120,9 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
-| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count and star built on GNOME; the rest, and the Mac's in M3 |
+| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
+| Row avatars: the sender's initials, Proton's sender picture where it has one | Partly | Designed | not yet: initials built on GNOME (`AdwAvatar`); Proton's pictures later |
+| Rows dated: the time today, Yesterday, the weekday, the day, the date | Built | Not built | not yet (M3) |
 | Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
 | Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |
 | Hover actions: Archive, Trash, Snooze, Read or Unread | Designed | Designed | |
@@ -143,7 +147,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Show Headers, Show Original, Save as File, Print | Designed | Designed | |
 | Spam, Report Phishing, Block Sender, Unsubscribe | Designed | Designed | |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
-| Search: server search, filters as tokens, scope, results open at the message | Designed | Designed | on purpose: a search bar shown on Ctrl+F on GNOME (HIG); Mail's permanent toolbar field on the Mac |
+| Search: server search, filters as tokens, scope, results open at the message, the field always shown | Designed | Designed | |
 | Message bodies searched with the local encrypted index (opt-in) | Designed | Designed | |
 | Reply inline with Pop Out; "Reply in a New Window" setting | Designed | Designed | |
 | New message in a window of its own | Designed | Designed | |

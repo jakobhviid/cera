@@ -72,7 +72,10 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
 Several Proton accounts from the first release (ARCHITECTURE.md, "Accounts"). Merged views (one inbox, one week, one
 contact list) are views over each account's state, never copies.
 - **Which account a thing belongs to is a text label** ("Work"), shown only with two or more accounts: at a row's
-  end, in a message's head, in the composer's title and From, in notifications. An optional tint per account, off by
+  end (in merged lists only), in a message's head, in the composer's title and From, in notifications, as the
+  sidebar's section title. It is the account's primary address until the person names the account ("Work",
+  "Private"; Settings, Accounts), as Mail's account Description; a display name does not do, since one person's
+  accounts often share it (maintainer, 2026-12-26). The name is kept on this computer, never at Proton. An optional tint per account, off by
   default, so it never competes with label colours.
 - **Making something new in a merged view** (a message, event, contact, folder) uses the account of the selected
   place, else the default account, and shows it before saving (the From row, the event's calendar, the card's
@@ -136,12 +139,18 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
 
 Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged places are Cera's point):
 - **Places**, merged across accounts: Inbox, Snoozed, Scheduled, Drafts, Sent, Starred, Archive, Spam, Trash, and All
-  Mail or Almost All Mail as the account's Proton setting names it. With two or more accounts each opens to one row
-  per account ("Inbox" to "Work" and "Personal"). With one account, no disclosure.
+  Mail or Almost All Mail as the account's Proton setting names it. Named in Cera's words by kind: Proton's stored
+  names follow its "show moved" setting ("All Drafts", "All Sent"), which in a merged sidebar read as every
+  account's. With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
+  disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
+  Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
   the Mail window). A view kept on this computer, never state.
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested, with each
-  folder's colour where Proton has one) and **Labels** (a dot in the label's colour).
+  folder's colour where Proton has one) and **Labels** (a dot in the label's colour). The heading is a section's
+  title, not a place: never selected, no leading arrow, its rows lined up with the places above; a click or Return
+  closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
+  its folders' unread count (maintainer, 2026-12-26).
 - **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
 - **Context menus:** Mark All as Read, New Subfolder…, Rename…, Colour, Delete…; Empty Spam… and Empty Trash… on
   those. New Folder… and New Label… at their section's header.
@@ -161,13 +170,17 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 ### The list
 
-- **Header:** the place as title, the unread count (or "All Accounts" when merged) under it; New Message; the search
+- **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account's label for one
+  account's place); New Message; the search
   field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
   active while it hides anything.
-- **A row:** sender (recipients in Sent and Drafts), time at the end in the desktop's clock format (GNOME's
-  setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac), subject; the account label with two or more
-  accounts; in fixed places: attachment, expiring (hourglass with the time left), snoozed or scheduled (clock with
-  the time), the conversation's count, star; label chips under the subject, the first two then "+3"; "Not Sent" with
+- **A row:** an avatar (32 points: the sender's initials, Proton's sender picture where it has one), sender
+  (recipients in Sent and Drafts) with the conversation's count beside it as a pill (a bare number would read as
+  an unread count; Proton's and Apple's mail apps draw it so), time at the end in the desktop's clock format (GNOME's
+  setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac): the time
+  today, then "Yesterday", the weekday within the week, the day, the date. Time and account label small and dim.
+  Then the subject with the marks at its end, in fixed places: attachment, expiring (hourglass with the time left),
+  snoozed or scheduled (clock with the time), star (maintainer, 2026-12-26); label chips under the subject, the first two then "+3"; "Not Sent" with
   Retry for a failed send; a clock for an action still queued.
 - **No preview** of the body: Proton's list carries none, since bodies are end-to-end encrypted, and fetching and
   decrypting every body would go against PRINCIPLES.md, 13 (checked 2026-12-26). Rows have none, on both, as in

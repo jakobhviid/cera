@@ -222,7 +222,7 @@ fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .visible(!message.from_name.is_empty())
         .build();
-    address.add_css_class("dim-label");
+    address.add_css_class("dimmed");
     let first = gtk::Box::builder().spacing(6).build();
     first.append(&sender);
     first.append(&address);
@@ -232,7 +232,7 @@ fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .visible(!message.to.is_empty())
         .build();
-    to.add_css_class("dim-label");
+    to.add_css_class("dimmed");
     to.add_css_class("caption");
     let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     who.append(&first);
@@ -241,12 +241,12 @@ fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
     line.append(&who);
     if let Some(name) = account_name {
         let account = gtk::Label::new(Some(&name));
-        account.add_css_class("dim-label");
+        account.add_css_class("dimmed");
         account.add_css_class("caption");
         line.append(&account);
     }
     let when = gtk::Label::new(Some(&when(message.time)));
-    when.add_css_class("dim-label");
+    when.add_css_class("dimmed");
     when.add_css_class("numeric");
     when.set_valign(gtk::Align::Start);
     line.append(&when);
@@ -290,7 +290,7 @@ fn fill(area: &gtk::Box, view: &BodyView, opened: Opened, showing: Showing, relo
         let (text, button) = words(notice);
         let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();
         let label = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).wrap(true).build();
-        label.add_css_class("dim-label");
+        label.add_css_class("dimmed");
         row.append(&label);
         if let Some((name, next)) = button.map(|(name, change)| (name, change(showing))) {
             let button = gtk::Button::with_label(name);

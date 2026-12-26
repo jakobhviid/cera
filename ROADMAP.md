@@ -395,8 +395,18 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 - Left of step 2: the lock line and its popover, attachment cards, the invitation card, a long thread's middle folded
   ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, avatars, "to me and 3
   others", Hide Quoted Text, notices and remote content seen on live mail (the lab's mail has none blocked).
-- A design review of the sidebar and list (`docs/design/review-mail-sidebar-list.md`, 2026-12-26) waits to be read
-  against DESIGN.md: its agreed points go into DESIGN.md and the code, its matters of taste to the maintainer.
+- A design review of the sidebar and list (`docs/design/review-mail-sidebar-list.md`, 2026-12-26), its points
+  decided by the maintainer the same day and built (DESIGN.md, "The sidebar", "The list", "Accounts"): system places
+  in Cera's words, Inbox ▸ an account titled "Inbox" with the account under it, account sections as section titles
+  that close and open (a closed one counting its folders' unread), disclosures shown on hover, focus and while open,
+  accounts labelled by their primary address (rows only in merged lists), avatars by initials, the conversation's
+  count as a pill, marks on the subject line, time and account small and dim, rows dated Yesterday and by weekday in
+  the desktop's clock format (`linux/cera/src/clock.rs`, copied from Vox Nubis), About with the non-affiliation
+  notice, and the notice on the sign-in page. Checked on the VM.
+- Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; Proton's sender pictures
+  in the avatars; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
+  places (queued and failed sends have no row yet); rows drawn again when the clock format changes; the sections'
+  open state remembered across runs (with Favorites, above).
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

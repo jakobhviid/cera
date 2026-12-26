@@ -2,6 +2,7 @@
 
 mod application;
 mod body_view;
+mod clock;
 mod conversation;
 mod mail_window;
 mod message_list;

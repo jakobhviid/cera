@@ -625,6 +625,7 @@ dependencies = [
  "cera-linux",
  "gtk4",
  "libadwaita",
+ "libc",
  "tokio",
  "webkit6",
 ]

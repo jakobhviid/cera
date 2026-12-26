@@ -37,7 +37,7 @@ pub fn page(window: &MailWindow, model: Rc<Model>, closed: &[(Account, String)])
         .icon_name("mail-unread-symbolic")
         .title(if closed.is_empty() { "Sign In to Proton" } else { "Sign In Again" })
         .description(description)
-        .child(&button)
+        .child(&with_notice(&button))
         .build();
     // Each attempt is numbered, so an older attempt's answer arriving late is ignored (as in Vox Nubis).
     let attempt = Rc::new(Cell::new(0_u32));
@@ -49,6 +49,23 @@ pub fn page(window: &MailWindow, model: Rc<Model>, closed: &[(Account, String)])
         begin(&window, &model, &shown, button, Rc::clone(&attempt));
     });
     page.upcast()
+}
+
+/// The page's button with the non-affiliation notice under it (DESIGN.md, principle 10).
+fn with_notice(button: &gtk::Button) -> gtk::Box {
+    let notice = gtk::Label::builder()
+        .label(cera_core::NOTICE)
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .max_width_chars(60)
+        .margin_top(36)
+        .build();
+    notice.add_css_class("caption");
+    notice.add_css_class("dimmed");
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    column.append(button);
+    column.append(&notice);
+    column
 }
 
 fn begin(window: &MailWindow, model: &Rc<Model>, page: &adw::StatusPage, button: &gtk::Button, attempt: Rc<Cell<u32>>) {
@@ -79,7 +96,7 @@ fn begin(window: &MailWindow, model: &Rc<Model>, page: &adw::StatusPage, button:
         again.add_css_class("pill");
         let reopen = (window.clone(), url);
         again.connect_clicked(move |_| open(&reopen.0, &reopen.1));
-        page.set_child(Some(&again));
+        page.set_child(Some(&with_notice(&again)));
         tasks::run(async move { sign_in.wait(EVERY, FOR).await }, move |waited| {
             if attempt.get() != this {
                 return;

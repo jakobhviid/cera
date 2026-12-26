@@ -16,7 +16,11 @@ use gtk::{gio, glib};
 pub struct Selected {
     /// The row's key, by which it is found again after the sidebar is built anew.
     pub key: String,
+    /// The place's name, for the list's title.
     pub title: String,
+    /// Whose it is, under the title: "All Accounts" when merged, the account's label for one account's place when
+    /// several are open.
+    pub subtitle: Option<String>,
     /// Each account's place: the account's place in the accounts given to [`Sidebar::show`], and the place's ID.
     pub places: Vec<(usize, u64)>,
     /// The place's rows name who the mail went to, not who sent it (Sent, Drafts, Scheduled; DESIGN.md, "The list").
@@ -36,9 +40,13 @@ enum Mark {
 #[derive(Clone, Debug)]
 struct Entry {
     key: String,
+    /// The row's name: the place's, or the account's under a merged place and on a section's heading.
     name: String,
+    /// What the list is titled when the row is selected.
+    title: String,
+    subtitle: Option<String>,
     mark: Mark,
-    /// The unread count shown; none for a heading or a place with nothing to count.
+    /// The unread count shown; for a heading, its folders' together, shown while the section is closed.
     count: u64,
     /// What it lists when selected; none for a heading.
     places: Vec<(usize, u64)>,
@@ -82,7 +90,15 @@ impl Sidebar {
         let selection = gtk::SingleSelection::builder().model(&tree).autoselect(false).build();
         let list = gtk::ListView::builder().model(&selection).factory(&factory()).build();
         list.add_css_class("navigation-sidebar");
+        list.add_css_class("cera-places");
         list.update_property(&[gtk::accessible::Property::Label("Mailboxes")]);
+        // Return on a heading closes or opens its section.
+        list.connect_activate(|list, at| {
+            let Some(row) = list.model().and_then(|model| model.item(at)).and_downcast::<gtk::TreeListRow>() else { return };
+            if entry_of(&row).is_some_and(|entry| entry.places.is_empty()) {
+                row.set_expanded(!row.is_expanded());
+            }
+        });
         let widget = gtk::ScrolledWindow::builder()
             .child(&list)
             .vexpand(true)
@@ -188,7 +204,7 @@ impl Sidebar {
 
 impl Entry {
     fn selected(self) -> Selected {
-        Selected { key: self.key, title: self.name, places: self.places, recipients: self.recipients }
+        Selected { key: self.key, title: self.title, subtitle: self.subtitle, places: self.places, recipients: self.recipients }
     }
 }
 
@@ -209,6 +225,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
         .map(|place| {
             let key = format!("all/{:?}", place.kind);
             let recipients = matches!(place.kind, Kind::Sent | Kind::Drafts | Kind::Scheduled | Kind::Outbox);
+            let title = system_name(place.kind).map_or_else(|| place.name.clone(), str::to_owned);
             let children = if several {
                 place
                     .each
@@ -216,6 +233,8 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                     .map(|each| Entry {
                         key: format!("{key}/{}", each.account),
                         name: accounts[each.account].0.clone(),
+                        title: title.clone(),
+                        subtitle: Some(accounts[each.account].0.clone()),
                         mark: Mark::Icon(icon(place.kind)),
                         count: each.count,
                         places: vec![(each.account, each.id)],
@@ -228,7 +247,9 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 Vec::new()
             };
             Entry {
-                name: place.name,
+                name: title.clone(),
+                subtitle: several.then(|| "All Accounts".to_owned()),
+                title,
                 mark: Mark::Icon(icon(place.kind)),
                 count: place.count,
                 places: place.each.iter().map(|each| (each.account, each.id)).collect(),
@@ -240,13 +261,17 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
         })
         .collect();
     for (account, (name, places)) in accounts.iter().enumerate() {
-        let mut children: Vec<Entry> = places.folders.iter().map(|folder| place_entry(account, folder)).collect();
-        children.extend(places.labels.iter().map(|label| place_entry(account, label)));
+        let whose = several.then(|| name.clone());
+        let mut children: Vec<Entry> =
+            places.folders.iter().map(|folder| place_entry(account, folder, &whose)).collect();
+        children.extend(places.labels.iter().map(|label| place_entry(account, label, &whose)));
         entries.push(Entry {
             key: format!("account/{account}"),
             name: name.clone(),
+            title: name.clone(),
+            subtitle: None,
             mark: Mark::None,
-            count: 0,
+            count: places.folders.iter().map(unread_within).sum(),
             places: Vec::new(),
             recipients: false,
             children,
@@ -257,7 +282,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
 }
 
 /// One of an account's folders (with the folders in it) or labels.
-fn place_entry(account: usize, place: &Place) -> Entry {
+fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
     let mark = match (place.kind, &place.color) {
         (Kind::Label, Some(color)) => Mark::Dot(color.clone()),
         _ => Mark::Icon("folder-symbolic"),
@@ -265,13 +290,39 @@ fn place_entry(account: usize, place: &Place) -> Entry {
     Entry {
         key: format!("place/{account}/{}", place.id),
         name: place.name.clone(),
+        title: place.name.clone(),
+        subtitle: whose.clone(),
         mark,
         count: place.count,
         places: vec![(account, place.id)],
         recipients: false,
-        children: place.children.iter().map(|child| place_entry(account, child)).collect(),
+        children: place.children.iter().map(|child| place_entry(account, child, whose)).collect(),
         open_at_first: true,
     }
+}
+
+/// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
+fn unread_within(folder: &Place) -> u64 {
+    folder.count + folder.children.iter().map(unread_within).sum::<u64>()
+}
+
+/// A system place's name in Cera's words. Proton's stored names follow its "show moved" setting ("All Drafts", "All
+/// Sent"), which in a merged sidebar read as every account's.
+fn system_name(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::Inbox => "Inbox",
+        Kind::Snoozed => "Snoozed",
+        Kind::Scheduled => "Scheduled",
+        Kind::Drafts => "Drafts",
+        Kind::Sent => "Sent",
+        Kind::Outbox => "Outbox",
+        Kind::Starred => "Starred",
+        Kind::Archive => "Archive",
+        Kind::Spam => "Spam",
+        Kind::Trash => "Trash",
+        Kind::AllMail => "All Mail",
+        Kind::OtherSystem | Kind::Folder | Kind::Label => return None,
+    })
 }
 
 /// A system place's icon, from Adwaita's (Cera's own icons are to come, ROADMAP.md, M2).
@@ -291,7 +342,9 @@ fn icon(kind: Kind) -> &'static str {
     }
 }
 
-/// A row: the expander, the mark, the name and the count; a heading's name in the heading style.
+/// A row: the expander, the mark, the name and the count. An account's heading is a section's title (no mark, no
+/// leading arrow, not selectable), with a button at its end to close and open the section, shown on hover and focus
+/// and while closed; a closed section shows its folders' unread count.
 fn factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
@@ -300,14 +353,55 @@ fn factory() -> gtk::SignalListItemFactory {
         let dot = gtk::Label::builder().width_request(16).build();
         let name = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let count = gtk::Label::new(None);
-        count.add_css_class("dim-label");
+        count.add_css_class("dimmed");
         count.add_css_class("numeric");
+        let toggle = gtk::Button::builder().valign(gtk::Align::Center).visible(false).build();
+        toggle.add_css_class("flat");
+        toggle.add_css_class("circular");
+        toggle.add_css_class("cera-section-toggle");
         let line = gtk::Box::builder().spacing(12).margin_top(3).margin_bottom(3).build();
         line.append(&icon);
         line.append(&dot);
         line.append(&name);
         line.append(&count);
+        line.append(&toggle);
         let expander = gtk::TreeExpander::builder().child(&line).indent_for_icon(true).build();
+        {
+            let expander = expander.downgrade();
+            toggle.connect_clicked(move |_| {
+                if let Some(row) = expander.upgrade().and_then(|expander| expander.list_row()) {
+                    row.set_expanded(!row.is_expanded());
+                }
+            });
+        }
+        // A click anywhere on a heading closes or opens its section, as on its button.
+        {
+            let click = gtk::GestureClick::new();
+            let weak = expander.downgrade();
+            click.connect_released(move |click, _, _, _| {
+                let Some(row) = weak.upgrade().and_then(|expander| expander.list_row()) else { return };
+                if entry_of(&row).is_some_and(|entry| entry.places.is_empty()) && row.is_expandable() {
+                    row.set_expanded(!row.is_expanded());
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+            expander.add_controller(click);
+        }
+        // The heading's count and button follow its section opening and closing, through the row it holds now.
+        let following: Rc<RefCell<Option<(gtk::TreeListRow, glib::SignalHandlerId)>>> = Rc::default();
+        expander.connect_list_row_notify(move |expander| {
+            if let Some((row, handler)) = following.borrow_mut().take() {
+                row.disconnect(handler);
+            }
+            let Some(row) = expander.list_row() else { return };
+            let weak = expander.downgrade();
+            let handler = row.connect_expanded_notify(move |row| {
+                if let Some(expander) = weak.upgrade() {
+                    show_state(&expander, row);
+                }
+            });
+            following.replace(Some((row, handler)));
+        });
         item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, item| {
@@ -317,7 +411,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let Some(entry) = entry_of(&row) else { return };
         expander.set_list_row(Some(&row));
         let Some(line) = expander.child() else { return };
-        let (Some(icon), Some(dot), Some(name), Some(count)) = parts(&line) else { return };
+        let (Some(icon), Some(dot), Some(name), _, _) = parts(&line) else { return };
         match &entry.mark {
             Mark::Icon(named) => {
                 icon.set_icon_name(Some(named));
@@ -338,20 +432,66 @@ fn factory() -> gtk::SignalListItemFactory {
         let heading = entry.places.is_empty();
         if heading {
             name.add_css_class("heading");
+            line.set_margin_top(12);
         } else {
             name.remove_css_class("heading");
+            line.set_margin_top(3);
         }
-        count.set_label(&entry.count.to_string());
-        count.set_visible(entry.count > 0);
+        expander.set_hide_expander(heading);
+        // A section's rows line up with the places above it: the heading is no level of its own.
+        let under_heading = heading_above(&row);
+        expander.set_indent_for_depth(!under_heading);
+        line.set_margin_start(if under_heading { 16 * (row.depth() as i32 - 1) } else { 0 });
         item.set_selectable(!heading);
-        item.set_activatable(!heading);
-        let label = if entry.count > 0 { format!("{}, {} unread", entry.name, entry.count) } else { entry.name.clone() };
-        expander.update_property(&[gtk::accessible::Property::Label(&label)]);
+        item.set_activatable(true);
+        show_state(&expander, &row);
     });
     factory
 }
 
-type Parts = (Option<gtk::Image>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Label>);
+/// The row's count and, on a heading, its button, as the row stands: open or closed.
+fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
+    let Some(entry) = entry_of(row) else { return };
+    let Some(line) = expander.child() else { return };
+    let (_, _, _, Some(count), Some(toggle)) = parts(&line) else { return };
+    let heading = entry.places.is_empty();
+    let open = row.is_expanded();
+    let shown = entry.count > 0 && (!heading || !open);
+    count.set_label(&entry.count.to_string());
+    count.set_visible(shown);
+    toggle.set_visible(heading && row.is_expandable());
+    toggle.set_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" });
+    toggle.set_tooltip_text(Some(if open { "Close Section" } else { "Open Section" }));
+    if open {
+        toggle.remove_css_class("closed");
+    } else {
+        toggle.add_css_class("closed");
+    }
+    let label = match (heading, shown) {
+        (true, _) => entry.name.clone(),
+        (false, true) => format!("{}, {} unread", entry.name, entry.count),
+        (false, false) => entry.name.clone(),
+    };
+    expander.update_property(&[gtk::accessible::Property::Label(&label)]);
+    if heading {
+        let description = if shown { format!("{} unread", entry.count) } else { String::new() };
+        expander.update_property(&[gtk::accessible::Property::Description(&description)]);
+    }
+}
+
+/// Whether the row sits in an account's section, under its heading.
+fn heading_above(row: &gtk::TreeListRow) -> bool {
+    let mut parent = row.parent();
+    while let Some(row) = parent {
+        if entry_of(&row).is_some_and(|entry| entry.places.is_empty()) {
+            return true;
+        }
+        parent = row.parent();
+    }
+    false
+}
+
+type Parts = (Option<gtk::Image>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Button>);
 
 /// A row's widgets, found again by their place in its line.
 fn parts(line: &gtk::Widget) -> Parts {
@@ -359,7 +499,8 @@ fn parts(line: &gtk::Widget) -> Parts {
     let dot = icon.as_ref().and_then(gtk::Widget::next_sibling);
     let name = dot.as_ref().and_then(gtk::Widget::next_sibling);
     let count = name.as_ref().and_then(gtk::Widget::next_sibling);
-    (icon.and_downcast(), dot.and_downcast(), name.and_downcast(), count.and_downcast())
+    let toggle = count.as_ref().and_then(gtk::Widget::next_sibling);
+    (icon.and_downcast(), dot.and_downcast(), name.and_downcast(), count.and_downcast(), toggle.and_downcast())
 }
 
 #[cfg(test)]
@@ -404,5 +545,26 @@ mod tests {
         assert_eq!(each, [("Jane", &[(0, 1)][..]), ("John", &[(1, 100)][..])]);
         let keys: HashSet<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
         assert_eq!(keys.len(), entries.len(), "keys are unique");
+        // Inbox ▸ John lists John's Inbox, titled so.
+        let john = inbox.children[1].clone().selected();
+        assert_eq!((john.title.as_str(), john.subtitle.as_deref()), ("Inbox", Some("John")));
+        let all = inbox.clone().selected();
+        assert_eq!((all.title.as_str(), all.subtitle.as_deref()), ("Inbox", Some("All Accounts")));
+        let receipts = entries[2].children[0].clone().selected();
+        assert_eq!((receipts.title.as_str(), receipts.subtitle.as_deref()), ("Receipts", Some("Jane")));
+    }
+
+    /// Proton's "All Sent" (its "show moved" setting) is Sent in Cera's sidebar; a closed section counts its folders'
+    /// unread mail, subfolders' too, and not its labels' (a labelled message is in a folder as well).
+    #[test]
+    fn system_places_are_named_by_kind_and_a_section_counts_its_folders() {
+        let mut jane = places(1);
+        jane.system[1].name = "All Sent".into();
+        jane.folders[0].children[0].count = 2;
+        jane.labels[0].count = 5;
+        let entries = entries(&[("Jane".into(), jane)]);
+        assert_eq!(entries[1].name, "Sent");
+        assert_eq!(entries[1].clone().selected().subtitle, None, "one account: no subtitle");
+        assert_eq!(entries[2].count, 3);
     }
 }

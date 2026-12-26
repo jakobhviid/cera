@@ -16,6 +16,13 @@ pub fn shown_name(account: &Account) -> String {
     account.display_name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| account.name.clone())
 }
 
+/// The account's label where accounts are told apart (rows of a merged list, the sidebar's sections): its primary
+/// address, since one person's accounts often share a display name (DESIGN.md, "Accounts"); its name until Proton has
+/// given the address.
+pub fn label(account: &Account) -> String {
+    account.address.clone().filter(|address| !address.trim().is_empty()).unwrap_or_else(|| account.name.clone())
+}
+
 /// A kept account, opened or not.
 pub struct Kept {
     pub account: Account,

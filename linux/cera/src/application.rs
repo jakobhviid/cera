@@ -25,6 +25,9 @@ pub fn run() -> glib::ExitCode {
         app.add_action_entries([quit]);
         app.set_accels_for_action("app.quit", &["<Control>q"]);
         app.set_accels_for_action("window.close", &["<Control>w"]);
+        style();
+        // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
+        crate::clock::follow_clock_format(|| {});
     });
     let mail = gio::ActionEntry::builder("mail")
         .activate({
@@ -75,5 +78,25 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                 Err(problem) => window.cannot_open(&problem),
             });
         }
+    }
+}
+
+/// Cera's few styles beyond libadwaita's.
+const STYLE: &str = "
+/* The sidebar's disclosure arrows show on hover and focus, and while open (DESIGN.md, \"The sidebar\"). */
+listview.cera-places > row treeexpander > expander { transition: opacity 150ms ease-out; }
+listview.cera-places > row:not(:hover):not(:focus-within) treeexpander > expander:not(:checked) { opacity: 0; }
+/* A section's button the same, and always while the section is closed. */
+listview.cera-places > row .cera-section-toggle { transition: opacity 150ms ease-out; min-width: 24px; min-height: 24px; padding: 0; }
+listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:not(.closed) { opacity: 0; }
+/* A conversation's count of messages, as a pill (DESIGN.md, \"The list\"). */
+.cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
+";
+
+fn style() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(STYLE);
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 }

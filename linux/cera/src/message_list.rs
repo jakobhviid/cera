@@ -169,37 +169,42 @@ fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListI
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let from = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let account = gtk::Label::builder().visible(false).build();
-        account.add_css_class("dim-label");
-        account.add_css_class("caption");
-        let count = gtk::Label::builder().visible(false).build();
-        count.add_css_class("dim-label");
+        let avatar = adw::Avatar::builder().size(32).show_initials(true).valign(gtk::Align::Center).build();
+        let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        // A conversation's count of messages as a pill beside its senders, as Proton's and Apple's mail apps show
+        // it; a bare number would read as an unread count.
+        let count = gtk::Label::builder().visible(false).valign(gtk::Align::Center).build();
+        count.add_css_class("cera-count");
+        count.add_css_class("caption");
         count.add_css_class("numeric");
-        let attachment = gtk::Image::builder().icon_name("mail-attachment-symbolic").visible(false).build();
-        attachment.add_css_class("dim-label");
-        let star = gtk::Image::builder().icon_name("starred-symbolic").visible(false).build();
+        let filler = gtk::Box::builder().hexpand(true).build();
+        let account = gtk::Label::builder().visible(false).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(20).build();
+        account.add_css_class("dimmed");
+        account.add_css_class("caption");
         let time = gtk::Label::new(None);
-        time.add_css_class("dim-label");
+        time.add_css_class("dimmed");
+        time.add_css_class("caption");
         time.add_css_class("numeric");
         let top = gtk::Box::builder().spacing(6).build();
         top.append(&from);
         top.append(&count);
+        top.append(&filler);
         top.append(&account);
-        top.append(&attachment);
-        top.append(&star);
         top.append(&time);
-        let subject = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let row = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(3)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(6)
-            .margin_end(6)
-            .build();
-        row.append(&top);
-        row.append(&subject);
+        let subject = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let attachment = gtk::Image::builder().icon_name("mail-attachment-symbolic").visible(false).build();
+        attachment.add_css_class("dimmed");
+        let star = gtk::Image::builder().icon_name("starred-symbolic").visible(false).build();
+        let bottom = gtk::Box::builder().spacing(6).build();
+        bottom.append(&subject);
+        bottom.append(&attachment);
+        bottom.append(&star);
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
+        column.append(&top);
+        column.append(&bottom);
+        let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        row.append(&avatar);
+        row.append(&column);
         item.set_child(Some(&row));
     });
     let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, recipients));
@@ -251,6 +256,9 @@ fn draw(item: &gtk::ListItem, names: &[Option<String>], recipients: bool) {
             parts.from.set_label(from.unwrap_or("(No Sender)"));
             parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
         }
+        // The avatar is the first sender's (or recipient's), by initials in libadwaita's colours.
+        let first = parts.from.label().split(", ").next().unwrap_or_default().to_owned();
+        parts.avatar.set_text(Some(&first));
         parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
         parts.time.set_label(&when(row.time));
         parts.count.set_label(&row.messages.to_string());
@@ -335,52 +343,83 @@ impl RowObject {
     }
 }
 
-/// The labels of a row, found again from its widget.
+/// The widgets of a row, found again from its widget.
 struct RowParts {
+    avatar: adw::Avatar,
     from: gtk::Label,
     count: gtk::Label,
     account: gtk::Label,
-    attachment: gtk::Image,
-    star: gtk::Image,
     time: gtk::Label,
     subject: gtk::Label,
+    attachment: gtk::Image,
+    star: gtk::Image,
 }
 
 impl RowParts {
-    /// The row's widgets, by their place: the top line's sender, count, account, marks and time, then the subject.
+    /// The row's widgets, by their place: the avatar; the top line's senders, count, account and time; the subject
+    /// line's subject and marks.
     fn of(child: &gtk::Widget) -> Option<Self> {
-        let top = child.first_child()?;
+        let avatar = child.first_child()?;
+        let column = avatar.next_sibling()?;
+        let top = column.first_child()?;
         let from = top.first_child()?;
         let count = from.next_sibling()?;
-        let account = count.next_sibling()?;
-        let attachment = account.next_sibling()?;
+        let account = count.next_sibling()?.next_sibling()?;
+        let time = account.next_sibling()?;
+        let bottom = top.next_sibling()?;
+        let subject = bottom.first_child()?;
+        let attachment = subject.next_sibling()?;
         let star = attachment.next_sibling()?;
-        let time = star.next_sibling()?;
-        let subject = top.next_sibling()?;
         Some(Self {
+            avatar: avatar.downcast().ok()?,
             from: from.downcast().ok()?,
             count: count.downcast().ok()?,
             account: account.downcast().ok()?,
-            attachment: attachment.downcast().ok()?,
-            star: star.downcast().ok()?,
             time: time.downcast().ok()?,
             subject: subject.downcast().ok()?,
+            attachment: attachment.downcast().ok()?,
+            star: star.downcast().ok()?,
         })
     }
 }
 
-/// A row's time: the hour today, the day this year, the date before.
+/// A row's time: the time of day today (as the desktop's clock shows it), "Yesterday", the weekday within the week,
+/// the day this year, the date before; as GNOME's and Apple's mail apps date their lists.
 fn when(seconds: u64) -> String {
     let Ok(time) = glib::DateTime::from_unix_local(seconds as i64) else { return String::new() };
     let Ok(now) = glib::DateTime::now_local() else { return String::new() };
-    let format = if time.ymd() == now.ymd() {
-        "%H:%M"
+    match day_of(&time, &now) {
+        Day::Today => crate::clock::clock_of(&time),
+        Day::Yesterday => "Yesterday".to_owned(),
+        Day::ThisWeek => time.format("%A").map(|text| text.to_string()).unwrap_or_default(),
+        Day::ThisYear => time.format("%e %b").map(|text| text.trim().to_owned()).unwrap_or_default(),
+        Day::Before => time.format("%x").map(|text| text.trim().to_owned()).unwrap_or_default(),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Day {
+    Today,
+    Yesterday,
+    ThisWeek,
+    ThisYear,
+    Before,
+}
+
+/// Which of a list's kinds of day `time` falls on, seen from `now`.
+fn day_of(time: &glib::DateTime, now: &glib::DateTime) -> Day {
+    let days_ago = |days: i32| now.add_days(-days).ok().is_some_and(|then| then.ymd() == time.ymd());
+    if time.ymd() == now.ymd() {
+        Day::Today
+    } else if days_ago(1) {
+        Day::Yesterday
+    } else if (2..7).any(days_ago) {
+        Day::ThisWeek
     } else if time.year() == now.year() {
-        "%e %b"
+        Day::ThisYear
     } else {
-        "%x"
-    };
-    time.format(format).map(|text| text.trim().to_owned()).unwrap_or_default()
+        Day::Before
+    }
 }
 
 #[cfg(test)]
@@ -440,5 +479,17 @@ mod tests {
         };
         apply(&store, next);
         assert_eq!(subjects(&store), ["d", "c", "a, read"]);
+    }
+
+    /// Today by the clock, then Yesterday, the weekday within the week, the day this year, the date before.
+    #[test]
+    fn rows_are_dated_as_mail_apps_date_them() {
+        let now = glib::DateTime::from_local(2026, 12, 26, 13, 0, 0.0).expect("a time");
+        let at = |y, m, d| glib::DateTime::from_local(y, m, d, 9, 0, 0.0).expect("a time");
+        assert_eq!(day_of(&at(2026, 12, 26), &now), Day::Today);
+        assert_eq!(day_of(&at(2026, 12, 25), &now), Day::Yesterday);
+        assert_eq!(day_of(&at(2026, 12, 20), &now), Day::ThisWeek);
+        assert_eq!(day_of(&at(2026, 12, 19), &now), Day::ThisYear);
+        assert_eq!(day_of(&at(2025, 12, 31), &now), Day::Before);
     }
 }

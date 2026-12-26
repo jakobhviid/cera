@@ -72,6 +72,8 @@ pub struct Account {
     /// The account's name or address, as Proton gave it at sign-in.
     pub name: String,
     pub display_name: Option<String>,
+    /// The account's primary address, once Proton has given the user.
+    pub address: Option<String>,
 }
 
 /// An account opened from its session.
@@ -313,6 +315,7 @@ impl Core {
                 user_id: account.remote_id.to_string(),
                 name: account.name_or_addr,
                 display_name: account.display_name,
+                address: account.primary_addr,
             })
             .collect())
     }
