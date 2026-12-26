@@ -19,7 +19,7 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
 mod edit;
-pub use edit::{EventFields, Reminder, When};
+pub use edit::{EventFields, Occurrences, Reminder, When};
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]

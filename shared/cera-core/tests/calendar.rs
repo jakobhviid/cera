@@ -90,7 +90,11 @@ async fn sent(fake: &FakeProton, n: usize) -> Value {
 
 /// The event as Proton would keep it from what Cera sent, with its key packet.
 fn kept(sent: &Value, key_packet: &Value) -> Value {
-    let event = &sent["Events"][0]["Event"];
+    kept_event(&sent["Events"][0]["Event"], key_packet)
+}
+
+/// One event of a change as Proton would keep it, with its key packet.
+fn kept_event(event: &Value, key_packet: &Value) -> Value {
     let authored = |cards: &Value| -> Value {
         cards.as_array().expect("cards").iter().map(|card| {
             let mut card = card.clone();
@@ -101,7 +105,7 @@ fn kept(sent: &Value, key_packet: &Value) -> Value {
     let signed = event["SharedEventContent"][0]["Data"].as_str().unwrap_or_default();
     let uid = signed.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim();
     json!({
-        "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null, "UID": uid, "SharedEventID": "shared-ev1",
+        "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null, "UID": uid, "SharedEventID": "shared-ev1", "RecurrenceID": null,
         "SharedEvents": authored(&event["SharedEventContent"]),
         "CalendarEvents": authored(&event["CalendarEventContent"]),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
@@ -334,4 +338,188 @@ async fn an_event_moves_to_another_calendar() {
     let read = account.occurrences(OTHER, &at(0), &week).await.expect("read in the other calendar");
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].summary, "Lab review");
+}
+
+/// Proton's stored `event`, as `GET calendar/v1/{CALENDAR}/events/{id}` gives it.
+async fn stored(fake: &FakeProton, event: &Value) {
+    let id = event["ID"].as_str().expect("an ID");
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": event })))
+        .mount(fake.server())
+        .await;
+}
+
+/// Proton lists `events` for the next ask by UID.
+async fn chained(fake: &FakeProton, events: &[&Value]) {
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": events, "More": 0 })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// A weekly event from Monday 28 December 2026, 10 to 11 in Copenhagen, as Proton keeps it.
+async fn weekly(fake: &FakeProton, account: &cera_core::core::OpenAccount) -> Value {
+    let weekly = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..fields("Lab weekly", 10, 11) };
+    account.create_event(CALENDAR, &weekly).await.expect("made");
+    let created = sent(fake, 0).await;
+    let series = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    stored(fake, &series).await;
+    series
+}
+
+/// 10:00 in Copenhagen on a day `weeks` weeks after the series' first.
+fn week(weeks: i64) -> Zoned {
+    at(10).checked_add(jiff::Span::new().weeks(weeks)).expect("a time")
+}
+
+fn moment(weeks: i64) -> cera_calendar::recurrence::Moment {
+    cera_calendar::recurrence::Moment::At(week(weeks).timestamp())
+}
+
+fn signed(event: &Value) -> String {
+    event["SharedEventContent"][0]["Data"].as_str().expect("the signed part").to_owned()
+}
+
+/// One occurrence of a weekly event changed, then deleted, and another deleted: the change an event of its own with
+/// the series' UID and the occurrence's RECURRENCE-ID, read back in place of the occurrence; a deletion an EXDATE,
+/// and with a changed occurrence, that event deleted too, in the same request.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_occurrence_is_changed_and_deleted() {
+    use cera_core::calendar::Occurrences;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let series = weekly(&fake, &account).await;
+    let uid = series["UID"].as_str().expect("a UID").to_owned();
+
+    let mut second = account.occurrence(CALENDAR, "ev1", moment(1)).await.expect("the second occurrence");
+    assert_eq!(second.when, When::Timed { start: week(1), end: week(1).checked_add(jiff::Span::new().hours(1)).expect("an hour") });
+    assert_eq!(second.repeat.as_deref(), Some("FREQ=WEEKLY"));
+    second.title = "Lab weekly, with guests".to_owned();
+    account.update_occurrences(CALENDAR, "ev1", moment(1), Occurrences::This, &second).await.expect("changed");
+    let changed = sent(&fake, 1).await;
+    assert_eq!(changed["Events"].as_array().expect("changes").len(), 1, "the series had its sequence");
+    let edit = &changed["Events"][0];
+    assert_eq!(edit["Overwrite"], 0);
+    assert_eq!(edit["Event"]["IsPersonalSingleEdit"], false, "its words changed");
+    let clear = signed(&edit["Event"]);
+    assert!(clear.contains(&format!("UID:{uid}")), "{clear}");
+    assert!(clear.contains("RECURRENCE-ID;TZID=Europe/Copenhagen:20270104T100000\r\n"), "{clear}");
+    assert!(clear.contains("SEQUENCE:0") && !clear.contains("RRULE") && !clear.contains("EXDATE"), "{clear}");
+    assert!(edit["Event"]["SharedKeyPacket"].is_string(), "a key of its own");
+
+    // Read back, the change stands in for its occurrence.
+    let mut edited = kept_event(&edit["Event"], &edit["Event"]["SharedKeyPacket"]);
+    edited["ID"] = json!("ev2");
+    edited["RecurrenceID"] = json!(week(1).timestamp().as_second());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [series, edited], "More": 0 })))
+        .up_to_n_times(4)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let read = account.occurrences(CALENDAR, &at(0), &week(2)).await.expect("read back");
+    let titles: Vec<(&str, &str)> = read.iter().map(|found| (found.event_id.as_str(), found.summary.as_str())).collect();
+    assert_eq!(titles, [("ev1", "Lab weekly"), ("ev2", "Lab weekly, with guests"), ("ev1", "Lab weekly")]);
+
+    // The third deleted: an EXDATE on the series, its words and key as they were.
+    account.delete_occurrences(CALENDAR, "ev1", moment(2), Occurrences::This).await.expect("deleted");
+    let deleted = sent(&fake, 2).await;
+    let item = &deleted["Events"][0];
+    assert_eq!(item["ID"], "ev1");
+    assert!(item["Event"].get("SharedKeyPacket").is_none(), "the series keeps its key");
+    let clear = signed(&item["Event"]);
+    assert!(clear.contains("EXDATE;TZID=Europe/Copenhagen:20270111T100000\r\n") && clear.contains("RRULE:FREQ=WEEKLY"), "{clear}");
+    assert!(account.delete_occurrences(CALENDAR, "ev1", jiff_moment_off_the_rule(), Occurrences::This).await.is_err(), "no such occurrence");
+
+    // The changed one deleted: it goes, and its series leaves its occurrence out.
+    stored(&fake, &edited).await;
+    chained(&fake, &[&series, &edited]).await;
+    account.delete_occurrences(CALENDAR, "ev2", moment(5), Occurrences::This).await.expect("deleted");
+    let deleted = sent(&fake, 3).await;
+    assert_eq!(deleted["Events"][0], json!({ "ID": "ev2", "DeletionReason": 0 }));
+    assert_eq!(deleted["Events"][1]["ID"], "ev1");
+    let clear = signed(&deleted["Events"][1]["Event"]);
+    assert!(clear.contains("EXDATE;TZID=Europe/Copenhagen:20270104T100000\r\n"), "its own occurrence, not the one given: {clear}");
+    let asked = fake.requests("GET", "/calendar/v1/events").await;
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].url.query().is_some_and(|query| query.contains("UID=")), "{:?}", asked[0].url);
+}
+
+fn jiff_moment_off_the_rule() -> cera_calendar::recurrence::Moment {
+    cera_calendar::recurrence::Moment::At(week(2).checked_add(jiff::Span::new().hours(1)).expect("a time").timestamp())
+}
+
+/// A weekly event split and moved: deleted from one occurrence on (an UNTIL the day before, the changed occurrences
+/// from there deleted); changed from one occurrence on (ended there, a new series with a UID of its own); and
+/// changed as a whole from one changed occurrence (moved as far as it was, and its changed occurrences gone).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_series_is_split_and_moved() {
+    use cera_core::calendar::Occurrences;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let series = weekly(&fake, &account).await;
+    let uid = series["UID"].as_str().expect("a UID").to_owned();
+
+    // Two changed occurrences, the second and the fifth.
+    let mut edits = Vec::new();
+    for (n, weeks) in [(1, 1), (2, 4)] {
+        let mut changed = account.occurrence(CALENDAR, "ev1", moment(weeks)).await.expect("an occurrence");
+        changed.location = "Room 2".to_owned();
+        account.update_occurrences(CALENDAR, "ev1", moment(weeks), Occurrences::This, &changed).await.expect("changed");
+        let made = sent(&fake, n).await;
+        let mut edit = kept_event(&made["Events"][0]["Event"], &made["Events"][0]["Event"]["SharedKeyPacket"]);
+        edit["ID"] = json!(format!("edit{weeks}"));
+        edit["RecurrenceID"] = json!(week(weeks).timestamp().as_second());
+        stored(&fake, &edit).await;
+        edits.push(edit);
+    }
+
+    // Deleted from the fourth on: ended the day before, the fifth's change gone, the second's kept.
+    chained(&fake, &[&series, &edits[0], &edits[1]]).await;
+    account.delete_occurrences(CALENDAR, "ev1", moment(3), Occurrences::ThisAndFollowing).await.expect("deleted");
+    let ended = sent(&fake, 3).await;
+    assert_eq!(ended["Events"][0], json!({ "ID": "edit4", "DeletionReason": 0 }));
+    assert_eq!(ended["Events"].as_array().expect("changes").len(), 2);
+    let clear = signed(&ended["Events"][1]["Event"]);
+    assert!(clear.contains("RRULE:FREQ=WEEKLY;UNTIL=20270117T225959Z\r\n"), "{clear}");
+
+    // Changed from the third on: the series ends before it, a new one starts there.
+    chained(&fake, &[&series, &edits[0], &edits[1]]).await;
+    let mut third = account.occurrence(CALENDAR, "ev1", moment(2)).await.expect("the third");
+    third.title = "Lab weekly, new room".to_owned();
+    let new = account.update_occurrences(CALENDAR, "ev1", moment(2), Occurrences::ThisAndFollowing, &third).await.expect("split");
+    assert_eq!(new, "ev1", "the fake's answer");
+    let split = sent(&fake, 4).await;
+    let items = split["Events"].as_array().expect("changes");
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0], json!({ "ID": "edit4", "DeletionReason": 0 }));
+    let old = signed(&items[1]["Event"]);
+    assert_eq!(items[1]["ID"], "ev1");
+    assert!(old.contains("RRULE:FREQ=WEEKLY;UNTIL=20270110T225959Z\r\n") && old.contains("SEQUENCE:1"), "{old}");
+    let made = signed(&items[2]["Event"]);
+    let base = uid.trim_end_matches("@proton.me");
+    assert!(made.contains(&format!("UID:{base}_R20270011T100000@proton.me")), "{made}");
+    assert!(made.contains("DTSTART;TZID=Europe/Copenhagen:20270111T100000") && made.contains("RRULE:FREQ=WEEKLY\r\n"), "{made}");
+    assert!(made.contains("SEQUENCE:0") && !made.contains("RECURRENCE-ID"), "{made}");
+
+    // Changed as a whole from the second's change, an hour later: the series moves an hour, its changes go.
+    chained(&fake, &[&series, &edits[0], &edits[1]]).await;
+    let mut all = account.occurrence(CALENDAR, "edit1", moment(1)).await.expect("the second");
+    let (start, end) = (week(1).checked_add(jiff::Span::new().hours(1)).expect("a time"), week(1).checked_add(jiff::Span::new().hours(2)).expect("a time"));
+    all.when = When::Timed { start, end };
+    all.repeat = Some("FREQ=WEEKLY".to_owned());
+    account.update_occurrences(CALENDAR, "edit1", moment(1), Occurrences::All, &all).await.expect("moved");
+    let moved = sent(&fake, 5).await;
+    let items = moved["Events"].as_array().expect("changes");
+    assert_eq!(items.len(), 3, "{moved}");
+    assert_eq!((items[0]["ID"].as_str(), items[1]["ID"].as_str()), (Some("edit1"), Some("edit4")));
+    assert_eq!(items[2]["ID"], "ev1");
+    let clear = signed(&items[2]["Event"]);
+    assert!(clear.contains("DTSTART;TZID=Europe/Copenhagen:20261228T110000") && clear.contains("DTEND;TZID=Europe/Copenhagen:20261228T120000"), "{clear}");
+    assert!(clear.contains("SEQUENCE:1") && clear.contains("RRULE:FREQ=WEEKLY\r\n"), "{clear}");
 }

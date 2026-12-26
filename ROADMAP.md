@@ -159,8 +159,16 @@ attachments are cleared when the core opens and closes.
   deleted for lab account A. Moving an event to another calendar the same day (`move_event`, as the web calendar's
   calendar switch: made in the new calendar from the same event, its session key sealed to that calendar's key and
   Proton told its source, then deleted from the old one as moved; tested, reading back in the new calendar; lab
-  account A has one calendar, so not tried live: To check). Left: events with attendees (through invitations),
-  changing one occurrence of a series, and the queued, at-once form through the store.
+  account A has one calendar, so not tried live: To check). One occurrence of a series, or it and the following
+  ones, or the whole series, changed or deleted the same day (`occurrence`, `update_occurrences`,
+  `delete_occurrences` with `Occurrences`, as the web calendar's recurring actions: a single edit with the series'
+  UID and a RECURRENCE-ID, an EXDATE, the series ended the day before with an UNTIL or a smaller COUNT and a new one
+  split off with its own UID; the changes of one action in one request; a series given a new time loses its single
+  edits): tested against the fake, and for lab account A with `cera-dev change-occurrence` and `delete-occurrence`
+  (one changed and moved, one deleted, the changed one deleted, a COUNT series split, both deleted; Proton read each
+  back as written). Left: events with attendees (through invitations), the web calendar's "smart" carrying of a
+  whole-series change into its single edits that only changed words (Cera keeps them as they are), and the queued,
+  at-once form through the store.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting
@@ -289,6 +297,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
 - Moving an event between calendars against Proton (`cera-dev move-event`): lab account A needs a second calendar,
   made in Proton's web calendar.
+- A series Cera split or changed in one occurrence, in Proton's web calendar: that the single edit and the split
+  series show and edit there as the web calendar's own.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.

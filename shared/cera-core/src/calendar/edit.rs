@@ -5,6 +5,9 @@
 //!
 //! Events with attendees are changed through invitations, which travel as mail; Cera does not change them yet.
 
+mod series;
+pub use series::Occurrences;
+
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use jiff::Zoned;
@@ -101,31 +104,13 @@ impl OpenAccount {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let session_key = pgp.session_key_generate(SessionKeyAlgorithm::default()).map_err(sdk)?;
-        let key_packet =
-            pgp.new_encryptor().with_encryption_key(&keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
-
         let mut event = ical::VEvent::new(new_uid(), now_stamp()?);
         event.status = Some(ical::Status::Confirmed);
         event.sequence = Some(ical::Sequence::from(0));
         written(&mut event, fields)?;
-        let parts = Sealer::new(&pgp, &keys, session_key)?.parts(&event)?;
-
-        let mut body = parts;
-        body["Permissions"] = json!(PERMISSIONS);
-        body["IsPersonalSingleEdit"] = json!(false);
-        body["Notifications"] = reminders_json(fields.reminders.as_ref());
-        body["Color"] = Value::Null;
-        body["VideoConferencingData"] = Value::Null;
-        body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
-        let item = json!({ "Overwrite": 0, "Event": body });
-        let answer = self.sync(calendar_id, &bootstrap, item).await?;
-        answer
-            .as_ref()
-            .and_then(|answer| answer.event.as_ref())
-            .and_then(|event| event["ID"].as_str())
-            .map(str::to_owned)
-            .ok_or_else(|| MailError::Sdk("Proton made the event but did not say its ID".to_owned()))
+        let item = create_item(&pgp, &keys, &event, reminders_json(fields.reminders.as_ref()), false)?;
+        let answers = self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
+        made(&answers)
     }
 
     /// What the event `event_id` says, for a window to change: one fetch of the event.
@@ -133,44 +118,89 @@ impl OpenAccount {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
-        let raw = raw.get("Event").cloned().unwrap_or(Value::Null);
+        let raw = self.stored_event(calendar_id, event_id).await?;
         let event: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
         let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
-        let text = |text: Option<&ical::Text>| text.map(|text| text.as_str().to_owned()).unwrap_or_default();
-        let reminders = raw.get("Notifications").and_then(Value::as_array).map(|all| all.iter().filter_map(Reminder::from_json).collect());
-        Ok(EventFields {
-            title: text(vevent.summary.as_ref().map(|summary| &summary.value)),
-            location: text(vevent.location.as_ref().map(|location| &location.value)),
-            description: text(vevent.description.as_ref().map(|description| &description.value)),
-            when: when(&vevent)?,
-            repeat: vevent.rrule.clone().map(rule_text),
-            reminders,
-        })
+        fields_of(&vevent, &raw)
     }
 
-    /// Changes the event `event_id` to say `fields`. Its colour stays, and its exceptions while its rule does.
+    /// The event stored as `event_id`, as Proton gives it.
+    async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+        let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
+        Ok(raw.get("Event").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Opens the stored event `raw` to be changed. One with attendees is refused, `doing` saying what was.
+    async fn open_event<P: PGPProviderSync>(
+        &self,
+        pgp: &P,
+        keys: &Keys<P>,
+        bootstrap: &CalendarBootstrap,
+        raw: Value,
+        doing: &'static str,
+    ) -> Result<Opened<P>, MailError> {
+        let old: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+        let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
+            return Err(MailError::Unsupported(doing));
+        };
+        let vevent = keys.decrypt(self, pgp, bootstrap, &old).await?;
+        if !vevent.attendees.is_empty() {
+            return Err(MailError::Unsupported(doing));
+        }
+        let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
+        let session_key =
+            pgp.new_decryptor().with_decryption_key(&keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
+        Ok(Opened { raw, vevent, session_key })
+    }
+}
+
+/// What a stored event says, for a window.
+fn fields_of(vevent: &ical::VEvent, raw: &Value) -> Result<EventFields, MailError> {
+    let text = |text: Option<&ical::Text>| text.map(|text| text.as_str().to_owned()).unwrap_or_default();
+    let reminders = raw.get("Notifications").and_then(Value::as_array).map(|all| all.iter().filter_map(Reminder::from_json).collect());
+    Ok(EventFields {
+        title: text(vevent.summary.as_ref().map(|summary| &summary.value)),
+        location: text(vevent.location.as_ref().map(|location| &location.value)),
+        description: text(vevent.description.as_ref().map(|description| &description.value)),
+        when: when(vevent)?,
+        repeat: vevent.rrule.clone().map(rule_text),
+        reminders,
+    })
+}
+
+impl OpenAccount {
+    /// Changes the event `event_id` to say `fields`. Its colour stays, and its exceptions while its rule does; a
+    /// series given a new time or rule loses its single edits.
     pub async fn update_event(&self, calendar_id: &str, event_id: &str, fields: &EventFields) -> Result<(), MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
-        let raw = raw.get("Event").cloned().unwrap_or(Value::Null);
-        let old: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
-        let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
-            return Err(MailError::Unsupported("changing an event with attendees"));
-        };
-        let previous = keys.decrypt(self, &pgp, &bootstrap, &old).await?;
-        if !previous.attendees.is_empty() {
-            return Err(MailError::Unsupported("changing an event with attendees"));
-        }
-        // The event's session key stays, so the key packet Proton keeps still opens the new parts.
-        let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
-        let session_key =
-            pgp.new_decryptor().with_decryption_key(&keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
+        let raw = self.stored_event(calendar_id, event_id).await?;
+        let opened = self.open_event(&pgp, &keys, &bootstrap, raw, "changing an event with attendees").await?;
+        self.rewrite(calendar_id, &bootstrap, &pgp, &keys, opened, fields, None).await
+    }
 
+    /// Changes the opened event to say `fields`, as [`Self::update_event`]. A series given a new time or rule loses
+    /// its changed occurrences, which name occurrences it no longer has, as the web calendar deletes them
+    /// (`getSaveRecurringEventActions`, "breaking change"). `chain` is the series' chain, if it was asked for already.
+    #[allow(clippy::too_many_arguments, reason = "the parts of one request, each made once by the caller")]
+    async fn rewrite<P: PGPProviderSync>(
+        &self,
+        calendar_id: &str,
+        bootstrap: &CalendarBootstrap,
+        pgp: &P,
+        keys: &Keys<P>,
+        opened: Opened<P>,
+        fields: &EventFields,
+        chain: Option<&[Linked]>,
+    ) -> Result<(), MailError> {
+        let previous = opened.vevent.clone();
         let mut event = previous.clone();
         written(&mut event, fields)?;
+        if previous.recurrence_id.is_some() {
+            // A changed occurrence stays one occurrence.
+            event.rrule = None;
+        }
         // As the web calendar (`withVeventSequence`, `dtstamp.ts`): a new time is a new version of the event, and
         // any change to what it says is stamped anew.
         let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend || event.rrule != previous.rrule;
@@ -183,17 +213,22 @@ impl OpenAccount {
         if event != previous {
             event.dtstamp = Some(now_stamp()?);
         }
-        let parts = Sealer::new(&pgp, &keys, session_key)?.parts(&event)?;
-
-        let mut body = parts;
-        body["Permissions"] = json!(PERMISSIONS);
-        body["IsOrganizer"] = json!(1);
-        body["IsBreakingChange"] = json!(0);
-        body["IsPersonalSingleEdit"] = json!(raw.get("IsPersonalSingleEdit").and_then(Value::as_bool).unwrap_or(false));
-        body["Notifications"] = reminders_json(fields.reminders.as_ref());
-        body["Color"] = raw.get("Color").cloned().unwrap_or(Value::Null);
-        body["VideoConferencingData"] = Value::Null;
-        self.sync(calendar_id, &bootstrap, json!({ "ID": event_id, "Event": body })).await?;
+        let mut items = Vec::new();
+        if moved && previous.rrule.is_some() {
+            let series_id = opened.raw["ID"].as_str().unwrap_or_default().to_owned();
+            let asked = match chain {
+                Some(_) => Vec::new(),
+                None => self.chain(calendar_id, &uid_text(&previous)).await?,
+            };
+            for edit in chain.unwrap_or(&asked) {
+                if edit.id != series_id && edit.recurrence_id {
+                    items.push(delete_item(&edit.id));
+                }
+            }
+        }
+        // The event's session key stays, so the key packet Proton keeps still opens the new parts.
+        items.push(update_item(pgp, keys, opened, &event, reminders_json(fields.reminders.as_ref()))?);
+        self.sync_all(calendar_id, bootstrap, items).await?;
         Ok(())
     }
 
@@ -241,22 +276,18 @@ impl OpenAccount {
         body["SourceCalendarID"] = json!(from);
         body["UID"] = raw.get("UID").cloned().unwrap_or_else(|| json!(uid_text(&event)));
         body["SharedEventID"] = raw.get("SharedEventID").cloned().unwrap_or(Value::Null);
-        let answer = self.sync(to, &new_bootstrap, json!({ "Event": body })).await?;
-        let moved = answer
-            .as_ref()
-            .and_then(|answer| answer.event.as_ref())
-            .and_then(|event| event["ID"].as_str())
-            .map(str::to_owned)
-            .ok_or_else(|| MailError::Sdk("Proton moved the event but did not say its ID".to_owned()))?;
+        let answers = self.sync_all(to, &new_bootstrap, vec![json!({ "Event": body })]).await?;
+        let moved = made(&answers)?;
         // `DELETION_REASON.CHANGE_CALENDAR`.
-        self.sync(from, &old_bootstrap, json!({ "ID": event_id, "DeletionReason": 1 })).await?;
+        self.sync_all(from, &old_bootstrap, vec![json!({ "ID": event_id, "DeletionReason": 1 })]).await?;
         Ok(moved)
     }
 
-    /// Deletes the event `event_id`, every occurrence of it.
+    /// Deletes the event `event_id`, every occurrence of it. A series' single edits stay; deleting the series with
+    /// them is [`Self::delete_occurrences`] with [`Occurrences::All`].
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
         let bootstrap = self.bootstrap(calendar_id).await?;
-        self.sync(calendar_id, &bootstrap, json!({ "ID": event_id, "DeletionReason": 0 })).await?;
+        self.sync_all(calendar_id, &bootstrap, vec![delete_item(event_id)]).await?;
         Ok(())
     }
 
@@ -265,23 +296,121 @@ impl OpenAccount {
         self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)
     }
 
-    /// Sends one change to Proton and gives its answer, if it gave one, or why Proton refused it.
-    async fn sync(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, item: Value) -> Result<Option<Answer>, MailError> {
-        let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": [item] });
+    /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, and gives
+    /// Proton's answers, or why it refused one.
+    async fn sync_all(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Vec<Answer>, MailError> {
+        let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": items });
         let request =
             HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         let synced: Synced = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
         // Proton answers a delete with no item at all.
-        let Some(answer) = synced.responses.into_iter().next().map(|item| item.response) else {
-            return Ok(None);
-        };
-        if answer.code != 1000 || answer.error.is_some() {
-            let message = answer.error.clone().unwrap_or_default();
-            return Err(MailError::Proton(Problem::Refused { code: answer.code, message }));
+        let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
+        if let Some(refused) = answers.iter().find(|answer| answer.code != 1000 || answer.error.is_some()) {
+            let message = refused.error.clone().unwrap_or_default();
+            return Err(MailError::Proton(Problem::Refused { code: refused.code, message }));
         }
-        Ok(Some(answer))
+        Ok(answers)
     }
+
+    /// The events of one chain (a series and its changed occurrences, by their UID) in the calendar `calendar_id`,
+    /// in one ask (`getEventByUID`).
+    async fn chain(&self, calendar_id: &str, uid: &str) -> Result<Vec<Linked>, MailError> {
+        let mut found = Vec::new();
+        let mut page = 0u32;
+        loop {
+            let page_number = page.to_string();
+            let query = [("UID", uid), ("PageSize", "100"), ("Page", page_number.as_str())];
+            let request = crate::api::get("/calendar/v1/events", &query).map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            let answer: Value = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+            let events = answer["Events"].as_array().cloned().unwrap_or_default();
+            let full = events.len() == 100;
+            found.extend(events.into_iter().filter(|event| event["CalendarID"] == calendar_id).map(|raw| Linked {
+                id: raw["ID"].as_str().unwrap_or_default().to_owned(),
+                recurrence_id: !raw["RecurrenceID"].is_null(),
+                raw,
+            }));
+            if !full || answer["More"] == 0 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(found)
+    }
+}
+
+/// An event of a chain, as Proton lists it.
+struct Linked {
+    id: String,
+    /// Whether it is a changed occurrence, not the series.
+    recurrence_id: bool,
+    raw: Value,
+}
+
+/// An event as Proton keeps it, opened to be changed: what it says, and the session key its parts are sealed with.
+struct Opened<P: PGPProviderSync> {
+    raw: Value,
+    vevent: ical::VEvent,
+    session_key: P::SessionKey,
+}
+
+/// The change that makes the stored event `opened` say `event`, sealed with its own session key, so the key packet
+/// Proton keeps still opens it.
+fn update_item<P: PGPProviderSync>(
+    pgp: &P,
+    keys: &Keys<P>,
+    opened: Opened<P>,
+    event: &ical::VEvent,
+    notifications: Value,
+) -> Result<Value, MailError> {
+    let mut body = Sealer::new(pgp, keys, opened.session_key)?.parts(event)?;
+    body["Permissions"] = json!(PERMISSIONS);
+    body["IsOrganizer"] = json!(1);
+    body["IsBreakingChange"] = json!(0);
+    body["IsPersonalSingleEdit"] = json!(opened.raw.get("IsPersonalSingleEdit").and_then(Value::as_bool).unwrap_or(false));
+    body["Notifications"] = notifications;
+    body["Color"] = opened.raw.get("Color").cloned().unwrap_or(Value::Null);
+    body["VideoConferencingData"] = Value::Null;
+    Ok(json!({ "ID": opened.raw["ID"], "Event": body }))
+}
+
+/// The change that makes `event` anew, sealed with a new session key that the calendar's key opens.
+/// `personal_single_edit` is the web calendar's `IsPersonalSingleEdit`: a changed occurrence whose words and
+/// times are its series' (only its reminders differ).
+fn create_item<P: PGPProviderSync>(
+    pgp: &P,
+    keys: &Keys<P>,
+    event: &ical::VEvent,
+    notifications: Value,
+    personal_single_edit: bool,
+) -> Result<Value, MailError> {
+    let session_key = pgp.session_key_generate(SessionKeyAlgorithm::default()).map_err(sdk)?;
+    let key_packet =
+        pgp.new_encryptor().with_encryption_key(&keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
+    let mut body = Sealer::new(pgp, keys, session_key)?.parts(event)?;
+    body["Permissions"] = json!(PERMISSIONS);
+    body["IsPersonalSingleEdit"] = json!(personal_single_edit);
+    body["Notifications"] = notifications;
+    body["Color"] = Value::Null;
+    body["VideoConferencingData"] = Value::Null;
+    body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
+    Ok(json!({ "Overwrite": 0, "Event": body }))
+}
+
+/// `DELETION_REASON.NORMAL`.
+fn delete_item(event_id: &str) -> Value {
+    json!({ "ID": event_id, "DeletionReason": 0 })
+}
+
+/// The ID of the event the last change made: a request's changes are sent with the new event last.
+fn made(answers: &[Answer]) -> Result<String, MailError> {
+    answers
+        .iter()
+        .rev()
+        .find_map(|answer| answer.event.as_ref().and_then(|event| event["ID"].as_str()))
+        .map(str::to_owned)
+        .ok_or_else(|| MailError::Sdk("Proton made the event but did not say its ID".to_owned()))
 }
 
 #[derive(Deserialize)]

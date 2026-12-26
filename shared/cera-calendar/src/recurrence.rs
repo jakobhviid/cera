@@ -173,6 +173,32 @@ impl Recurrence {
         moment == self.first_moment
     }
 
+    /// Whether an EXDATE, or an override passed to [`Self::exclude`], leaves out the occurrence at `moment`.
+    pub fn excludes(&self, moment: Moment) -> bool {
+        self.excluded.contains(&moment)
+    }
+
+    /// The occurrence starting at `moment` by the rule, unless the series has none there or leaves it out.
+    pub fn occurrence_at(&self, moment: Moment) -> Result<Option<Occurrence>, RecurrenceError> {
+        if self.excludes(moment) {
+            return Ok(None);
+        }
+        let from = match moment {
+            Moment::Day(day) => day.to_zoned(TimeZone::UTC).map_err(times)?,
+            Moment::At(at) => at.to_zoned(TimeZone::UTC),
+        };
+        for start in self.fast_forwarded(&from)? {
+            let this = self.moment(&start)?;
+            if this == moment {
+                return self.occurrence(&start).map(Some);
+            }
+            if this > moment {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
     fn walk_from_the_start(&self) -> Result<Starts, RecurrenceError> {
         let rule = RecurIterator::new(&self.rule, self.start.clone())
             .map_err(|error| RecurrenceError::Rule(error.to_string()))?;
@@ -671,6 +697,26 @@ EXDATE;TZID=Europe/Zurich:20200313T043000",
                 "2020-03-14T03:30:00Z - 2020-03-14T05:30:00Z | 6",
             ]
         );
+    }
+
+    #[test]
+    fn an_occurrence_is_found_by_its_moment() {
+        let weekly = series(
+            "
+RRULE:FREQ=WEEKLY
+DTSTART;TZID=Europe/Zurich:20200309T043000
+DTEND;TZID=Europe/Zurich:20200309T063000
+EXDATE;TZID=Europe/Zurich:20200316T043000",
+        );
+        let third = Moment::At(utc(2020, 3, 23, 3, 30).timestamp());
+        let found = weekly.occurrence_at(third).unwrap().expect("the third");
+        assert_eq!(simple(&[found]), ["2020-03-23T03:30:00Z - 2020-03-23T05:30:00Z"]);
+        let second = Moment::At(utc(2020, 3, 16, 3, 30).timestamp());
+        assert!(weekly.excludes(second));
+        assert_eq!(weekly.occurrence_at(second).unwrap(), None, "left out");
+        assert_eq!(weekly.occurrence_at(Moment::At(utc(2020, 3, 23, 4, 30).timestamp())).unwrap(), None, "not by the rule");
+        let years_on = Moment::At(utc(2031, 3, 24, 3, 30).timestamp());
+        assert!(weekly.occurrence_at(years_on).unwrap().is_some(), "far ahead, fast-forwarded");
     }
 
     #[test]

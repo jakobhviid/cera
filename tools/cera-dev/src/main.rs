@@ -60,7 +60,9 @@ usage:
   cera-dev reply <account> <message> <body>
                                 reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars
-  cera-dev week <account>       this week's occurrences in every calendar, in the local zone
+  cera-dev week <account> [<from> <days>]
+                                this week's occurrences in every calendar, in the local zone,
+                                or those of <days> days from the day <from>
   cera-dev create-event <account> <calendar> <title> <start> <end> [rule] [reminders]
                                 makes an event: 2026-12-28T10:00[Europe/Copenhagen] (or in the
                                 local zone without one), or 2026-12-28 for all day; a rule as
@@ -73,6 +75,12 @@ usage:
                                 deletes an event
   cera-dev move-event <account> <calendar> <event> <to calendar>
                                 moves an event to another calendar, and prints its ID there
+  cera-dev delete-occurrence <account> <calendar> <event> <start> this|following|all
+                                deletes one occurrence of a repeating event (by its start, as
+                                week prints it), or it and the following ones, or the series
+  cera-dev change-occurrence <account> <calendar> <event> <start> this|following|all <title> [<start> <end>]
+                                retitles (and moves) one occurrence, or it and the following
+                                ones, or the series from it; prints the ID of the event that says it
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
   cera-dev contact <account> <id>
@@ -156,7 +164,8 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["calendars", account] => run(calendars(account)),
-        ["week", account] => run(week(account)),
+        ["week", account] => run(week(account, None)),
+        ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
             run(create_event(account, calendar, None, title, start, end, None, None))
         }
@@ -172,6 +181,15 @@ fn main() -> ExitCode {
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
         ["move-event", account, calendar, event, to] => run(move_event(account, calendar, event, to)),
+        ["delete-occurrence", account, calendar, event, at, which] => {
+            run(delete_occurrence(account, calendar, event, at, which))
+        }
+        ["change-occurrence", account, calendar, event, at, which, title] => {
+            run(change_occurrence(account, calendar, event, at, which, title, None))
+        }
+        ["change-occurrence", account, calendar, event, at, which, title, start, end] => {
+            run(change_occurrence(account, calendar, event, at, which, title, Some((start, end))))
+        }
         ["senders", account] => run(senders(account)),
         ["contract", account] => run(contract(account, false)),
         ["contract", account, "record"] => run(contract(account, true)),
@@ -610,15 +628,21 @@ async fn calendars(which: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn week(which: &str) -> Result<(), String> {
+async fn week(which: &str, range: Option<(&str, &str)>) -> Result<(), String> {
     use cera_core::calendar::EventOccurrence;
     use cera_calendar::recurrence::When;
 
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    let now = jiff::Zoned::now();
-    let from = now.start_of_day().map_err(|error| error.to_string())?;
-    let to = from.checked_add(jiff::Span::new().days(7)).map_err(|error| error.to_string())?;
+    let (from, days) = match range {
+        None => (jiff::Zoned::now().start_of_day().map_err(|error| error.to_string())?, 7),
+        Some((from, days)) => {
+            let day = day(from).ok_or_else(|| format!("{from}: a day, as 2026-12-28"))?;
+            let from = day.to_zoned(jiff::tz::TimeZone::system()).map_err(|error| error.to_string())?;
+            (from, days.parse::<i64>().map_err(|error| format!("{days}: {error}"))?)
+        }
+    };
+    let to = from.checked_add(jiff::Span::new().days(days)).map_err(|error| error.to_string())?;
     let mut all: Vec<EventOccurrence> = Vec::new();
     for calendar in account.calendars().await.map_err(|error| error.to_string())? {
         all.extend(account.occurrences(&calendar.id, &from, &to).await.map_err(|error| error.to_string())?);
@@ -654,24 +678,9 @@ async fn create_event(
     reminders: Option<&str>,
 ) -> Result<(), String> {
     use cera_core::calendar::{EventFields, When};
-    // A date alone is all day; jiff would read a date out of a date and time as well, so look for the time.
-    let day = |text: &str| if text.contains('T') { None } else { text.parse::<jiff::civil::Date>().ok() };
     let when = match (day(start), day(end)) {
         (Some(first), Some(last)) => When::AllDay { first, last },
-        _ => {
-            let at = |text: &str| -> Result<jiff::Zoned, String> {
-                if let Ok(zoned) = text.parse::<jiff::Zoned>() {
-                    return Ok(zoned);
-                }
-                let local: jiff::civil::DateTime = text.parse().map_err(|error| format!("{text}: {error}"))?;
-                let zone = jiff::tz::TimeZone::system();
-                if zone.iana_name().is_none() {
-                    return Err(format!("{text}: the system's zone has no name; add one, as {text}[Europe/Copenhagen]"));
-                }
-                local.to_zoned(zone).map_err(|error| error.to_string())
-            };
-            When::Timed { start: at(start)?, end: at(end)? }
-        }
+        _ => When::Timed { start: zoned(start)?, end: zoned(end)? },
     };
     let fields = EventFields {
         title: title.to_owned(),
@@ -695,6 +704,76 @@ async fn create_event(
         None => println!("{}", account.create_event(calendar, &fields).await.map_err(|error| error.to_string())?),
         Some(event) => account.update_event(calendar, event, &fields).await.map_err(|error| error.to_string())?,
     }
+    Ok(())
+}
+
+/// A date alone, for all day; jiff would read a date out of a date and time as well, so look for the time.
+fn day(text: &str) -> Option<jiff::civil::Date> {
+    if text.contains('T') { None } else { text.parse().ok() }
+}
+
+/// A time with its zone, or in the local zone without one.
+fn zoned(text: &str) -> Result<jiff::Zoned, String> {
+    if let Ok(zoned) = text.parse::<jiff::Zoned>() {
+        return Ok(zoned);
+    }
+    let local: jiff::civil::DateTime = text.parse().map_err(|error| format!("{text}: {error}"))?;
+    let zone = jiff::tz::TimeZone::system();
+    if zone.iana_name().is_none() {
+        return Err(format!("{text}: the system's zone has no name; add one, as {text}[Europe/Copenhagen]"));
+    }
+    local.to_zoned(zone).map_err(|error| error.to_string())
+}
+
+/// An occurrence's moment from the command line: its day, for an all-day event, or its start.
+fn moment(text: &str) -> Result<cera_calendar::recurrence::Moment, String> {
+    use cera_calendar::recurrence::Moment;
+    Ok(match day(text) {
+        Some(day) => Moment::Day(day),
+        None => Moment::At(zoned(text)?.timestamp()),
+    })
+}
+
+fn occurrences(which: &str) -> Result<cera_core::calendar::Occurrences, String> {
+    use cera_core::calendar::Occurrences;
+    match which {
+        "this" => Ok(Occurrences::This),
+        "following" => Ok(Occurrences::ThisAndFollowing),
+        "all" => Ok(Occurrences::All),
+        other => Err(format!("{other}: this, following or all")),
+    }
+}
+
+async fn delete_occurrence(account: &str, calendar: &str, event: &str, at: &str, which: &str) -> Result<(), String> {
+    let (at, which) = (moment(at)?, occurrences(which)?);
+    let core = open().await?;
+    let account = open_account(&core, account).await?;
+    account.delete_occurrences(calendar, event, at, which).await.map_err(|error| error.to_string())
+}
+
+async fn change_occurrence(
+    account: &str,
+    calendar: &str,
+    event: &str,
+    at: &str,
+    which: &str,
+    title: &str,
+    times: Option<(&str, &str)>,
+) -> Result<(), String> {
+    use cera_core::calendar::When;
+    let (at, which) = (moment(at)?, occurrences(which)?);
+    let core = open().await?;
+    let account = open_account(&core, account).await?;
+    let mut fields = account.occurrence(calendar, event, at).await.map_err(|error| error.to_string())?;
+    title.clone_into(&mut fields.title);
+    if let Some((start, end)) = times {
+        fields.when = match (day(start), day(end)) {
+            (Some(first), Some(last)) => When::AllDay { first, last },
+            _ => When::Timed { start: zoned(start)?, end: zoned(end)? },
+        };
+    }
+    let id = account.update_occurrences(calendar, event, at, which, &fields).await.map_err(|error| error.to_string())?;
+    println!("{id}");
     Ok(())
 }
 
