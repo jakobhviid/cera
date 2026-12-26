@@ -11,8 +11,8 @@ window's first four steps (below, M2): the sidebar with merged places, the list 
 sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
 newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
-and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). Cera's
-icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
+and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store).
+Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
 Mac app, the Calendar and Contacts windows, the composer and packaging beyond the Linux tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -479,10 +479,9 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   toast has Undo. Archive and Trash in the conversation's header bar, the rest in its menu, worded as the selection
   stands. The core gained `OpenAccount::system_place` and `kind_of` (tested on the fake Proton). Checked on the VM:
   each command, its undo, the next selection, several selected, the confirmation, the pane emptied when the list is.
-- Left of step 3: Snooze; the setting for
-  what is selected after a move (Previous, Back to the List); Escape to clear a selection; context menus on rows;
-  Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report Phishing; opening a message marks it read
-  with no Undo (as Proton's apps); the Mac.
+- Left of step 3: Snooze; the setting for what is selected after a move (Previous, Back to the List); Escape to clear
+  a selection; context menus on rows; Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report
+  Phishing; opening a message marks it read with no Undo (as Proton's apps); the Mac.
 - Decided with the maintainer the same day and built: a conversation shows its newest message at the top (the
   setting for the old order comes with the Settings window); links open in the browser at once, asking only with a
   reason, which the dialog states (`cera_core::links`, unit-tested; a misleading link's warning tested through
