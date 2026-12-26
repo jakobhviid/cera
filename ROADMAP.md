@@ -180,6 +180,10 @@ attachments are cleared when the core opens and closes.
   tested against the fake, and for lab account A with `cera-dev change-occurrence` and `update-event`: the changed
   occurrence took the series' new title). A series deleted takes its single edits with it, as the web calendar
   deletes all of a series' events (one with attendees keeps them; tested against the fake and for lab account A).
+  The calendar's bootstrap kept in the store the same day, as the web calendar keeps it (fetched again on
+  `CalendarKeys` in the change log, a refused change, or keys that no longer open): a view read, a change and the
+  reminders no longer ask for it each time, and a kept week reads offline; tested against the fake, and live (a
+  second `cera-dev week` asked Proton for the calendar list alone).
   Left: changes shown before Proton answers and queued while offline.
   The poll's cadence and a watch on the store the same day
   (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail

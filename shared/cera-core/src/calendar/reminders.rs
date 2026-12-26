@@ -8,11 +8,11 @@
 use cera_calendar::alarms::{Alarm, LATE_BY_AT_MOST};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use mail_calendar_api_v1::{CalendarEvent, CalendarId, ProtonCalendar as _};
+use mail_calendar_api_v1::CalendarEvent;
 use mail_stash::stash::Tether;
 use serde_json::Value;
 
-use super::{Keys, store};
+use super::store;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
@@ -60,9 +60,7 @@ impl OpenAccount {
             if alarms.is_empty() {
                 continue;
             }
-            let id = CalendarId::from(calendar.clone());
-            let bootstrap = self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)?;
-            let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+            let (bootstrap, keys) = self.unlocked(&pgp, calendar).await?;
             for alarm in alarms {
                 let raw = match store::kept_event(&mut tether, calendar, &alarm.event_id).await? {
                     Some(raw) => raw,

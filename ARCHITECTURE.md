@@ -356,7 +356,8 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **A store per account, in the account's own store:** Cera's tables beside the SDK's (so encrypted with the mail,
   gone with the account) hold the events of the ranges the views asked for, in Proton's form with their parts still
   sealed, opened when a view reads them, as the web calendar keeps them; the ranges fetched; each calendar's place in
-  its change log. A change in the log carries an event's times without its parts, so the event is fetched again by
+  its change log; each calendar's bootstrap (its keys still locked), fetched again only when the change log brings
+  `CalendarKeys`, Proton refuses a change, or its keys no longer open, as the web calendar keeps it. A change in the log carries an event's times without its parts, so the event is fetched again by
   itself when a view reads it. Cera's own changes are kept from Proton's answer, which holds the event as Proton
   keeps it. A watch on the kept events tells a window to read its range again. To come: changes applied before
   Proton answers, queued while offline.

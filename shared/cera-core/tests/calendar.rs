@@ -615,7 +615,7 @@ async fn a_series_is_split_and_moved() {
 
 /// A range read once is kept: read again, Proton is not asked. The calendar's change log keeps it current: a changed
 /// event fetched again by itself when next read, a deleted one gone, and Proton's "refresh" makes the range fetched
-/// again.
+/// again. The calendar's bootstrap is kept the same way, and fetched again when its keys change.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_range_is_kept_and_followed_from_the_change_log() {
     let fake = calendar().await;
@@ -638,6 +638,8 @@ async fn a_read_range_is_kept_and_followed_from_the_change_log() {
     let listed = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await;
     assert_eq!(listed.len(), 4, "a range inside the kept one is not asked for");
     assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/modelevents/latest")).await.len(), 1);
+    let bootstraps = async || fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/bootstrap")).await.len();
+    assert_eq!(bootstraps().await, 1, "the calendar's bootstrap kept from the first change on");
 
     // Changed elsewhere: the log gives its times, and the event is fetched by itself when read.
     let metadata = json!({ "ID": "ev1", "CalendarID": CALENDAR, "StartTime": second["StartTime"], "EndTime": second["EndTime"],
@@ -675,6 +677,19 @@ async fn a_read_range_is_kept_and_followed_from_the_change_log() {
     listing(&fake, &second, 4).await;
     assert_eq!(titles(&account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read")), ["Lab review, moved"]);
     assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 8);
+    assert_eq!(bootstraps().await, 1, "its bootstrap kept still");
+
+    // A key of the calendar changed: its bootstrap is fetched again, the events stay. (Started over, the store
+    // follows the log from the newest point the fake gives, `m1`.)
+    log("m1", json!({ "Code": 1000, "CalendarModelEventID": "m5", "More": 0, "Refresh": 0,
+        "CalendarKeys": [{ "ID": "key2", "Action": 1, "Key": { "ID": "key2", "CalendarID": CALENDAR } }] }))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    assert_eq!(titles(&account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read")), ["Lab review, moved"]);
+    assert_eq!(bootstraps().await, 2);
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 8, "the events kept");
 }
 
 /// Cera's own change is kept from Proton's answer, which holds the event as Proton keeps it: a range read before

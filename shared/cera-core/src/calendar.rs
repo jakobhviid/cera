@@ -115,12 +115,9 @@ impl OpenAccount {
         from: &Zoned,
         to: &Zoned,
     ) -> Result<Vec<EventOccurrence>, MailError> {
-        let session = self.context().session();
-        let id = CalendarId::from(calendar_id.to_owned());
-        let bootstrap = session.get_calendar_bootstrap(&id).await.map_err(sdk)?;
         let events = self.kept_events(calendar_id, from, to).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let (bootstrap, keys) = self.unlocked(&pgp, calendar_id).await?;
         let zone = from.time_zone().clone();
 
         let mut decrypted = Vec::new();
@@ -285,6 +282,11 @@ impl OpenAccount {
                 store::forget_calendar(&mut tether, calendar_id).await?;
                 return Ok(true);
             }
+            // A key changed: the bootstrap is fetched again on the next look, as the web calendar refetches it.
+            if body["CalendarKeys"].as_array().is_some_and(|keys| !keys.is_empty()) {
+                store::forget_bootstrap(&mut tether, calendar_id).await?;
+                changed = true;
+            }
             for change in body["CalendarEvents"].as_array().into_iter().flatten() {
                 let Some(id) = change["ID"].as_str() else { continue };
                 match (change["Action"].as_u64(), change.get("Event")) {
@@ -339,6 +341,33 @@ impl OpenAccount {
             more: flag("More"),
             refresh: flag("Refresh"),
         })
+    }
+
+    /// The calendar's bootstrap, from the store, or from Proton (then kept) the first time and after its keys
+    /// changed, as the web calendar keeps it (`calendarBootstrapThunk`, refetched on `CalendarKeys`).
+    pub(crate) async fn calendar_bootstrap(&self, calendar_id: &str) -> Result<CalendarBootstrap, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        if let Some(kept) = store::bootstrap(&mut tether, calendar_id).await?
+            && let Ok(bootstrap) = serde_json::from_value::<CalendarBootstrap>(kept)
+        {
+            return Ok(bootstrap);
+        }
+        let id = CalendarId::from(calendar_id.to_owned());
+        let bootstrap = self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)?;
+        store::keep_bootstrap(&mut tether, calendar_id, &serde_json::to_value(&bootstrap).map_err(sdk)?).await?;
+        Ok(bootstrap)
+    }
+
+    /// The calendar's bootstrap and its keys unlocked; a kept bootstrap whose keys no longer open is fetched again.
+    async fn unlocked<P: PGPProviderSync>(&self, pgp: &P, calendar_id: &str) -> Result<(CalendarBootstrap, Keys<P>), MailError> {
+        let bootstrap = self.calendar_bootstrap(calendar_id).await?;
+        if let Ok(keys) = Keys::unlock(self, pgp, &bootstrap).await {
+            return Ok((bootstrap, keys));
+        }
+        store::forget_bootstrap(&mut self.context().user_stash().connection(), calendar_id).await?;
+        let bootstrap = self.calendar_bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, pgp, &bootstrap).await?;
+        Ok((bootstrap, keys))
     }
 
     pub(crate) async fn calendar_get(&self, path: &str) -> Result<serde_json::Value, MailError> {

@@ -53,6 +53,11 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_bootstraps (calendar_id TEXT PRIMARY KEY, bootstrap TEXT NOT NULL)",
+                vec![],
+            )
+            .await?;
             Ok(())
         })
         .await
@@ -252,7 +257,8 @@ pub(crate) async fn forget_event(tether: &mut Tether, calendar_id: &str, event_i
 }
 
 /// Forgets what is kept of `calendar_id`, its events, ranges and place in the change log, so its ranges are
-/// fetched again: Proton said it cannot tell what changed, or Cera could not keep up.
+/// fetched again: Proton said it cannot tell what changed, or Cera could not keep up. Its bootstrap stays: it
+/// changes with the calendar's keys alone.
 pub(crate) async fn forget_calendar(tether: &mut Tether, calendar_id: &str) -> Result<(), MailError> {
     tables(tether).await?;
     let calendar = calendar_id.to_owned();
@@ -472,4 +478,49 @@ pub(crate) async fn kept_event(tether: &mut Tether, calendar_id: &str, event_id:
         .await
         .map_err(sdk)?;
     Ok(raw.and_then(|raw| serde_json::from_str(&raw).ok()))
+}
+
+/// The calendar's bootstrap as Proton last gave it (its keys, still locked, its passphrase and its member), kept as
+/// the web calendar keeps it until the calendar's keys change.
+pub(crate) async fn bootstrap(tether: &mut Tether, calendar_id: &str) -> Result<Option<Value>, MailError> {
+    tables(tether).await?;
+    let kept = tether
+        .query_value_opt::<String>(
+            "SELECT bootstrap AS value FROM cera_calendar_bootstraps WHERE calendar_id = ?",
+            params(vec![Box::new(calendar_id.to_owned())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(kept.and_then(|kept| serde_json::from_str(&kept).ok()))
+}
+
+pub(crate) async fn keep_bootstrap(tether: &mut Tether, calendar_id: &str, bootstrap: &Value) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = (calendar_id.to_owned(), bootstrap.to_string());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, bootstrap) = row;
+            tx.execute(
+                "INSERT INTO cera_calendar_bootstraps (calendar_id, bootstrap) VALUES (?, ?) \
+                 ON CONFLICT (calendar_id) DO UPDATE SET bootstrap = excluded.bootstrap",
+                params(vec![Box::new(calendar), Box::new(bootstrap)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Forgets the calendar's bootstrap, so the next look fetches it again: its keys changed.
+pub(crate) async fn forget_bootstrap(tether: &mut Tether, calendar_id: &str) -> Result<(), MailError> {
+    tables(tether).await?;
+    let calendar = calendar_id.to_owned();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("DELETE FROM cera_calendar_bootstraps WHERE calendar_id = ?", params(vec![Box::new(calendar)])).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
 }

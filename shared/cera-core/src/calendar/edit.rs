@@ -18,7 +18,7 @@ use base64::prelude::BASE64_STANDARD;
 use jiff::Zoned;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent, CalendarId, ProtonCalendar as _};
+use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent};
 use mail_crypto_inbox::proton_crypto::crypto::{
     DataEncoding, Decryptor as _, DecryptorSync as _, Encryptor as _, EncryptorSync as _, PGPMessage as _,
     PGPProviderSync, SessionKeyAlgorithm, Signer as _, SignerSync as _,
@@ -407,8 +407,7 @@ impl OpenAccount {
     }
 
     async fn bootstrap(&self, calendar_id: &str) -> Result<CalendarBootstrap, MailError> {
-        let id = CalendarId::from(calendar_id.to_owned());
-        self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)
+        self.calendar_bootstrap(calendar_id).await
     }
 
     /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, and gives
@@ -423,6 +422,9 @@ impl OpenAccount {
         // Proton answers a delete with no item at all.
         let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
         if let Some(refused) = answers.iter().find(|answer| answer.code != 1000 || answer.error.is_some()) {
+            // The change may have been sealed with a calendar key Proton has since replaced: the next one fetches the
+            // bootstrap again.
+            store::forget_bootstrap(&mut self.context().user_stash().connection(), calendar_id).await?;
             let message = refused.error.clone().unwrap_or_default();
             return Err(MailError::Proton(Problem::Refused { code: refused.code, message }));
         }
