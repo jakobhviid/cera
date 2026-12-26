@@ -25,6 +25,8 @@ pub struct Selected {
     pub places: Vec<(usize, u64)>,
     /// The place's rows name who the mail went to, not who sent it (Sent, Drafts, Scheduled; DESIGN.md, "The list").
     pub recipients: bool,
+    /// What the place is (Spam, Trash, a folder), for what triage offers there.
+    pub kind: Option<Kind>,
 }
 
 /// A row's mark before its name.
@@ -53,6 +55,8 @@ struct Entry {
     places: Vec<(usize, u64)>,
     /// Its rows name recipients ([`Selected::recipients`]).
     recipients: bool,
+    /// What the place is; none for a heading.
+    kind: Option<Kind>,
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
@@ -205,7 +209,14 @@ impl Sidebar {
 
 impl Entry {
     fn selected(self) -> Selected {
-        Selected { key: self.key, title: self.title, subtitle: self.subtitle, places: self.places, recipients: self.recipients }
+        Selected {
+            key: self.key,
+            title: self.title,
+            subtitle: self.subtitle,
+            places: self.places,
+            recipients: self.recipients,
+            kind: self.kind,
+        }
     }
 }
 
@@ -240,6 +251,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         count: each.count,
                         places: vec![(each.account, each.id)],
                         recipients,
+                        kind: Some(place.kind),
                         children: Vec::new(),
                         open_at_first: false,
                     })
@@ -255,6 +267,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 count: place.count,
                 places: place.each.iter().map(|each| (each.account, each.id)).collect(),
                 recipients,
+                kind: Some(place.kind),
                 children,
                 open_at_first: false,
                 key,
@@ -275,6 +288,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             count: places.folders.iter().map(unread_within).sum(),
             places: Vec::new(),
             recipients: false,
+            kind: None,
             children,
             open_at_first: true,
         });
@@ -297,6 +311,7 @@ fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
         count: place.count,
         places: vec![(account, place.id)],
         recipients: false,
+        kind: Some(place.kind),
         children: place.children.iter().map(|child| place_entry(account, child, whose)).collect(),
         open_at_first: true,
     }

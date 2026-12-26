@@ -393,7 +393,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   itself while squeezed; the lab VM's GPU (`video` group, and WebKit's DMA-BUF renderer off in `in-session`, since
   the VM's virtio-gpu has no 3D).
 - Left of step 2: the lock line and its popover, attachment cards, the invitation card, a long thread's middle folded
-  ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, avatars, "to me and 3
+  ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, "to me and 3
   others", Hide Quoted Text, notices and remote content seen on live mail (the lab's mail has none blocked).
 - A design review of the sidebar and list (`docs/design/review-mail-sidebar-list.md`, 2026-12-26), its points
   decided by the maintainer the same day and built (DESIGN.md, "The sidebar", "The list", "Accounts"): system places
@@ -414,9 +414,22 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 - Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
   places (queued and failed sends have no row yet); rows drawn again when the clock format changes; the sections'
   open state remembered across runs (with Favorites, above).
+- Step 3 built the same day (`linux/cera/src/triage.rs`): Archive (Ctrl+E), Move to Trash (Delete, BackSpace), Move
+  to Spam or Not Spam in Spam (Ctrl+J), Mark as Read or Unread (Ctrl+U), Star or Unstar (Ctrl+D), Delete Forever…
+  (Shift+Delete, in Trash and Spam only, asking first), over the rows selected: several with Shift or Ctrl and the
+  arrows or clicks, the pane then saying "3 Conversations Selected". The next row is selected once the moved ones
+  leave the list; Alt+Up and Alt+Down step from anywhere, with Shift to the next unread. Ctrl+Z undoes moves (the
+  SDK's own undo, cancelling what Proton has not got yet) and marks (only the rows a mark changed), and a move's
+  toast has Undo. Archive and Trash in the conversation's header bar, the rest in its menu, worded as the selection
+  stands. The core gained `OpenAccount::system_place` and `kind_of` (tested on the fake Proton). Checked on the VM:
+  each command, its undo, the next selection, several selected, the confirmation, the pane emptied when the list is.
+- Left of step 3: Move to… and Label As… (the pickers come with Go To's engine in step 4); Snooze; the setting for
+  what is selected after a move (Previous, Back to the List); Escape to clear a selection; context menus on rows;
+  Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report Phishing; opening a message marks it read
+  with no Undo (as Proton's apps); the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
-  composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
+  composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
   Inbox shows `mail-unread-symbolic` for now; the app has no icon of its own yet), and the MCP server with Interface.

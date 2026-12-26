@@ -85,6 +85,23 @@ async fn places_list_the_folders_and_labels_with_their_counts() {
     assert_eq!((places.labels[0].kind, places.labels[0].count), (Kind::Label, 2));
 }
 
+/// Triage finds where it moves mail, and what the list's place is, from the store alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn triage_finds_the_system_places_and_a_places_kind() {
+    let fake = FakeProton::with(with_places()).await;
+    let (_core, account) = fake.sign_in().await;
+    let places = account.places().await.expect("the places");
+    for kind in [Kind::Inbox, Kind::Archive, Kind::Spam, Kind::Trash] {
+        let id = account.system_place(kind).await.expect("the store").expect("the place");
+        assert_eq!(account.kind_of(id).await.expect("the store"), Some(kind));
+    }
+    assert_eq!(account.system_place(Kind::Sent).await.expect("the store"), None, "not a place triage moves to");
+    let clients = places.folders[0].children[0].id;
+    assert_eq!(account.kind_of(clients).await.expect("the store"), Some(Kind::Folder));
+    assert_eq!(account.kind_of(places.labels[0].id).await.expect("the store"), Some(Kind::Label));
+    assert_eq!(account.kind_of(999_999).await.expect("the store"), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_place_lists_its_own_messages() {
     let fake = FakeProton::with(with_places()).await;

@@ -11,6 +11,7 @@ mod pictures;
 mod sidebar;
 mod sign_in;
 mod tasks;
+mod triage;
 
 use gtk::glib;
 

@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
-use cera_core::mail::MessageRow;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
@@ -22,33 +21,68 @@ use crate::tasks;
 /// Rows asked for at a time: about two screens of a tall window.
 const PAGE: usize = 50;
 
+/// A row as the list finds it again: its account's place in the list's places, its ID, and whether a conversation.
+pub type RowKey = (usize, u64, bool);
+
+pub fn key_of(row: &FeedRow) -> RowKey {
+    (row.account, row.row.id, row.row.conversation)
+}
+
+/// The row to select once rows leave the list (DESIGN.md, "Go To and the keyboard", the triage flow): `next` once
+/// none of `leaving` is listed any more and `next` is.
+struct Follow {
+    next: RowKey,
+    leaving: Vec<RowKey>,
+    /// Changes waited through; a follow that never comes true ends.
+    waited: u8,
+}
+
 /// The list, and the feed that keeps it current; dropping it closes the feed.
 pub struct MessageList {
     widget: gtk::Stack,
-    selection: gtk::SingleSelection,
+    store: gio::ListStore,
+    view: gtk::ListView,
+    selection: gtk::MultiSelection,
+    places: Rc<Vec<(Arc<OpenAccount>, u64)>>,
+    follow: Rc<RefCell<Option<Follow>>>,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
 impl MessageList {
     /// The list of `places`, each an account's place, merged; `names` names each place's account on its rows (none
     /// with one account open, ARCHITECTURE.md, "Accounts"); with `recipients`, rows name who the mail went to.
-    /// `opened` is told each row the person selects, with its place's position in `places`.
+    /// `chosen` is told the rows the person selects, each with its place's position in `places`, each time they
+    /// change.
     pub fn new(
         window: &MailWindow,
         places: Vec<(Arc<OpenAccount>, u64)>,
         names: Vec<Option<String>>,
         recipients: bool,
-        opened: impl Fn(usize, MessageRow) + 'static,
+        chosen: impl Fn(&[FeedRow]) + 'static,
     ) -> Self {
         let store = gio::ListStore::new::<RowObject>();
         let names = Rc::new(names);
         let accounts = Rc::new(places.iter().map(|(account, _)| Arc::clone(account)).collect::<Vec<_>>());
-        let selection = gtk::SingleSelection::builder().model(&store).autoselect(false).can_unselect(true).build();
-        selection.connect_selected_item_notify(move |selection| {
-            let Some(object) = selection.selected_item().and_downcast::<RowObject>() else { return };
-            let feed = object.row();
-            opened(feed.account, feed.row);
-        });
+        let places = Rc::new(places);
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
+        // The window hears each change of the selection; GTK says nothing when selected rows leave the store, so the
+        // list also checks after each of the feed's changes.
+        let told: Rc<RefCell<Vec<RowKey>>> = Rc::default();
+        let tell: Rc<dyn Fn(&gtk::MultiSelection)> = {
+            let told = Rc::clone(&told);
+            Rc::new(move |selection: &gtk::MultiSelection| {
+                let rows = selected_rows(selection);
+                let keys: Vec<RowKey> = rows.iter().map(key_of).collect();
+                if *told.borrow() != keys || keys.is_empty() {
+                    told.replace(keys);
+                    chosen(&rows);
+                }
+            })
+        };
+        {
+            let tell = Rc::clone(&tell);
+            selection.connect_selection_changed(move |selection, _, _| tell(selection));
+        }
         let list = gtk::ListView::builder()
             .model(&selection)
             .factory(&factory(names, accounts, recipients))
@@ -65,15 +99,19 @@ impl MessageList {
         widget.set_visible_child_name("loading");
 
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
+        let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
         let (woken, wakes) = async_channel::unbounded::<()>();
         let slot = Rc::clone(&feed);
         let window = window.clone();
         let shown = widget.clone();
         let view = list.clone();
+        let store_kept = store.clone();
+        let (following, opening) = (Rc::clone(&follow), places.to_vec());
+        let (told_after, tell_after, selection_after) = (Rc::clone(&told), Rc::clone(&tell), selection.clone());
         tasks::run(
             async move {
                 let mut views = Vec::new();
-                for (account, place) in &places {
+                for (account, place) in opening.iter() {
                     views.push(account.open_place(*place, PAGE).await.map_err(|error| error.to_string())?);
                 }
                 let wake = move || {
@@ -98,6 +136,10 @@ impl MessageList {
                             apply(&store, taken);
                             if at_top && store.n_items() > 0 {
                                 view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                            }
+                            follow_now(&store, &view, &following);
+                            if *told_after.borrow() != selected_rows(&selection_after).iter().map(key_of).collect::<Vec<_>>() {
+                                tell_after(&selection_after);
                             }
                             shown.set_visible_child_name(match (store.n_items(), complete) {
                                 (0, true) => "empty",
@@ -129,7 +171,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, selection, _feed: feed }
+        Self { widget, store: store_kept, view: list, selection, places, follow, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -139,6 +181,105 @@ impl MessageList {
     /// No row selected.
     pub fn unselect(&self) {
         self.selection.unselect_all();
+    }
+
+    /// The rows selected, in the list's order.
+    pub fn selected(&self) -> Vec<FeedRow> {
+        selected_rows(&self.selection)
+    }
+
+    /// Each account's place the list shows, by the account's place in it.
+    pub fn places(&self) -> Rc<Vec<(Arc<OpenAccount>, u64)>> {
+        Rc::clone(&self.places)
+    }
+
+    /// Rows `leaving` are about to go (archived, moved): once they have, the row after them is selected, or the one
+    /// before when none is after (DESIGN.md, the triage flow: Next by default).
+    pub fn select_after(&self, leaving: &[RowKey]) {
+        let keys: Vec<RowKey> = (0..self.store.n_items()).filter_map(|at| self.key_at(at)).collect();
+        let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
+        let (Some(&first), Some(&last)) = (positions.first(), positions.last()) else { return };
+        let staying = |at: &usize| !leaving.contains(&keys[*at]);
+        let next = (last + 1..keys.len()).find(staying).or_else(|| (0..first).rev().find(staying));
+        self.follow.replace(next.map(|at| Follow { next: keys[at], leaving: leaving.to_vec(), waited: 0 }));
+    }
+
+    /// Selects `key` once it is listed (again): a row an undo brought back.
+    pub fn select_when_listed(&self, key: RowKey) {
+        self.follow.replace(Some(Follow { next: key, leaving: Vec::new(), waited: 0 }));
+        follow_now(&self.store, &self.view, &self.follow);
+    }
+
+    /// Selects the next (or previous) row, or the next unread one: from the last row selected going down, the first
+    /// going up. False when there is none.
+    pub fn step(&self, forward: bool, unread: bool) -> bool {
+        let count = self.store.n_items();
+        let selected = self.selection.selection();
+        let from = match (selected.size(), forward) {
+            (0, true) => None,
+            (0, false) => Some(count),
+            (_, true) => Some(selected.maximum()),
+            (_, false) => Some(selected.minimum()),
+        };
+        let wanted = |at: u32| !unread || self.row_at(at).is_some_and(|row| row.row.unread);
+        let found = if forward {
+            let start = from.map_or(0, |at| at + 1);
+            (start..count).find(|&at| wanted(at))
+        } else {
+            (0..from.unwrap_or(count)).rev().find(|&at| wanted(at))
+        };
+        let Some(at) = found else { return false };
+        select_at(&self.view, at);
+        true
+    }
+
+    fn row_at(&self, at: u32) -> Option<FeedRow> {
+        self.store.item(at).and_downcast::<RowObject>().map(|object| object.row())
+    }
+
+    fn key_at(&self, at: u32) -> Option<RowKey> {
+        self.row_at(at).map(|row| key_of(&row))
+    }
+}
+
+/// The rows selected in `selection`, in the list's order.
+fn selected_rows(selection: &gtk::MultiSelection) -> Vec<FeedRow> {
+    let set = selection.selection();
+    (0..set.size())
+        .filter_map(|nth| u32::try_from(nth).ok())
+        .filter_map(|nth| selection.item(set.nth(nth)).and_downcast::<RowObject>())
+        .map(|object| object.row())
+        .collect()
+}
+
+/// Selects the row at `at` alone and shows it; the keyboard's focus moves to it only if it was in the list already,
+/// so keys pressed while reading keep reading.
+fn select_at(view: &gtk::ListView, at: u32) {
+    let focus = view.root().and_then(|root| root.focus()).is_some_and(|focused| focused.is_ancestor(view) || focused == *view);
+    let flags = if focus { gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS } else { gtk::ListScrollFlags::SELECT };
+    view.scroll_to(at, flags, None);
+}
+
+/// Selects the row a [`Follow`] waits for, once its time has come.
+fn follow_now(store: &gio::ListStore, view: &gtk::ListView, follow: &RefCell<Option<Follow>>) {
+    let mut kept = follow.borrow_mut();
+    let Some(waiting) = kept.as_mut() else { return };
+    let keys: Vec<RowKey> =
+        (0..store.n_items()).filter_map(|at| store.item(at).and_downcast::<RowObject>()).map(|object| key_of(&object.row())).collect();
+    let gone = !keys.iter().any(|key| waiting.leaving.contains(key));
+    let found = keys.iter().position(|key| *key == waiting.next);
+    match (gone, found) {
+        (true, Some(at)) => {
+            kept.take();
+            drop(kept);
+            select_at(view, at as u32);
+        }
+        _ => {
+            waiting.waited += 1;
+            if waiting.waited > 20 {
+                kept.take();
+            }
+        }
     }
 }
 

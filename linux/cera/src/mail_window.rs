@@ -14,7 +14,10 @@ use crate::conversation::{ConversationView, Opening};
 use crate::message_list::MessageList;
 use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
-use crate::{sign_in, tasks};
+use crate::triage::{Undo, Verb};
+use crate::{sign_in, tasks, triage};
+use cera_core::places::Kind;
+use cera_core::views::feed::FeedRow;
 
 /// The open accounts the mail shows, in the core's order: a sidebar row's account is its place here.
 type Opened = Vec<(Account, Arc<OpenAccount>)>;
@@ -27,12 +30,13 @@ struct Content {
     page: adw::NavigationPage,
 }
 
-/// The conversation's pane.
+/// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
 #[derive(Clone)]
 struct Reading {
     toolbar: adw::ToolbarView,
     title: adw::WindowTitle,
     page: adw::NavigationPage,
+    menu: gio::Menu,
 }
 
 /// How folded the window is, as its breakpoints say: the places overlaying, and one pane at a time.
@@ -68,6 +72,12 @@ pub struct MailWindow {
     following: Rc<RefCell<Vec<tokio::task::AbortHandle>>>,
     /// Counts the times the mail was shown, so what followed an older showing stops.
     shown: Rc<Cell<u64>>,
+    /// What the list shown is (Spam, Trash, a folder), for what triage offers there.
+    kind: Rc<Cell<Option<Kind>>>,
+    /// What Ctrl+Z takes back, the last change last.
+    undos: Rc<RefCell<Vec<Undo>>>,
+    /// The toast offering Undo for the last move, dismissed once that is undone.
+    undo_toast: Rc<RefCell<Option<adw::Toast>>>,
 }
 
 impl MailWindow {
@@ -101,6 +111,9 @@ impl MailWindow {
             content: Rc::default(),
             following: Rc::default(),
             shown: Rc::default(),
+            kind: Rc::default(),
+            undos: Rc::default(),
+            undo_toast: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -112,6 +125,7 @@ impl MailWindow {
             .activate(|window: &adw::ApplicationWindow, _, _| about(window))
             .build();
         this.window.add_action_entries([add_account, about]);
+        this.add_triage(app);
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
         // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
         // and the next applied folds as it says.
@@ -140,6 +154,137 @@ impl MailWindow {
         if let Some(split) = &*self.split.borrow() {
             split.set_collapsed(folded.panes);
         }
+    }
+
+    /// The triage commands, by key (`docs/shortcuts.md`, "Mail list and triage"), header bar and menu.
+    fn add_triage(&self, app: &adw::Application) {
+        let verbs = [
+            ("archive", Verb::Archive, &["<Control>e"][..]),
+            ("trash", Verb::Trash, &["Delete", "BackSpace"][..]),
+            ("spam", Verb::Spam, &["<Control>j"][..]),
+            ("read", Verb::Read, &["<Control>u"][..]),
+            ("star", Verb::Star, &["<Control>d"][..]),
+            ("delete-forever", Verb::DeleteForever, &["<Shift>Delete"][..]),
+        ];
+        for (name, verb, keys) in verbs {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let this = self.clone();
+            action.connect_activate(move |_, _| triage::run(&this, verb));
+            self.window.add_action(&action);
+            app.set_accels_for_action(&format!("win.{name}"), keys);
+        }
+        let steps = [
+            ("next-message", true, false, "<Alt>Down"),
+            ("previous-message", false, false, "<Alt>Up"),
+            ("next-unread", true, true, "<Alt><Shift>Down"),
+            ("previous-unread", false, true, "<Alt><Shift>Up"),
+        ];
+        for (name, forward, unread, key) in steps {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| {
+                this.with_list(|list| list.step(forward, unread));
+            });
+            self.window.add_action(&action);
+            app.set_accels_for_action(&format!("win.{name}"), &[key]);
+        }
+        let undo = gio::SimpleAction::new("undo", None);
+        let this = self.clone();
+        undo.connect_activate(move |_, _| triage::undo(&this));
+        self.window.add_action(&undo);
+        app.set_accels_for_action("win.undo", &["<Control>z"]);
+    }
+
+    /// Runs `with` on the list shown, if one is.
+    pub fn with_list<T>(&self, with: impl FnOnce(&MessageList) -> T) -> Option<T> {
+        self.list.borrow().as_ref().map(with)
+    }
+
+    /// What the list shown is.
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind.get()
+    }
+
+    pub fn push_undo(&self, undo: Undo) {
+        if let Some(toast) = self.undo_toast.take() {
+            toast.dismiss();
+        }
+        let mut undos = self.undos.borrow_mut();
+        undos.push(undo);
+        let over = undos.len().saturating_sub(triage::KEPT);
+        undos.drain(..over);
+    }
+
+    pub fn pop_undo(&self) -> Option<Undo> {
+        if let Some(toast) = self.undo_toast.take() {
+            toast.dismiss();
+        }
+        self.undos.borrow_mut().pop()
+    }
+
+    /// A toast with Undo, which takes back the last change, as Ctrl+Z does.
+    pub fn toast_with_undo(&self, text: &str) {
+        let toast = adw::Toast::builder().title(text).button_label("Undo").action_name("win.undo").priority(adw::ToastPriority::High).build();
+        self.toasts.add_toast(toast.clone());
+        self.undo_toast.replace(Some(toast));
+    }
+
+    /// The selection changed: one row opens, several say so, none leaves the pane empty; the triage commands follow.
+    fn chosen(&self, rows: &[FeedRow], accounts: &[(usize, Arc<OpenAccount>, u64, Option<String>)]) {
+        self.triage_follows(rows);
+        match rows {
+            [] => self.clear_reading(),
+            [one] => {
+                if let Some((account, open, place, name)) = accounts.get(one.account) {
+                    let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone() };
+                    self.open_conversation(*account, opening);
+                }
+            }
+            several => self.show_several(several),
+        }
+    }
+
+    /// The triage commands as the rows selected allow: enabled with a selection, the menu's words turned around.
+    fn triage_follows(&self, rows: &[FeedRow]) {
+        let some = !rows.is_empty();
+        for name in ["archive", "trash", "spam", "read", "star"] {
+            self.enable(name, some);
+        }
+        self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
+        if let Some(reading) = &*self.reading.borrow() {
+            let [read, star, spam] = triage::menu_words(rows, self.kind());
+            reading.menu.remove_all();
+            let marks = gio::Menu::new();
+            marks.append(Some(read), Some("win.read"));
+            marks.append(Some(star), Some("win.star"));
+            marks.append(Some(spam), Some("win.spam"));
+            reading.menu.append_section(None, &marks);
+            if triage::deletes_forever(self.kind()) {
+                let delete = gio::Menu::new();
+                delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
+                reading.menu.append_section(None, &delete);
+            }
+        }
+    }
+
+    fn enable(&self, name: &str, enabled: bool) {
+        if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(enabled);
+        }
+    }
+
+    /// The pane for several rows selected (DESIGN.md, "The list"): how many, the header bar's commands for all.
+    fn show_several(&self, rows: &[FeedRow]) {
+        let Some(reading) = self.reading.borrow().clone() else { return };
+        self.showing.replace(None);
+        self.conversation.replace(None);
+        let threads = rows.iter().all(|row| row.row.conversation);
+        let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
+        reading.title.set_title("");
+        reading.page.set_title(&title);
+        let page = adw::StatusPage::builder().icon_name("mail-read-symbolic").title(&title).build();
+        reading.toolbar.set_content(Some(&page));
     }
 
     pub fn present(&self) {
@@ -244,6 +389,7 @@ impl MailWindow {
             names.push(merged.then(|| label(kept)));
         }
         drop(opened);
+        self.kind.set(selected.kind);
         content.title.set_title(&selected.title);
         content.title.set_subtitle(selected.subtitle.as_deref().unwrap_or_default());
         content.page.set_title(&selected.title);
@@ -255,14 +401,11 @@ impl MailWindow {
             .zip(&names)
             .map(|((&(account, _), (open, place)), name)| (account, Arc::clone(open), *place, name.clone()))
             .collect();
-        let list = MessageList::new(self, places, names, selected.recipients, move |at, row| {
-            if let Some((account, open, place, name)) = accounts.get(at) {
-                window.open_conversation(*account, Opening { account: Arc::clone(open), place: *place, row, account_name: name.clone() });
-            }
-        });
+        let list = MessageList::new(self, places, names, selected.recipients, move |rows| window.chosen(rows, &accounts));
         content.toolbar.set_content(Some(list.widget()));
         self.list.replace(Some(list));
         self.clear_reading();
+        self.triage_follows(&[]);
         if chosen {
             if let Some(overlay) = &*self.overlay.borrow()
                 && overlay.is_collapsed()
@@ -404,10 +547,25 @@ impl MailWindow {
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
+        // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
+        // menu. Reply, Move to, Label As and Snooze come with the composer and the pickers.
+        for (icon, tip, action) in
+            [("package-x-generic-symbolic", "Archive", "win.archive"), ("user-trash-symbolic", "Move to Trash", "win.trash")]
+        {
+            let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
+            reading_header.pack_start(&button);
+        }
+        let reading_menu = gio::Menu::new();
+        let reading_menu_button = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .menu_model(&reading_menu)
+            .tooltip_text("Message Menu")
+            .build();
+        reading_header.pack_end(&reading_menu_button);
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();
-        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone() }));
+        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone(), menu: reading_menu }));
         self.clear_reading();
 
         let split = adw::NavigationSplitView::builder()

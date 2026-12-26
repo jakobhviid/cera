@@ -128,6 +128,34 @@ impl OpenAccount {
     }
 }
 
+impl OpenAccount {
+    /// The account's own Inbox, Archive, Spam or Trash, where triage moves mail; none for another kind, or before
+    /// the SDK has the account's places.
+    pub async fn system_place(&self, kind: Kind) -> Result<Option<u64>, MailError> {
+        use mail_common::datatypes::SystemLabelId as _;
+        use mail_core_api::services::proton::LabelId;
+        use mail_core_common::models::{Label, ModelIdExtension as _};
+        let remote = match kind {
+            Kind::Inbox => LabelId::inbox(),
+            Kind::Archive => LabelId::archive(),
+            Kind::Spam => LabelId::spam(),
+            Kind::Trash => LabelId::trash(),
+            _ => return Ok(None),
+        };
+        let tether = self.context().user_stash().connection();
+        Ok(Label::find_by_remote_id(remote, &tether).await.map_err(sdk)?.map(|label| label.id().as_u64()))
+    }
+
+    /// What the place `id` is; none for a place the account does not have.
+    pub async fn kind_of(&self, id: u64) -> Result<Option<Kind>, MailError> {
+        fn find(places: &[Place], id: u64) -> Option<Kind> {
+            places.iter().find_map(|place| if place.id == id { Some(place.kind) } else { find(&place.children, id) })
+        }
+        let places = self.places().await?;
+        Ok(find(&places.system, id).or_else(|| find(&places.folders, id)).or_else(|| find(&places.labels, id)))
+    }
+}
+
 /// Rings when an account's places or their counts change ([`OpenAccount::watch_places`]); a sidebar then reads
 /// [`OpenAccount::places`] again, from the store.
 pub struct PlacesChanged(mail_stash::stash::WatcherHandle);

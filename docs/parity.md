@@ -30,14 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 18 | 0 |
-| Partly | 7 | 0 |
-| Designed | 155 | 156 |
+| Built | 20 | 0 |
+| Partly | 9 | 0 |
+| Designed | 152 | 157 |
 | Not built | 3 | 20 |
 | N/A | 8 | 15 |
 
-Of the 191 rows, 26 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 74 **on purpose**, 2
-wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
+Of the 192 rows, 30 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 72 **on purpose**, 2
+wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -65,7 +65,8 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Go To's message mode (search mail from any window) | Designed | Designed | |
 | A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Designed | Designed | on purpose: a `GtkSearchEntry` over the list on GNOME; the toolbar's search field on the Mac |
 | Move to… and Label As… as searchable pickers | Designed | Designed | |
-| The next message selected after a triage action (Next, Previous, Back to the List) | Designed | Designed | |
+| The next message selected after a triage action (Next, Previous, Back to the List) | Partly | Designed | not yet: Next built on GNOME; the setting for Previous and Back to the List later; the Mac |
+| Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
 | Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Designed | Designed | |
 | Tray or menu bar icon states: unread, must sign in, offline | Designed | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac |
@@ -86,7 +87,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
 | Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
 | Keyboard shortcuts list | Designed | Designed | on purpose: `AdwShortcutsDialog` (Ctrl+?) on GNOME; Help ▸ Keyboard Shortcuts read from the menus on the Mac |
-| Undo of the last action | Designed | Designed | on purpose: a toast with Undo and Ctrl+Z on GNOME; ⌘Z alone on the Mac (no toasts in the Mac's look) |
+| Undo of the last action | Built | Designed | not yet: the Mac; on purpose: a toast with Undo and Ctrl+Z on GNOME (moves and marks; Delete Forever asks instead); ⌘Z alone on the Mac (no toasts in the Mac's look) |
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
 | Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |
 | Password-scoped actions open Proton's page | Designed | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons |
@@ -133,7 +134,7 @@ wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. N
 | Row context menu, grouped by meaning | Designed | Designed | |
 | Conversation oldest first, newest at the foot; Mail's order as a setting | Partly | Designed | not yet: oldest first built on GNOME, opening at the first unread, read ones folded; the setting later, the Mac's in M3 |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
-| Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Designed | Designed | on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
+| Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Archive, Trash and the menu (Mark as Read or Unread, Star, Spam or Not Spam, Delete Forever… in Trash and Spam) built on GNOME; Reply, Move to, Label As and Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
 | Forward as Attachment | Designed | Designed | |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
