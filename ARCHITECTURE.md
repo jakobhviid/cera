@@ -101,7 +101,9 @@ from the kept session without the browser.
 
 No URL scheme and no localhost listener: the app polls, so nothing needs to reach it, and a Flatpak needs only the
 OpenURI portal. Proton's page accepts redirects only to its own `proton…://` schemes, which Cera must not register, so
-Cera does not ask for one.
+Cera does not ask for one. That is about signing in: Cera does handle the standard links and files a mail and
+calendar app is the default for (`mailto:`, `webcal:`, `.ics`, `.vcf`), chosen in the desktop's default apps or Mail's
+setting on the Mac (DESIGN.md, "The desktop's integration"); none of them carries a sign-in.
 
 **Not chosen: the SDK's native sign-in form** (SRP, TOTP, FIDO2 by the app). It would mean Cera handling the password,
 and passkeys and SSO would never work. It stays in the SDK; Cera does not use it.
@@ -445,6 +447,12 @@ person wrote, reads the contact fresh (one request, on saving), and keeps Proton
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
 
+## View state kept on the computer
+
+Favorites in Mail's sidebar, the window's place, column widths and the like are views, kept in the platform's own
+settings on this computer, never in Proton and never in the core's stores; Cera keeps no copy of anything Proton
+keeps (PRINCIPLES.md, 4). Smart Mailboxes, if chosen, would be the same.
+
 ## The system's calendars and contacts
 
 Cera's data stays in Cera's encrypted stores. Three ways out, each the person's choice (maintainer, 2026-12-26):
@@ -528,6 +536,9 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   sign-in page when it was the last. Accounts are named by Proton's display name, the address when there is none.
 - The lists are fed by the core's feeds (`cera_core::views::feed`): the window is woken once when something changed,
   takes the changes by place, and applies them to a `gio::ListStore`, so a list changes only what changed.
+- The unread count on the dock icon through the Unity launcher API (`com.canonical.Unity.LauncherEntry`) for the docks
+  that read it (Dash to Dock, Plasma's task manager); GNOME's own dash shows none. Reminders are posted at high
+  priority, since the notification portal has no calendar category.
 - The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events
   (subjects and names, never bodies). It answers from the running app only: a search must not start Cera and its
   network, so its D-Bus service is not activatable on its own.
@@ -551,8 +562,8 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   Dock icon goes (the activation policy turns to accessory) and Cera runs on in the menu bar, as Vox Nubis does.
 - `cera-bridge` through UniFFI, built by `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
 - Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
-- The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, with
-  subjects and names only.
+- The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, opt-in
+  per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
 - Signed and notarized, updated with Sparkle, as Vox Nubis.
 
 ## Testing

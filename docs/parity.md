@@ -20,7 +20,22 @@ commit, and before each release the list is read against both apps.
 
 **Design:** how each platform does it is decided in DESIGN.md (from the design notes in `docs/design/`). On the Mac
 Cera follows Apple's own apps (Mail, Calendar, Contacts) where they lead and the Mac's conventions always; on GNOME
-it is native to GNOME, and where GNOME has no answer it takes the Mac's (maintainer, 2026-12-26).
+it is native to GNOME, and where GNOME has no answer it takes the Mac's (maintainer, 2026-12-26). The GNOME column
+covers KDE Plasma too, where the same GTK app runs; rows for Plasma alone say so. Rows marked Designed were added
+from DESIGN.md on 2026-12-26. Keys are in DESIGN.md's table and not repeated here: Ctrl on GNOME, ⌘ on the Mac, each
+platform's own apps' keys (on purpose).
+
+## Summary
+
+| State | GNOME | Mac |
+|---|---|---|
+| Built | 7 | 0 |
+| Designed | 147 | 141 |
+| Not built | 1 | 8 |
+| N/A | 6 | 12 |
+
+Of the 161 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 66 **on purpose**, 5
+wait on a check or a decision for the maintainer, and 82 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -29,29 +44,176 @@ it is native to GNOME, and where GNOME has no answer it takes the Mac's (maintai
 | Sign in through Proton's page in the browser, the code shown | Built | Not built | not yet (M3) |
 | Several accounts, merged in one inbox, each row labelled by account | Built | Not built | not yet (M3) |
 | Add an account from the window | Built (main menu) | Not built | not yet (M3) |
-| An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3) |
+| An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3); on purpose: a banner on GNOME, a list row and the sidebar's key on the Mac (no banners in the Mac's look) |
 | Accounts named by Proton's display name | Built | Not built | not yet (M3) |
-| Sign an account out | Not built | Not built | not yet (M2, M3) |
-| Tray or menu bar item, running with no window open | Not built | Not built | not yet (M2, M3) |
+| Sign an account out | Designed | Designed | |
+| Tray or menu bar item, running with no window open | Designed | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one on GNOME; `MenuBarExtra` on the Mac |
+| Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Designed | Designed | |
+| An account already in Cera said so when added again | Designed | Designed | |
+| Open at Login offered once after the first sign-in, saying why | Designed | Designed | on purpose: the Background portal on GNOME, `SMAppService` on the Mac |
+| Account labels in merged views, optional tint per account | Designed | Designed | |
+| New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
+| Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
+| Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
+| Windows fold to phone width | Designed | N/A | on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
+| Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
+| Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
+| Go To across Mail, Calendar and Contacts | Designed | Designed | |
+| Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Designed | Designed | |
+| Tray or menu bar icon states: unread, must sign in, offline | Designed | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac |
+| Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
+| Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac |
+| Unread count on the dock icon (Inbox Only, All Unread, None) | Designed | Designed | on purpose: the Unity count for docks that read it on GNOME (GNOME's dash shows none); the Dock badge on the Mac |
+| Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (ARCHITECTURE.md to change); GNOME's dash shows running apps on its own |
+| First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
+| Quit in the main menu | Designed | N/A | on purpose: without a tray GNOME has no other visible Quit; the Mac has ⌘Q and the Cera menu |
+| Desktop search: contacts, events, messages by subject and sender, never bodies | Designed | Designed | on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings; Spotlight on the Mac, opt-in, since its index lives outside Cera |
+| Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Designed | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma; Mail's Default Email App setting on the Mac |
+| Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Designed | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar), Akonadi on KDE Plasma (its clock; unverified), EventKit on the Mac |
+| Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
+| Times in the desktop's clock format | Designed | Designed | on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
+| Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
+| Settings or Preferences, one set of settings (DESIGN.md's table) | Designed | Designed | on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
+| Proton's settings read from and written to Proton, marked so | Designed | Designed | |
+| Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
+| Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
+| Keyboard shortcuts list | Designed | Designed | on purpose: `AdwShortcutsDialog` (Ctrl+?) on GNOME; Help ▸ Keyboard Shortcuts read from the menus on the Mac |
+| Undo of the last action | Designed | Designed | on purpose: a toast with Undo and Ctrl+Z on GNOME; ⌘Z alone on the Mac (no toasts in the Mac's look) |
+| Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
+| Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |
+| Password-scoped actions open Proton's page | Designed | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons |
+| Sign Out asks, with no default button | Designed | Designed | |
+| AI Agents page for the MCP server | Designed | Designed | |
+| App icon and top bar icon choice | Designed | N/A | on purpose: Vox Nubis's Appearance page on GNOME; on the Mac the menu bar item's template icon follows the system |
+| KDE Plasma: the same GTK window, no Plasma interface of its own | Designed | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later |
+| KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Designed | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar |
+| KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Designed | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols |
+| KDE Plasma: notifications through Plasma's own server, buttons included | Designed | N/A | on purpose: outside a sandbox GLib talks to Plasma's server; the portal in the Flatpak |
+| KDE Plasma: a KRunner runner beside the search provider | Designed | N/A | on purpose: KRunner is Plasma's search; Spotlight on the Mac |
 
 ## Mail
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The inbox, newest first, unread in bold, more as one scrolls | Built | Not built | not yet (M3) |
+| The inbox, newest first, unread in bold, more as one scrolls | Built | Not built | not yet (M3); on purpose: bold alone on GNOME (GNOME's mail apps), semibold with Mail's blue dot on the Mac |
 | Senders by name, the address on hover | Built | Not built | not yet (M3) |
-| Each account's folders and labels | Not built | Not built | not yet (M2, M3) |
-| A message read | Not built | Not built | not yet (M2, M3) |
-| The composer | Not built | Not built | not yet (M2, M3) |
+| Each account's folders and labels | Designed | Designed | |
+| A message read | Designed | Designed | |
+| The composer | Designed | Designed | |
+| Merged places with a disclosure to each account | Designed | Designed | |
+| Favorites in the sidebar, first nine on keys | Designed | Designed | |
+| Folder and label management: new, subfolder, rename, colour, delete | Designed | Designed | |
+| Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
+| Drop a message on a folder to move, on a label to add it | Designed | Designed | |
+| Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
+| Smart Mailboxes (saved searches, kept locally) | Designed | Designed | later on both; a decision for the maintainer |
+| List header: place, unread count, New Message, Search, filter | Designed | Designed | |
+| Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
+| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |
+| Body preview lines, when the core holds a snippet | Designed | Designed | depends on a check: Proton's list may carry none |
+| Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |
+| Hover actions: Archive, Trash, Snooze, Read or Unread | Designed | Designed | |
+| Swipes on rows | N/A | Designed | on purpose: GTK lists have no swipe-action pattern; Mail's trackpad swipes on the Mac |
+| Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
+| "3 Messages Selected" with batch actions | Designed | Designed | |
+| Row context menu, grouped by meaning | Designed | Designed | |
+| Conversation oldest first, newest at the foot; Mail's order as a setting | Designed | Designed | |
+| Conversation or single-message mode, Proton's setting | Designed | Designed | |
+| Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Designed | Designed | on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
+| Snooze: Later Today, Tomorrow, This Weekend, Next Week, Custom… | Designed | Designed | |
+| Forward as Attachment | Designed | Designed | |
+| Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
+| Proton badge; trackers shield with its list | Designed | Designed | |
+| Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Designed | Designed | |
+| Remote content blocked, loaded through Proton's proxy | Designed | Designed | |
+| Link confirmation: Open Link, Copy Link, Do not ask again for this domain | Designed | Designed | |
+| Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
+| Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |
+| Text zoom; dark backgrounds for messages | Designed | Designed | |
+| Show Headers, Show Original, Save as File, Print | Designed | Designed | |
+| Spam, Report Phishing, Block Sender, Unsubscribe | Designed | Designed | |
+| Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
+| Search: server search, filters as tokens, scope, results open at the message | Designed | Designed | on purpose: a search bar shown on Ctrl+F on GNOME (HIG); Mail's permanent toolbar field on the Mac |
+| Message bodies searched with the local encrypted index (opt-in) | Designed | Designed | |
+| Reply inline with Pop Out; "Reply in a New Window" setting | Designed | Designed | |
+| New message in a window of its own | Designed | Designed | |
+| From: every address and alias, grouped by account | Designed | Designed | |
+| Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |
+| Recipient tokens with encryption state and a menu | Designed | Designed | |
+| Schedule Send: Tomorrow at 08:00, Monday at 08:00, Custom… | Designed | Designed | on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac |
+| Format bar behind "Aa", keys work without it | Designed | Designed | |
+| Password protection for outside recipients | Designed | Designed | on purpose: a footer toggle and dialog on GNOME; a toolbar item and sheet on the Mac |
+| Expiration | Designed | Designed | on purpose: as Password |
+| Sign, Attach Public Key, Request Read Receipt | Designed | Designed | |
+| Insert Free Times, Insert Booking Link | Designed | Designed | |
+| Attachments by button, drop, paste; inline pictures; size refused at once | Designed | Designed | |
+| Drafts saved as one types; close never asks; draft state shown | Designed | Designed | on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac |
+| Undo send | Designed | Designed | on purpose: a toast on GNOME; the sidebar's foot and ⌘Z on the Mac |
+| Not sent: Open Draft, Retry | Designed | Designed | |
+| Signatures per address from Proton | Designed | Designed | |
+| Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; a decision for the maintainer |
+| Spelling in the composer | Designed | Designed | on purpose: libspelling on GNOME; the system's text services on the Mac |
+| Single-key shortcuts following Proton's setting | Designed | Designed | a decision for the maintainer |
+| Filters, auto-reply, blocked senders edited in the app | Designed | Designed | on purpose: the account's page on GNOME; a Filters tab and the Accounts tab on the Mac (Mail's Rules) |
+| New-mail notification: Archive, Mark as Read, Reply | Designed | Designed | on purpose: many at once summarised on GNOME (HIG); grouped by conversation on the Mac |
 
 ## Calendar
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Calendar window | Not built | Not built | not yet (M2, M3) |
+| The Calendar window | Designed | Designed | |
+| Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Designed | Designed | |
+| Show only one calendar | Designed | Designed | on purpose: Ctrl+click on GNOME; Calendar.app's ⌥⌘-click on the Mac |
+| Day, Week (7 or 5 days), Month, Year | Designed | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac |
+| Agenda when narrow | Designed | N/A | on purpose: GNOME Calendar's narrow layout; the Mac has no narrow window |
+| Search results as a list | Designed | Designed | |
+| Secondary time zone as a second ruler | Designed | Designed | |
+| Working hours tinted, where Proton has them | Designed | Designed | depends on a check |
+| Now-line | Designed | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac |
+| Pending invitations hatched; declined hidden unless shown | Designed | Designed | |
+| Events waiting offline or refused, marked | Designed | Designed | |
+| Drag to make, move, resize, copy | Designed | Designed | |
+| Move a selected event by keys | Designed | Designed | |
+| New Event in natural language, parsed by the core | Designed | Designed | |
+| Event popover that edits simple fields in place | Designed | Designed | |
+| Full event form | Designed | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac |
+| Get Info for a calendar or event | Designed | Designed | on purpose: Calendar Settings… on GNOME; Calendar.app's Get Info (⌘I) on the Mac |
+| Per-event time zones | Designed | Designed | |
+| Repeating events: this, all future, all | Designed | Designed | |
+| Invitees told before an update or delete is mailed | Designed | Designed | |
+| Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
+| Reminders by notification or email | Designed | Designed | |
+| Add Proton Meet Link; automatic links as Proton's setting says | Designed | Designed | |
+| Join Meeting in the popover, notification and tray | Designed | Designed | |
+| Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Designed | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac |
+| Share a calendar: people and links, in Proton's words | Designed | Designed | on purpose: a dialog on GNOME; a sheet on the Mac |
+| New calendar, subscribe by URL, holidays | Designed | Designed | |
+| Delete a calendar on Proton's page | Designed | Designed | |
+| Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |
+| Import and export `.ics` (a basic) | Designed | Designed | |
+| Show one account's calendars | Designed | Designed | on purpose: also a Focus filter on the Mac |
+| Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Designed | Designed | |
+| Reminder notifications: Join, Snooze | Designed | Designed | on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service |
+| Invitation notifications: Accept, Maybe, Decline | Designed | Designed | |
+| Grid accessible by screen reader and keyboard | Designed | Designed | |
 
 ## Contacts
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Contacts window | Not built | Not built | not yet (M2, M3) |
+| The Contacts window | Designed | Designed | |
+| Groups sidebar by account; free plans told why in one line | Designed | Designed | on purpose: hidden with one account and no groups on GNOME (GNOME Contacts' two panes); always there on the Mac (Contacts.app) |
+| List: sort, name order, letter headings, account label | Designed | Designed | |
+| Batch: Add to Group, Export, Merge, Delete | Designed | Designed | |
+| Card with actions: New Message, New Event, Copy Address | Designed | Designed | |
+| Encryption section: keys, pinning, Encrypt and Sign, PGP scheme, import key | Designed | Designed | on purpose: expander rows on GNOME; a sheet from the Card menu on the Mac |
+| Recent Mail and Upcoming Events on the card, from the store | Designed | Designed | |
+| Signed card shown; failed signature said | Designed | Designed | |
+| Edit in place, Add Field, saved against Proton's copy | Designed | Designed | |
+| New contact from pasted text | Designed | Designed | |
+| Photos | Designed | Designed | on purpose: a file chooser and crop on GNOME; the system's picture picker on the Mac |
+| Duplicates within one account, merge | Designed | Designed | on purpose: also a "Possible Duplicates" row on GNOME (GNOME Contacts); Look for Duplicates… on the Mac (Contacts.app) |
+| vCard import and export, drag out (a basic) | Designed | Designed | |
+| Share a card | Designed | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac |
+| Person popover from any name, Add to Contacts | Designed | Designed | |
+| Drag a contact to a composer, the grid or New Message | Designed | Designed | |

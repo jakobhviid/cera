@@ -1,0 +1,685 @@
+# Cera on the Mac: design guidelines
+
+How the Mac app (ROADMAP.md, M3) should look and behave, for a developer to build from and for the GNOME notes
+(`docs/design/gnome.md`) to be reconciled with. It is guidance and decisions, not mockups. Each decision says why, so
+it can be argued with. First draft, 2026-12-26.
+
+**How to read it.** The maintainer's direction decides: the Mac's conventions always; Contacts as Contacts.app,
+Calendar as Calendar.app, Mail free to take the best of what leads now; then Proton's own features placed where they
+belong on a Mac. Vox Nubis's Mac design (`vox-nubis/docs/mac-design.md`, `mac-ux-principles.md`) and Verso's DESIGN.md
+("How each platform is used") are the family; where Cera keeps their rules it says "as Vox", and section 6 lists where
+it differs.
+
+**What is checked.** HIG guidance is quoted from Apple's pages as published (the Sidebars page was last updated
+2026-06-08). Keyboard shortcuts of Apple's apps are as remembered from macOS 15 and 26; nothing here was looked at on
+macOS 27 itself. Claims marked **unverified** are to be checked on the macOS 27 test VM before the design rests on them
+(PRINCIPLES.md, 8), the way Vox's "macOS 27's look" section was. UI strings are Apple's US English ("Favorites",
+"Organize"), as macOS writes them; the prose is British.
+
+## 1. Principles
+
+1. **Three Apple apps in one process.** Each window behaves as the Apple app it stands for: the Mail window as Mail,
+   the Calendar window as Calendar, the Contacts window as Contacts, with the same layout, the same menus and the same
+   keys. A person who knows those apps knows Cera on the first day. Where Apple's app is weak (Mail's composer for long
+   threads, Contacts' lack of context) Cera takes a better idea from a leading app, in Mac clothes.
+2. **The menu bar is the map** (as Vox, principle 1). Every command is in the menu bar with its key, in a fixed place,
+   dimmed where it does not apply. Toolbar, right click, hover and swipe are quicker ways to the same commands.
+3. **One app's keys move with the window.** The menus' items keep their places; a key such as ⌘N or ⌘1 goes to the
+   item of the key window's kind (⌘N is New Message in Mail, New Event in Calendar, New Card in Contacts), because
+   each Apple app gives those keys to its own first act.
+4. **Proton's extras are first-class, never bolted on.** Encryption state, labels, expiry, password-protected mail,
+   shared calendars and pinned keys sit where a Mac person would look for that kind of thing (the message header, the
+   composer's toolbar, the calendar's Get Info sheet, the contact's card), in Proton's own words.
+5. **Honest about security without shouting.** A lock or a shield says what Proton knows, with a popover in plain
+   words. Nothing is green by default, and nothing is told by colour alone.
+6. **Liquid Glass is the frame, never the content** (as Vox, principle 13; HIG, Materials: "Don't use Liquid Glass in
+   the content layer"). System split views, toolbars, inspectors, sheets, popovers and menus; no hand-drawn glass, no
+   restyled controls, no custom fonts. Messages, events and cards are content, solid.
+7. **Better than Proton's web app where a desktop can be:** several accounts merged, windows side by side, Quick Look,
+   drag and drop to and from Finder and between the three windows, native text editing with the system's spelling and
+   Writing Tools, notifications with actions, reminders that fire with no window open, and full keyboard use.
+8. **Calm, gentle and kind to the battery** (PRINCIPLES.md, 12 and 13). No pull-to-refresh rituals, no spinners for
+   work the person did not ask for, no badges that shout. A refresh asks the core once; the core decides the pace.
+9. **Accessible because native.** Every row, event and card is one VoiceOver element with its actions; Full Keyboard
+   Access reaches every control; the week and month views, being custom, are accessible on purpose (ARCHITECTURE.md,
+   "Calendar"). Checked with VoiceOver heard, not only the tree read.
+
+## 2. The building blocks
+
+### Scenes and windows
+
+| Scene | What | SwiftUI | Why |
+|---|---|---|---|
+| Mail viewer | Sidebar, list, message | `WindowGroup(id: "mail")` with `NavigationSplitView` (three columns) | Mail has several viewer windows (File > New Viewer Window) |
+| Message window | One conversation, no sidebar | `WindowGroup(for: ConversationID.self)` | Mail opens a message in its own window on a double click |
+| Composer | One draft | `WindowGroup(for: DraftID.self)`, `NSTextView` inside | Mail's composer is a window; drafts survive a closed window |
+| Calendar | Sidebar, grid, optional inspector | `Window(id: "calendar")` | Calendar.app has one main window; ARCHITECTURE.md fixes one |
+| Contacts | Sidebar, list, card | `Window(id: "contacts")`, `NavigationSplitView` | Contacts.app has one window |
+| Settings | Tabs | `Settings` scene | HIG, Settings; ⌘, |
+| Menu bar item | A menu | `MenuBarExtra(style: .menu)` | As Vox and Verso: answers the keyboard and VoiceOver as menus do |
+| Sign-in | First run and Add Account | `Window(id: "signin")` | A small window of its own, as Mail's Add Account |
+
+- **Window state is restored** (SwiftUI scene restoration; `NSWindow` autosave) with the selected mailbox, message,
+  date and contact, as Mail and Calendar do. A launch at login restores no window (as Vox).
+- **Tabs:** Mail viewer and message windows share a tabbing identifier, so "Prefer tabs" and Window > Merge All Windows
+  work as in Mail; Calendar and Contacts do not tab (`tabbingMode = .disallowed`), as there is one of each.
+- **Minimum sizes** for tiling and Stage Manager (Vox's numbers as a start): Mail 640 by 420, Calendar 640 by 480,
+  Contacts 560 by 400, composer 480 by 360. Below about 860 points the Mail sidebar hides by itself (HIG, Sidebars:
+  "reducing the size of a Mail viewer window can automatically collapse its sidebar").
+
+### The look on macOS 26 and 27
+
+- Standard controls only, so the system draws Liquid Glass and honours Reduce Transparency, Increase Contrast and
+  the person's glass setting. A floating sidebar on 26 and edge to edge on 27, as Vox measured on 27.2.1.
+- **Two surfaces per window,** as Mail and Notes: the sidebar is the system's; the list, the message, the grid and the
+  card sit on the text background (`NSColor.textBackgroundColor`). Content scrolls under the toolbar so its scroll edge
+  effect applies (WWDC25 310, "Build an AppKit app with the new design").
+- **Toolbars:** at most three groups of items over each pane (HIG, Toolbars; `ToolbarSpacer`), system symbols without
+  borders, customizable (`toolbar(id:)`), folding into the system's overflow menu as the window narrows, never a
+  hand-made More menu of leftovers (as Vox). The window title is the mailbox, the month or the group, never "Cera"
+  (HIG, Toolbars: "Don't title windows with your app name").
+- **Menus carry no images** of ours; macOS 27 decides (`preferredImageVisibility`, as Vox found).
+- **Notices are list rows,** a symbol, one line and a small button, in the list's first section, as Mail shows its
+  tips; no yellow banners, no toasts (as Vox, "macOS 27's look").
+- **Colour:** the accent is the system's. Proton's label and calendar colours are content and appear as dots, chips and
+  event fills, each checked for AA contrast against the text on it in both appearances (DESIGN principle "Measured").
+
+### Components, by need
+
+| Need | Use | Notes |
+|---|---|---|
+| Three panes | `NavigationSplitView` | Mail and Contacts: sidebar, list, detail. Calendar: sidebar and detail |
+| Details beside content | `.inspector` | Mail's person inspector, Calendar's event inspector; ⌥⌘I (Finder's and Keynote's key, as Vox) |
+| Lists | `List` with selection, `contextMenu(forSelectionType:primaryAction:)` | Double click as the primary action opens in a window |
+| Swipes | `swipeActions` on Mail rows | Trackpad two-finger swipe, as Mail; configurable in Settings |
+| Search | `searchable(text:tokens:)` in the toolbar | Mail's place; tokens for From, To, Subject, Label, Date |
+| Quick switching | A Go To card over the window (⌘K) | As Vox's: Spotlight's glass card on 27 |
+| Empty and error panes | `ContentUnavailableView` | "No Message Selected", "No Results" |
+| Sheets against windows | Sheet for a task tied to the window (Share Calendar, Filters); a window for work that lasts (composer) | HIG, Sheets: a sheet only for a modal task with custom content |
+| Alerts | `NSAlert` / `.alert` | No default button where the choice deletes or trusts (as Vox) |
+| Message body | `WKWebView`, JavaScript off, content rules blocking every load but Cera's scheme | ARCHITECTURE.md, "The Mac" |
+| Composer text | `NSTextView` in an `NSViewRepresentable` | Spelling, substitutions, Writing Tools, Dictation, Services come with it |
+| Week and day grid | A custom `NSView` (or `Canvas`) drawing the core's layout, with `NSAccessibilityElement`s | ARCHITECTURE.md: no toolkit has these views |
+| Attachments | `quickLookPreview`, `QLPreviewPanel` for Space and arrows | Decrypted temp files, cleared as ARCHITECTURE.md says |
+| Drag and drop | `Transferable`, `draggable`, `dropDestination` | Section 4 lists what goes where |
+| Sharing | `ShareLink` | An event as `.ics`, a card as `.vcf`, never a message's plaintext unasked |
+| Notifications | `UNUserNotificationCenter` with categories and actions | Section 3.8 |
+| Login item | `SMAppService`, as Vox | Offered once, never on unasked |
+| Shortcuts and Focus | App Intents; `SetFocusFilterIntent` | New Message, New Event, Find Contact; a Focus shows chosen accounts |
+| Spotlight | Core Spotlight, opt-in (open question 9) | Names and titles only; never bodies |
+| Default apps | `NSWorkspace.setDefaultApplication(at:toOpenURLsWithScheme:)` for `mailto:`; `webcal:` | Mail's "Default email reader" setting. ARCHITECTURE.md needs a line: these are not the sign-in scheme it rules out |
+
+**Handoff is left out:** there is no Cera for the iPhone, and Proton's own apps belong to another developer team, so
+no activity can continue there. `NSUserActivity` is still set for restoration and Spotlight.
+
+### The menu bar
+
+Eleven menus, always the same set (HIG, The menu bar: "Always show the same set of menu items"): **Cera, File, Edit,
+Format, View, Mailbox, Message, Event, Card, Window, Help.** Mailbox and Message are Mail's, Event is new (Calendar.app
+has none, but an app holding mail needs Accept, Join and Email Attendees in a menu), Card is Contacts'. Items that do
+not apply to the key window are dimmed, never hidden.
+
+**The one deliberate break:** the View menu's contents follow the key window's kind (Mail's, Calendar's or Contacts'),
+since the HIG's View menu customises "all an app's windows" and these are three apps' windows; Xcode's Editor menu
+changes the same way. Keys that differ between Apple's apps (⌘1 is a favourite mailbox in Mail and Day in Calendar)
+then never sit on two items at once. Built with `focusedSceneValue` for the window's kind.
+
+| Menu | Items (key; "Mail:" and so on where the key belongs to one window) |
+|---|---|
+| **Cera** | About Cera · Check for Updates… · Settings… (⌘,) · Add Account… · Services · Hide Cera (⌘H) · Hide Others (⌥⌘H) · Show All · Quit Cera (⌘Q) |
+| **File** | New Message (Mail: ⌘N) · New Event (Calendar: ⌘N) · New Card (Contacts: ⌘N) · New Viewer Window (Mail: ⌥⌘N) · New Calendar… (Calendar: ⌥⌘N) · New Calendar Subscription… (⌥⌘S) · Add Holidays Calendar… · New Group (Contacts: ⇧⌘N) · Open in New Window · Close (⌘W) · Save As… (⇧⌘S) · Save Attachments… · Quick Look Attachments (⌘Y) · Import… (⌘O; `.ics`, `.vcf`) · Export (Calendar as `.ics`, Cards as vCard) · Print… (⌘P) |
+| **Edit** | Undo (⌘Z) · Redo (⇧⌘Z) · Cut, Copy, Paste, Paste and Match Style (⌥⇧⌘V) · Delete · Select All (⌘A) · Find (Search ⌥⌘F, Find in Message ⌘F, Find Next ⌘G, Find Previous ⇧⌘G, Use Selection for Find ⌘E) · Spelling and Grammar · Substitutions · Transformations · Speech · AutoFill, Start Dictation, Emoji & Symbols (the system's) |
+| **Format** | Show Fonts (⌘T) · Bold (⌘B) · Italic (⌘I) · Underline (⌘U) · Add Link… (⌘K, while composing) · Lists (Bulleted, Numbered) · Indentation (Increase ⌘], Decrease ⌘[) · Quote Level · Make Plain Text (⇧⌘T) |
+| **View** | *Mail:* Show Sidebar (⌃⌘S) · Show Person Inspector (⌥⌘I) · Organize by Conversation · Sort By · Show Categories · Accounts (All, or one) · Message (Raw Source ⌥⌘U, All Headers ⇧⌘H) · Make Text Bigger (⌘+) · Smaller (⌘−) · Normal Size (⌥⌘0). *Calendar:* Day (⌘1) · Week (⌘2) · Month (⌘3) · Year (⌘4) · Go to Today (⌘T) · Go to Date… (⇧⌘T) · Previous (⌘←) · Next (⌘→) · Show Calendar List (⌃⌘S) · Show Inspector (⌥⌘I) · Show Secondary Time Zone · Show Declined Events · Accounts. *Contacts:* Show Groups (⌃⌘S) · Sort By. *All:* Show Toolbar · Customize Toolbar… · Enter Full Screen (Globe-F) |
+| **Mailbox** | Get New Mail (⇧⌘N) · Go to Favorite Mailbox (⌘1 to ⌘9) · Go To… (⌘K) · Mark All as Read (⌥⇧⌘C) · New Folder… · New Label… · New Smart Mailbox… · Edit Folder or Label… · Delete… · Empty Trash · Empty Spam · Use Categories |
+| **Message** | Send (⇧⌘D, ⌘Return) · Send Later… · Reply (⌘R) · Reply All (⇧⌘R) · Forward (⇧⌘F) · Mark as Read or Unread (⇧⌘U) · Star (⇧⌘L) · Snooze ▸ · Move To… (⌃⌘M) · Move to Favorite Mailbox (⌃⌘1 to ⌃⌘9) · Label As… (⌃⌘L) · Archive (⌃⌘A) · Move to Spam (⇧⌘J) · Not Spam · Report Phishing… · Block Sender… · Unsubscribe… · Load Remote Content · Encryption Details · Attach Files… (⇧⌘A) · Protect with Password… · Expire After ▸ · Sign · Attach Public Key · Open in New Window · Delete (⌘⌫) |
+| **Event** | New Event from Text… · Edit Event (⌘E) · Duplicate (⌘D) · Accept · Maybe · Decline · Join Meeting (⌘J) · Add Proton Meet Link · Email Attendees… · Show Invitation in Mail · Invitations… · Delete (⌫) |
+| **Card** | Edit Card (⌘L) · Add Field ▸ · New Message to Contact · New Event with Contact… · Show Recent Mail · Encryption Settings… · Look for Duplicates… · Merge Selected Cards · Add to Group ▸ · Export vCard… · Delete Card… |
+| **Window** | Minimize (⌘M) · Zoom · the system's Fill, Center, Move & Resize · Mail (⌥⌘1) · Calendar (⌥⌘2) · Contacts (⌥⌘3) · Bring All to Front · the open windows |
+| **Help** | Search · Keyboard Shortcuts · Report an Issue… · Proton Status · Open Proton on the Web · About This Unofficial App · Copy Troubleshooting Information |
+
+Notes:
+- **Keys from Apple's apps where they have the act** (Mail: ⌘R, ⇧⌘F, ⇧⌘D, ⌃⌘A, ⇧⌘U, ⇧⌘L, ⇧⌘J, ⌘1 to ⌘9, ⌥⌘F;
+  Calendar: ⌘1 to ⌘4, ⌘T, ⇧⌘T, ⌘E; Contacts: ⌘L). All **unverified** against macOS 27's own menus: read Mail's,
+  Calendar's and Contacts' menus on the VM and take theirs where they differ.
+- **⌘K** is Mail's and Notes' Add Link while a text view has the focus (the text view takes the key first in
+  `performKeyEquivalent`), and Go To elsewhere, as Vox's quick switcher. **Unverified** that SwiftUI lets the text view
+  win; else Go To moves to ⇧⌘O ("Open Quickly", Xcode's).
+- **New keys** chosen where Apple's apps have none: ⌃⌘M Move To…, ⌃⌘L Label As…, ⌘J Join Meeting, ⌥⌘1 to ⌥⌘3 for
+  the windows. Check each against the system's and Services' keys on the VM.
+- **No single-letter keys by default** (as Vox). Proton's web keys are an option (open question 3).
+- **Help > Keyboard Shortcuts** is Vox's window that reads the menu bar, so it cannot disagree with it.
+
+### The Dock and the app's life
+
+- **Closing the last window does not quit** (ARCHITECTURE.md): new mail notifies and reminders fire.
+  `applicationShouldTerminateAfterLastWindowClosed` is false and automatic termination is off, as Vox.
+- **The Dock icon stays** by default, as Mail's does, because its badge is how a Mac shows unread mail. Settings,
+  General, has Vox's "Stay in the Dock without a Window"; off, Cera turns to an accessory app with its last window
+  closed. This differs from ARCHITECTURE.md's "the Dock icon goes" (open question 4).
+- **The badge** counts unread conversations in the inboxes (Mail's default), through `setBadgeCount` so the system's
+  Badges switch applies; Settings offers Inbox Only, All Unread or None.
+- **The Dock menu:** New Message, New Event, Mail, Calendar, Contacts, and an account to sign in again.
+- **⌘Q quits.** It asks only while a message is sending in its undo window, offering Send Now or Wait; drafts and the
+  outbox survive a quit (PRINCIPLES.md, 1).
+- **Open at Login** is offered once, in an alert after the first sign-in, saying why: "New mail and reminders reach
+  this Mac only while Cera is open." Turning reminders on offers it again (ARCHITECTURE.md, "Calendar").
+
+## 3. The surfaces
+
+### 3.1 The Mail window
+
+**What leads now, and what Cera takes.** Apple's Mail is still the reference for Mac behaviour (menus, keys, windows,
+swipes), but it no longer leads on the reading and triage experience.
+
+| App | Best at | Cera takes |
+|---|---|---|
+| Apple Mail (macOS 26, 27) | Mac behaviour; categories; Remind Me; Send Later; Hide My Email in From | Its layout, menus, keys, swipe settings, Undo Send at the sidebar's foot, the merged mailboxes |
+| Mimestream | A native SwiftUI client built around one provider's model (labels, filters, aliases, vacation responder edited natively) | Proton's model shown as it is, not squeezed into IMAP: labels as labels, filters and auto-reply edited in the app |
+| Superhuman | Keyboard first, ⌘K for everything, a sender panel with context | Go To (⌘K), the person inspector, Snooze and Undo everywhere by key |
+| Spark | Smart inbox, Send Later, hover actions on rows | Hover actions on list rows, a Send button with a menu |
+| HEY | Calm defaults, screening new senders | Calm notifications (inbox only by default); screening is left out (Proton has no server side for it) |
+| Notion Mail | Views (saved filtered inboxes), inserting free times into a message | Smart Mailboxes as saved searches; "Insert Free Times…" from Calendar |
+| Canary, Airmail | PGP in a desktop client; heavy customisation | Little: Proton already encrypts; customisation is the toolbar's |
+
+**Layout.** Three columns: sidebar, message list, conversation. No "classic" layout (list above message) in the first
+release (open question 10).
+
+**The sidebar** (Mail's structure, Proton's places):
+- **Mailboxes,** merged across accounts as Mail merges them: Inbox, Starred, Snoozed, Drafts, Scheduled, Sent,
+  Archive, Spam, Trash, and All Mail or Almost All Mail as the account's Proton setting names it. With two or more
+  accounts each has a disclosure triangle opening to one row per account ("Inbox ▸ Personal, Work"). With one account,
+  no triangles.
+- **Favorites:** any mailbox or label dragged up, first nine on ⌘1 to ⌘9 (Mail's).
+- **Smart Mailboxes:** saved searches, kept by Cera on this Mac (a view, never state: PRINCIPLES.md, 4). Later, not M3's
+  first cut.
+- **Per account,** a section titled by the account's label: **Folders** (nested, disclosure triangles, at most two
+  levels shown before the triangle, per HIG Sidebars) and **Labels** (a dot in the label's colour, then its name).
+  Counts are unread counts, in the secondary colour; Drafts and Scheduled count all.
+- **An account with a problem** shows a symbol at its section header (a key for signed out, a cloud with a slash for
+  unreachable); a click opens a popover with the reason and the action.
+- **At the sidebar's foot,** nothing critical (HIG, Sidebars: "Avoid putting critical information or actions at the
+  bottom"), only Mail's transient lines: "Sending 1 Message… Undo" and the offline line.
+
+**The toolbar,** over each pane:
+- Sidebar: the system's sidebar button.
+- List: the mailbox's title and count as the window title ("Inbox, 12 unread"), Filter (`line.3.horizontal.decrease`,
+  Mail's: Unread, Starred, Has Attachments, To Me, an account), and New Message (`square.and.pencil`).
+- Conversation, three groups: Archive, Trash, Move to Spam; Reply, Reply All, Forward; Snooze, Move To, Label As, Star.
+  The search field at the trailing end (Mail's place). Customizable: Print, Mark as Unread, Block Sender, Person
+  Inspector can be added.
+
+**The list row.** Mail's: sender (semibold while unread, with the unread dot), date at the trailing edge, subject,
+two lines of preview (Settings: None to 5, Mail's). Proton's additions, in fixed places so the eye learns them:
+- the account's label at the trailing edge of the sender line, with two or more accounts (ARCHITECTURE.md, "Accounts");
+- label chips under the preview: the first two, then "+3" (open question 13), each a small capsule in its colour;
+- a thread count capsule, a paperclip, a star;
+- an hourglass with "Expires in 3 days" for an expiring message, a clock with the time in Snoozed and Scheduled;
+- a red exclamation and "Not Sent" for a failed send, with Retry in its context menu.
+- **Categories:** when the account uses Proton's Categories (Primary, Social, Promotions, Newsletters, Transactions,
+  Updates; Proton, August 2026), the merged Inbox shows them as a segmented control above the list, as Apple's Mail
+  places its own categories. Hidden when no account uses them. **Unverified:** Mail's placement on macOS 27.
+- **Hover actions** at the row's trailing edge for the pointer: Archive, Trash, Snooze, Mark as Unread (Spark,
+  Gmail). Mail has none; Settings, Reading, can turn them off (open question 7).
+- **Swipes,** as Mail: right to mark read or unread, left to archive or trash (Settings, Reading). A swipe never deletes
+  for good.
+- **Context menu,** words grouped by meaning (Verso's rule): Open in New Window; Reply, Reply All, Forward; Mark as
+  Unread, Star, Snooze; Move To, Label As, Archive; Move to Spam, Block Sender; Delete last.
+
+**The conversation.** Proton's order (oldest at the top, the newest expanded at the foot, read ones collapsed to one
+line), as Proton's web app and Mimestream show threads; Settings, Reading, offers Mail's newest-first. Each message:
+- **Header:** the sender's picture and name (a click opens the person popover, section 4), the address in the
+  secondary colour, recipients collapsed to "to Anna and 3 others", date. Then, in one line of symbols with tooltips:
+  - the **lock** (always present, its form and words from the core): Proton's end-to-end encryption; PGP signed and
+    verified; stored with zero-access encryption (sent to Proton unencrypted); signature could not be verified. Proton's
+    colour meanings are kept (Proton blue for end to end, green for PGP) so a Proton user recognises them, with the
+    shape and the popover's text carrying the meaning;
+  - the **Proton badge** (a check seal) for verified official Proton mail;
+  - the **shield** with the number of trackers removed and links cleaned; its popover lists them, as Proton's web does;
+  - labels as chips, with × to remove on hover.
+- **Rows above the body,** each one line with its button, never a yellow banner: "Remote content is blocked. Load"
+  (fetched through Proton's proxy, ARCHITECTURE.md); Proton's warnings for suspected phishing and failed
+  authentication in red, with Proton's words; "This message expires on 2 January at 14:00"; an invitation card
+  (section 4); "Unsubscribe" where the message offers one.
+- **Body** in the web view on the text background; Settings, Reading, "Use Dark Backgrounds for Messages" (Mail's).
+- **Links:** hovering shows the full URL in a status bubble at the window's bottom leading corner, as Safari. With
+  Proton's link confirmation on, a click asks in an alert: "Open “example.com”?" with the full address, the domain in
+  bold, Open, Copy Link, Cancel (Cancel the default where the shown text and the address differ).
+- **Attachments** as a strip of cards under the header: icon, name, size. Space or a click is Quick Look; the arrows
+  move between them; a drag to Finder is the file; Save All… in the strip's menu.
+- **Reply** opens inline at the foot of the conversation, with Open in Window to pop it out (open question 1).
+
+**The person inspector** (⌥⌘I, the toolbar can carry it). The sender of the selected message, as Superhuman's
+sidebar: the contact card's summary, their addresses with the key state, Recent Mail and Upcoming Events (section 4),
+and actions. Closed by default; the window remembers.
+
+**Search** in the toolbar's field, as Mail's: suggestions as tokens (From, To, Subject, Label, Folder, Has
+Attachment, Date, Account), a scope bar "All Mailboxes | Inbox" (Mail's). Proton's server searches sender, subject and
+dates; bodies only with the local index on (Settings, Privacy). Without it the first result row says so: "Searching
+subjects and senders. Search message content in Settings, Privacy." Results open the conversation at the message.
+
+**Keys.** The menus' (section 2). In the list: ↑ ↓ move, Space pages the message, Return opens it in a window,
+⌫ deletes, ⌘Z undoes the last move, archive, label or delete (Mail's).
+
+### 3.2 The composer
+
+A window, as Mail's (ARCHITECTURE.md: `NSTextView` over the core's document model). Inline replies in the Mail window
+use the same view (open question 1).
+
+**Header fields,** Mail's: To, Cc, Bcc (shown by View-like toggles in the header's menu), Subject, and From.
+- **From** is a pop-up of every address of every account, grouped by account under its label, the default first.
+  Replying picks the address the message came to, never a guess (ARCHITECTURE.md, "Accounts"). With two accounts the
+  composer's title names the account ("New Message, Work"), as Vox names the account where one speaks. Hide-my-email
+  aliases appear where Proton lets Cera send from them; creating one is Proton Pass's (Mail's Hide My Email sits at
+  the foot of its From menu; Cera would add "Create Hide-My-Email Address…" there if the SDK exposes it, **unverified**).
+- **Recipient tokens** (`NSTokenField`): completion from Contacts across accounts and recent recipients, groups expand.
+  Each token carries a small lock as the core's send preferences decide: end-to-end (Proton or pinned PGP key), PGP
+  with an unverified key, or not encrypted. A token with a key problem is orange with the reason in its tooltip. A
+  click opens the person popover.
+
+**The toolbar,** three groups: Send (a button with a menu: Send Later, with Proton's choices "Tomorrow, 08:00",
+"Monday, 08:00" and "Custom…", as Mail's Send Later); Attach (⇧⌘A), Format bar toggle; then Proton's: **Password**
+(`lock`, filled when on) and **Expiration** (`hourglass`). Sign and Attach Public Key are in the Message menu and the
+Send button's menu, for external recipients.
+
+- **Protect with Password…** is a sheet: password, repeat, hint, and how long the message lives (Proton's default of
+  28 days), with one line on what the recipient sees. Recipients outside Proton without a key get the protected
+  message; the tokens show it.
+- **Expire After** offers Proton's choices (1 hour, 1 day, 3 days, 1 week, Custom…). The header shows "Expires in 1
+  day" while set.
+- **Send:** ⇧⌘D (Mail's) and ⌘Return (Mimestream's, Spark's). During Proton's undo window the sidebar's foot of every
+  Mail window shows "Sending… Undo", and Edit > Undo Send (⌘Z) takes it back to the composer, as Mail does.
+- **Attachments:** ⇧⌘A, a drop on the window, a drop of files on the Dock icon (a new message), a paste. Inline
+  pictures stay inline. Large files warn at Proton's limit, before upload.
+- **Drafts** save as one types (PRINCIPLES.md, 1). Closing never asks: the draft is in Drafts, and a new draft with
+  nothing written is discarded. Message > Delete (⌘⌫) in a composer deletes the draft.
+- **Signatures** per address from Proton; the quoted original and forwarded message are opaque blocks
+  (ARCHITECTURE.md), drawn as a quote bar with "Show Quoted Text", never rewritten.
+- **The text view's system features stay:** spelling, substitutions, text replacements, Writing Tools, Dictation,
+  Services, the Character Viewer (as Vox, principle 9). Writing Tools may send text to Apple's Private Cloud Compute;
+  it runs only when the person asks (open question 12).
+
+### 3.3 The Calendar window
+
+**What leads now.** Calendar.app is the base, which the maintainer likes and which is still the most Mac-like. It has
+barely changed for years (its only macOS 26 change was the look). The others add:
+
+| App | Best at | Cera takes |
+|---|---|---|
+| Calendar.app | Day, Week, Month, Year; popover editing; Quick Event; the invitations inbox; Focus filters | All of it, as the base |
+| Fantastical | Natural-language entry; calendar sets; Join buttons; a menu bar agenda | Natural language (parsed in the core); account filters with Focus; Join |
+| Notion Calendar (Cron) | Keyboard first; time zones side by side; join from the menu bar; sharing free times as text | ⌘K; Proton's secondary time zone as a second ruler; Insert Free Times |
+| BusyCal | An inspector beside the grid; list view | The event inspector (⌥⌘I) as an option |
+| Amie | Drag mail into the calendar | Dropping a message on the grid makes an event linked to it |
+
+**Layout.** Sidebar and grid, as Calendar.app.
+- **Sidebar:** per account, under its label: My Calendars, Shared with Me, Subscribed, Holidays. Each row a checkbox
+  in the calendar's colour and its name; a shared calendar shows a person symbol, a subscribed one an antenna. Below,
+  Calendar.app's mini month. Right-click: Get Info, Share Calendar…, Show Only This Calendar, Export…, Delete
+  Calendar… (password-scoped, below).
+- **Toolbar:** sidebar button; Invitations (the tray, with a count while any wait: Calendar.app's inbox); New Event
+  (`plus`, which opens the Quick Event field); in the centre the Day | Week | Month | Year segmented control; at the
+  trailing end ‹ Today › and the search field. Title: "December 2026".
+- **Views:** Day, Week (7 or 5 days, Settings), Month (scrolling continuously), Year, as Calendar.app. No separate
+  list view in M3; search results are a list, as Calendar.app's.
+- **Secondary time zone:** a second time ruler beside the first in Day and Week, labelled with both zones' short
+  names, as Proton's web shows it and Notion Calendar shows several.
+- **Event look:** filled in the calendar's colour at Calendar.app's strength, title and time; an unanswered invitation
+  hatched with the colour as an outline until answered; a declined one hidden (View > Show Declined Events); an event
+  waiting in the outbox (offline) with a small clock badge; one Proton refused with an exclamation and its reason in
+  the popover (ARCHITECTURE.md: `refused_calendar_changes`).
+
+**Making and editing events** (Calendar.app's gestures):
+- Drag across empty time to make an event; double click empty time for a one-hour event; drag to move, drag the edge
+  to resize, ⌥-drag to copy. Each change goes through the core at once (ARCHITECTURE.md, `edit::ahead`).
+- **Quick Event:** New Event (⌘N, or the toolbar's +) opens Calendar.app's one-line field: "Lunch with Anna Friday
+  12:30 at Café Noir". The parsing is the core's (PRINCIPLES.md, 6), so GNOME parses the same; it shows the parsed
+  event as one types, as Fantastical does, before Return creates it.
+- **The popover** (double click, Return, or ⌘E): title; location; all-day; starts and ends, each with its time zone
+  when it differs from the calendar's or when Settings asks for zones per event (Proton allows different zones at
+  start and end); repeat; calendar (a pop-up grouped by account, colours shown); invitees; reminders (notification or
+  email, as Proton has them); video ("Add Proton Meet Link", or Proton's automatic link when invitees are added, as
+  the Proton setting says); notes. Changes save as one leaves each field, as Calendar.app does.
+- **The inspector** (⌥⌘I) shows the same form beside the grid for long edits and many invitees, BusyCal's and Notion
+  Calendar's way (open question 2).
+- **Repeating events:** a change asks Calendar.app's question: "Only This Event", "All Future Events", "All Events"
+  (where Proton allows all three).
+- **Invitees:** tokens with each one's answer (a check, a question mark, a cross); a click opens the person popover.
+  An event with invitees says before saving who will get mail: "Send Update to 3 Invitees" or Cancel; deleting says
+  "Delete and Notify" (ARCHITECTURE.md: deleting mails a cancellation first).
+- **Join Meeting** (⌘J): the event's popover, its notification and the menu bar item show Join from 10 minutes
+  before until it ends, for Proton Meet and any link the core recognises. It opens the link (Proton Meet's Mac app if it
+  handles the link, else the browser; **unverified**).
+
+**Proton's extras, placed:**
+- **Get Info…** on a calendar is a sheet: name, colour, description, default reminders, default duration, and for
+  shared calendars the owner and one's permission.
+- **Share Calendar…** is a sheet with two sections, in Proton's words: **People** (Proton users, each with a pop-up
+  "See all event details" or "Edit", Remove) and **Links** (Full view or Limited view, Copy Link, Delete Link). Calendar.app
+  puts sharing in the same place.
+- **New Calendar Subscription…** (⌥⌘S, Calendar.app's): a sheet with the URL, a name and a colour; Proton fetches it,
+  so the sheet says how often Proton does. Read-only, as Proton has it.
+- **Add Holidays Calendar…:** a sheet with country, language, colour and reminders.
+- **Booking pages** (Proton's paid scheduling, `calendar.proton.me/bookings`): a "Copy Booking Link" item in the Event
+  menu and the composer's Insert menu where the account has one; creating them stays Proton's web for now.
+- **Delete Calendar…** needs Proton's password: an alert says "Deleting a calendar needs your Proton password, so
+  Cera opens Proton's page for it in your browser", with Open Proton and Cancel (ARCHITECTURE.md; maintainer's rule).
+
+**Invitations.** The toolbar's Invitations popover lists those waiting, each with Accept, Maybe, Decline and the
+calendar it goes to; the same three are in the event's popover, the Event menu and the notification. Answering an
+invitation from outside Proton asks which calendar first, once per account (then remembered).
+
+**Account filter.** View > Accounts (All, or one) and a Focus filter, as Calendar.app filters calendars by Focus and as
+Fantastical's calendar sets do, without a second concept of "sets".
+
+### 3.4 The Contacts window
+
+**What leads now.** Contacts.app is the base: three columns, a card that turns into a form with Edit. It knows nothing
+about the person beyond the fields. Cardhop adds a natural-language field and quick actions; modern relationship
+managers (Folk, Dex, Clay) add the history of contact. Cera takes the field, the actions, and a short history from mail
+and calendar it already holds; it does not become a CRM (open question 8).
+
+**Layout.** Sidebar, list, card, as Contacts.app.
+- **Sidebar:** All Contacts (merged across accounts), then per account under its label: All, and its **Groups**. On
+  a free plan the Groups header shows dimmed with one line: "Contact groups need a paid Proton plan." No upsell beyond
+  that line.
+- **List:** names in the system's order and sort (Contacts' own settings are not readable by Cera, so Settings,
+  Contacts, offers First Last or Last, First, and Sort By); section letters; with two accounts the account's label at
+  the trailing edge. The same person in two accounts is two rows: the merged list is a view, never a merge of cards.
+- **Card,** read mode: picture, name, company; a row of action buttons as Contacts.app's (Mail, New Event, Copy); then
+  the fields; Notes; Groups; then Cera's additions, each a section with a header:
+  - **Encryption:** per address, Proton or external, the keys with their fingerprints, which are trusted (pinned),
+    and the preferences (Encrypt, Sign, PGP/MIME or Inline) as Proton keeps them, edited in Card > Encryption
+    Settings… (a sheet). Import a key by dropping an `.asc` file on the section or Upload Key….
+  - **Recent Mail** and **Upcoming Events** (section 4).
+  - A footnote "Signed by you on Proton" for a verified card. A card whose signature fails shows a row at its top, in
+    Proton's words, and nothing is hidden.
+- **Edit** (⌘L, or the Edit button at the card's foot as Contacts.app): the card becomes a form in place; Add Field ▸;
+  Done saves through the core (ARCHITECTURE.md: the change is saved against Proton's current card).
+- **New Card from Text…** (the + button's menu, and New Card's field): Cardhop's parser ("Anna Berg anna@berg.dk +45
+  12 34 56 78 Acme"), in the core, showing the fields it found before Return.
+- **Photos:** drop a picture on the photo well, or click it for the system's picture picker; Proton keeps it in the
+  card.
+- **Duplicates:** Card > Look for Duplicates… lists likely pairs within one account (never across), with Merge; Merge
+  Selected Cards for a chosen set, as Contacts.app.
+- **vCard:** File > Import… (⌘O) or a drop of `.vcf` files on the list; Export vCard…; a drag of cards to Finder is a
+  `.vcf` file.
+
+### 3.5 The menu bar item
+
+As Vox and Verso, a menu (`MenuBarExtra` with the menu style), on by default (Vox's decision, December 2026), because
+reminders and the next meeting are what a person glances at. Its icon is Cera's mark as a template image in the menu
+bar's colour, with Verso's states: a dot for unread mail that alerts, a key badge while an account must sign in again,
+faded and struck through while Proton cannot be reached.
+
+The menu, top to bottom:
+- **Now and next:** "Design review, 14:00 to 15:00, in 12 min" with **Join** as its own item where there is a link;
+  the rest of today, up to three events; "Tomorrow: 2 events". Notion Calendar and Fantastical both lead with this.
+- **Invitations (2)…**, which opens the Calendar window's Invitations popover.
+- **Inbox: 12 Unread**, which opens Mail at the merged inbox.
+- New Message, New Event.
+- "Jane Doe Must Sign In Again…", one per account, only when needed.
+- Mail, Calendar, Contacts; Settings…; Quit Cera.
+
+A popover with a month and an agenda, as Fantastical's, is the alternative (open question 5). Showing the next
+meeting's title as text in the menu bar is an option, off by default (open question 6).
+
+### 3.6 Settings
+
+Verso's and Vox's Settings window: tabs in a toolbar, grouped forms, a line under each switch saying what it changes,
+applied at once, the window as tall as its tab, the last tab remembered (HIG, Settings). Nine tabs, Mail's order where
+Mail has the tab (Mail has ten):
+
+| Tab | Holds |
+|---|---|
+| **General** | Open at Login · Stay in the Dock without a Window · Show in Menu Bar (and Show Next Event in Menu Bar) · Dock Badge (Inbox Only, All Unread, None) · Default Email App (Mail's) · Downloads folder for attachments |
+| **Accounts** | Mail's list with + and −; for the chosen account: name, primary address, plan and storage used, its label in lists ("Work") and optional tint, Addresses (each address and alias, read-only, the default for sending), Auto-Reply (on, dates, message; dimmed with the plan line where the plan lacks it), Manage on Proton… (opens Proton's account page), and − as Sign Out… |
+| **Notifications** | Whether macOS allows them, and Open Notification Settings… · New mail: Inbox Only, Inbox and Favorites, or chosen folders, per account · Reminders · Invitations. Sounds and banners are System Settings' (as Vox) |
+| **Reading** | Organize by Conversation (Proton's setting, "the same in Proton's web app") · Message order · Preview lines · Show Contact Photos · Categories (Proton's) · Mark as Read · Swipe Left and Right · Hover Actions · Use Dark Backgrounds for Messages · Remote Content (Proton's: Ask, or Load through Proton's Proxy) · Embedded Images · Confirm Links (Proton's) · Use Proton's Keyboard Shortcuts |
+| **Composing** | Default reply (Reply, Reply All) · Reply in a New Window · Undo Send delay (Proton's) · Signatures per address (Proton's, edited here, saved to Proton) · Sign Messages to Outside Recipients · Attach Public Key (Proton's) |
+| **Filters** | Proton's filters for the chosen account, Mail's Rules pane: a list with on switches, + and −, the edit sheet ("If any/all of the following conditions are met… Perform the following actions"), Apply to Existing Mail…. Sieve filters Cera cannot edit show read-only with Edit on Proton… |
+| **Calendar** | Default calendar per account · Week starts on · Days per week (7, 5) · Day starts and ends · Show week numbers · Secondary time zone (Proton's) · Ask for time zones per event · Add invitations from Proton users automatically (Proton's) · Add Proton Meet links automatically (Proton's) |
+| **Privacy** | Search Message Content (the local encrypted index: on or off, its size, Delete Index) · Show in Spotlight (open question 9) · Lock Cera When the Screen Locks (ROADMAP.md, to decide) |
+| **AI Agents** | Vox's tab, for Cera's MCP server (ROADMAP.md), off until switched on; which accounts an agent sees |
+
+**Settings that are Proton's** say so in their line ("Your setting in Proton, the same on every device"), as Vox
+marks Talk's, and are written to Proton, not kept by Cera. Settings that duplicate System Settings are left out (HIG,
+Settings: "avoid including redundant versions" of systemwide settings).
+
+**Sign Out…** asks in an alert with no default button (as Vox): "Sign out of jane@proton.me? Its mail, drafts not
+yet saved to Proton, and its keys leave this Mac." Sign Out (destructive), Cancel. Opening Settings on Accounts puts the
+focus on the list, never on −.
+
+### 3.7 Accounts and sign-in
+
+- **First run:** the sign-in window, small, centred: Cera's icon, one line ("Your Proton Mail, Calendar and Contacts on
+  this Mac"), **Sign In with Proton…** as the default button, and the non-affiliation notice in the secondary colour
+  (PRINCIPLES.md, 9). The button opens Proton's page in the default browser (ARCHITECTURE.md, "Signing in").
+- **Waiting:** the window shows the eight-character code large and monospaced, "Check that Proton's page shows this
+  code", a small spinner with "Waiting for Proton…", Open the Page Again, and Cancel. After nine minutes without an
+  answer: "The sign-in request ended. Start Again". Never a password field.
+- **Done:** the window closes and Mail opens on the merged inbox; then the Open at Login alert, then macOS's request
+  for notifications (asked now, when the person knows why; as Vox).
+- **Add Account…** (Cera menu, as Mail's; Settings, Accounts, +) opens the same window.
+- **Already signed in:** the window says "jane@proton.me is already in Cera" and shows that account.
+- **Signed out by Proton:** at once (`Core::signed_out`), the account's section in the Mail sidebar shows the key
+  symbol; the merged lists drop its rows and the list's first row says "Jane Doe must sign in again. Sign In…"; the
+  menu bar item and Dock menu gain the item; one notification is posted, "Sign in again to keep receiving Jane Doe's
+  mail". Sign In… runs the browser flow for that account. When no account is left, every window shows the sign-in
+  window's content in its place.
+- **Password-scoped actions** (deleting a calendar; account security) are never in Cera's own forms: an alert says why
+  and opens Proton's page (3.3).
+
+### 3.8 Notifications
+
+The core decides what notifies (ARCHITECTURE.md); the Mac posts it, withdraws it when read elsewhere, and handles its
+buttons.
+
+| Kind | Title, subtitle, body | Actions | Level |
+|---|---|---|---|
+| New mail | Sender; subject; first line (the account's label in the subtitle with two accounts) | Archive, Mark as Read, Reply (opens a composer) | Active; grouped by conversation (`threadIdentifier`) |
+| Reminder | Event title; time and place | Join (with a link), Snooze (5 minutes, or until it starts) | Time sensitive, as Calendar.app's |
+| Invitation | "Anna invited you"; event and time | Accept, Maybe, Decline | Active |
+| Reply to one's event | "Anna accepted Design review" | none | Passive |
+| Sign in again | "Jane Doe must sign in again" | Sign In… | Active, once |
+| Not sent | "Your message to Anna was not sent"; the reason | Show | Active |
+
+- **Communication notifications** for mail (`INSendMessageIntent`), so the sender's picture shows and a Focus can let
+  chosen people through, as Vox. **Unverified** whether Apple's own Mail does so on macOS 27; take its lead.
+- Reminders for the next 24 hours are also scheduled with the system ahead of time, so they fire if Cera has quit
+  (ARCHITECTURE.md).
+- A click opens the right window at the message, event or account.
+
+### 3.9 Empty, loading, offline and error states
+
+Principle: show what is there, say what is awaited, and never block (PRINCIPLES.md, 2 and 3).
+- **Empty:** `ContentUnavailableView` with the system's symbol and one line: "No Message Selected" with the mailbox's
+  counts under it (Mail's); "No Mail" in an empty mailbox; "No Events" in an empty Day; "No Card Selected"; "No
+  Results" with "Search All Mailboxes" when the scope was narrow.
+- **Loading:** cached rows show at once. Where nothing is cached yet, a small spinner and "Loading Inbox…" centred in
+  the list; never a full-window spinner, never skeleton rows that pretend to be mail. More rows load as one scrolls,
+  with a spinner row at the foot.
+- **Offline:** the sidebar's foot says "Offline" with a cloud and slash, and the list's first row "You are offline.
+  Mail shown is from 14:02." Actions are queued and say so on their row (a clock badge); sending says "Will send when
+  online" in Outbox. Changes Proton must answer (invitations, events with invitees) are dimmed with the reason in the
+  tooltip.
+- **Proton slow or refusing:** "Proton asked Cera to wait. Trying again at 14:05" as a row, never repeated attempts in
+  the person's face (PRINCIPLES.md, 13).
+- **One item failed:** on its row or in its popover, with the reason and Retry or Discard (a message: Retry, Edit,
+  Delete; an event: Try Again, Undo Change).
+- **No Keychain access** (rare on a Mac): an alert at launch, "Cera cannot reach your Keychain, so it keeps nothing
+  and signs in each time", with the macOS reason.
+
+## 4. Moving between the windows
+
+The three windows share one store, so moving between them is a matter of opening the right view. How the best apps do
+it: Fantastical and Cardhop share one subscription and one action ("schedule with this contact"); Superhuman puts the
+sender's context beside the mail; Notion Mail inserts free times and Notion Calendar joins meetings; Outlook and
+Mimestream show an invitation's day inside the message; Amie turns a dragged mail into an event. Apple's own apps link
+through data detectors and "Siri Found" suggestions. Cera's way, from that:
+
+1. **One person popover everywhere.** A click on a name (a sender, a recipient token, an invitee, an attendee, a row
+   in search) opens the same popover: picture, name, the address clicked with its lock state and the Proton badge;
+   actions **New Message**, **New Event with…**, **Show in Contacts** or **Add to Contacts…**, Copy Address; and two
+   short lists, **Recent Mail** (the three newest conversations with any of their addresses) and **Upcoming** (the next
+   three events they are invited to). Each line opens its window at that item. The Mail window's person inspector is
+   the same at full height.
+2. **An invitation in Mail is a calendar card.** Above the body: the event's title, time in the person's zone (and the
+   organiser's if it differs), place, Join link, a strip of the person's own day around that time with conflicts
+   outlined, Accept, Maybe, Decline, and Show in Calendar. Updates and cancellations show what changed ("New time:
+   15:00"). An answer from an outside invitee is applied as the mail opens (ARCHITECTURE.md, `apply_reply`), and the
+   card says "Anna accepted".
+3. **An event leads back to its mail.** An event that came by invitation has Show Invitation in Mail; an event made
+   from a dropped message keeps the message's link in its notes and a "Show Message" button. **Email Attendees…**
+   opens a composer to every invitee, the subject the event's title.
+4. **A sender becomes a contact in one step.** Add to Contacts… in the popover opens the Contacts window's new card,
+   filled with the name and address, in the account the message came to; the key the sender's mail was signed with is
+   offered for pinning.
+5. **A contact shows its context.** The card's Recent Mail and Upcoming Events lists come from what the store holds, so
+   they cost Proton nothing; **Show All Mail** opens the Mail window with a From token search (one server search, only
+   on that click: PRINCIPLES.md, 13).
+6. **Free times go into a message.** In the composer, Insert > Free Times… opens a small week from Calendar: the person
+   drags across free slots, and the text ("Tuesday 14:00 to 15:00, Wednesday 10:00 to 11:30 (Copenhagen)") is inserted
+   (Notion Calendar's idea, no server needed). Where the account has a Proton booking page, Insert > Booking Link.
+7. **Drag and drop between windows,** each also a menu item:
+   - a message onto the Calendar grid: a new event at that time, titled by the subject, linked to the message;
+   - a contact onto a composer's field: a recipient; onto the Calendar grid: a new event with them invited;
+   - a contact or group onto Mail's New Message button or the Dock icon: a new message to them;
+   - an event onto a composer: the event's details as text and its `.ics` attached;
+   - files onto the Dock icon: a new message with them attached;
+   - a message to Finder: an `.eml`; an event: an `.ics`; a card: a `.vcf`;
+   - a message onto a folder in the sidebar: moved; onto a label: labelled, keeping its other labels (Mimestream's
+     rule).
+8. **Go To (⌘K) spans all three.** One card, from any window: mailboxes and labels, people (opening the popover's
+   actions), calendars, dates ("next tuesday" goes to Calendar), events by title, and the menu bar's commands. The
+   matching and ranking are the core's, so GNOME's equivalent finds the same things.
+9. **The windows themselves:** Window menu ⌥⌘1, ⌥⌘2, ⌥⌘3; the Dock menu; the menu bar item. A window already open is
+   brought forward, never duplicated.
+
+## 5. Where Cera diverges from Apple's apps, and why
+
+| Apple's app does | Cera does | Why |
+|---|---|---|
+| Mail opens replies in a new window | Inline reply at the conversation's foot, with Open in Window (setting for Mail's way) | Modern clients all reply in place; a long thread stays in view. Open question 1 |
+| Mail shows newest message first in a thread | Oldest first, newest expanded at the foot | Proton's web and mobile order, so a Proton user is at home; Mail's order is a setting |
+| Mail has no hover actions on rows | Archive, Trash, Snooze, Unread on hover | Triage by pointer in one move; can be turned off |
+| Mail's mailboxes are folders only | Folders and labels, both in the sidebar; Label As… beside Move To… | Proton's model; squeezing labels into folders loses messages in several places |
+| Mail's Flag in seven colours | Star (one), on Mail's key ⇧⌘L | Proton has a star; colours are labels' job |
+| Mail's Remind Me | Snooze (the message leaves the inbox until then) | Proton's feature and word, kept on the server so the web and phones agree |
+| Mail's search over a local copy | Server search of subjects and senders; bodies with an opt-in local encrypted index | Proton's bodies are encrypted; an index is a choice to keep one on disk |
+| Mail loads remote content by default (with Privacy Protection) | Blocked until allowed, then through Proton's proxy | PRINCIPLES.md, 5; Proton's default |
+| Calendar.app has no Event menu | An Event menu | Accept, Join and Email Attendees need a home in the menu bar (principle 2) |
+| Calendar.app has no secondary zone ruler | A second ruler | Proton has the setting; Notion Calendar shows it works |
+| Calendar.app edits only in popovers | Popover, plus an optional inspector | Many invitees and long notes fit poorly in a popover |
+| Contacts.app's card ends at the fields | Encryption, Recent Mail and Upcoming Events on the card | Proton keys belong to the person; context is what Contacts lacks |
+| Contacts.app merges across accounts as linked cards | Never merges across accounts | Each card is Proton's in one account; a silent merge would hide where a change goes |
+| Each Apple app is its own process with its own menus | One menu bar of eleven menus whose View follows the window | One process (ARCHITECTURE.md); fixed menus keep places learned |
+| Mail has no menu bar item | One, on by default | Reminders and the next meeting want a glance; Vox's decision |
+
+## 6. Where Cera differs from Vox Nubis and Verso
+
+Kept from the family as is: the menu bar as the map, no toasts, ⌘Z for what can be undone and alerts with no
+default button for what cannot, Settings as tabs with a line under each switch, notices as list rows, Liquid Glass only
+from system components, Open at Login offered once, the menu bar item as a menu, the Keyboard Shortcuts window that
+reads the menus, the AI Agents tab, the non-affiliation notice.
+
+Different, and why:
+- **Several windows of three kinds** where Vox has one main window: Cera is three apps' windows (ARCHITECTURE.md).
+  Mail viewers are a `WindowGroup` as Mail's are; Calendar and Contacts are single `Window`s.
+- **Mail's keys, not Messages'**: ⌘1 to ⌘9 are favourite mailboxes (Mail's), not pinned conversations; window
+  switching is ⌥⌘1 to ⌥⌘3, not ⌘0.
+- **The composer is Mail's window,** not Messages' capsule: mail is long, formatted and addressed.
+- **Account marks are text labels** ("Work") per ARCHITECTURE.md, with an optional tint, where Vox uses a coloured
+  mark: in mail the account is read beside a sender's name, where a word is clearer than a dot.
+- **Notification Reply opens a composer** instead of replying in the banner: a mail reply quotes, addresses and may need
+  encryption choices.
+- **Nine Settings tabs,** two over Vox's guide of about eight, as Mail itself has ten.
+- **The Dock icon stays by default** (Vox's "Stay in the Dock without a Window", on), against ARCHITECTURE.md's
+  current text, because Mail's unread badge is the Mac's mail signal (open question 4).
+
+## 7. Open questions for the maintainer
+
+Each is a matter of taste; the recommendation is first.
+
+1. **Replies inline or in a window?** Recommend inline at the foot of the conversation, with Open in Window and a
+   "Reply in a New Window" setting for Mail's habit. Modern clients reply in place.
+2. **Event details: popover or inspector by default?** Recommend Calendar.app's popover, the inspector on ⌥⌘I for
+   those who want it, remembered per window.
+3. **Proton's single-letter keys** (as Proton's web and Gmail have)? Recommend an option in Reading, off by default,
+   acting only in the list and conversation when no text field has the focus, listed in Keyboard Shortcuts.
+4. **Dock icon with no window open?** Recommend staying in the Dock by default with Vox's setting to leave it, and
+   updating ARCHITECTURE.md's "the Dock icon goes". Mail users read unread mail from the Dock.
+5. **Menu bar item as a menu or Fantastical's popover agenda?** Recommend the menu, as Vox and Verso: keyboard and
+   VoiceOver work, and the next meeting with Join is what is needed.
+6. **The next meeting's title in the menu bar** (as Fantastical and Notion Calendar can)? Recommend an option, off.
+7. **Hover actions on list rows?** Recommend on, with a setting to turn them off.
+8. **How far towards a relationship manager?** Recommend Recent Mail and Upcoming Events on the card and nothing more
+   for M3; keep-in-touch reminders or "last contacted" later if wanted, computed from what the store holds.
+9. **Spotlight?** Recommend off by default, opt-in per kind (contacts' names, event titles, message subjects and
+   senders), saying that Spotlight's index sits outside Cera's encrypted store. Event titles are end-to-end encrypted
+   at Proton, which argues for caution.
+10. **Mail's classic layout** (list above the message)? Recommend not in the first release; the three columns first.
+11. **Smart Mailboxes** (saved searches, local to this Mac)? Recommend yes, after M3's first cut, marked as Cera's own
+    so nobody expects them in Proton's web.
+12. **Writing Tools in the composer?** Recommend keeping them, as in every Mac text view: they run only when the person
+    asks, and Apple Intelligence can be turned off system-wide. The alternative is `writingToolsBehavior = .none` for
+    end-to-end encrypted drafts.
+13. **Label chips in rows:** recommend the first two and a count; all of them makes rows uneven.
+
+## Sources
+
+Apple:
+- Human Interface Guidelines: [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars),
+  [Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars),
+  [Split views](https://developer.apple.com/design/human-interface-guidelines/split-views),
+  [The menu bar](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar),
+  [Settings](https://developer.apple.com/design/human-interface-guidelines/settings),
+  [Materials](https://developer.apple.com/design/human-interface-guidelines/materials),
+  [Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields),
+  [Windows](https://developer.apple.com/design/human-interface-guidelines/windows),
+  [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets),
+  [Alerts](https://developer.apple.com/design/human-interface-guidelines/alerts),
+  [Notifications](https://developer.apple.com/design/human-interface-guidelines/notifications),
+  [Drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop),
+  [Context menus](https://developer.apple.com/design/human-interface-guidelines/context-menus).
+- WWDC25: [219 Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/),
+  [356 Get to know the new design system](https://developer.apple.com/videos/play/wwdc2025/356/),
+  [323 Build a SwiftUI app with the new design](https://developer.apple.com/videos/play/wwdc2025/323/),
+  [310 Build an AppKit app with the new design](https://developer.apple.com/videos/play/wwdc2025/310/),
+  [256 What's new in SwiftUI](https://developer.apple.com/videos/play/wwdc2025/256/).
+- SwiftUI: [`inspector(isPresented:content:)`](https://developer.apple.com/documentation/swiftui/view/inspector(ispresented:content:)),
+  [`MenuBarExtra`](https://developer.apple.com/documentation/swiftui/menubarextra),
+  [`Settings`](https://developer.apple.com/documentation/swiftui/settings).
+- Apple's Mail, Calendar and Contacts (macOS 15 and 26, from memory; to be read again on macOS 27). Coverage of iOS 27's
+  Mail: [9to5Mac](https://9to5mac.com/2026/11/24/heres-everything-new-for-apple-mail-in-ios-27/).
+
+Apps surveyed: [Mimestream](https://mimestream.com) and
+[MacStories' review](https://www.macstories.net/reviews/mimestream-the-perfect-email-app-for-gmail-users-on-the-mac/);
+[Spark](https://sparkmailapp.com); [Superhuman](https://superhuman.com); [HEY](https://www.hey.com);
+[Notion Mail](https://www.notion.com/product/mail); [Canary](https://canarymail.io); [Airmail](https://airmailapp.com);
+[Fantastical](https://flexibits.com/fantastical); [Cardhop](https://flexibits.com/cardhop);
+[Notion Calendar](https://www.notion.com/product/calendar); [Amie](https://amie.so);
+[BusyCal](https://www.busymac.com/busycal/).
+
+Proton: [Categories](https://proton.me/support/mail-categories);
+[Proton Meet](https://proton.me/blog/introducing-proton-meet);
+[Appointment scheduling](https://proton.me/support/calendar-appointment-scheduling).
+
+The family: `vox-nubis/docs/mac-design.md`, `vox-nubis/docs/mac-ux-principles.md`, `vox-nubis/docs/mac-ux-review.md`,
+`vox-nubis/DESIGN.md`, `verso/DESIGN.md` ("How each platform is used").
+
+## Summary
+
+- Each window is its Apple app: Mail's three columns, menus and keys; Calendar.app's views, gestures, popovers and
+  invitations inbox; Contacts.app's three columns and Edit card. Keys move with the window (⌘N, ⌘1).
+- Eleven fixed menus (Cera, File, Edit, Format, View, Mailbox, Message, Event, Card, Window, Help); View follows the
+  window. Every command there with its key.
+- Mail takes the leaders' best: inline replies, hover actions, ⌘K Go To, a sender inspector, Send Later and Undo Send,
+  Smart Mailboxes later. Proton's model as it is: labels and folders, Snooze, Categories, encryption locks, trackers.
+- Proton's extras placed: lock and shield in the message header; Password and Expiration in the composer's toolbar;
+  Share Calendar, subscriptions and holidays in Calendar's sheets; keys and preferences on the contact's card.
+- One person popover links the windows; an invitation is a calendar card in Mail; drag and drop between all three.
+- Menu bar item: a menu, on by default, next meeting with Join first. Dock icon stays by default, against
+  ARCHITECTURE.md.
+- Open: inline replies, popover or inspector, single-letter keys, the Dock, menu or popover, menu bar title, hover
+  actions, CRM depth, Spotlight, classic layout, Smart Mailboxes, Writing Tools, label chips.

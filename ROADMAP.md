@@ -433,6 +433,19 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.
 
+- The design's unverified points (DESIGN.md, "Facts this design rests on"), before what rests on them is built:
+  - on the macOS 27 VM: Mail's keys Apple's pages do not list (⌘1 to ⌘9, ⌃⌘1 to ⌃⌘9, ⌥⌘F, ⇧⌘L, ⇧⌘H, ⌥⌘U,
+    ⌥⌘C) and Calendar.app's ⌥⌘N; whether SwiftUI lets the composer's text view take ⌘K before Go To; where Mail
+    puts its category buttons; whether Mail posts communication notifications;
+  - on GNOME 50: whether it honours the notification portal's hint to hide content on the lock screen; whether
+    Ctrl+Alt+I and Shift+Alt+arrows are free in GNOME Shell and Plasma;
+  - on Plasma: whether its clock reads Akonadi's events through its events plugin; the Flatpak permissions writing to
+    EDS or Akonadi needs;
+  - in the SDK and Proton's API: whether the message list carries a snippet (until then no previews, on both);
+    whether the SDK has Categories; whether booking pages can be listed and edited through the API; whether Proton
+    keeps working hours and a default event length per calendar; whether Hide-My-Email aliases can be made through
+    the SDK; where Proton's apps show mail waiting to be sent.
+
 ## To decide with the maintainer
 
 - Whether Cera locks itself (drops keys) when the screen locks.

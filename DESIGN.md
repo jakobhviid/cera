@@ -1,0 +1,702 @@
+# DESIGN.md
+
+How Cera looks and behaves: one design, drawn natively on GNOME and the Mac. It joins the two platform notes,
+`docs/design/gnome.md` (gtk4-rs, libadwaita 1.8, GNOME 50) and `docs/design/mac.md` (SwiftUI and AppKit, macOS 26
+and 27), which hold each platform's widgets, sizes and sources; this file holds what the person meets, the same on
+both, and says in "On GNOME" and "On the Mac" where the platforms do it their own way, and "On KDE Plasma" where
+the GTK app behaves differently there. Each such difference has its
+row and reason in `docs/parity.md`. The platforms' own guidelines (GNOME's HIG, Apple's HIG) govern everything this
+file does not. Reconciled 2026-12-26.
+
+**The maintainer's direction:** every feature on both platforms, a difference being only the platform's own way of
+doing the same thing. On the Mac, each window mirrors its Apple app (Contacts.app, Calendar.app; Mail free to take
+what leads now), then Proton's own features. On GNOME, native to GNOME, its windows and tray included; where GNOME
+has no reference, the Mac's way; **when unsure, the Mac's side.** Moving between Mail, Calendar and Contacts is
+first-class on both.
+
+**KDE Plasma** runs the GNOME app as it is, as Vox Nubis does, with no Plasma interface of its own; only the
+integration changes there (tray icons, icons Breeze lacks, notifications, KRunner, the clock format).
+
+**Checked facts** are at the end; **unverified** claims are checked on the lab VMs first (PRINCIPLES.md, 8).
+
+## Principles
+
+1. **Native first** (PRINCIPLES.md, 7). Each edition looks like its platform's own apps: header bars, split views,
+   boxed lists and toasts on GNOME; the menu bar, toolbars, inspectors, sheets and Liquid Glass from system
+   components on the Mac. The identity is the app icon, never Proton's purple or restyled controls. Proton's colours
+   appear only as data: a label's or a calendar's colour, each checked for WCAG AA contrast in light and dark.
+2. **One app's concepts, two platforms' idioms.** The same places, commands, words and flows on both; the widgets
+   differ. A person who moves from one edition to the other finds the same things in the places their platform
+   puts them.
+3. **Three windows, three homes.** Everything has a home window (a message in Mail, an event in Calendar, a person in
+   Contacts), and every mention of it elsewhere is a link there. Each window can show a summary of the others'
+   things without leaving.
+4. **Proton's words for Proton's features.** Labels, folders, Snooze, Schedule Send, Almost All Mail, booking pages,
+   Categories, as Proton names them. A setting Proton keeps is read from and written to Proton and says so ("Saved
+   in your Proton account, the same on every device"); Cera keeps none of its own copy.
+5. **Better than the web app where a desktop can be:** accounts merged, windows side by side, drag and drop with the
+   file manager and between the windows, the keyboard for everything, notifications that withdraw themselves,
+   reminders with no window open, the desktop's search. Never a feature that makes Cera a second store or decides
+   what Proton would (PRINCIPLES.md, 4).
+6. **Security shown in words.** A lock, a shield or a badge says what Proton knows, with a popover in plain words;
+   nothing is told by colour alone, and nothing is green by default.
+7. **Honest and calm.** What is pending looks pending, what failed says so with Retry, nothing waits on the network
+   to draw (PRINCIPLES.md, 2 and 3). No spinners for work nobody asked for, no badges that shout, no
+   pull-to-refresh: the core keeps lists current and sets the pace (PRINCIPLES.md, 12 and 13).
+8. **Accessible because native.** Every row, event and card is one accessible element with its actions; the week
+   and month grids, being custom, are made accessible on purpose and work from the keyboard alone. Checked with the
+   screen reader heard, not only the tree read.
+9. **Unofficial, always said.** The non-affiliation notice shows on the sign-in page and in About (PRINCIPLES.md, 9).
+
+## Words
+
+- Buttons and titles in title case, an ellipsis where a command asks for more, no em-dashes (the family's rules).
+  On the Mac, Apple's US English as macOS writes its strings ("Favorites", "Color"); on GNOME the family's British
+  English ("Colour"). GNOME lowercases short prepositions in titles ("Move to…"), the Mac capitalises a phrasal verb's
+  ("Move To…"): each platform's title case.
+- The same word for the same thing on both: **Move to Spam**, **Star**, **Snooze**, **Schedule Send**, **Label
+  As…**, **Archive**, **Accept, Maybe, Decline**, **Show Invitation in Mail**, **Show in Calendar**, **Show in
+  Contacts**, **Add to Contacts…**, **Email Attendees…**, **Add Proton Meet Link**, **Groups**, **Get New Mail**.
+- Where Apple's app names a thing differently from Proton, Proton's word wins for Proton's features (Snooze, not
+  Remind Me; Star, not Flag; Schedule Send, not Send Later; Groups, not Contacts.app's Lists), and Apple's word wins
+  for the Mac's own frame (Settings, Get Info, Quick Look, Invitees in the event form as Calendar.app says it).
+- Custom times are **Custom…** everywhere (snooze, schedule send, expiry), as Proton's web app says it.
+
+## Information architecture
+
+### Accounts
+
+Several Proton accounts from the first release (ARCHITECTURE.md, "Accounts"). Merged views (one inbox, one week, one
+contact list) are views over each account's state, never copies.
+- **Which account a thing belongs to is a text label** ("Work"), shown only with two or more accounts: at a row's
+  end, in a message's head, in the composer's title and From, in notifications. An optional tint per account, off by
+  default, so it never competes with label colours.
+- **Making something new in a merged view** (a message, event, contact, folder) uses the account of the selected
+  place, else the default account, and shows it before saving (the From row, the event's calendar, the card's
+  account). Replying uses the address the message came to, never a guess.
+- **Never merged across accounts:** the same person in two accounts is two cards; duplicates are looked for within
+  one account only. A silent merge would hide where a change goes.
+
+### The three windows
+
+| Window | Holds | How many |
+|---|---|---|
+| **Mail** | Sidebar of places, the message list, the conversation | Several viewer windows; a conversation and a composer may each open in a window of their own |
+| **Calendar** | Sidebar (mini month, invitations, calendars by account), the grid | One, raised when asked for again |
+| **Contacts** | Sidebar (All Contacts, groups by account), the list, the card | One, raised when asked for again |
+
+Plus a **sign-in** page, **Settings** (Mac) or **Preferences** (GNOME), **About**, and the keyboard shortcuts list.
+Closing the last window does not quit: mail notifies and reminders fire. Each window restores its place (mailbox,
+message, date, contact).
+
+**Not chosen:** one window with the three as tabs (Proton's web app, Outlook): separate windows let a week sit
+beside the inbox, and each can be its platform's own app.
+
+- **On GNOME:** `AdwApplicationWindow`s titled "Cera Mail", "Cera Calendar", "Cera Contacts" so the overview and
+  Alt+Tab tell them apart; the header bars show the content's title. Each folds to phone width (360sp) through
+  libadwaita's adaptive layouts.
+- **On the Mac:** Mail viewers are a `WindowGroup` that tabs as Mail's ("Prefer tabs", Merge All Windows);
+  Calendar and Contacts are single windows that do not tab. Window titles are the content ("Inbox", "December
+  2026"), never "Cera". Minimum sizes for tiling: Mail 640 by 420, Calendar 640 by 480, Contacts 560 by 400.
+- **On KDE Plasma:** the same libadwaita windows. Adwaita's icons that Breeze (Plasma's theme, which GTK takes there)
+  lacks or keeps only in Adwaita's `legacy` folder come with Cera from GNOME's Icon Development Kit under
+  `cera-*-symbolic` names, embedded in the program as Vox Nubis's are, so every desktop draws the same icons.
+
+### The tray and the menu bar item
+
+One small menu for a glance and for reaching the windows with none open: the next event with Join, waiting
+invitations, unread count, New Message, New Event, New Contact, the three windows, an account that must sign in
+again, Settings or Preferences, Quit. Details under "The tray and the menu bar item" below.
+
+### How the windows link
+
+- **One person popover** on every name; **an invitation is a calendar card** in Mail; **events lead back to their
+  mail**; **a contact's card shows recent mail and upcoming events**; **drag and drop** between all three; **Go To**
+  (⌘K, Ctrl+K) spans all three; each window opens the others by key, menu, tray and dock.
+- Every link is one command with a parameter (show message, show event, show contact, compose to, new event with),
+  keyed by account and Proton's IDs. Notifications, the tray, Go To, the desktop's search and the dock all call the
+  same commands, so each place behaves the same. Details under "Moving between the windows".
+
+## The Mail window
+
+**What it takes from whom.** Apple Mail for the Mac's behaviour; Mimestream for showing Proton's model as it is;
+Superhuman for keyboard first and a sender panel; Spark for hover actions; HEY for calm defaults; Geary for GNOME's
+mail keys. Left out: a screened or split inbox (it would sort by rules Proton does not know).
+
+**Layout:** three columns, sidebar, list, conversation. No list-above-message layout in the first release.
+- **On GNOME:** `AdwOverlaySplitView` (sidebar) around `AdwNavigationSplitView` (list, message); at most 1000sp the
+  sidebar overlays, at most 700sp one pane at a time.
+- **On the Mac:** `NavigationSplitView` of three columns; below about 860 points the sidebar hides by itself, as
+  Mail's.
+
+### The sidebar
+
+Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged places are Cera's point):
+- **Places**, merged across accounts: Inbox, Snoozed, Scheduled, Drafts, Sent, Starred, Archive, Spam, Trash, and All
+  Mail or Almost All Mail as the account's Proton setting names it. With two or more accounts each opens to one row
+  per account ("Inbox" to "Work" and "Personal"). With one account, no disclosure.
+- **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
+  the Mail window). A view kept on this computer, never state.
+- **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested, with each
+  folder's colour where Proton has one) and **Labels** (a dot in the label's colour).
+- **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
+- **Context menus:** Mark All as Read, New Subfolder…, Rename…, Colour, Delete…; Empty Spam… and Empty Trash… on
+  those. New Folder… and New Label… at their section's header.
+- **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; a closed folder
+  opens after a second's hover.
+- **Smart Mailboxes** (saved searches, kept on this computer, marked as Cera's own): later, on both (a decision for
+  the maintainer).
+- **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
+  nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
+  banner.
+- **On the Mac:** the system sidebar; an account with a problem shows a symbol at its section header (a key, a cloud
+  with a slash) with a popover. The sidebar's foot carries only Mail's passing lines ("Sending 1 Message… Undo",
+  "Offline").
+
+### The list
+
+- **Header:** the place as title, the unread count (or "All Accounts" when merged) under it; New Message; Search; a
+  **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
+  active while it hides anything.
+- **A row:** sender (recipients in Sent and Drafts), time at the end in the desktop's clock format (GNOME's
+  setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac), subject; the account label with two or more
+  accounts; in fixed places: attachment, expiring (hourglass with the time left), snoozed or scheduled (clock with
+  the time), the conversation's count, star; label chips under the subject, the first two then "+3"; "Not Sent" with
+  Retry for a failed send; a clock for an action still queued.
+- **A preview** of the body only when the core holds one without fetching and decrypting every body (PRINCIPLES.md,
+  13); then a setting for lines (None to 5). **Unverified** whether Proton's list carries a snippet; until it does,
+  rows have none, on both.
+- **Categories** (Proton's: Primary, Social, Promotions, Newsletters, Transactions, Updates), when an account uses
+  them: the Inbox shows them as a switcher above the list, as Apple Mail places its own; hidden when no account uses
+  them. Proton's setting decides which show.
+- **Hover actions** (Spark, Gmail; neither GNOME nor Mail has them): Archive, Trash, Snooze, Mark as Read or Unread
+  replace the time on hover and on keyboard focus, with tooltips naming their keys. A setting turns them off.
+- **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
+- **Context menu**, grouped by meaning: Open in New Window; Reply, Reply All, Forward; Mark as Unread, Star, Snooze;
+  Move to, Label As, Archive; Move to Spam, Block Sender; Delete last.
+- **On GNOME:** unread is bold, no dot (GNOME's mail and chat apps, Vox Nubis). Selection mode with check buttons
+  and a bottom action bar for touch. No swipes: GTK lists have no swipe-action pattern.
+- **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:
+  archive or trash; chosen in Settings; never deletes for good).
+
+### The conversation
+
+- **Order:** Proton's, oldest at the top and the newest at the foot; the newest and every unread message open, read
+  ones folded to one line, a long thread's middle folded to "5 more messages". A setting gives Mail's newest-first.
+  Conversation or single-message mode follows Proton's setting.
+- **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
+  Label As, Snooze (Later Today, Tomorrow, This Weekend, Next Week, Custom…), and the rest in menus: Mark as Unread,
+  Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
+  File…, New Event from Message…, Open in New Window, Delete.
+- **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to
+  "to me and 3 others", date, label chips (× to remove), the account label when merged, and one line of marks:
+  - **the lock**, always present, its form and words from the core: "End-to-end encrypted", "End-to-end encrypted and
+    signed by the sender", "Encrypted with PGP", "Stored with zero-access encryption" (sent to Proton unencrypted),
+    "Signature could not be verified". Its popover shows the sender's key fingerprint and Trust This Key for PGP
+    senders, as Proton's web app does. Proton's colours kept so a Proton user recognises them; shape and words
+    carry the meaning;
+  - **the Proton badge** for verified mail from Proton; **the shield** with trackers removed and links cleaned, its
+    popover listing them.
+- **Notices between head and body,** one line each with its button, at most three, in this order: Proton's phishing
+  or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
+  Proton's proxy); Unsubscribe where the message offers one. Never a yellow banner.
+- **An invitation** shows a calendar card above the body ("Moving between the windows", 2).
+- **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
+  folded; zoom with ⌘ or Ctrl and plus, minus, 0; a setting for dark backgrounds in the dark style (Mail's "Use Dark
+  Backgrounds for Messages").
+- **Links:** the address shows on hover. With Proton's link confirmation on (the default), a click asks "Open
+  Link?" with the full address and its domain in bold, Cancel the default, Open Link, Copy Link, and "Do not ask
+  again for this domain" (Proton's dialog). A link whose text names another domain says so.
+- **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
+  Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
+- **Reply** opens inline at the conversation's foot, with Pop Out to a window; a setting, "Reply in a New Window",
+  for Mail's habit. A new message always opens in a window.
+- **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
+  Label As, Snooze, the menu); at most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover
+  in a tooltip.
+- **On the Mac:** the toolbar's three groups (Archive, Trash, Spam; Reply, Reply All, Forward; Snooze, Move To,
+  Label As, Star), customizable; every command also in the Message menu with its key. Quick Look for attachments;
+  links' hover in Safari's status bubble.
+
+### The person pane
+
+The sender of the selected message beside the conversation, at full height (Superhuman's panel, Mail's person
+inspector): the card's summary, addresses with their key state, Recent Mail, Upcoming Events, actions. Closed by
+default, remembered per window.
+- **On GNOME:** an end-side `AdwOverlaySplitView`, toggled from the message menu and Ctrl+Alt+I (**unverified** as
+  free); shown only when the window is wide enough for four panes, else the popover serves.
+- **On the Mac:** an `.inspector` on ⌥⌘I and the toolbar.
+
+### Search
+
+Proton's server search over sender, subject and dates; bodies only with the local encrypted index on (Settings,
+Privacy). Without it the first result row says "Searching subjects and senders. Search message content in
+Settings." Filters as tokens: From, To, Subject, Label, Folder, Has Attachment, Date, Account; scope "All Mailboxes"
+or the current place. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
+conversation at the message.
+- **On GNOME:** GNOME's pattern: a search button and a `GtkSearchBar` that slides in (Ctrl+F, or typing in the
+  list); the tokens as a filter menu beside the entry.
+- **On the Mac:** Mail's permanent toolbar field with suggested tokens and Mail's scope bar.
+
+## The composer
+
+A window of its own (Apple Mail, Geary), several at once; a reply inline uses the same view. The body is the core's
+document model in the native text view (`GtkTextView`, `NSTextView`), with the system's spelling.
+- **Fields:** From (every address and alias of every account, grouped by account, the default first; shown always
+  when merged, else only with more than one address; "Create Hide-My-Email Address…" at its foot if the SDK offers
+  it, **unverified**), To, Cc and Bcc (revealed by buttons or keys), Subject. The title names the account with two or
+  more ("New Message, Work").
+- **Recipients** as tokens completed from Contacts across accounts, groups and recent recipients; each shows
+  Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
+  with its reason for a key problem, "Password protected" once a password is set. A token's menu: Edit, Copy
+  Address, Show Contact, Remove; a click opens the person popover. A pasted list becomes tokens.
+- **Send** with a menu: **Schedule Send** (Tomorrow at 08:00, Monday at 08:00, Custom…). **Attach.** A **format
+  bar** hidden behind "Aa" (Apple Mail's; the keys work without it): Bold, Italic, Underline, Strikethrough, lists,
+  Link…, Remove Formatting, quote level.
+- **Proton's extras, as toggles that show their state:** **Password** (Password, Repeat, Hint, and the 28 days Proton
+  gives such mail, stated) and **Expiration** (1 hour, 1 day, 3 days, 1 week, Custom…; the button reads "Expires in
+  1 day"). In the composer's menu: **Sign**, **Attach Public Key**, **Request Read Receipt**, and **Insert ▸ Free
+  Times…** and **Booking Link** ("Moving between the windows", 6).
+- **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
+  Proton's limit is refused at once with why.
+- **Drafts save as one types.** Closing never asks: the draft is in Drafts, and one with nothing written is
+  discarded. The draft's state shows dim: "Saved", "Saving…", "Not saved: offline". Delete Draft asks only if it was
+  ever saved to Proton.
+- **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
+  shown with a quote bar, never rewritten.
+- **Sending:** the window closes; during Proton's undo-send delay (Proton's setting) Undo takes it back to the
+  composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
+  Undo. Scheduled mail waits in Scheduled with its time.
+- **On GNOME:** an `AdwWindow`; Send and Schedule Send as an `AdwSplitButton`; Password, Expiration and "Aa" in a
+  footer action bar with the draft's state; Undo in a toast; "Draft saved" toast on close with Undo to reopen.
+  Folded to one pane, a pushed page. libspelling for spelling.
+- **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
+  the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,
+  substitutions, Dictation, Services and (a decision for the maintainer) Writing Tools.
+
+## The Calendar window
+
+**What it takes from whom.** Calendar.app is the base on the Mac and leads where GNOME has none (Day and Year, the
+invitations inbox, the popover that edits in place, its keys); GNOME Calendar gives GNOME's structure and editor.
+Fantastical brings natural-language entry; Notion Calendar the second time zone and Join from the menu bar; Amie
+dragging mail in.
+
+**Layout:** sidebar and grid.
+- **Sidebar:** a mini month (dots on days with events), then per account (headings with two or more accounts): My
+  Calendars, Shared with Me, Subscribed, Holidays; each row a check in the calendar's colour and its name, a person
+  mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
+  (Mac) shows only that one. A row's menu: Show Only This Calendar, Get Info or Calendar Settings…, Share…,
+  Export…, Delete Calendar… (opens Proton's page; password-scoped).
+- **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
+  Year in the centre; Search; New Event; Invitations with a count while any wait.
+- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list. Year comes after
+  Day, Week and Month in building, on both at once.
+- **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
+  second ruler, headed by both zones' names; a now-line; working hours tinted where Proton has them
+  (**unverified**). An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
+  Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
+- **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
+  1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The
+  now-line in the accent colour. Invitations as a sidebar row under the mini month.
+- **On the Mac:** Calendar.app's toolbar (segmented control, ‹ Today ›, search field); Invitations as a toolbar button
+  (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
+
+**Making and changing events.**
+- Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ or
+  Alt to copy; keys move a selected event by 15 minutes or a day (Calendar.app's ⌃⌥-arrows; GNOME's keys
+  **unverified** as free, see the shortcuts table). Each change goes through the core at once.
+- **New Event** opens a one-line field: "Lunch with Anna Friday 12:30 at Café Noir", parsed by the core into title,
+  time, place and invitees, the result shown live before Return; Add Details… for the full form.
+- **The popover** (click, Return): title, time with its zone where it differs, calendar (grouped by account, with
+  colours), place, Join, the person's answer when invited, invitees summarised, notes; simple fields edit in place and
+  save as one leaves them. Its menu: Edit…, Duplicate, Delete.
+- **The full form,** for long edits and many invitees: title and place; Add Proton Meet Link (or Proton's automatic
+  link, as its setting says); All Day, Starts, Ends, a time zone per end where the event has one or the person asks;
+  Repeat with Custom…; Calendar (moving between accounts is not offered, as Proton cannot); Reminders (notification or
+  email, "10 minutes before"); Invitees (each with avatar, answer, Proton or outside, remove; Email Attendees… at the
+  foot); Notes.
+- **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each).
+- **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel; deleting
+  says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
+- **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
+  Meet and links the core recognises.
+- **On GNOME:** the form is GNOME Calendar's `AdwDialog` editor (a bottom sheet when narrow), Save on Ctrl+S, Delete
+  Event at its foot; "Attendees" as GNOME Calendar names them.
+- **On the Mac:** the form is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
+  Get Info (⌘I); "Invitees" as Calendar.app names them.
+
+**Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
+Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the
+invitation card in Mail and the notification. Answering one from outside Proton asks which calendar once per account.
+
+**Calendars, Proton's extras:**
+- **Get Info / Calendar Settings:** name, colour, description, default reminders, default event length, and for a
+  shared calendar the owner and one's permission.
+- **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
+  and **Links** (Full view or Limited view, Copy Link, Delete Link).
+- **New Calendar…, Subscribe to Calendar…** (a URL, name, colour; read-only; says how often Proton fetches it),
+  **Add Holidays…** (country, language, colour, reminders).
+- **Booking pages** (Proton's paid scheduling; important to the maintainer, **the first step after the basics**):
+  the account's booking pages listed in the calendar menu with Copy Booking Link, and Insert ▸ Booking Link in the
+  composer; booked meetings arrive as events with their Proton Meet link and say "Booked through your booking page";
+  then making and editing pages in Cera (availability, length, calendar) where Proton's API allows (**unverified**),
+  else Edit on Proton… opens the web calendar's page.
+- **Import and export, a basic:** an `.ics` dropped, opened or chosen with Import… asks which calendar and shows
+  how many events it holds before adding them; Export… writes one calendar, or the selected events, as `.ics`.
+  Syncing with the system's calendars is later ("The desktop's integration").
+- **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter.
+
+## The Contacts window
+
+**What it takes from whom.** Contacts.app on the Mac, GNOME Contacts on GNOME; Cardhop's pasted-text entry and
+actions on each detail; a short history from the mail and calendar Cera holds, never a relationship manager.
+
+**Layout:** groups sidebar, list, card.
+- **Sidebar:** All Contacts (merged), then per account (headings with two or more accounts) its **Groups**, each with
+  its colour. On a free plan the account's Groups heading shows dimmed with one line, "Contact groups need a paid
+  Proton plan", and nothing more. A contact dropped on a group joins it.
+- **List:** avatar, name, the account label when merged; letter headings; sort by first name or surname, name
+  order First Last or Last, First. Several selected: Add to Group…, Export…, Merge…, Delete….
+- **Card:** picture, name, organisation; actions New Message, New Event (with this person invited), Copy Address;
+  then the fields (each row with Copy and its own action: New Message, Open Map, Open Link); Notes; Groups; then
+  Cera's sections:
+  - **Encryption,** per address: Proton's keys ("Uses Proton's keys") or the pinned key's fingerprint, Encrypt and
+    Sign by default, PGP/MIME or Inline for keys outside Proton, Import Key… (also by dropping an `.asc`), Remove.
+    Proton's per-contact settings in the same words.
+  - **Recent Mail** and **Upcoming Events,** from what the store already holds, at no cost to Proton; **Show All
+    Mail** runs one server search on that click.
+  - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
+    hidden.
+- **Edit** turns the card into a form in place, Add Field…; Done saves against Proton's fresh copy
+  (ARCHITECTURE.md, "Contacts").
+- **New Contact** has a field that takes pasted text ("Anna Berg anna@example.com +45 1234 5678 Acme") and fills the
+  fields, shown before saving; parsing is the core's.
+- **Photos:** drop a picture on the avatar or choose one; cropped; kept in the card at Proton.
+- **Duplicates,** within one account: Look for Duplicates… and Merge Selected.
+- **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
+  many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. Syncing with the
+  system's contacts is later ("The desktop's integration").
+- **On GNOME:** `AdwOverlaySplitView` around `AdwNavigationSplitView`, groups overlaying at most 860sp, one pane at
+  most 560sp; with one account and no groups, no sidebar (GNOME Contacts' two panes). Duplicates also as a "Possible
+  Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
+- **On the Mac:** Contacts.app's three columns and Edit button at the card's foot; the action buttons as Contacts.app
+  draws them; the system's picture picker; Share (a `.vcf`) through the system's sharing.
+
+## Moving between the windows
+
+1. **One person popover everywhere.** A click on a sender, recipient token, invitee, attendee or search row opens it:
+   avatar, name, the address clicked with its lock and the Proton badge, the account it is filed under; **New
+   Message**, **New Event With…**, **Show in Contacts** or **Add to Contacts…**, **Search Mail From…**, Copy Address,
+   Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
+   opening its window there. The person pane is the same at full height.
+2. **An invitation in Mail is a calendar card.** Title, time in the person's zone (and the organiser's where it
+   differs), place, Join, organiser and "4 attendees", the calendar it lands in (a choice of writable calendars), a
+   strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps
+   Design review"), Accept, Maybe, Decline, Show in Calendar. An update or cancellation says what changed and offers
+   Update Calendar or Remove from Calendar; an outside attendee's answer is applied as the mail opens and says
+   "Anna accepted".
+3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation; Show Message on
+   an event made from a message; Email Attendees… opens a composer to every invitee, subject the event's title.
+4. **A sender becomes a contact in one step:** Add to Contacts… opens a new card filled with name and address in the
+   account the message came to, offering the key the mail was signed with for pinning.
+5. **A contact shows its context:** Recent Mail and Upcoming Events on the card; New Message and New Event.
+6. **Calendar into a message:** Insert ▸ Free Times… in the composer opens a small week; the person marks free slots
+   and the text is inserted ("Tuesday 14:00 to 15:00 (Copenhagen)"). No server needed. Insert ▸ Booking Link where
+   the account has a booking page.
+7. **Drag and drop,** each also a menu item: a message onto the grid makes an event at that time, titled by the
+   subject (New Event from Message…); a contact onto a composer's field adds a recipient, onto the grid makes an event
+   with them invited, onto New Message or the dock icon starts a message; an event onto a composer inserts its
+   details and attaches its `.ics`; files onto the dock icon start a message with them; a message out is an `.eml`,
+   an event an `.ics`, a card a `.vcf`; `.ics`, `.vcf` and `.asc` files in are imported where dropped.
+8. **Go To (⌘K, Ctrl+K)** from any window: places and labels, people, calendars, dates ("next tuesday" opens
+   Calendar there), events by title, messages by subject, commands and settings. Matching and ranking are the
+   core's (the family's palette), so both find the same things.
+9. **The windows themselves:** ⌥⌘1 to ⌥⌘3 or Ctrl+Alt+1 to Ctrl+Alt+3 for Mail, Calendar, Contacts; the Window menu
+   or each main menu's first section; the tray or menu bar item; the dock. A window already open is raised, never
+   duplicated.
+
+**What an event made from a message keeps:** a plain line in its notes naming the message, visible on Proton's web
+too (to decide with the maintainer). Cera finds the message from it for Show Message.
+
+## The tray and the menu bar item
+
+A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
+- **Icon:** Cera's symbolic mark in the bar's colour; a dot for unread mail that notifies; a sign-in badge while an
+  account must sign in again; faded while Proton cannot be reached.
+- **Menu, top to bottom:** the next event ("Design review, 14:00 to 15:00, in 12 min") with Join as its own item,
+  the rest of today (up to three) and "Tomorrow: 2 events"; Invitations (2)…; Inbox: 12 Unread; New Message, New
+  Event, New Contact; "Jane Doe Must Sign In Again…" per account, only when needed; Mail, Calendar, Contacts;
+  Settings… or Preferences…; Quit Cera.
+- **On GNOME:** a StatusNotifierItem where the desktop has a tray (KDE, GNOME with the AppIndicator extension), as
+  Vox Nubis; the sign-in badge is the family's exclamation mark. Without a tray (GNOME's default): the Background
+  portal with a status line in quick settings ("3 unread · Next: Design review at 14:00", at most 96 characters,
+  once a minute at most); the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar,
+  Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
+  Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, Appearance.
+- **On KDE Plasma:** the same StatusNotifierItem in Plasma's system tray. Its icons carry KDE's
+  `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
+  Dark at once (Vox Nubis, verified in Plasma 6.8); an icon with a fixed fill would stay dark on a dark panel.
+- **On the Mac:** `MenuBarExtra` with the menu style; the sign-in badge a key. The Dock icon stays by default with
+  the unread badge (Inbox Only, All Unread, None), as Mail's; "Stay in the Dock without a Window" can turn it off
+  (against ARCHITECTURE.md's current text; proposed there). The Dock menu mirrors the tray menu's commands. An
+  option, off, shows the next event's title in the menu bar.
+
+## Notifications
+
+The core decides what notifies; the platform posts it, withdraws it when read or answered elsewhere, and handles its
+buttons. A click opens the right window at the message, event or account.
+
+| Kind | Says | Buttons |
+|---|---|---|
+| New mail | Sender; subject; the account label first with two or more | Archive, Mark as Read, Reply (opens a composer) |
+| Reminder | Event; "In 10 minutes · Room 4" | Join (with a link), Snooze (5 minutes) |
+| Invitation | "Anna invited you to Design review"; the time | Accept, Maybe, Decline |
+| An answer to one's event | "Anna accepted Design review" | none; quiet |
+| Not sent, scheduled sent, undo-send with no window | "Message not sent"; the reason | Open Draft, Retry |
+| Sign in again | "Jane Doe must sign in again", once | Sign In… |
+
+- New mail: Inbox only by default, per account; chosen folders as an option.
+- **On GNOME:** `GNotification` (the portal in the Flatpak); more than three at once become "5 New Messages";
+  reminders at high priority, not the alarm-clock category; content hidden on the lock screen through the portal's
+  display hint where GNOME 50 honours it (**unverified**), else a setting "Show Message Subjects in Notifications".
+- **On KDE Plasma:** outside a sandbox GLib sends them to Plasma's own server (`org.freedesktop.Notifications`),
+  buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
+  takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.
+- **On the Mac:** `UNUserNotificationCenter`; grouped by conversation; reminders time-sensitive, and the next 24
+  hours' handed to the system ahead so they fire after a quit; mail as communication notifications so a Focus can let
+  chosen people through (**unverified** that Mail does so on macOS 27). Lock-screen previews are the system's setting.
+
+## The desktop's integration
+
+- **The desktop's search:** contacts (name, address), events (title, date), messages (subject, sender), never bodies,
+  five rows at most, answered from the running app only; a click opens the item in its window; the app's icon beside
+  the rows opens Go To with the words. **On GNOME:** GNOME Shell's search provider, switched in GNOME Settings,
+  Search. **On KDE Plasma:** a KRunner runner (`org.kde.krunner1`) beside it on the same connection, with the same
+  rows. **On the Mac:** Spotlight through Core Spotlight, opt-in per kind, since its index lives outside Cera's
+  encrypted store (a decision for the maintainer).
+- **Default apps:** Cera can be the handler for `mailto:` (a composer), `webcal:` (Subscribe to Calendar…), `.ics`
+  (import or the invitation) and `.vcf` (import). **On GNOME and KDE Plasma** through the desktop file, chosen in
+  the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's.
+- **Events in the system calendar** (opt-in, off by default): Settings, Calendar, "Show Events in the System
+  Calendar", per account and then per calendar, mirrors those events one way into the system's calendar store, so
+  the desktop's own clock and widgets show them. Turning it on says plainly, before it starts: "This copies your
+  decrypted events out of Cera's encrypted store into the system's calendar, where other apps on this computer can
+  read them. Turn it off to remove the copies." The copies are read-only there and removed when it is turned off or
+  the account signs out. **On GNOME:** Evolution Data Server, which the top bar's calendar reads. **On KDE Plasma:**
+  Akonadi, which Plasma's clock reads through its events plugin (**unverified**). **On the Mac:** EventKit, a
+  calendar of Cera's own in the system's store (Calendar.app, widgets, Siri).
+- **Later: syncing with the system's contacts and calendars.** Its settings will live in Settings, Accounts, per
+  account, then per address book or calendar, off by default, one way from Proton first (the system's copy following
+  Proton's), each saying what leaves Cera's encrypted store, as the events mirror does. Two-way follows only if a
+  change made in the system's store can be sent to Proton as the person's own action. Not designed further yet.
+
+## Settings and Preferences
+
+One set of settings, laid out each platform's way. A Proton setting says so and is written to Proton.
+
+| Group | Settings |
+|---|---|
+| General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
+| Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
+| Reading | Conversation mode (Proton's) · Message order · Preview lines (when available) · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages · Single-key shortcuts (Proton's) |
+| Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
+| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Confirm Links (Proton's) · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
+
+Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
+switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
+- **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso): Accounts, General, Mail, Calendar,
+  Notifications, Privacy and Security, Appearance (app icon, top bar icon), AI Agents; Ctrl+,. An account's
+  signature and a filter edit in `AdwPreferencesDialog`s.
+- **On the Mac:** the `Settings` scene with Mail's tabs (General, Accounts, Notifications, Reading, Composing,
+  Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's) and the attachments' Downloads folder in
+  General; Filters as Mail's Rules pane.
+- **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
+  and its keys leave this computer."
+
+## Sign-in and accounts
+
+- **First run:** Cera's icon, "Sign In to Proton", one line saying Proton's page opens in the browser, **Sign In…**,
+  and the non-affiliation notice. Never a password field.
+- **Waiting:** the eight-character code large and monospaced, "Check that Proton's page shows this code", "Waiting
+  for Proton…", Open the Page Again, Copy Link, Cancel. After nine minutes: "The sign-in request ended." with Start
+  Again.
+- **Done:** Mail opens on the merged inbox; then Open at Login is offered once, saying why ("New mail and reminders
+  reach this computer only while Cera is open"); then the system's request for notifications.
+- **Add Account…** in the main menu (GNOME) or the Cera menu (Mac) and in Settings opens the same page. An account
+  already in Cera says so and shows it.
+- **Signed out by Proton:** at once; the account's rows leave the merged lists; the window says "Jane Doe must sign
+  in again" with Sign In…; the tray or menu bar item gains the item; one notification. With no account left, every
+  window shows the sign-in page. On GNOME the notice is the window's banner (built); on the Mac a row atop the list and
+  the key at the account's sidebar header.
+- **Password-scoped actions** (deleting a calendar; password, two-factor, recovery) open Proton's page; Cera never
+  asks for the password. On GNOME the item ends with an ellipsis and an external-link icon and a toast says "Opened in
+  your browser"; on the Mac an alert says why first (menus carry no icons).
+
+## Proton's features and where they live
+
+| Feature | Where (both) | On GNOME | On the Mac |
+|---|---|---|---|
+| End-to-end encryption state | Message head lock and popover; recipient tokens; contact addresses | | |
+| Password-protected mail | Composer's Password toggle and dialog | Footer | Toolbar, sheet; Message menu |
+| Expiring messages | Composer's Expiration; hourglass in rows; notice in the message | Footer | Toolbar; Message ▸ Expire After |
+| Undo send | Undo for the delay | Toast | Sidebar foot, ⌘Z |
+| Schedule Send | Send's menu; the Scheduled place | Split button | Send's menu; Message menu |
+| Snooze | Header action, hover, context menu; Snoozed place | Header button | Toolbar; Message ▸ Snooze |
+| Labels, nested folders | Sidebar sections; Move to, Label As; chips | Popovers | Mailbox and Message menus |
+| Categories | Switcher above the Inbox; Reading setting | `AdwToggleGroup` | Mail's category buttons; View ▸ Show Mail Categories |
+| All Mail or Almost All Mail | One place, Proton's setting | | |
+| Conversation mode | Proton's setting | | |
+| Addresses, aliases | Composer's From; account settings | | |
+| Filters, auto-reply, blocked senders | Account settings; auto-reply notice | Account page | Filters tab; Accounts tab |
+| Remote content, trackers | Message notices and shield; Privacy | | |
+| Link confirmation | "Open Link?" alert | | |
+| PGP, sender verification, Proton badge | Message head; contact Encryption | | |
+| Spam, phishing, unsubscribe, block | Message actions; verdict notice | Message menu | Message menu |
+| Encrypted local search | Privacy setting; Mail search uses it | | |
+| Several calendars, encrypted events | Calendar sidebar by account | | |
+| Shared calendars and links | Sidebar marks; Share… | Dialog | Sheet |
+| Subscribed and holiday calendars | Sidebar sections; Subscribe…, Add Holidays… | Main menu ▸ Add Calendar | File menu |
+| Invitations and answers | Card in Mail; Invitations list; notification | Sidebar row | Toolbar button; Event menu |
+| Time zones | Secondary ruler; per-event zones | | |
+| Reminders | Event form; notifications | | |
+| Proton Meet | Add Proton Meet Link; Join in popover, notification, tray | | ⌘J |
+| Booking pages (first after the basics) | Pages listed with Copy Booking Link; composer Insert; booked events marked; editing where the API allows | Calendar's menu | Event menu |
+| Signed and encrypted contact fields | "Signed" on the card | | |
+| Contact groups (paid) | Groups sidebar | | |
+| Per-contact keys and preferences | Card's Encryption section | Expander rows | Sheet from Card menu |
+| vCard, merging, photos | Contacts import, export, merge, avatar | | |
+
+## Keyboard shortcuts
+
+GNOME: GNOME's standard keys first, then Geary's and GNOME Calendar's and GNOME Contacts', then Apple's with Ctrl for
+⌘. Mac: Apple's apps' keys where they have the act, then new ones checked against the system's. Keys follow the
+window: ⌘N or Ctrl+N is New Message in Mail, New Event in Calendar, New Contact in Contacts. No single-letter keys
+unless Proton's keyboard-shortcuts setting is on (a decision for the maintainer). Listed in the shortcuts dialog
+(GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). "✓" marks a Mac key read on Apple's macOS 27
+guide pages (2026-12-26); the rest of the Mac column is **unverified** until read in the apps' menus on the VM.
+
+| Command | GNOME | Mac |
+|---|---|---|
+| **Everywhere** | | |
+| Go To | Ctrl+K | ⌘K (Add Link while a text view has focus) |
+| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3; ⌘0 Mail ✓ |
+| Settings or Preferences | Ctrl+, | ⌘, ✓ |
+| Keyboard shortcuts | Ctrl+? | Help menu |
+| Close window | Ctrl+W | ⌘W |
+| Quit | Ctrl+Q | ⌘Q |
+| Undo, Redo | Ctrl+Z, Ctrl+Shift+Z | ⌘Z ✓ (Undo Send), ⇧⌘Z |
+| Sidebar | F9 | ⌃⌘S ✓ (Contacts also ⌘1 ✓) |
+| Person pane or inspector | Ctrl+Alt+I (unverified free) | ⌥⌘I (Mail's own ⌥⌘I appends messages, not taken) |
+| **Mail** | | |
+| New message | Ctrl+N | ⌘N ✓ |
+| New viewer window | Ctrl+Shift+N | ⌥⌘N ✓ |
+| Get new mail | F5 | ⇧⌘N ✓ |
+| Reply, Reply All, Forward | Ctrl+R, Ctrl+Shift+R, Ctrl+L | ⌘R ✓, ⇧⌘R ✓, ⇧⌘F ✓ |
+| Archive | Ctrl+E | ⌃⌘A ✓ |
+| Move to… | Ctrl+M | ⌃⌘M ✓ (Mail: to the predicted mailbox) |
+| Label As… | Ctrl+B (outside the composer) | ⌃⌘L (Mail's Apply Rules; Cera has none) |
+| Mark as Read or Unread | Ctrl+U | ⇧⌘U ✓ |
+| Star | Ctrl+D | ⇧⌘L (Mail's Flag) |
+| Move to Spam | Ctrl+J | ⇧⌘J ✓ |
+| Empty Spam | menu | ⌥⌘J ✓ (Erase Junk) |
+| Trash; delete forever | Delete; Shift+Delete (asks) | ⌘⌫; menu (asks) |
+| Load remote content | Ctrl+I | menu |
+| Search mail | Ctrl+F | ⌥⌘F |
+| Find in message; next, previous | Ctrl+Shift+F; Ctrl+G, Ctrl+Shift+G | ⌘F; ⌘G, ⇧⌘G |
+| List filter on or off | menu | ⌘L ✓ |
+| Favorite place 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 |
+| Move to favorite 1 to 9 | Move to… lists them first | ⌃⌘1 to ⌃⌘9 |
+| Next, previous message | Alt+Down, Alt+Up (Geary's Ctrl+comma is Preferences) | ↓, ↑ |
+| Page the message | Space, Shift+Space | Space, ⇧Space |
+| Open in window | Enter | Return |
+| Areas: sidebar, list, message, composer | Alt+1 to Alt+4 | Tab, ⇧Tab (the system's) |
+| Show headers; original | menu | ⇧⌘H; ⌥⌘U |
+| Text bigger, smaller, normal | Ctrl+plus, Ctrl+minus, Ctrl+0 | ⌘+, ⌘−, ⌥⌘0 |
+| **Composer** | | |
+| Send | Ctrl+Return | ⇧⌘D ✓, ⌘Return |
+| Attach | Ctrl+T, Ctrl+O | ⇧⌘A ✓ |
+| Show Cc; Bcc | Ctrl+Shift+C; Ctrl+Shift+B | ⌥⌘C; ⌥⌘B ✓ |
+| Bold, Italic, Underline, Strikethrough | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X | ⌘B, ⌘I, ⌘U, ⇧⌘X |
+| Link… | Ctrl+L | ⌘K |
+| Quote level less, more | Ctrl+[, Ctrl+] | ⌘[, ⌘] (Format menu) |
+| Plain text | menu | ⇧⌘T ✓ |
+| Pop out a reply | Ctrl+D | menu |
+| Delete draft | Ctrl+Shift+Delete | ⌘⌫ |
+| **Calendar** | | |
+| New event | Ctrl+N | ⌘N ✓ |
+| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 ✓ |
+| Agenda (narrow only) | automatic | none |
+| Today | Ctrl+T, Home | ⌘T ✓ |
+| Go to date | Ctrl+Shift+T | ⇧⌘T ✓ |
+| Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ ✓ |
+| Edit event; Get Info | Enter (popover), Ctrl+E (form) | ⌘E ✓; ⌘I ✓ |
+| Duplicate | menu | ⌘D |
+| Move event earlier, later | Shift+Alt+arrows (unverified free) | ⌃⌥ arrows ✓ |
+| Join meeting | Ctrl+J | ⌘J |
+| Refresh | F5, Ctrl+R | ⌘R ✓ |
+| New calendar subscription | menu | ⌥⌘S ✓ |
+| Toggle selected calendar; only this one | Space; Ctrl+click | Space ✓; ⌥⌘-click ✓ |
+| Zoom hours | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− ✓ |
+| Search | Ctrl+F | ⌘F ✓ |
+| Save the form | Ctrl+S | changes save as made |
+| **Contacts** | | |
+| New contact | Ctrl+N | ⌘N ✓ |
+| New group | Ctrl+Shift+N | ⇧⌘N ✓ (Contacts.app: New List) |
+| Edit; finish | Edit button; Ctrl+Return | ⌘L ✓; ⌘S ✓ |
+| Next, previous card | Down, Up in the list | ⌘], ⌘[ ✓ |
+| Merge selected | menu | ⇧⌘L ✓ |
+| New message to the contact | Ctrl+Shift+M | menu |
+| Import | menu | ⌘O ✓ |
+| Delete | Ctrl+Delete | ⌘⌫ |
+
+## States
+
+Show what is there, say what is awaited, never block.
+- **Empty:** a status page with the place's icon and a plain title: "No Messages" (or "No Mail" on the Mac, Mail's
+  word), "No Message Selected" with the place's counts, "3 Messages Selected", "No Events", "No Contacts" with New
+  Contact…, "No Card Selected", "No Results" with "Search All Mailboxes" when the scope was narrow.
+- **Loading:** what the store has draws at once. A list waiting for its first page shows a spinner in its place
+  (GNOME after 300 ms so fast answers do not flash); more rows load with a spinner row at the foot; a message body
+  waiting shows its head at once and a spinner where the body goes. Never a full-window spinner, never skeleton rows.
+- **Offline:** said once per window: "Offline. Changes are sent when Cera is back online." with when the mail shown
+  was fetched. Actions still apply at once and queue, each queued item with a clock and "Waiting to send". What
+  Proton must decide (sending, invitations, events with invitees, other occurrences) is refused offline with the
+  reason, never queued to surprise later.
+- **Proton slow or refusing:** "Proton asked Cera to wait. Trying again at 14:05", no repeated attempts in the
+  person's face; in maintenance, the same with no button; Proton refusing this version: "Proton no longer accepts this
+  version of Cera" with Update.
+- **One item failed:** undone in place, with its reason and Retry (a message: Retry, Edit, Delete; an event: Try
+  Again, Undo Change).
+- **Signed out:** as "Sign-in and accounts". **No keyring:** Cera keeps nothing and signs in each time, and says so.
+  On KDE Plasma the keyring is KWallet's, which may ask to make a wallet the first time.
+- **On GNOME:** window-level state in one `AdwBanner` (the most pressing); one item's result in a toast with Undo or
+  Retry; empty panes as `AdwStatusPage`.
+- **On the Mac:** notices as rows in the list's first section and lines at the sidebar's foot, no banners or toasts
+  (the family's macOS 27 look); empty panes as `ContentUnavailableView`; failures in the item's row or popover.
+
+## Facts this design rests on
+
+Checked on 2026-12-26:
+- **`AdwSidebar`** is new in libadwaita 1.9, prefix and suffix in 1.10; it has sections, context menus and drop
+  targets; its documentation shows no nesting, collapsible sections or check buttons (libadwaita's API docs). So
+  Mail and Calendar keep custom sidebars, and the 1.8 floor holds.
+- **Proton Mail's Categories** (Primary, Social, Promotions, Newsletters, Transactions, Updates; Primary always on,
+  Transactions and Updates off by default) launched in August 2026, on the web and mobile apps (Proton's support page
+  and blog; It's FOSS, AlternativeTo). **Unverified:** that the SDK exposes them.
+- **Proton Calendar's booking pages** exist on paid plans (one page on Mail Essentials, Plus, Unlimited, Duo, Family;
+  25 on Workspace and Meet Professional), made in the web calendar's sidebar, links under
+  `calendar.proton.me/bookings#` (Proton's support page). **Unverified:** an API Cera can read them from.
+- **Apple Mail on the Mac has categories** since macOS 15.4, shown with View ▸ Show Mail Categories (Apple's Mail
+  guide).
+- **Mac keys** marked ✓ in the table were read on Apple's Mail, Calendar and Contacts keyboard-shortcut pages, which
+  offer macOS 27 first without stating it. They brought in Calendar.app's ⌘R, ⌘I, ⌥⌘I and ⌃⌥-arrows, Mail's ⌘L and
+  ⌘0, and Contacts' ⇧⌘L and ⌘[ ⌘]; they showed Mail's ⌥⌘I (append messages) and ⌃⌘L (apply rules), which Cera
+  reuses as it has neither command. Not on those pages, so **unverified:** Mail's ⌘1 to ⌘9, ⌃⌘1 to ⌃⌘9, ⌥⌘F, ⇧⌘L,
+  ⇧⌘H, ⌥⌘U, ⌥⌘C, and Calendar.app's ⌥⌘N.
+- **The Notification portal** has `display-hint` with `hide-content-on-lock-screen` since its version 2, and no
+  calendar category (only `alarm.ringing` and others), so reminders take high priority instead. **Unverified:**
+  whether GNOME 50's Shell honours the hint. **The Background portal's** `SetStatus` (version 2) takes at most 96
+  characters.
