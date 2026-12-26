@@ -317,7 +317,8 @@ impl OpenAccount {
 
     /// Deletes the event `event_id`, every occurrence of it. A series' single edits stay; deleting the series with
     /// them is [`Self::delete_occurrences`] with [`Occurrences::All`]. An event with attendees that the person
-    /// organizes is cancelled for them first, by mail, as the web calendar cancels it (`getDeleteEventActions`).
+    /// organizes is cancelled for them first, by mail, as the web calendar cancels it (`getDeleteEventActions`); an
+    /// invitation they had said yes or maybe to is declined first.
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
         let bootstrap = self.bootstrap(calendar_id).await?;
         let kept = {
@@ -329,7 +330,7 @@ impl OpenAccount {
             None => self.stored_event(calendar_id, event_id).await?,
         };
         if invite::has_attendees(&raw) {
-            self.cancel_invited(&bootstrap, raw).await?;
+            self.before_delete(&bootstrap, raw).await?;
         }
         self.sync_all(calendar_id, &bootstrap, vec![delete_item(event_id)]).await?;
         Ok(())

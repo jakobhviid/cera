@@ -18,7 +18,7 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use jiff::Zoned;
 use jiff::civil::Date;
-use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent, ProtonCalendar as _};
+use mail_calendar_api_v1::{CalendarAttendeeStatus, CalendarBootstrap, CalendarEvent, ProtonCalendar as _};
 use mail_core_api::services::proton::PrivateEmail;
 use mail_core_common::models::{Address, ModelIdExtension as _};
 use mail_crypto_inbox::keys::{PackageCryptoType, SendPreferences};
@@ -114,6 +114,8 @@ enum Kind {
     Invitation,
     Update,
     Cancellation,
+    /// An attendee's answer to the organizer; the event holds that attendee alone.
+    Reply,
 }
 
 impl OpenAccount {
@@ -148,7 +150,7 @@ impl OpenAccount {
         let preferences = mail_common::ics_send_preferences(self.context(), pgp, &emails).await.map_err(sdk)?;
         let added = proton_attendees(pgp, &opened.session_key, &preferences)?;
         let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
-        let ics = self.invite_ics(&event, ical::Method::Request, &shared_id, Some(exported(&opened.session_key))).await?;
+        let ics = self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key)).await?;
         self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, &ics).await?;
 
         let statuses = HashMap::new();
@@ -230,13 +232,13 @@ impl OpenAccount {
         // The mails first, as the web calendar sends them: if one fails, the event stays as it was.
         if !removed.is_empty() {
             let preferences = mail_common::ics_send_preferences(self.context(), pgp, &removed).await.map_err(sdk)?;
-            let ics = self.invite_ics(&previous, ical::Method::Cancel, &shared_id, None).await?;
+            let ics = self.invite_ics(&previous, ical::Method::Cancel, vec![shared_line(&shared_id)]).await?;
             self.send_mail(pgp, bootstrap, preferences, Kind::Cancellation, &previous, None, &ics).await?;
         }
         let request = if kept.is_empty() && added.is_empty() || !changed && added.is_empty() {
             None
         } else {
-            Some(self.invite_ics(&event, ical::Method::Request, &shared_id, Some(exported(&opened.session_key))).await?)
+            Some(self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key)).await?)
         };
         if let (Some(ics), true, false) = (&request, changed, kept.is_empty()) {
             let preferences = mail_common::ics_send_preferences(self.context(), pgp, &kept).await.map_err(sdk)?;
@@ -263,16 +265,18 @@ impl OpenAccount {
         Ok(())
     }
 
-    /// Mails a cancellation to each attendee of the stored event `raw` the person organizes, before it is deleted
-    /// (`getDeleteEventActions`), its SEQUENCE one up. One the person was invited to is left to its invitation.
-    pub(super) async fn cancel_invited(&self, bootstrap: &CalendarBootstrap, raw: Value) -> Result<(), MailError> {
+    /// What goes before the stored event `raw`, which has attendees, is deleted (`getDeleteEventActions`): a
+    /// cancellation mailed to each attendee of one the person organizes, its SEQUENCE one up; for one they were
+    /// invited to and had said yes or maybe to, a decline to its organizer (`EventPopover`'s
+    /// `sendCancellationNotice`), unless it was cancelled.
+    pub(super) async fn before_delete(&self, bootstrap: &CalendarBootstrap, raw: Value) -> Result<(), MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let keys = Keys::unlock(self, &pgp, bootstrap).await?;
         let organizer = self.organizer(bootstrap).await?;
         let stored: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
         let mut event = keys.decrypt(self, &pgp, bootstrap, &stored).await?;
         if !organizer.organizes(&event) {
-            return Ok(());
+            return self.decline_invited(&pgp, bootstrap, &organizer, &stored, &raw, event).await;
         }
         let emails: Vec<String> = event.attendees.iter().filter_map(|attendee| email_of(&attendee.address)).collect();
         if emails.is_empty() {
@@ -282,8 +286,55 @@ impl OpenAccount {
         event.sequence = Some(ical::Sequence::from(sequence + 1));
         let shared_id = raw["SharedEventID"].as_str().unwrap_or_default();
         let preferences = mail_common::ics_send_preferences(self.context(), &pgp, &emails).await.map_err(sdk)?;
-        let ics = self.invite_ics(&event, ical::Method::Cancel, shared_id, None).await?;
+        let ics = self.invite_ics(&event, ical::Method::Cancel, vec![shared_line(shared_id)]).await?;
         self.send_mail(&pgp, bootstrap, preferences, Kind::Cancellation, &event, None, &ics).await
+    }
+
+    /// Declines an invitation the person had said yes or maybe to, before it is removed: a reply to its organizer
+    /// (`METHOD:REPLY`, `PARTSTAT=DECLINED`), then the answer at Proton, as the web calendar does both.
+    async fn decline_invited<P: PGPProviderSync>(
+        &self,
+        pgp: &P,
+        bootstrap: &CalendarBootstrap,
+        own: &Organizer,
+        stored: &CalendarEvent,
+        raw: &Value,
+        event: ical::VEvent,
+    ) -> Result<(), MailError> {
+        if event.status == Some(ical::Status::Cancelled) {
+            return Ok(());
+        }
+        let Some(mine) = event
+            .attendees
+            .iter()
+            .find(|attendee| email_of(&attendee.address).is_some_and(|email| email.eq_ignore_ascii_case(&own.email)))
+        else {
+            return Ok(());
+        };
+        let token = mine.x_pm_token.as_ref().map(|token| token.as_str().to_owned()).unwrap_or_default();
+        let Some(kept) = stored.attendees.iter().find(|attendee| attendee.token.to_string() == token) else {
+            return Ok(());
+        };
+        if !matches!(kept.status, CalendarAttendeeStatus::Yes | CalendarAttendeeStatus::Maybe) {
+            return Ok(());
+        }
+        let Some(to) = event.organizer.as_ref().and_then(|organizer| email_of(&organizer.address)) else {
+            return Ok(());
+        };
+        let mut reply = event.clone();
+        reply.attendees = vec![ical::Attendee::from(mine.address.clone()).with_partstat(ical::PartStat::Declined)];
+        let mut lines = Vec::new();
+        if raw["IsProtonProtonInvite"].as_u64() == Some(1) || raw["IsProtonProtonInvite"] == true {
+            lines.push("X-PM-PROTON-REPLY;VALUE=BOOLEAN:TRUE".to_owned());
+        }
+        let ics = self.invite_ics(&reply, ical::Method::Reply, lines).await?;
+        let preferences = mail_common::ics_send_preferences(self.context(), pgp, &[to]).await.map_err(sdk)?;
+        self.send_mail(pgp, bootstrap, preferences, Kind::Reply, &reply, None, &ics).await?;
+        self.context()
+            .session()
+            .update_calendar_event_attendee_status(&stored.calendar_id, &stored.id, &kept.id, CalendarAttendeeStatus::No, &Zoned::now())
+            .await
+            .map_err(sdk)
     }
 
     /// Opens the stored event `raw` for its organizer to change; one the person was invited to is refused.
@@ -338,17 +389,26 @@ impl OpenAccount {
         Ok(Canonical(found))
     }
 
-    /// The `invite.ics` of `event` for `method` (`createInviteIcs`): with its zones; a request with the whole event,
-    /// its attendees as kept, and the shared ID and session key Proton's apps take it in by; a cancellation with
-    /// what names the event alone.
-    async fn invite_ics(
-        &self,
-        event: &ical::VEvent,
-        method: ical::Method,
-        shared_id: &str,
-        session_key: Option<String>,
-    ) -> Result<String, MailError> {
-        let mut part = if method == ical::Method::Cancel {
+    /// The `invite.ics` of `event` for `method` (`createInviteIcs`), with its zones and the `lines` Proton's apps
+    /// read it by: a request with the whole event and its attendees as kept; a cancellation or a reply with what
+    /// names the event alone, a reply with the one answering (in `event`) and its stamp kept.
+    async fn invite_ics(&self, event: &ical::VEvent, method: ical::Method, lines: Vec<String>) -> Result<String, MailError> {
+        let mut part = if method == ical::Method::Reply {
+            let mut part = ical::VEvent::default();
+            part.uid.clone_from(&event.uid);
+            part.dtstart.clone_from(&event.dtstart);
+            part.dtend.clone_from(&event.dtend);
+            part.sequence.clone_from(&event.sequence);
+            part.recurrence_id.clone_from(&event.recurrence_id);
+            part.organizer.clone_from(&event.organizer);
+            part.rrule.clone_from(&event.rrule);
+            part.exdates.clone_from(&event.exdates);
+            part.location.clone_from(&event.location);
+            part.summary.clone_from(&event.summary);
+            part.dtstamp.clone_from(&event.dtstamp);
+            part.attendees.clone_from(&event.attendees);
+            part
+        } else if method == ical::Method::Cancel {
             let mut part = ical::VEvent::default();
             part.uid.clone_from(&event.uid);
             part.dtstart.clone_from(&event.dtstart);
@@ -369,7 +429,9 @@ impl OpenAccount {
         if part.summary.is_none() {
             part.summary = Some(ical::Summary::from(ical::Text::new("")));
         }
-        part.dtstamp = Some(now_stamp()?);
+        if method != ical::Method::Reply || part.dtstamp.is_none() {
+            part.dtstamp = Some(now_stamp()?);
+        }
         let zones: Vec<&str> = [part.dtstart.as_ref().map(|start| &start.value), part.dtend.as_ref().map(|end| &end.value)]
             .into_iter()
             .flatten()
@@ -390,11 +452,7 @@ impl OpenAccount {
             ical::ValidatedVCalendar::Clean(calendar) => calendar.to_string(),
             ical::ValidatedVCalendar::Dirty(calendar) => calendar.to_string(),
         };
-        let mut extra = vec![format!("X-PM-SHARED-EVENT-ID:{shared_id}")];
-        if let Some(key) = session_key {
-            extra.push(format!("X-PM-SESSION-KEY:{key}"));
-        }
-        let extra: String = extra.iter().map(|line| folded(line)).collect();
+        let extra: String = lines.iter().map(|line| folded(line)).collect();
         Ok(text.replacen("END:VEVENT\r\n", &format!("{extra}END:VEVENT\r\n"), 1))
     }
 
@@ -410,7 +468,11 @@ impl OpenAccount {
         before: Option<&ical::VEvent>,
         ics: &str,
     ) -> Result<(), MailError> {
-        let method = if kind == Kind::Cancellation { "cancel" } else { "request" };
+        let method = match kind {
+            Kind::Cancellation => "cancel",
+            Kind::Reply => "reply",
+            Kind::Invitation | Kind::Update => "request",
+        };
         let subject = subject(kind, event)?;
         let body = body(kind, event, before)?;
         let address = &bootstrap.member().address_id;
@@ -490,9 +552,13 @@ fn says_otherwise(previous: &ical::VEvent, event: &ical::VEvent) -> bool {
         || previous.rrule != event.rrule
 }
 
-/// A session key as an `invite.ics` carries it.
-fn exported<K: mail_crypto_inbox::proton_crypto::crypto::SessionKey>(key: &K) -> String {
-    BASE64_STANDARD.encode(key.export())
+/// The lines Proton's apps take an invitation in by: the event's shared ID and its session key.
+fn request_lines<K: mail_crypto_inbox::proton_crypto::crypto::SessionKey>(shared_id: &str, key: &K) -> Vec<String> {
+    vec![shared_line(shared_id), format!("X-PM-SESSION-KEY:{}", BASE64_STANDARD.encode(key.export()))]
+}
+
+fn shared_line(shared_id: &str) -> String {
+    format!("X-PM-SHARED-EVENT-ID:{shared_id}")
 }
 
 /// One content line folded at 75 octets, as RFC 5545 asks, with its line end.
@@ -514,14 +580,16 @@ fn folded(line: &str) -> String {
 /// The web calendar's subject (`generateEmailSubject`).
 fn subject(kind: Kind, event: &ical::VEvent) -> Result<String, MailError> {
     let what = match kind {
-        Kind::Invitation => "Invitation for an event",
+        Kind::Invitation | Kind::Reply => "Invitation for an event",
         Kind::Update => "Update for an event",
         Kind::Cancellation => "Cancellation of an event",
     };
-    Ok(match when(event)? {
-        When::AllDay { first, .. } => format!("{what} on {}", day(first)),
+    let subject = match when(event)? {
+        When::AllDay { first, last } if first == last => format!("{what} on {}", day(first)),
+        When::AllDay { first, .. } => format!("{what} starting on {}", day(first)),
         When::Timed { start, .. } => format!("{what} starting on {}", moment(&start)),
-    })
+    };
+    Ok(if kind == Kind::Reply { format!("Re: {subject}") } else { subject })
 }
 
 /// The web calendar's plain-text body (`generateEmailBody`).
@@ -534,6 +602,10 @@ fn body(kind: Kind, event: &ical::VEvent, before: Option<&ical::VEvent>) -> Resu
     let time = time_text(&when(event)?);
     Ok(match (kind, before) {
         (Kind::Cancellation, _) => format!("{named} was canceled."),
+        (Kind::Reply, _) => {
+            let by = event.attendees.first().and_then(|attendee| email_of(&attendee.address)).unwrap_or_default();
+            format!("{by} declined your invitation to {named}")
+        }
         (Kind::Update, Some(before)) => {
             let mut changed = Vec::new();
             if title(before) != title(event) {

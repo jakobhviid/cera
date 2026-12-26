@@ -206,7 +206,9 @@ attachments are cleared when the core opens and closes.
   Proton put A's invitation in B's calendar by itself, B answered yes with `cera-dev answer-invitation`, and A's
   event read B's yes back; deleted by A, B's copy stayed marked cancelled (`EventOccurrence::cancelled`, as the web
   calendar strikes it through) until B removed it. To check: the web calendar showing the event with its attendees.
-  Left: removing an invitation not yet declined should decline it first, as the web calendar does; one occurrence of a series with attendees (refused, as the web
+  Removing an invitation the person had said yes or maybe to declines it first, as the web calendar does (a
+  `METHOD:REPLY` to the organizer, then the answer at Proton): tried live (B said yes, then removed it; A got the
+  decline and read B's no). Left: one occurrence of a series with attendees (refused, as the web
   calendar changes such a series as a whole), an outside attendee's answer by mail (`REPLY`, applied by the
   organizer's client), moving an event with attendees (refused, as the web calendar refuses it).
   Calendars made the same day (`create_calendar`, `create_first_calendar`, as the web calendar: the calendar for the
