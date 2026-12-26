@@ -2,8 +2,11 @@
 //! folders as a tree, and their labels, each with its count. Read from the SDK's store, so listing asks Proton
 //! nothing; the event loop keeps the counts current.
 
+use std::time::Duration;
+
 use mail_action_queue::observers::ActionAwaiter;
 use mail_common::Sidebar;
+use mail_common::models::ConversationCounter;
 use mail_common::actions::labels::{Create, Delete, Update};
 use mail_core_common::datatypes::{LabelType, LocalLabelId, WellKnownLabelColor};
 use mail_core_common::models::Label;
@@ -289,6 +292,29 @@ impl OpenAccount {
             .map_err(sdk)?
             .ok_or_else(|| MailError::Sdk(format!("the new {name} is not in the store")))?;
         Ok(Created { id: label.id().as_u64(), pending: Pending::new(finished, queued.id, failed::<Create>) })
+    }
+
+    /// Waits until Proton has a place just made and mail can be moved or labelled into it, and gives its ID. The SDK
+    /// makes a place's counters only from Proton's event telling of it, and moving or labelling mail into a place
+    /// with none fails in the store ("Failed to apply destination label"): when that event has not come yet, the
+    /// account catches up once, a poll the event loop would make a little later anyway.
+    pub async fn made(&self, created: Created, wait: Duration) -> Result<u64, MailError> {
+        let id = created.id;
+        created.pending.done(wait).await?;
+        if !self.counts(id).await? {
+            self.catch_up(wait).await?;
+            if !self.counts(id).await? {
+                return Err(MailError::Sdk("Proton has not told of the new place yet".into()));
+            }
+        }
+        Ok(id)
+    }
+
+    /// Whether the SDK keeps counts for the place `id`.
+    async fn counts(&self, id: u64) -> Result<bool, MailError> {
+        let tether = self.context().user_stash().connection();
+        let counter = ConversationCounter::load(LocalLabelId::from(id), &tether).await.map_err(sdk)?;
+        Ok(counter.is_some())
     }
 
     /// Renames, recolours or moves a folder (to the top when `parent` is `None`).

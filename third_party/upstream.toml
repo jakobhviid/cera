@@ -73,6 +73,17 @@ how = "follows"
 # The quote and signature the SDK writes into a new draft, and the HTML parser it pins.
 paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
 
+[[uses]]
+cera = "shared/cera-core/src/pickers.rs"
+source = "sdk"
+how = "follows"
+# Which places a move offers from where the rows are (not their own place; no Inbox or Spam for messages moved out of
+# Sent), and a label's state over several rows, as the SDK works them out for Proton's apps.
+paths = [
+    "project/mail/rust/mail/mail-common/src/actions/available_action/move_to.rs",
+    "project/mail/rust/mail/mail-common/src/actions/available_action/label_as_action.rs",
+]
+
 # WebClients: what Cera ports or follows.
 
 [[uses]]

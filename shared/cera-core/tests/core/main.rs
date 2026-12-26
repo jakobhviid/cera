@@ -9,6 +9,7 @@ mod bodies;
 mod calendar;
 mod contacts;
 mod mail;
+mod pickers;
 mod places;
 mod senders;
 mod settings;

@@ -27,6 +27,7 @@ pub mod links;
 pub mod mail;
 pub mod notify;
 pub mod pace;
+pub mod pickers;
 mod scroll;
 pub mod places;
 pub mod problem;
