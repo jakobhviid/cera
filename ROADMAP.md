@@ -193,8 +193,20 @@ attachments are cleared when the core opens and closes.
   organizer): the states unit-tested; for lab account A, Proton's reminder mail of an event with an email reminder
   read with `cera-dev invitation` (its title, times, calendar, a reminder of an event to come; the message's body
   and pictures as opening it fetches, then the calendar's bootstrap and the event). To check: answering a real
-  invitation (`cera-dev answer-invitation`), which needs lab B to invite lab A from Proton's web calendar until
-  Cera sends invitations itself. Left: events with attendees (sending invitations, Cera's own).
+  invitation (`cera-dev answer-invitation`), which needs a calendar for the one invited (below).
+  Events with attendees the same day (`EventFields::attendees`, `Invitee`; `cera_core::calendar::edit`'s `invite`,
+  as the web calendar: the event made alone, the invitation mailed, the attendees added with their tokens and the
+  session key sealed to each Proton attendee; on a change an update, invitation or cancellation to each as it
+  concerns them, a new time asking everyone again; a cancellation before a delete; the mails through the SDK's direct
+  send, patch 0012): tested against the fake (a Proton and an outside attendee invited, the outside one taken off,
+  the event deleted), and live from lab account A to lab account B with `cera-dev create-event`, `update-event`,
+  `delete-event` (B got the invitation, the update and the cancellation, and B's `cera-dev invitation` read each
+  through the SDK, the last as cancelled; an invited create costs the bootstrap, two syncs, one canonical lookup, one
+  key lookup per attendee, the zones and the send). To check: answering it, and the web calendar showing the event
+  with its attendees, both waiting for a calendar for lab account B, which Proton makes when its web calendar is
+  first opened (or Cera makes calendars: left). Left: one occurrence of a series with attendees (refused, as the web
+  calendar changes such a series as a whole), an outside attendee's answer by mail (`REPLY`, applied by the
+  organizer's client), moving an event with attendees (refused, as the web calendar refuses it).
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting

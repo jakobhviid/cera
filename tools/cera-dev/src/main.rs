@@ -63,14 +63,17 @@ usage:
   cera-dev week <account> [<from> <days>]
                                 this week's occurrences in every calendar, in the local zone,
                                 or those of <days> days from the day <from>
-  cera-dev create-event <account> <calendar> <title> <start> <end> [rule] [reminders]
+  cera-dev create-event <account> <calendar> <title> <start> <end> [rule] [reminders] [attendees]
                                 makes an event: 2026-12-28T10:00[Europe/Copenhagen] (or in the
                                 local zone without one), or 2026-12-28 for all day; a rule as
                                 FREQ=WEEKLY (or -), reminders as minutes before, @ for by email: 15,1440@
+                                (or -), attendees as addresses, ? after one for optional: a@x,b@y?
+                                (each is mailed the invitation)
   cera-dev event <account> <calendar> <event>
                                 what an event says
-  cera-dev update-event <account> <calendar> <event> <title> <start> <end>
-                                changes an event the same way
+  cera-dev update-event <account> <calendar> <event> <title> <start> <end> [attendees]
+                                changes an event the same way (its attendees kept unless given, - for
+                                none; each mailed the update, invitation or cancellation it makes)
   cera-dev delete-event <account> <calendar> <event>
                                 deletes an event
   cera-dev move-event <account> <calendar> <event> <to calendar>
@@ -178,17 +181,23 @@ fn main() -> ExitCode {
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
-            run(create_event(account, calendar, None, title, start, end, None, None))
+            run(create_event(account, calendar, None, title, start, end, None, None, None))
         }
         ["create-event", account, calendar, title, start, end, rule] => {
-            run(create_event(account, calendar, None, title, start, end, Some(rule), None))
+            run(create_event(account, calendar, None, title, start, end, Some(rule), None, None))
         }
         ["create-event", account, calendar, title, start, end, rule, reminders] => {
-            run(create_event(account, calendar, None, title, start, end, Some(rule), Some(reminders)))
+            run(create_event(account, calendar, None, title, start, end, Some(rule), Some(reminders), None))
+        }
+        ["create-event", account, calendar, title, start, end, rule, reminders, attendees] => {
+            run(create_event(account, calendar, None, title, start, end, Some(rule), Some(reminders), Some(attendees)))
         }
         ["event", account, calendar, event] => run(show_event(account, calendar, event)),
         ["update-event", account, calendar, event, title, start, end] => {
-            run(create_event(account, calendar, Some(event), title, start, end, None, None))
+            run(create_event(account, calendar, Some(event), title, start, end, None, None, None))
+        }
+        ["update-event", account, calendar, event, title, start, end, attendees] => {
+            run(create_event(account, calendar, Some(event), title, start, end, None, None, Some(attendees)))
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
         ["move-event", account, calendar, event, to] => run(move_event(account, calendar, event, to)),
@@ -737,8 +746,9 @@ async fn create_event(
     end: &str,
     rule: Option<&str>,
     reminders: Option<&str>,
+    attendees: Option<&str>,
 ) -> Result<(), String> {
-    use cera_core::calendar::{EventFields, When};
+    use cera_core::calendar::{EventFields, Invitee, When};
     let when = match (day(start), day(end)) {
         (Some(first), Some(last)) => When::AllDay { first, last },
         _ => When::Timed { start: zoned(start)?, end: zoned(end)? },
@@ -749,7 +759,7 @@ async fn create_event(
         description: String::new(),
         when,
         repeat: rule.filter(|rule| *rule != "-").map(str::to_owned),
-        reminders: reminders.map(|all| {
+        reminders: reminders.filter(|all| *all != "-").map(|all| {
             all.split(',')
                 .filter_map(|one| {
                     let by_email = one.ends_with('@');
@@ -758,9 +768,23 @@ async fn create_event(
                 })
                 .collect()
         }),
+        attendees: attendees
+            .filter(|all| *all != "-")
+            .map(|all| {
+                all.split(',')
+                    .filter(|one| !one.is_empty())
+                    .map(|one| Invitee { optional: one.ends_with('?'), ..Invitee::new(one.trim_end_matches('?')) })
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     let core = open().await?;
     let account = open_account(&core, which).await?;
+    let mut fields = fields;
+    if let (Some(event), None) = (event, attendees) {
+        // A change that names no attendees keeps those the event has.
+        fields.attendees = account.event(calendar, event).await.map_err(|error| error.to_string())?.attendees;
+    }
     match event {
         None => println!("{}", account.create_event(calendar, &fields).await.map_err(|error| error.to_string())?),
         Some(event) => account.update_event(calendar, event, &fields).await.map_err(|error| error.to_string())?,

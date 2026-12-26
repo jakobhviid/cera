@@ -3,8 +3,11 @@
 //! `PUT calendar/v1/{id}/events/sync` with the event split into Proton's parts, each signed with the calendar
 //! member's address key, the private ones encrypted with the event's session key, which the calendar's key opens.
 //!
-//! Events with attendees are changed through invitations, which travel as mail; Cera does not change them yet.
+//! An event with attendees is the organizer's: made, changed and deleted with the invitations, updates and
+//! cancellations mailed to them as the web calendar mails them (`invite`). One the person was invited to is answered
+//! from its invitation (`crate::invitations`), not changed here.
 
+mod invite;
 mod series;
 pub use series::Occurrences;
 
@@ -49,6 +52,26 @@ pub struct EventFields {
     pub repeat: Option<String>,
     /// Its own reminders, or `None` for the calendar's defaults.
     pub reminders: Option<Vec<Reminder>>,
+    /// Those invited, the person organizing it. Saving the event mails each the invitation, update or cancellation
+    /// that the change makes.
+    pub attendees: Vec<Invitee>,
+}
+
+/// Someone invited to an event, as its organizer sees them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invitee {
+    pub email: String,
+    /// Optional rather than required.
+    pub optional: bool,
+    /// Their answer so far; Proton keeps it, and saving leaves it as it is.
+    pub answer: Option<crate::invitations::Answer>,
+}
+
+impl Invitee {
+    /// A required attendee who has not answered.
+    pub fn new(email: impl Into<String>) -> Self {
+        Self { email: email.into(), optional: false, answer: None }
+    }
 }
 
 /// One reminder of an event.
@@ -108,6 +131,9 @@ impl OpenAccount {
         event.status = Some(ical::Status::Confirmed);
         event.sequence = Some(ical::Sequence::from(0));
         written(&mut event, fields)?;
+        if !fields.attendees.is_empty() {
+            return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;
+        }
         let item = create_item(&pgp, &keys, &event, reminders_json(fields.reminders.as_ref()), false)?;
         let answers = self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
         made(&answers)
@@ -165,6 +191,7 @@ fn fields_of(vevent: &ical::VEvent, raw: &Value) -> Result<EventFields, MailErro
         when: when(vevent)?,
         repeat: vevent.rrule.clone().map(rule_text),
         reminders,
+        attendees: invite::invitees(vevent, raw),
     })
 }
 
@@ -176,6 +203,9 @@ impl OpenAccount {
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
         let raw = self.stored_event(calendar_id, event_id).await?;
+        if !fields.attendees.is_empty() || invite::has_attendees(&raw) {
+            return self.update_invited(calendar_id, &bootstrap, &pgp, &keys, raw, fields).await;
+        }
         let opened = self.open_event(&pgp, &keys, &bootstrap, raw, "changing an event with attendees").await?;
         self.rewrite(calendar_id, &bootstrap, &pgp, &keys, opened, fields, None).await
     }
@@ -201,35 +231,37 @@ impl OpenAccount {
             // A changed occurrence stays one occurrence.
             event.rrule = None;
         }
-        // As the web calendar (`withVeventSequence`, `dtstamp.ts`): a new time is a new version of the event, and
-        // any change to what it says is stamped anew.
-        let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend || event.rrule != previous.rrule;
-        if event.rrule != previous.rrule {
-            // The exceptions name occurrences of the old rule.
-            event.exdates.clear();
-        }
-        let old_sequence = previous.sequence.as_ref().map_or(0, |sequence| sequence.value);
-        event.sequence = Some(ical::Sequence::from(if moved { old_sequence + 1 } else { old_sequence }));
-        if event != previous {
-            event.dtstamp = Some(now_stamp()?);
-        }
-        let mut items = Vec::new();
-        if moved && previous.rrule.is_some() {
-            let series_id = opened.raw["ID"].as_str().unwrap_or_default().to_owned();
-            let asked = match chain {
-                Some(_) => Vec::new(),
-                None => self.chain(calendar_id, &uid_text(&previous)).await?,
-            };
-            for edit in chain.unwrap_or(&asked) {
-                if edit.id != series_id && edit.recurrence_id {
-                    items.push(delete_item(&edit.id));
-                }
-            }
-        }
+        let moved = versioned(&previous, &mut event)?;
+        let mut items = if moved { self.lost_edits(calendar_id, &previous, &opened.raw, chain).await? } else { Vec::new() };
         // The event's session key stays, so the key packet Proton keeps still opens the new parts.
         items.push(update_item(pgp, keys, opened, &event, reminders_json(fields.reminders.as_ref()))?);
         self.sync_all(calendar_id, bootstrap, items).await?;
         Ok(())
+    }
+
+    /// The deletes of a series' single edits once its time or rule changed (none for an event that does not repeat):
+    /// they name occurrences it no longer has. `chain` is the series' chain, if it was asked for already.
+    async fn lost_edits(
+        &self,
+        calendar_id: &str,
+        previous: &ical::VEvent,
+        raw: &Value,
+        chain: Option<&[Linked]>,
+    ) -> Result<Vec<Value>, MailError> {
+        if previous.rrule.is_none() {
+            return Ok(Vec::new());
+        }
+        let series_id = raw["ID"].as_str().unwrap_or_default();
+        let asked = match chain {
+            Some(_) => Vec::new(),
+            None => self.chain(calendar_id, &uid_text(previous)).await?,
+        };
+        Ok(chain
+            .unwrap_or(&asked)
+            .iter()
+            .filter(|edit| edit.id != series_id && edit.recurrence_id)
+            .map(|edit| delete_item(&edit.id))
+            .collect())
     }
 
     /// Moves the event `event_id` from the calendar `from` to the calendar `to`, as the web calendar does
@@ -284,9 +316,21 @@ impl OpenAccount {
     }
 
     /// Deletes the event `event_id`, every occurrence of it. A series' single edits stay; deleting the series with
-    /// them is [`Self::delete_occurrences`] with [`Occurrences::All`].
+    /// them is [`Self::delete_occurrences`] with [`Occurrences::All`]. An event with attendees that the person
+    /// organizes is cancelled for them first, by mail, as the web calendar cancels it (`getDeleteEventActions`).
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
         let bootstrap = self.bootstrap(calendar_id).await?;
+        let kept = {
+            let mut tether = self.context().user_stash().connection();
+            store::kept_event(&mut tether, calendar_id, event_id).await?
+        };
+        let raw = match kept {
+            Some(raw) => raw,
+            None => self.stored_event(calendar_id, event_id).await?,
+        };
+        if invite::has_attendees(&raw) {
+            self.cancel_invited(&bootstrap, raw).await?;
+        }
         self.sync_all(calendar_id, &bootstrap, vec![delete_item(event_id)]).await?;
         Ok(())
     }
@@ -458,6 +502,22 @@ struct Answer {
     event: Option<Value>,
 }
 
+/// Makes `event` a new version of `previous`, as the web calendar does (`withVeventSequence`, `dtstamp.ts`): a new
+/// time or rule is a new SEQUENCE, and any change to what it says is stamped anew. A new rule drops the exceptions,
+/// which name occurrences of the old one. Gives whether the time or rule changed.
+fn versioned(previous: &ical::VEvent, event: &mut ical::VEvent) -> Result<bool, MailError> {
+    let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend || event.rrule != previous.rrule;
+    if event.rrule != previous.rrule {
+        event.exdates.clear();
+    }
+    let old_sequence = previous.sequence.as_ref().map_or(0, |sequence| sequence.value);
+    event.sequence = Some(ical::Sequence::from(if moved { old_sequence + 1 } else { old_sequence }));
+    if event != previous {
+        event.dtstamp = Some(now_stamp()?);
+    }
+    Ok(moved)
+}
+
 /// Makes `event` say `fields`.
 fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailError> {
     let text = |text: &str| Some(text.trim()).filter(|text| !text.is_empty()).map(ical::Text::new);
@@ -605,11 +665,19 @@ impl<'a, P: PGPProviderSync> Sealer<'a, P> {
         calendar_signed.status = event.status;
         calendar_signed.transp = event.transp;
 
-        Ok(json!({
+        let mut parts = json!({
             "SharedEventContent": [self.signed(shared_signed)?, self.sealed(shared_encrypted)?],
             "CalendarEventContent": [self.signed(calendar_signed)?],
             "Attendees": [],
-        }))
+        });
+        if !event.attendees.is_empty() {
+            // The attendees encrypted alone, each answer left to Proton's `Attendees` (`fromInternalAttendee`).
+            let mut attendees = ical::VEvent::default();
+            attendees.uid.clone_from(&event.uid);
+            attendees.attendees = event.attendees.iter().cloned().map(|attendee| ical::Attendee { partstat: None, ..attendee }).collect();
+            parts["AttendeesEventContent"] = json!([self.sealed(attendees)?]);
+        }
+        Ok(parts)
     }
 
     fn signed(&self, part: ical::VEvent) -> Result<Value, MailError> {

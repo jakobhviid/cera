@@ -391,8 +391,16 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   (`cera_core::invitations`): found from the message's headers (Proton's reminder mails) or its `invite.ics`, its
   event looked up in the person's calendars, and answered as the SDK answers it, written into the event and mailed
   to the organizer. The SDK answers only an event already in a calendar, which Proton puts there for an invitation
-  between Proton addresses when the person's setting lets it. Sending invitations (events with attendees) is Cera's
-  own, through the SDK's sending.
+  between Proton addresses when the person's setting lets it. An event with attendees is its organizer's, kept as
+  the web calendar keeps one (`cera_core::calendar::edit`, `invite`): made first alone, so Proton gives it its shared
+  ID, then the invitation mailed (`METHOD:REQUEST`, with the shared ID and session key Proton's apps take it in by),
+  then the attendees added, each with a token (the SHA-1 of the UID and their canonical address), encrypted apart
+  with the event's session key, which is also sealed to each Proton attendee's key so Proton puts the event in their
+  calendars. A change mails an update to those still invited when what the invitation says changed, the invitation
+  to those added and a cancellation to those taken off; a new time asks everyone again; deleting mails a
+  cancellation first. The mails go through the SDK's direct send (`send_ics`, patch 0012), one lookup of each
+  attendee's keys serving the mail and the session key. Proton applies a Proton attendee's answer to the
+  organizer's event itself.
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
   changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
   the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the

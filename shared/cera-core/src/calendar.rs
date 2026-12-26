@@ -22,7 +22,7 @@ mod edit;
 mod poll;
 mod reminders;
 mod store;
-pub use edit::{EventFields, Occurrences, Reminder, When};
+pub use edit::{EventFields, Invitee, Occurrences, Reminder, When};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 
@@ -387,7 +387,7 @@ impl<P: PGPProviderSync> Keys<P> {
         let decryptor = CalendarEventDecryptor::new(pgp, address_keys, &self.calendar, KeyPackets::from_event(event))
             .map_err(sdk)?;
         let mut merged: Option<VEvent> = None;
-        for part in event.shared_events.iter().chain(&event.calendar_events) {
+        for part in event.shared_events.iter().chain(&event.calendar_events).chain(&event.attendees_events) {
             let ics = if part.ty.is_encrypted() {
                 // Signatures are not checked, as in the SDK: only the person's keys can encrypt to the calendar.
                 decryptor.decrypt(pgp, EncryptedIcsRef::from_base64(&part.data), None).map_err(sdk)?.into_bytes()

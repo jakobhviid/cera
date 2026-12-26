@@ -55,6 +55,8 @@ mail-crypto-inbox = { path = "third_party/proton-sdk/project/mail/rust/crypto/cr
 mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-product", "unsealed"] }
 proton-crypto-subtle = { version = "0.2.1", registry = "proton" }
 thiserror = "2"
+sha1 = "0.10"
+hex = "0.4"
 # The SDK's own: Cera installs its log layer (cera-core, "core.rs").
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }

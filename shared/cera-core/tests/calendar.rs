@@ -128,8 +128,16 @@ fn kept_event(event: &Value, key_packet: &Value) -> Value {
         "SharedEvents": authored(&event["SharedEventContent"]),
         "CalendarEvents": authored(&event["CalendarEventContent"]),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
-        "AttendeesEvents": [], "Attendees": [], "Notifications": event["Notifications"], "Color": null, "IsProtonProtonInvite": 0,
+        "AttendeesEvents": event.get("AttendeesEventContent").map_or(json!([]), authored),
+        "Attendees": attendees_kept(event),
+        "Notifications": event["Notifications"], "Color": null, "IsProtonProtonInvite": 0,
     })
+}
+
+/// The attendees Proton keeps from a change: each token and answer, with an ID of its own.
+fn attendees_kept(event: &Value) -> Value {
+    let all = event["Attendees"].as_array().cloned().unwrap_or_default();
+    all.iter().enumerate().map(|(n, attendee)| json!({ "ID": format!("att{n}"), "Token": attendee["Token"], "Status": attendee["Status"] })).collect()
 }
 
 /// Proton lists `event` for a range, for the next `times` asks (one per event kind).
@@ -155,6 +163,7 @@ fn fields(title: &str, start: i8, end: i8) -> EventFields {
         when: When::Timed { start: at(start), end: at(end) },
         repeat: None,
         reminders: None,
+        attendees: Vec::new(),
     }
 }
 
@@ -731,4 +740,151 @@ async fn reminders_come_from_protons_alarms() {
         .await;
     assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
     assert!(account.reminders(&calendars, now, day).await.expect("after").is_empty(), "deleted");
+}
+
+/// An event with attendees is made as the web calendar makes one: the event alone first, then the invitation mailed
+/// to each (with the event's shared ID and session key), then the attendees added with their tokens, the session key
+/// sealed to the Proton attendee's key alone. Taking one off mails them a cancellation and tells Proton; deleting
+/// the event mails the rest a cancellation first.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_with_attendees_goes_with_its_invitations() {
+    use cera_core::calendar::Invitee;
+    use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
+    const OUTSIDE: &str = "someone@example.com";
+    let fake = calendar().await;
+    let packet = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let kept_packet = packet.clone();
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let item = &body["Events"][0];
+            let responses = match item.get("Event") {
+                None => json!([]),
+                Some(event) if item.get("ID").is_none() => {
+                    *kept_packet.lock().expect("the packet") = event["SharedKeyPacket"].clone();
+                    json!([{ "Index": 0, "Response": { "Code": 1000, "Event": kept_event(event, &event["SharedKeyPacket"]) } }])
+                }
+                Some(_) => json!([{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev1" } } }]),
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/addresses/canonical"))
+        .respond_with(|request: &wiremock::Request| {
+            let responses: Vec<Value> = request
+                .url
+                .query_pairs()
+                .filter(|(key, _)| key == "Emails[]")
+                .map(|(_, email)| json!({ "Email": email, "Response": { "Code": 1000, "CanonicalEmail": email.to_lowercase() } }))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/vtimezones"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Timezones": {} })))
+        .mount(fake.server())
+        .await;
+    let mut sent_message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    sent_message.metadata.label_ids = vec![
+        mail_core_api::services::proton::LabelId::from("2".to_owned()),
+        mail_core_api::services::proton::LabelId::from("7".to_owned()),
+    ];
+    let mut answer = json!({ "Code": 1000, "Sent": serde_json::to_value(&sent_message).expect("JSON") });
+    answer["Sent"]["Attachments"] = json!([]);
+    Mock::given(method("POST"))
+        .and(path("/api/mail/v4/messages/send/direct"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(fake.server())
+        .await;
+    let keys = fake.proton.core_test_context();
+    keys.mock_get_keys_all(TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user()).await;
+    keys.mock_get_keys_all(
+        OUTSIDE,
+        mail_core_api::services::proton::GetKeysAllResponse {
+            address_keys: Default::default(),
+            catch_all_keys: None,
+            is_proton: false,
+            proton_mx: false,
+            unverified_keys: None,
+            warnings: vec![],
+        },
+    )
+    .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let invited = EventFields {
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee { optional: true, ..Invitee::new(OUTSIDE) }],
+        ..fields("Planning", 10, 11)
+    };
+    assert_eq!(account.create_event(CALENDAR, &invited).await.expect("made"), "ev1");
+
+    // The event alone first, organized by the calendar's address.
+    let first = sent(&fake, 0).await;
+    let event = &first["Events"][0]["Event"];
+    assert!(event.get("AttendeesEventContent").is_none());
+    assert!(event["SharedEventContent"][0]["Data"].as_str().expect("signed").contains("ORGANIZER;CN="));
+
+    // The invitation, to both, as a request with what Proton's apps take the event in by.
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
+    assert_eq!(mails.len(), 1);
+    let mail: Value = mails[0].body_json().expect("JSON");
+    assert_eq!(mail["Message"]["Subject"], "Invitation for an event starting on Monday, December 28th, 2026 at 10:00 AM (GMT+01:00)");
+    let to: Vec<&str> = mail["Message"]["ToList"].as_array().expect("to").iter().filter_map(|to| to["Address"].as_str()).collect();
+    assert_eq!(to.len(), 2);
+    assert!(to.contains(&TEST_OTHER_USER_EMAIL) && to.contains(&OUTSIDE));
+    assert_eq!(mail["Message"]["Attachments"][0]["Filename"], "invite.ics");
+    assert_eq!(mail["Message"]["Attachments"][0]["MIMEType"], "text/calendar; method=request");
+
+    // Then the attendees, each with a token, the Proton one given the session key.
+    let second = sent(&fake, 1).await;
+    let item = &second["Events"][0];
+    assert_eq!(item["ID"], "ev1");
+    let event = &item["Event"];
+    assert_eq!(event["IsOrganizer"], 1);
+    assert!(event.get("SharedKeyPacket").is_none());
+    let attendees = event["Attendees"].as_array().expect("attendees");
+    assert_eq!(attendees.len(), 2);
+    assert!(attendees.iter().all(|attendee| attendee["Status"] == 0 && attendee["Token"].as_str().is_some_and(|token| token.len() == 40)));
+    assert_eq!(event["AttendeesEventContent"][0]["Type"], 3);
+    let added = event["AddedProtonAttendees"].as_array().expect("added");
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["Email"], TEST_OTHER_USER_EMAIL);
+
+    // As Proton keeps it now: the attendees read back, the outside one optional.
+    let stored = kept_event(event, &packet.lock().expect("the packet").clone());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": stored })))
+        .mount(fake.server())
+        .await;
+    let read = account.event(CALENDAR, "ev1").await.expect("read");
+    assert_eq!(read.attendees, invited.attendees);
+
+    // The outside attendee taken off: a cancellation to them alone, and Proton told.
+    let fewer = EventFields { attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL)], ..read };
+    account.update_event(CALENDAR, "ev1", &fewer).await.expect("changed");
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
+    assert_eq!(mails.len(), 2, "nothing the invitation says changed, so no update");
+    let cancel: Value = mails[1].body_json().expect("JSON");
+    assert!(cancel["Message"]["Subject"].as_str().expect("subject").starts_with("Cancellation of an event"));
+    assert_eq!(cancel["Message"]["ToList"].as_array().expect("to").len(), 1);
+    assert_eq!(cancel["Message"]["ToList"][0]["Address"], OUTSIDE);
+    assert_eq!(cancel["Message"]["Attachments"][0]["MIMEType"], "text/calendar; method=cancel");
+    let third = sent(&fake, 2).await;
+    assert_eq!(third["Events"][0]["Event"]["RemovedAttendeeAddresses"], json!([OUTSIDE]));
+    assert_eq!(third["Events"][0]["Event"]["Attendees"].as_array().expect("attendees").len(), 1);
+
+    // Deleted: the one left gets a cancellation before the event goes.
+    account.delete_event(CALENDAR, "ev1").await.expect("deleted");
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
+    assert_eq!(mails.len(), 3);
+    let last: Value = mails[2].body_json().expect("JSON");
+    assert_eq!(last["Message"]["ToList"].as_array().expect("to").len(), 2, "the event as Proton still gave it");
+    assert!(sent(&fake, 3).await["Events"][0].get("DeletionReason").is_some());
 }

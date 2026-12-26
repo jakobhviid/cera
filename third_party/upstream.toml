@@ -155,3 +155,28 @@ source = "webclients"
 how = "follows"
 # Runs @protontech/crypto's aesGcm.ts, an npm package; the versions it makes follow these.
 paths = ["packages/shared/lib/authentication/fork/blob.ts", "packages/shared/lib/authentication/sessionBlobCryptoHelper.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/edit/invite.rs"
+source = "webclients"
+how = "ported"
+# An organizer's event with attendees: tokens, the attendees part, the invite.ics and its mails, the order of the
+# requests.
+paths = [
+    "packages/calendar/attendees.ts",
+    "packages/calendar/mailIntegration/invite.ts",
+    "packages/calendar/veventHelper.ts",
+    "packages/calendar/serialize.ts",
+    "packages/calendar-settings/hooks/useSendIcs.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/inviteActions.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/getSaveSingleEventActions.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/getDeleteEventActions.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/sequence.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/invitations.rs"
+source = "sdk"
+how = "follows"
+# The state of an invitation as the SDK's own bindings work it out for Proton's apps.
+paths = ["project/mail/rust/mail/mail-uniffi/src/mail/rsvp.rs", "project/mail/rust/calendar/calendar-common/src/rsvp.rs"]
