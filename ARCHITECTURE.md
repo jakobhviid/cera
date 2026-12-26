@@ -449,25 +449,31 @@ whole.
 
 ## What Cera may keep itself
 
-The test (maintainer, 2026-12-26): **if Cera vanished now (closed, crashed, uninstalled, the computer lost), would the
-person lose anything they wrote or received, or would something they were promised not happen?** If not, Cera may
-keep it; if so, the feature is Proton's or is not offered. Mail clients that keep such features themselves have lost
-people's mail, and Cera does not take that responsibility.
+Mail clients that keep features of their own have lost people's mail; Cera does not take that responsibility. The
+test (maintainer, 2026-12-26), two questions:
+
+1. **Does the content always live somewhere other than Cera?** In Proton, or in the person's other store (iCloud,
+   the desktop's contacts and calendars). If Cera stopped or was deleted, nothing written or received may be lost.
+2. **Is it harmless if it happens late?** A sync that finishes an hour late is fine; a snooze that brings mail back at
+   9:00 or a send at 8:00 is broken when late, never happens while Cera is closed, and is unknown to the person's
+   other devices.
+
+Yes to both, and Cera may do it; otherwise the feature is Proton's or is not offered.
 
 - **Cera's to keep:** views (Favorites, the window's place, column widths, sorting and filters, Go To's learned
-  ranking), what can be built again (the search index, caches, the dock badge), and help that acts at once with its
-  result in Proton (Go To's commands, moving many messages, quick entry, inserting text into a draft). Kept in the
-  platform's settings or the core's stores on this computer, never in Proton; Cera keeps no copy of anything Proton
-  keeps (PRINCIPLES.md, 4).
-- **Proton's or not offered:** promises kept later (a snooze, a send later, mail rules, a reminder to follow up, that
-  Proton does not hold), and content kept only by Cera (notes on a message, local folders, contact fields Proton has
-  no place for).
-- **Between:** mail waiting to be sent offline is held by the SDK's queue, as in Proton's own apps, and always shown
-  as waiting ("Not Sent", Retry); nothing pending is ever silent. Reminders fire only while Cera runs: the alarms are
-  Proton's and no content is lost, so Cera says plainly that reminders need it running and offers Open at Login.
-- **Two-way sync** with the system's contacts and calendars (later) keeps Proton the one source of truth: a change
-  made in the system's store is written to Proton at once, never held by Cera, and its design is settled before it
-  is built.
+  ranking), what can be built again (the search index, caches, the dock badge), help that acts at once with its
+  result in Proton (Go To's commands, moving many messages, quick entry, inserting text into a draft), and carrying
+  content between stores that each keep it (import, export, the mirror, sync). Cera keeps no copy of anything Proton
+  keeps beyond the SDK's own stores (PRINCIPLES.md, 4).
+- **Proton's or not offered:** promises kept at a time (a snooze, a send later, mail rules, a reminder to follow up,
+  that Proton does not hold), and content kept only by Cera (notes on a message, local folders, contact fields
+  neither Proton nor the other store has a place for).
+- **Waiting work is never lost and never silent:** a change waiting to reach a store (mail sent offline, held by
+  the SDK's queue as in Proton's own apps; a sync's changes) is written to the core's encrypted store as it is
+  queued, shown as waiting, and taken up again at the next start. Quitting while work waits says so ("Cera is still
+  syncing 12 contacts. Quit anyway?"); quitting anyway leaves it for the next start, lost only with the computer.
+- **Reminders** fire only while Cera runs: the alarms are Proton's and no content is lost, so Cera says plainly that
+  reminders need it running and offers Open at Login.
 
 ## The system's calendars and contacts
 
@@ -482,7 +488,21 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
   it), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin), and EventKit on the
   Mac. The setting says plainly that it copies decrypted events out of Cera's encrypted store.
 - **Syncing contacts and calendars with the system's own, later.** The same mirror for address books
-  (EDS and Akonadi, the Mac's Contacts framework), first one-way from Proton, two-way only once that is designed.
+  (EDS and Akonadi, the Mac's Contacts framework), either way: out from Proton, or in from a store that is the
+  person's source of truth (iCloud's contacts through the system), and two-way once that is designed. Cera only
+  carries content between stores that each keep it ("What Cera may keep itself").
+
+The guards every sync has, against the ways a sync loses content on its own:
+
+- **An empty source never empties the other side.** A store that suddenly shows nothing (signed out, switched off)
+  stops the sync; deleting more than a few items asks first, and a vCard or ICS backup of what would go is written
+  before.
+- **One source of truth per address book or calendar** for a one-way sync, chosen by the person; an edit made on the
+  copied side is shown as such and kept as a conflict, never overwritten in silence.
+- **Two-way sync keeps a record of what was last in step,** in the core's encrypted store; should it be lost, the
+  next sync only adds, never deletes, so a rebuild removes nothing.
+- **Paced** into Proton as all of Cera's requests are (PRINCIPLES.md, 13), with the waiting changes kept and shown as
+  above.
 
 Prepared now so that later work needs no change of design:
 
