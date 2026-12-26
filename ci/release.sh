@@ -37,8 +37,8 @@ worktree=${CERA_RELEASE_WORKTREE:-$HOME/.cache/cera-release/cera}
 builds=$root/target/builds
 cache=$root/target/release-cache
 # The toolbox's environment for a build: the cargo linker this machine's config names is not in the toolbox.
-toolbox_env='export NO_COLOR=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc
-  CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar'
+toolbox_env='export NO_COLOR=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc'
+toolbox_env+=' CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar'
 export TMPDIR=$root/target/release-tmp
 mkdir -p "$TMPDIR"
 
