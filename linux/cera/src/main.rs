@@ -4,6 +4,7 @@ mod application;
 mod mail_window;
 mod message_list;
 mod model;
+mod sidebar;
 mod sign_in;
 mod tasks;
 

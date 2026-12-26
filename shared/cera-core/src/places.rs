@@ -128,6 +128,85 @@ impl OpenAccount {
     }
 }
 
+/// Rings when an account's places or their counts change ([`OpenAccount::watch_places`]); a sidebar then reads
+/// [`OpenAccount::places`] again, from the store.
+pub struct PlacesChanged(mail_stash::stash::WatcherHandle);
+
+impl PlacesChanged {
+    /// Waits for the next change; changes in a burst ring once.
+    pub async fn next(&mut self) {
+        // The watcher lives as long as the store; it does not hang up while this holds it.
+        let _ = self.0.receiver.recv_async().await;
+        while self.0.receiver.try_recv().is_ok() {}
+    }
+}
+
+impl OpenAccount {
+    /// Watches the account's places and their counts, as Proton's apps keep their sidebars current.
+    pub async fn watch_places(&self) -> Result<PlacesChanged, MailError> {
+        let watch = mail_common::models::LabelWithCounters::watch(self.context().user_stash()).await.map_err(sdk)?;
+        Ok(PlacesChanged(watch))
+    }
+}
+
+/// A system place across the accounts, as the sidebar's top shows it (DESIGN.md, "The sidebar"): "Inbox" over every
+/// account's inbox, opening to each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merged {
+    pub kind: Kind,
+    /// Proton's name for it in the first account that has it ("All Mail", or "Almost All Mail" where the account's
+    /// setting names it so).
+    pub name: String,
+    /// The accounts' counts together.
+    pub count: u64,
+    /// Each account's own place, in the accounts' order.
+    pub each: Vec<Each>,
+}
+
+/// One account's place in a [`Merged`] place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Each {
+    /// The account's place in the list given to [`merged`].
+    pub account: usize,
+    /// The place's ID in that account, for [`OpenAccount::open_place`].
+    pub id: u64,
+    pub count: u64,
+}
+
+/// The system places merged across accounts, in the sidebar's order; a kind no account has is left out, and an
+/// account with two places of a kind (Sent and All Sent) gives the one Proton lists first.
+pub fn merged(accounts: &[&Places]) -> Vec<Merged> {
+    const ORDER: [Kind; 10] = [
+        Kind::Inbox,
+        Kind::Snoozed,
+        Kind::Scheduled,
+        Kind::Drafts,
+        Kind::Sent,
+        Kind::Starred,
+        Kind::Archive,
+        Kind::Spam,
+        Kind::Trash,
+        Kind::AllMail,
+    ];
+    ORDER
+        .iter()
+        .filter_map(|&kind| {
+            let found: Vec<(usize, &Place)> = accounts
+                .iter()
+                .enumerate()
+                .filter_map(|(account, places)| places.system.iter().find(|place| place.kind == kind).map(|place| (account, place)))
+                .collect();
+            let (_, first) = found.first()?;
+            Some(Merged {
+                kind,
+                name: first.name.clone(),
+                count: found.iter().map(|(_, place)| place.count).sum(),
+                each: found.iter().map(|&(account, place)| Each { account, id: place.id, count: place.count }).collect(),
+            })
+        })
+        .collect()
+}
+
 /// The colours Proton lets folders and labels have, as (name, `#rrggbb`), in Proton's order.
 pub fn palette() -> Vec<(&'static str, &'static str)> {
     use WellKnownLabelColor::*;
@@ -222,5 +301,42 @@ impl OpenAccount {
         let finished = ActionAwaiter::new(queue);
         let queued = queue.queue_action(action).await.map_err(|error| failed::<T>(&error))?;
         Ok(Pending::new(finished, queued.id, failed::<T>))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn system(id: u64, kind: Kind, name: &str, count: u64) -> Place {
+        Place { id, name: name.into(), kind, color: None, count, children: Vec::new() }
+    }
+
+    fn places(system: Vec<Place>) -> Places {
+        Places { system, folders: Vec::new(), labels: Vec::new() }
+    }
+
+    #[test]
+    fn system_places_merge_across_accounts_in_the_sidebars_order() {
+        let work = places(vec![
+            system(1, Kind::Sent, "Sent", 0),
+            system(2, Kind::Inbox, "Inbox", 3),
+            system(3, Kind::AllMail, "Almost All Mail", 0),
+            system(4, Kind::Outbox, "Outbox", 0),
+        ]);
+        let personal = places(vec![
+            system(10, Kind::Inbox, "Inbox", 2),
+            system(11, Kind::Sent, "Sent", 0),
+            system(12, Kind::Sent, "All Sent", 0),
+            system(13, Kind::Snoozed, "Snoozed", 1),
+        ]);
+        let merged = merged(&[&work, &personal]);
+        let kinds: Vec<Kind> = merged.iter().map(|place| place.kind).collect();
+        assert_eq!(kinds, [Kind::Inbox, Kind::Snoozed, Kind::Sent, Kind::AllMail], "Outbox is not merged");
+        assert_eq!(merged[0].count, 5);
+        assert_eq!(merged[0].each, [Each { account: 0, id: 2, count: 3 }, Each { account: 1, id: 10, count: 2 }]);
+        assert_eq!(merged[1].each, [Each { account: 1, id: 13, count: 1 }], "only the account that has it");
+        assert_eq!(merged[2].each[1].id, 11, "the first Sent Proton lists");
+        assert_eq!(merged[3].name, "Almost All Mail");
     }
 }

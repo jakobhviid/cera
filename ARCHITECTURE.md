@@ -267,6 +267,7 @@ yet.
 | A store's connections close on its worker threads after the store is dropped, and SQLCipher frees what a close uses at exit: a process ending just after dropping a store crashed | Patch 0009: a dropped pool waits for its workers to close (2 s at most). The tests' binaries end cleanly every run, which they did not |
 | An account keeps one session (a unique index), and the SDK replaces it as it pulls a fork, before the key passphrase is checked. Its session observer took the replaced session for a sign-out: it cleared the account's mail cache and ended every session it had, the new one too | Patch 0007 makes the observer act only when the account is left without a session. `SignIn` reads each account's session just before each poll; when the fork lands on a signed-in account, whether the sign-in then fails or not, it puts the account's session back first and then ends the forked one at Proton, once (tested). A sign-in to a signed-out account that fails ends its new session |
 | A scroller's worker runs until the scroller is dropped | Hold a scroller exactly as long as its view; nothing else ends it |
+| A scroller's handle holds the store's observer (`source_db_handle`) beside its updates: dropping it stops the list following the store without a word, and an `async move` block that reads only `handle.updates` takes that field alone (Rust's precise capture) and drops the observer | `views::live::forward` takes the handle apart and moves the observer into the task by name (tested: a place's rows change when a message is read) |
 | A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |
 
 ### What Cera adds in Rust
@@ -349,7 +350,9 @@ opened, a week never fetched) pretends to work.
   choosing the sending address, undo send, scheduled send, snooze, messages to non-Proton addresses with a password
   and an expiry, blocking a sender, unsubscribe. Each reaches both apps in the same piece of work.
 - **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
-  `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it.
+  `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it. A place's view takes
+  either as the same row (`mail::MessageRow`, with `conversation` and `messages`), per account, so a merged list may
+  hold an account of each.
 - **Checked in the SDK and against Proton on 2026-12-26:**
   - **Snooze** is the SDK's, on conversations only: in message mode it offers none, so neither does Cera. Its times
     are Proton's, by the day (Tomorrow, Later This Week, This Weekend, Next Week, each at 9:00), and Custom… only on a

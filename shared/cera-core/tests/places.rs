@@ -132,3 +132,17 @@ async fn a_folder_is_made_renamed_and_deleted() {
     account.delete_place(created.id).await.expect("deleted").done(WAIT).await.expect("Proton has it");
     assert_eq!(names(&account.places().await.expect("the places").folders), ["Work"]);
 }
+
+/// A sidebar's watch rings when a place is made, so it can read the places again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_place_rings_the_sidebars_watch() {
+    let fake = FakeProton::with(with_places()).await;
+    let made = label("f-new", "Receipts", ApiLabelType::Folder, "#179FD9", None);
+    Mock::given(method("POST")).and(path("/api/core/v4/labels")).respond_with(answer(&made)).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_places().await.expect("the watch");
+
+    account.create_folder("Receipts", "#179fd9", None, true).await.expect("made");
+    tokio::time::timeout(WAIT, watch.next()).await.expect("the watch rings");
+    assert!(names(&account.places().await.expect("the places").folders).contains(&"Receipts"));
+}

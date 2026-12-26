@@ -1,16 +1,29 @@
 //! The Mail window: the places beside the messages, as GNOME's split view (Vox Nubis's frame: a sidebar of 280 to 380
 //! points that folds away below 640sp), or the sign-in when no account is open.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::core::Account;
-use gtk::gio;
+use cera_core::core::{Account, OpenAccount};
+use gtk::{gio, glib};
 
 use crate::message_list::MessageList;
 use crate::model::{Model, shown_name};
-use crate::sign_in;
+use crate::sidebar::{Selected, Sidebar};
+use crate::{sign_in, tasks};
+
+/// The open accounts the mail shows, in the core's order: a sidebar row's account is its place here.
+type Opened = Vec<(Account, Arc<OpenAccount>)>;
+
+/// The pane beside the sidebar, where a place's list goes.
+#[derive(Clone)]
+struct Content {
+    toolbar: adw::ToolbarView,
+    title: adw::WindowTitle,
+    page: adw::NavigationPage,
+}
 
 /// The window and what it shows; cloning it shares both.
 #[derive(Clone)]
@@ -23,6 +36,13 @@ pub struct MailWindow {
     split: Rc<RefCell<Option<adw::NavigationSplitView>>>,
     /// The model last shown, for the window's actions.
     model: Rc<RefCell<Option<Rc<Model>>>>,
+    /// The accounts shown, and the pane their lists go in.
+    opened: Rc<RefCell<Opened>>,
+    content: Rc<RefCell<Option<Content>>>,
+    /// The tasks following each account's places, ended when the mail is shown anew.
+    following: Rc<RefCell<Vec<tokio::task::AbortHandle>>>,
+    /// Counts the times the mail was shown, so what followed an older showing stops.
+    shown: Rc<Cell<u64>>,
 }
 
 impl MailWindow {
@@ -41,7 +61,17 @@ impl MailWindow {
             .content(&toasts)
             .build();
         window.set_widget_name(Self::NAME);
-        let this = Self { window, toasts, list: Rc::default(), split: Rc::default(), model: Rc::default() };
+        let this = Self {
+            window,
+            toasts,
+            list: Rc::default(),
+            split: Rc::default(),
+            model: Rc::default(),
+            opened: Rc::default(),
+            content: Rc::default(),
+            following: Rc::default(),
+            shown: Rc::default(),
+        };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
                 let this = this.clone();
@@ -82,16 +112,101 @@ impl MailWindow {
     /// that must sign in again.
     pub fn show(&self, model: Rc<Model>) {
         self.model.replace(Some(Rc::clone(&model)));
+        self.stop_following();
         let open = model.open_accounts();
         let closed = model.closed_accounts();
+        self.list.replace(None);
         if open.is_empty() {
-            self.list.replace(None);
             self.set_page(&sign_in::page(self, Rc::clone(&model), &closed), None);
             return;
         }
-        let list = MessageList::new(self, &open);
-        self.set_split(&list, self.signed_out_banner(&model, &closed));
+        self.opened.replace(open);
+        let window = self.clone();
+        let sidebar = Sidebar::new(move |selected| window.open_list(selected, true));
+        self.set_split(&sidebar, self.signed_out_banner(&model, &closed));
+        self.follow_places(sidebar);
+    }
+
+    /// Ends what followed the mail shown before.
+    fn stop_following(&self) {
+        self.shown.set(self.shown.get() + 1);
+        for task in self.following.borrow_mut().drain(..) {
+            task.abort();
+        }
+    }
+
+    /// Shows each account's places in the sidebar, and again each time they or their counts change.
+    fn follow_places(&self, sidebar: Sidebar) {
+        let (ring, rings) = async_channel::unbounded::<()>();
+        let accounts: Vec<Arc<OpenAccount>> = self.opened.borrow().iter().map(|(_, open)| Arc::clone(open)).collect();
+        for account in &accounts {
+            let (account, ring) = (Arc::clone(account), ring.clone());
+            let task = tasks::runtime().spawn(async move {
+                let Ok(mut watch) = account.watch_places().await else { return };
+                loop {
+                    watch.next().await;
+                    if ring.send(()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            self.following.borrow_mut().push(task.abort_handle());
+        }
+        let _ = ring.try_send(());
+        let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| shown_name(account)).collect();
+        let (window, shown) = (self.clone(), self.shown.get());
+        glib::spawn_future_local(async move {
+            while rings.recv().await.is_ok() {
+                // Changes in a burst make one reading.
+                while rings.try_recv().is_ok() {}
+                let accounts = accounts.clone();
+                let read = tasks::runtime().spawn(async move {
+                    let mut all = Vec::new();
+                    for account in &accounts {
+                        all.push(account.places().await.map_err(|error| error.to_string())?);
+                    }
+                    Ok::<_, String>(all)
+                });
+                let Ok(read) = read.await else { break };
+                if window.shown.get() != shown {
+                    break;
+                }
+                match read {
+                    Ok(places) => {
+                        let named: Vec<(String, cera_core::places::Places)> = names.iter().cloned().zip(places).collect();
+                        if let Some(first) = sidebar.show(&named) {
+                            window.open_list(&first, false);
+                        }
+                    }
+                    Err(problem) => window.toast(&format!("The mailboxes could not be read: {problem}")),
+                }
+            }
+        });
+    }
+
+    /// Opens a sidebar row's list in the pane beside it; when the person chose it, shows the pane on a narrow window.
+    fn open_list(&self, selected: &Selected, chosen: bool) {
+        let Some(content) = self.content.borrow().clone() else { return };
+        let opened = self.opened.borrow();
+        let several = opened.len() > 1;
+        let mut places = Vec::new();
+        let mut names = Vec::new();
+        for &(account, place) in &selected.places {
+            let Some((kept, open)) = opened.get(account) else { continue };
+            places.push((Arc::clone(open), place));
+            names.push(several.then(|| shown_name(kept)));
+        }
+        drop(opened);
+        let merged = selected.places.len() > 1;
+        content.title.set_title(&selected.title);
+        content.title.set_subtitle(if merged { "All Accounts" } else { "" });
+        content.page.set_title(&selected.title);
+        let list = MessageList::new(self, places, names, selected.recipients);
+        content.toolbar.set_content(Some(list.widget()));
         self.list.replace(Some(list));
+        if chosen && let Some(split) = &*self.split.borrow() {
+            split.set_show_content(true);
+        }
     }
 
     /// The sign-in for one more account, from the mail, with the way back to it.
@@ -146,19 +261,13 @@ impl MailWindow {
         }
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(page));
+        self.stop_following();
+        self.content.replace(None);
         self.split.replace(None);
         self.toasts.set_child(Some(&toolbar));
     }
 
-    fn set_split(&self, list: &MessageList, banner: Option<adw::Banner>) {
-        let places = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).build();
-        places.add_css_class("navigation-sidebar");
-        let inbox = gtk::Box::builder().spacing(12).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).build();
-        inbox.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
-        inbox.append(&gtk::Label::builder().label("Inbox").xalign(0.0).hexpand(true).build());
-        places.append(&inbox);
-        places.select_row(places.row_at_index(0).as_ref());
-
+    fn set_split(&self, places: &Sidebar, banner: Option<adw::Banner>) {
         let menu = gio::Menu::new();
         menu.append(Some("Add Account…"), Some("win.add-account"));
         let menu_button = gtk::MenuButton::builder()
@@ -171,16 +280,19 @@ impl MailWindow {
         sidebar_header.pack_end(&menu_button);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
-        sidebar_toolbar.set_content(Some(&gtk::ScrolledWindow::builder().child(&places).vexpand(true).build()));
+        sidebar_toolbar.set_content(Some(places.widget()));
         let sidebar = adw::NavigationPage::builder().title("Cera Mail").tag("places").child(&sidebar_toolbar).build();
 
+        let title = adw::WindowTitle::new("", "");
+        let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         let content_toolbar = adw::ToolbarView::new();
-        content_toolbar.add_top_bar(&adw::HeaderBar::new());
+        content_toolbar.add_top_bar(&content_header);
         if let Some(banner) = banner {
             content_toolbar.add_top_bar(&banner);
         }
-        content_toolbar.set_content(Some(list.widget()));
-        let content = adw::NavigationPage::builder().title("Inbox").tag("messages").child(&content_toolbar).build();
+        content_toolbar.set_content(Some(&waiting("Loading…")));
+        let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
+        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone() }));
 
         let split = adw::NavigationSplitView::builder()
             .sidebar(&sidebar)

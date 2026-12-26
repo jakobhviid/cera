@@ -12,10 +12,15 @@ use cera_core::places::Kind;
 use cera_core::views::live::{MergedView, PlaceView};
 use common::FakeProton;
 use mail_api::services::proton::common::{ConversationId, MessageId};
-use mail_api::services::proton::response_data::{MessageCount, MessageMetadata, MessageSender};
+use mail_api::services::proton::response_data::{
+    Conversation, ConversationCount, ConversationLabel, MessageCount, MessageMetadata, MessageRecipient, MessageSender,
+    ViewMode,
+};
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::init::Params;
-use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};
+use mail_common::test_utils::message_body::{
+    message_body_test_mail_settings, message_body_test_message_simple, message_body_test_params,
+};
 use mail_core_api::services::proton::LabelId;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -231,4 +236,61 @@ async fn a_feed_hands_a_window_its_changes() {
     window.apply(taken);
     assert!(!window.rows[0].3, "read in place");
     pending.done(WAIT).await.expect("Proton has it");
+}
+
+/// An account in Proton's conversation mode lists conversations: a row each, with its senders by name, each once, and
+/// its count and unread in the place.
+#[tokio::test(flavor = "multi_thread")]
+async fn conversation_mode_lists_conversations() {
+    let mut settings = message_body_test_mail_settings();
+    settings.view_mode = ViewMode::Conversations;
+    let params = Params {
+        mail_settings: Some(settings),
+        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 1 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    let sender = |address: &str, name: &str| MessageSender {
+        address: address.into(),
+        name: name.into(),
+        ..MessageSender::default()
+    };
+    let thread = Conversation {
+        id: ConversationId::from("c-1"),
+        subject: "Plans".to_owned(),
+        num_messages: 3,
+        num_unread: 1,
+        senders: vec![sender("anna@example.com", "Anna"), sender("me@example.com", ""), sender("anna@example.com", "Anna")],
+        recipients: vec![
+            MessageRecipient { address: "bo@example.com".into(), name: "Bo".into(), ..MessageRecipient::default() },
+            MessageRecipient { address: "cy@example.com".into(), ..MessageRecipient::default() },
+        ],
+        labels: vec![ConversationLabel {
+            id: LabelId::inbox(),
+            context_num_messages: 3,
+            context_num_unread: 1,
+            context_time: 1_700_000_000,
+            ..ConversationLabel::test_default()
+        }],
+        ..Conversation::test_default()
+    };
+    let mut message = inbox_message("m-1", "Plans", 1_700_000_000, true);
+    message.conversation_id = thread.id.clone();
+    fake.proton.mock_get_conversations(vec![thread], 1..).await;
+    fake.proton.mock_get_messages().respond_with(vec![message]).await;
+    let (_core, account) = fake.sign_in().await;
+    assert!(account.reading().await.expect("the reading settings").conversations);
+
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 1).await;
+    let rows = view.rows();
+    let row = &rows[0];
+    assert!(row.conversation, "{row:?}");
+    assert_eq!(row.subject, "Plans");
+    assert_eq!(row.from, "anna@example.com");
+    assert_eq!(row.from_name, "Anna, me@example.com");
+    assert_eq!(row.to, "Bo, cy@example.com", "recipients by name, else by address");
+    assert_eq!(row.messages, 3);
+    assert!(row.unread);
+    assert_eq!(row.time, 1_700_000_000);
 }

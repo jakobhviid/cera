@@ -1,4 +1,5 @@
-//! The messages of the inbox, every open account's merged, newest first: a list fed by the core's feed
+//! The messages of a place, one account's or every open account's merged, newest first (conversations where the
+//! account's Proton setting lists them so): a list fed by the core's feed
 //! (`cera_core::views::feed`), which wakes the window once when something changed and gives the changes by place, so
 //! the list changes only what changed and keeps its scroll, focus and a screen reader's place.
 
@@ -7,8 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::core::{Account, OpenAccount};
-use cera_core::places::Kind;
+use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
 use gtk::{gio, glib};
@@ -26,17 +26,19 @@ pub struct MessageList {
 }
 
 impl MessageList {
-    pub fn new(window: &MailWindow, accounts: &[(Account, Arc<OpenAccount>)]) -> Self {
+    /// The list of `places`, each an account's place, merged; `names` names each place's account on its rows (none
+    /// with one account open, ARCHITECTURE.md, "Accounts"); with `recipients`, rows name who the mail went to.
+    pub fn new(
+        window: &MailWindow,
+        places: Vec<(Arc<OpenAccount>, u64)>,
+        names: Vec<Option<String>>,
+        recipients: bool,
+    ) -> Self {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        // The account's name beside each row only when there is more than one (ARCHITECTURE.md, "Accounts").
-        let names: Rc<Vec<Option<String>>> = Rc::new(if accounts.len() > 1 {
-            accounts.iter().map(|(account, _)| Some(crate::model::shown_name(account))).collect()
-        } else {
-            vec![None; accounts.len()]
-        });
+        let names = Rc::new(names);
         let list = gtk::ListView::builder()
             .model(&gtk::SingleSelection::builder().model(&store).autoselect(false).can_unselect(true).build())
-            .factory(&factory(names))
+            .factory(&factory(names, recipients))
             .build();
         list.add_css_class("navigation-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
@@ -51,23 +53,20 @@ impl MessageList {
 
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let (woken, wakes) = async_channel::unbounded::<()>();
-        let opened: Vec<Arc<OpenAccount>> = accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
         let slot = Rc::clone(&feed);
         let window = window.clone();
         let shown = widget.clone();
+        let view = list.clone();
         tasks::run(
             async move {
-                let mut places = Vec::new();
-                for account in &opened {
-                    let inbox = account.places().await.map_err(|error| error.to_string())?;
-                    let inbox = inbox.system.iter().find(|place| place.kind == Kind::Inbox).map(|place| place.id);
-                    let inbox = inbox.ok_or("an account has no inbox")?;
-                    places.push(account.open_place(inbox, PAGE).await.map_err(|error| error.to_string())?);
+                let mut views = Vec::new();
+                for (account, place) in &places {
+                    views.push(account.open_place(*place, PAGE).await.map_err(|error| error.to_string())?);
                 }
                 let wake = move || {
                     let _ = woken.try_send(());
                 };
-                Ok::<_, String>(Feed::new(MergedView::new(places), wake))
+                Ok::<_, String>(Feed::new(MergedView::new(views), wake))
             },
             move |made| match made {
                 Ok(made) => {
@@ -81,7 +80,12 @@ impl MessageList {
                             for failed in &taken.failed {
                                 window.toast(&format!("Some mail could not load: {}", failed.error));
                             }
+                            // A list at its top stays there as rows come in above the ones shown.
+                            let at_top = view.vadjustment().is_none_or(|adjustment| adjustment.value() <= 0.0);
                             apply(&store, taken);
+                            if at_top && store.n_items() > 0 {
+                                view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                            }
                             shown.set_visible_child_name(match (store.n_items(), complete) {
                                 (0, true) => "empty",
                                 (0, false) => "loading",
@@ -99,7 +103,7 @@ impl MessageList {
                 }
                 Err(problem) => {
                     shown.set_visible_child_name("empty");
-                    window.toast(&format!("The inbox could not open: {problem}"));
+                    window.toast(&format!("The mailbox could not open: {problem}"));
                 }
             },
         );
@@ -142,7 +146,7 @@ fn apply(store: &gio::ListStore, taken: Taken) {
 }
 
 /// The row: the sender and the time on one line, the subject under them; unread rows in bold.
-fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
+fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
@@ -150,12 +154,21 @@ fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
         let account = gtk::Label::builder().visible(false).build();
         account.add_css_class("dim-label");
         account.add_css_class("caption");
+        let count = gtk::Label::builder().visible(false).build();
+        count.add_css_class("dim-label");
+        count.add_css_class("numeric");
+        let attachment = gtk::Image::builder().icon_name("mail-attachment-symbolic").visible(false).build();
+        attachment.add_css_class("dim-label");
+        let star = gtk::Image::builder().icon_name("starred-symbolic").visible(false).build();
         let time = gtk::Label::new(None);
         time.add_css_class("dim-label");
         time.add_css_class("numeric");
         let top = gtk::Box::builder().spacing(6).build();
         top.append(&from);
+        top.append(&count);
         top.append(&account);
+        top.append(&attachment);
+        top.append(&star);
         top.append(&time);
         let subject = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let row = gtk::Box::builder()
@@ -179,11 +192,20 @@ fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
         let row = &feed.row;
         // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
         // message names no one.
-        let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
-        parts.from.set_label(from.unwrap_or("(No Sender)"));
-        parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
+        if recipients {
+            parts.from.set_label(if row.to.is_empty() { "(No Recipients)" } else { &row.to });
+            parts.from.set_tooltip_text(None);
+        } else {
+            let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
+            parts.from.set_label(from.unwrap_or("(No Sender)"));
+            parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
+        }
         parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
         parts.time.set_label(&when(row.time));
+        parts.count.set_label(&row.messages.to_string());
+        parts.count.set_visible(row.messages > 1);
+        parts.attachment.set_visible(row.attachments);
+        parts.star.set_visible(row.starred);
         for label in [&parts.from, &parts.subject] {
             if row.unread {
                 label.add_css_class("heading");
@@ -199,8 +221,12 @@ fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
             None => parts.account.set_visible(false),
         }
         let unread = if row.unread { "Unread. " } else { "" };
+        let starred = if row.starred { "Starred. " } else { "" };
+        let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
+        let attachment = if row.attachments { ", with attachments" } else { "" };
         child.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{unread}From {}, {}, {}",
+            "{unread}{starred}{} {}, {}{messages}{attachment}, {}",
+            if recipients { "To" } else { "From" },
             parts.from.label(),
             parts.subject.label(),
             parts.time.label()
@@ -212,22 +238,31 @@ fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
 /// The labels of a row, found again from its widget.
 struct RowParts {
     from: gtk::Label,
+    count: gtk::Label,
     account: gtk::Label,
+    attachment: gtk::Image,
+    star: gtk::Image,
     time: gtk::Label,
     subject: gtk::Label,
 }
 
 impl RowParts {
-    /// The row's labels, by their place: the top line's sender, account and time, then the subject.
+    /// The row's widgets, by their place: the top line's sender, count, account, marks and time, then the subject.
     fn of(child: &gtk::Widget) -> Option<Self> {
         let top = child.first_child()?;
         let from = top.first_child()?;
-        let account = from.next_sibling()?;
-        let time = account.next_sibling()?;
+        let count = from.next_sibling()?;
+        let account = count.next_sibling()?;
+        let attachment = account.next_sibling()?;
+        let star = attachment.next_sibling()?;
+        let time = star.next_sibling()?;
         let subject = top.next_sibling()?;
         Some(Self {
             from: from.downcast().ok()?,
+            count: count.downcast().ok()?,
             account: account.downcast().ok()?,
+            attachment: attachment.downcast().ok()?,
+            star: star.downcast().ok()?,
             time: time.downcast().ok()?,
             subject: subject.downcast().ok()?,
         })
@@ -256,7 +291,22 @@ mod tests {
     use super::*;
 
     fn row(id: u64, subject: &str) -> FeedRow {
-        FeedRow { account: 0, row: MessageRow { id, from: "a@example.org".into(), from_name: "A".into(), subject: subject.into(), time: id, unread: false } }
+        FeedRow {
+            account: 0,
+            row: MessageRow {
+                id,
+                conversation: false,
+                from: "a@example.org".into(),
+                from_name: "A".into(),
+                to: String::new(),
+                subject: subject.into(),
+                time: id,
+                unread: false,
+                messages: 1,
+                starred: false,
+                attachments: false,
+            },
+        }
     }
 
     fn subjects(store: &gio::ListStore) -> Vec<String> {

@@ -364,7 +364,21 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (2) a message read; (3) triage: actions, keys, undo, the next selection; (4) the search field and Go To, with the
   core's command list and the copy of `quickpick` (ARCHITECTURE.md, "Commands, Go To and typed times"); (5) the
   composer. Typed times in English and Danish come with Snooze's Custom… and the Calendar window.
-- Left for the Mail window: the places of each account in the sidebar, the accounts in the main menu (and signing
+- Step 1 built the same day: the sidebar (`linux/cera/src/sidebar.rs`, a `GtkListView` over a tree) with the system
+  places merged across accounts, each opening to a row per account, then a section per account with its folders
+  (nested) and labels, counts kept live by the core's `OpenAccount::watch_places`, the merge in the core
+  (`places::merged`, unit-tested); a row opens its list beside it, titled, "All Accounts" when merged. The lists
+  follow Proton's conversation mode (the core's views take conversations or messages per account, tested against the
+  fake), rows carry the conversation's count, the star and attachments, and Sent, Drafts and Scheduled name the
+  recipients. Checked on the VM with Jane and John: the merged Inbox with each account's count, All Sent by
+  recipients, a folder and label made from `cera-dev` showing within a poll and gone again when deleted, the
+  selection falling back to the Inbox. Fixed on the way: a store observer dropped by an async block's partial
+  capture (the views stopped following the store), a list loading above its rows opening part-way down.
+- Left of step 1: Favorites with Ctrl+1 to Ctrl+9 (a view kept on this computer, with the sections' open state
+  remembered across runs); the sidebar's context menus (Mark All as Read, New Subfolder…, Rename…, Colour, Delete…,
+  Empty Spam… and Empty Trash…); the Categories switcher above the Inbox; folders' open state from Proton's
+  (`Sidebar::expand_folder`); Snoozed and Scheduled show only when Proton lists them (it leaves them out empty).
+- Left for the Mail window: the accounts in the main menu (and signing
   one out), a message read (WebKitGTK 6, sandboxed), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),

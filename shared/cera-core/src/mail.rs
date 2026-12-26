@@ -25,19 +25,29 @@ use mail_stash::orm::Model as _;
 use crate::core::{CoreError, OpenAccount};
 use crate::problem::Problem;
 
-/// One message in a list.
+/// One row in a list: a message, or in Proton's conversation mode a conversation (`OpenAccount::reading`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageRow {
-    /// The SDK's local ID, for [`OpenAccount::read`].
+    /// The SDK's local ID: a message's, for [`OpenAccount::read`], or a conversation's, for [`OpenAccount::thread`].
     pub id: u64,
-    /// The sender's address.
+    /// The row is a conversation, and `id` is the conversation's.
+    pub conversation: bool,
+    /// The sender's address; a conversation's first sender's.
     pub from: String,
-    /// The sender's name as the message gives it; empty when it gives none, and a window shows the address.
+    /// The sender's name as the message gives it, or a conversation's senders' names in Proton's order; empty when it
+    /// gives none, and a window shows the address.
     pub from_name: String,
+    /// Who it went to, by name where given, each once (To, Cc, then Bcc): what Sent and Drafts show in place of the
+    /// sender.
+    pub to: String,
     pub subject: String,
-    /// Seconds since the Unix epoch.
+    /// Seconds since the Unix epoch; a conversation's newest message's in this place.
     pub time: u64,
     pub unread: bool,
+    /// How many messages the row stands for in this place: 1 for a message.
+    pub messages: u64,
+    pub starred: bool,
+    pub attachments: bool,
 }
 
 /// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
@@ -344,13 +354,61 @@ pub(crate) async fn send_and_wait(
     .map_err(|_| MailError::Timeout(wait))?
 }
 
+/// People as one line: each by name, else by address, once, in the order given.
+fn people<'a>(each: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for (name, address) in each {
+        let name = name.trim();
+        let name = if name.is_empty() { address } else { name };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
+fn recipients<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> String {
+    people(
+        lists
+            .into_iter()
+            .flat_map(|list| &list.value)
+            .map(|recipient| (recipient.name.as_clear_text_str(), recipient.address.as_clear_text_str())),
+    )
+}
+
 pub(crate) fn row(message: Message) -> MessageRow {
     MessageRow {
+        to: recipients([&message.to_list, &message.cc_list, &message.bcc_list]),
         id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+        conversation: false,
         from: message.sender.address.as_clear_text_str().to_owned(),
         from_name: message.sender.name.as_clear_text_str().trim().to_owned(),
+        starred: message.is_starred(),
+        attachments: message.num_attachments > 0,
         subject: message.subject,
         time: message.time.as_u64(),
         unread: message.unread,
+        messages: 1,
+    }
+}
+
+/// A conversation as a list's row, as it is in the place it was listed from: its senders by name (each once, in
+/// Proton's order), its count and unread there.
+pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualConversation) -> MessageRow {
+    let senders = &conversation.senders.value;
+    MessageRow {
+        id: conversation.local_id.as_u64(),
+        conversation: true,
+        from: senders.first().map(|sender| sender.address.as_clear_text_str().to_owned()).unwrap_or_default(),
+        from_name: people(
+            senders.iter().map(|sender| (sender.name.as_clear_text_str(), sender.address.as_clear_text_str())),
+        ),
+        to: recipients([&conversation.recipients]),
+        subject: conversation.subject,
+        time: conversation.time.as_u64(),
+        unread: conversation.num_unread > 0,
+        messages: conversation.num_messages,
+        starred: conversation.is_starred,
+        attachments: conversation.num_attachments > 0,
     }
 }

@@ -30,13 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 7 | 0 |
-| Designed | 166 | 159 |
-| Not built | 3 | 10 |
+| Built | 10 | 0 |
+| Partly | 1 | 0 |
+| Designed | 163 | 156 |
+| Not built | 3 | 14 |
 | N/A | 8 | 15 |
 
-Of the 184 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 77 **on purpose**, 2
-wait on a check, 1 Proton cannot give (previews), and 95 are the same on both. No gaps.
+Of the 185 rows, 12 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 77 **on purpose**, 2
+wait on a check, 1 Proton cannot give (previews), and 92 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -102,12 +103,13 @@ wait on a check, 1 Proton cannot give (previews), and 95 are the same on both. N
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The inbox, newest first, unread in bold, more as one scrolls | Built | Not built | not yet (M3); on purpose: bold alone on GNOME (GNOME's mail apps), semibold with Mail's blue dot on the Mac |
+| Each place's list, newest first, conversations in Proton's conversation mode, unread in bold, more as one scrolls | Built | Not built | not yet (M3); on purpose: bold alone on GNOME (GNOME's mail apps), semibold with Mail's blue dot on the Mac |
 | Senders by name, the address on hover | Built | Not built | not yet (M3) |
-| Each account's folders and labels | Designed | Designed | |
+| Each account's folders (nested) and labels, with live counts | Built | Not built | not yet (M3) |
 | A message read | Designed | Designed | |
 | The composer | Designed | Designed | |
-| Merged places with a disclosure to each account | Designed | Designed | |
+| Merged places with a disclosure to each account | Built | Not built | not yet (M3) |
+| Sent, Drafts and Scheduled name the recipients | Built | Not built | not yet (M3) |
 | Favorites in the sidebar, first nine on keys | Designed | Designed | |
 | Folder and label management: new, subfolder, rename, colour, delete | Designed | Designed | |
 | Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
@@ -116,7 +118,7 @@ wait on a check, 1 Proton cannot give (previews), and 95 are the same on both. N
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
-| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |
+| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count and star built on GNOME; the rest, and the Mac's in M3 |
 | Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
 | Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |
 | Hover actions: Archive, Trash, Snooze, Read or Unread | Designed | Designed | |
