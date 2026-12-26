@@ -419,11 +419,7 @@ impl OpenAccount {
             .filter(|item| item.get("DeletionReason").is_some())
             .filter_map(|item| item["ID"].as_str().map(str::to_owned))
             .collect();
-        let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": items });
-        let request =
-            HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;
-        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
-        let synced: Synced = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+        let synced: Synced = serde_json::from_value(self.sync_answer(calendar_id, bootstrap, items).await?).map_err(sdk)?;
         // Proton answers a delete with no item at all.
         let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
         if let Some(refused) = answers.iter().find(|answer| answer.code != 1000 || answer.error.is_some()) {
@@ -432,6 +428,46 @@ impl OpenAccount {
         }
         self.keep_answers(calendar_id, &deleted, &answers).await?;
         Ok(answers)
+    }
+
+    /// Proton's answer to changes sent in one request, as it came.
+    async fn sync_answer(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Value, MailError> {
+        let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": items });
+        let request =
+            HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+        response.ok().map_err(sdk)?.into_body_json().map_err(sdk)
+    }
+
+    /// One event made a month from now in `calendar_id` and deleted again, for the contract check
+    /// (`crate::contract`): Proton's answer to each change as it came. For lab accounts only (AGENTS.md).
+    pub(crate) async fn sync_contract(&self, calendar_id: &str) -> Result<(Value, Value), MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let start = Zoned::now().with_time_zone(TimeZone::UTC).date().checked_add(jiff::Span::new().days(30)).map_err(sdk)?;
+        let start = start.at(9, 0, 0, 0).to_zoned(TimeZone::UTC).map_err(sdk)?;
+        let end = start.checked_add(jiff::Span::new().hours(1)).map_err(sdk)?;
+        let fields = EventFields {
+            title: "Cera contract check".to_owned(),
+            location: String::new(),
+            description: String::new(),
+            when: When::Timed { start, end },
+            repeat: None,
+            reminders: None,
+            attendees: Vec::new(),
+        };
+        let mut event = ical::VEvent::new(new_uid(), now_stamp()?);
+        event.status = Some(ical::Status::Confirmed);
+        event.sequence = Some(ical::Sequence::from(0));
+        written(&mut event, &fields)?;
+        let item = create_item(&pgp, &keys, &event, reminders_json(None), false)?;
+        let made = self.sync_answer(calendar_id, &bootstrap, vec![item]).await?;
+        let Some(id) = made["Responses"][0]["Response"]["Event"]["ID"].as_str() else {
+            return Err(MailError::Proton(Problem::Refused { code: 0, message: format!("no event made: {made}") }));
+        };
+        let deleted = self.sync_answer(calendar_id, &bootstrap, vec![delete_item(id)]).await?;
+        Ok((made, deleted))
     }
 
     /// Keeps what Proton made of a change in the calendar's store at once: its answer holds each event as it now

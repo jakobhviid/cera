@@ -156,8 +156,9 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 
 impl OpenAccount {
     /// Makes each request Cera builds itself once (nine reads at most, as one look at a calendar makes) and gives
-    /// each answer's shape and whether Cera read it. For lab accounts only (AGENTS.md).
-    pub async fn contract(&self) -> Result<Vec<Probe>, MailError> {
+    /// each answer's shape and whether Cera read it; with `writes`, an event made and deleted in the first calendar
+    /// too. For lab accounts only (AGENTS.md).
+    pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
         let mut probes = Vec::new();
 
         let settings = self.calendar_get("/core/v4/settings").await?;
@@ -213,6 +214,14 @@ impl OpenAccount {
         let query = [("Start", start.as_str()), ("End", end.as_str()), ("PageSize", "100")];
         let alarms = self.answer(&format!("/calendar/v1/{calendar}/alarms"), &query).await?;
         probes.push(probe("calendar-alarms", "GET calendar/v1/{id}/alarms", &alarms, None));
+
+        if writes {
+            let (made, deleted) = self.sync_contract(&calendar).await?;
+            let read = made["Responses"][0]["Response"]["Event"]["ID"].is_string().not_then("no event made");
+            probes.push(probe("calendar-sync-create", "PUT calendar/v1/{id}/events/sync (a new event)", &made, read));
+            let read = (deleted["Code"].as_u64() == Some(1001)).not_then("not taken");
+            probes.push(probe("calendar-sync-delete", "PUT calendar/v1/{id}/events/sync (a delete)", &deleted, read));
+        }
 
         Ok(probes)
     }

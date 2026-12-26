@@ -13,9 +13,11 @@ Left:
   contract <account> [record]`): settings, calendars, a calendar's bootstrap, events, one event, its change log and
   alarms, and a series' chain by its UID, nine reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
   with the one recorded in `shared/cera-core/tests/contract/`; the calendar tests check their mocks fit the
-  recorded shapes. Recorded from lab account A, and clean on a second run. Left: the SDK's own requests (sign-in,
-  mail; Proton's SDK carries those, and its updates through `cera-upstream`), and Cera's writes (an event's sync, a
-  contact's cards), checked by hand against lab account A so far.
+  recorded shapes. Recorded from lab account A, and clean on a second run. Cera's event writes the same day (`cera-dev
+  contract <account> writes`: one event made a month ahead in the first calendar and deleted, both sync answers
+  recorded, and the tests' sync mocks checked against them). Left: the SDK's own requests (sign-in, mail; Proton's
+  SDK carries those, and its updates through `cera-upstream`), and Cera's other writes, which cannot be undone or
+  need a paid plan (a calendar made, contact groups), checked by hand against the lab accounts so far.
 - **Which SDK revisions to follow:** decided 2026-12-25, Proton's release tags (`mail-uniffi-v…`), never `main`
   between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
   (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears (`third_party/README.md`).

@@ -312,6 +312,9 @@ async fn the_mocks_fit_protons_recorded_answers() {
     fits("calendar-events", json!({ "Code": 1000, "Events": [event], "More": 0 }));
     fits("calendar-event", json!({ "Code": 1000, "Event": event }));
     fits("calendar-events-by-uid", json!({ "Code": 1000, "Events": [event] }));
+    // Proton's answers to Cera's writes, as the tests' sync mocks give them.
+    fits("calendar-sync-create", json!({ "Code": 1001, "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": event } }] }));
+    fits("calendar-sync-delete", json!({ "Code": 1001, "Responses": [] }));
 }
 
 /// An event moved to another calendar is made there from the same event, its key sealed to that calendar's key so

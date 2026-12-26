@@ -122,9 +122,9 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
-  cera-dev contract <account> [record]
+  cera-dev contract <account> [record] [writes]
                                 Proton's answers to Cera's own requests against the recorded shapes (lab accounts
-                                only); record writes the shapes anew
+                                only); record writes the shapes anew; writes makes and deletes an event too
   cera-dev diagnostics <account> [on|off]
                                 whether the account lets Proton collect usage diagnostics, or change it
   cera-dev poll-interval <account> <seconds> <for> <then> <for>
@@ -219,8 +219,10 @@ fn main() -> ExitCode {
             run(change_occurrence(account, calendar, event, at, which, title, Some((start, end))))
         }
         ["senders", account] => run(senders(account)),
-        ["contract", account] => run(contract(account, false)),
-        ["contract", account, "record"] => run(contract(account, true)),
+        ["contract", account] => run(contract(account, false, false)),
+        ["contract", account, "record"] => run(contract(account, true, false)),
+        ["contract", account, "writes"] => run(contract(account, false, true)),
+        ["contract", account, "record", "writes"] => run(contract(account, true, true)),
         ["contacts", account] => run(contacts(account)),
         ["poll", account] => run(poll(account)),
         ["reminders", account] => run(reminders(account, "24")),
@@ -923,11 +925,11 @@ fn shapes() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/cera-core/tests/contract")
 }
 
-async fn contract(which: &str, record: bool) -> Result<(), String> {
+async fn contract(which: &str, record: bool, writes: bool) -> Result<(), String> {
     use cera_core::contract::{Difference, compare, recorded, written};
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    let probes = account.contract().await.map_err(|error| error.to_string())?;
+    let probes = account.contract(writes).await.map_err(|error| error.to_string())?;
     let folder = shapes();
     let mut broken = false;
     for probe in &probes {
