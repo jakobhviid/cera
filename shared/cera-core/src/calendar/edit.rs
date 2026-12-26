@@ -24,7 +24,7 @@ use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::Keys;
+use super::{Keys, store};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::problem::Problem;
@@ -125,7 +125,7 @@ impl OpenAccount {
     }
 
     /// The event stored as `event_id`, as Proton gives it.
-    async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+    pub(super) async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
         let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
         Ok(raw.get("Event").cloned().unwrap_or(Value::Null))
     }
@@ -299,6 +299,11 @@ impl OpenAccount {
     /// Sends changes to Proton in one request, as the web calendar sends the changes one action makes, and gives
     /// Proton's answers, or why it refused one.
     async fn sync_all(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Vec<Answer>, MailError> {
+        let deleted: Vec<String> = items
+            .iter()
+            .filter(|item| item.get("DeletionReason").is_some())
+            .filter_map(|item| item["ID"].as_str().map(str::to_owned))
+            .collect();
         let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": items });
         let request =
             HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;
@@ -310,7 +315,26 @@ impl OpenAccount {
             let message = refused.error.clone().unwrap_or_default();
             return Err(MailError::Proton(Problem::Refused { code: refused.code, message }));
         }
+        self.keep_answers(calendar_id, &deleted, &answers).await?;
         Ok(answers)
+    }
+
+    /// Keeps what Proton made of a change in the calendar's store at once: its answer holds each event as it now
+    /// keeps it. An answer without the event's parts makes the calendar's ranges fetched again.
+    async fn keep_answers(&self, calendar_id: &str, deleted: &[String], answers: &[Answer]) -> Result<(), MailError> {
+        let mut tether = self.context().user_stash().connection();
+        for id in deleted {
+            store::forget_event(&mut tether, calendar_id, id).await?;
+        }
+        for event in answers.iter().filter_map(|answer| answer.event.as_ref()) {
+            if event.get("SharedEvents").is_some() {
+                let calendar = event["CalendarID"].as_str().unwrap_or(calendar_id);
+                store::keep_event(&mut tether, calendar, event).await?;
+            } else {
+                store::forget_calendar(&mut tether, calendar_id).await?;
+            }
+        }
+        Ok(())
     }
 
     /// The events of one chain (a series and its changed occurrences, by their UID) in the calendar `calendar_id`,

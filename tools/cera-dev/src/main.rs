@@ -83,6 +83,8 @@ usage:
                                 ones, or the series from it; prints the ID of the event that says it
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
+  cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
+                                change log, and says which changed
   cera-dev remote-picture <account> <url> [direct]
                                 a contact's picture on the web, through Proton's image proxy if
                                 the account has it on (or from the site with direct): its type and size
@@ -197,6 +199,7 @@ fn main() -> ExitCode {
         ["contract", account] => run(contract(account, false)),
         ["contract", account, "record"] => run(contract(account, true)),
         ["contacts", account] => run(contacts(account)),
+        ["poll", account] => run(poll(account)),
         ["remote-picture", account, url] => run(remote_picture(account, url, false)),
         ["remote-picture", account, url, "direct"] => run(remote_picture(account, url, true)),
         ["contact", account, id] => match id.parse() {
@@ -865,6 +868,16 @@ async fn remote_picture(which: &str, url: &str, direct: bool) -> Result<(), Stri
     match account.remote_contact_picture(url, how).await.map_err(|error| error.to_string())? {
         Some(picture) => println!("{}, {} bytes", picture.mime, picture.data.len()),
         None => println!("the proxy could not get it"),
+    }
+    Ok(())
+}
+
+async fn poll(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for calendar in account.calendars().await.map_err(|error| error.to_string())? {
+        let changed = account.poll_calendar(&calendar.id).await.map_err(|error| error.to_string())?;
+        println!("{}  {}", calendar.name, if changed { "changed" } else { "as it was" });
     }
     Ok(())
 }

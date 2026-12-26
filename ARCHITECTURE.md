@@ -353,9 +353,12 @@ The public SDK can only answer invitations. Cera's `cera-calendar` builds the re
 calendar pieces (`mail-calendar-api-v1`, `mail-crypto-calendar`, `mail-ical`), porting behaviour from Proton's web
 calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 
-- **A store per account, shaped like the SDK's:** a SQLite database with calendars, their keys and members, and
-  events by time range; live queries for the views; changes as queued actions applied at once and confirmed by
-  Proton.
+- **A store per account, in the account's own store:** Cera's tables beside the SDK's (so encrypted with the mail,
+  gone with the account) hold the events of the ranges the views asked for, in Proton's form with their parts still
+  sealed, opened when a view reads them, as the web calendar keeps them; the ranges fetched; each calendar's place in
+  its change log. A change in the log carries an event's times without its parts, so the event is fetched again by
+  itself when a view reads it. Cera's own changes are kept from Proton's answer, which holds the event as Proton
+  keeps it. To come: live queries for the views, and changes applied before Proton answers, queued while offline.
 - **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each
   calendar's own events (`calendar/v1/{id}/modelevents/{event id}`), so `cera-calendar` does the same: the calendars
   shown at the base interval, the others less often, all slower in the background (PRINCIPLES.md, 12 and 13). With a

@@ -79,7 +79,17 @@ async fn calendar() -> FakeProton {
         })))
         .mount(fake.server())
         .await;
+    latest(&fake, CALENDAR).await;
     fake
+}
+
+/// The newest point in a calendar's change log, which the store follows from its first fetch on.
+async fn latest(fake: &FakeProton, calendar: &str) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{calendar}/modelevents/latest")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1" })))
+        .mount(fake.server())
+        .await;
 }
 
 /// The `n`th change Cera sent.
@@ -104,8 +114,17 @@ fn kept_event(event: &Value, key_packet: &Value) -> Value {
     };
     let signed = event["SharedEventContent"][0]["Data"].as_str().unwrap_or_default();
     let uid = signed.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim();
+    // Proton's own fields for the event's times, which it reads from the signed part.
+    let parsed = mail_ical::VCalendar::from_bytes(signed.as_bytes()).ok().and_then(|parsed| parsed.cal.events.into_iter().next());
+    let seconds = |value: Option<mail_ical::DateOrDt>| value.and_then(|value| Zoned::try_from(value).ok()).map(|at| at.timestamp().as_second());
+    let start = seconds(parsed.as_ref().and_then(|event| event.dtstart.as_ref().map(|start| start.value.clone())));
+    let end = seconds(parsed.as_ref().and_then(|event| event.dtend.as_ref().map(|end| end.value.clone()))).or(start);
+    let rule = signed.lines().find_map(|line| line.strip_prefix("RRULE:")).map(str::trim);
+    static MODIFIED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    let modified = MODIFIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     json!({
         "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null, "UID": uid, "SharedEventID": "shared-ev1", "RecurrenceID": null,
+        "StartTime": start, "EndTime": end, "RRule": rule, "ModifyTime": modified,
         "SharedEvents": authored(&event["SharedEventContent"]),
         "CalendarEvents": authored(&event["CalendarEventContent"]),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
@@ -303,6 +322,7 @@ async fn an_event_moves_to_another_calendar() {
         .expect(1)
         .mount(fake.server())
         .await;
+    latest(&fake, OTHER).await;
     let (_core, account) = fake.sign_in().await;
 
     account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
@@ -523,4 +543,109 @@ async fn a_series_is_split_and_moved() {
     let clear = signed(&items[2]["Event"]);
     assert!(clear.contains("DTSTART;TZID=Europe/Copenhagen:20261228T110000") && clear.contains("DTEND;TZID=Europe/Copenhagen:20261228T120000"), "{clear}");
     assert!(clear.contains("SEQUENCE:1") && clear.contains("RRULE:FREQ=WEEKLY\r\n"), "{clear}");
+}
+
+/// A range read once is kept: read again, Proton is not asked. The calendar's change log keeps it current: a changed
+/// event fetched again by itself when next read, a deleted one gone, and Proton's "refresh" makes the range fetched
+/// again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_range_is_kept_and_followed_from_the_change_log() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    // The event, and as it will be once changed elsewhere, both made before the store keeps anything: the fake's
+    // answer to a change lacks the event's parts, which makes the store forget the calendar.
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    account.create_event(CALENDAR, &fields("Lab review, moved", 12, 13)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    let changed = sent(&fake, 1).await;
+    let second = kept(&changed, &changed["Events"][0]["Event"]["SharedKeyPacket"]);
+    assert_eq!(first["StartTime"], at(10).timestamp().as_second(), "the mock's times as Proton's");
+    listing(&fake, &first, 4).await;
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    let titles = |read: &[cera_core::calendar::EventOccurrence]| read.iter().map(|found| found.summary.clone()).collect::<Vec<_>>();
+    assert_eq!(titles(&account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read")), ["Lab review"]);
+    let day = (at(9), at(12));
+    assert_eq!(titles(&account.occurrences(CALENDAR, &day.0, &day.1).await.expect("read again")), ["Lab review"]);
+    let listed = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await;
+    assert_eq!(listed.len(), 4, "a range inside the kept one is not asked for");
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/modelevents/latest")).await.len(), 1);
+
+    // Changed elsewhere: the log gives its times, and the event is fetched by itself when read.
+    let metadata = json!({ "ID": "ev1", "CalendarID": CALENDAR, "StartTime": second["StartTime"], "EndTime": second["EndTime"],
+        "ModifyTime": second["ModifyTime"], "RRule": null, "UID": second["UID"], "RecurrenceID": null });
+    let log = |since: &str, answer: Value| {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/{since}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+    };
+    log("m1", json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0,
+        "CalendarEvents": [{ "ID": "ev1", "Action": 2, "Event": metadata }] })).mount(fake.server()).await;
+    stored(&fake, &second).await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"), "a change");
+    assert_eq!(titles(&account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read")), ["Lab review, moved"]);
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events/ev1")).await.len(), 1, "fetched again once");
+
+    // Nothing new: nothing changes.
+    log("m2", json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0, "CalendarEvents": [] }))
+        .up_to_n_times(1)
+        .mount(fake.server())
+        .await;
+    assert!(!account.poll_calendar(CALENDAR).await.expect("polled"));
+
+    // Deleted elsewhere: gone without asking.
+    log("m2", json!({ "Code": 1000, "CalendarModelEventID": "m3", "More": 0, "Refresh": 0,
+        "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })).mount(fake.server()).await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").is_empty());
+
+    // Proton cannot say what changed: the range is fetched again.
+    log("m3", json!({ "Code": 1000, "CalendarModelEventID": "m4", "More": 0, "Refresh": 1, "CalendarEvents": [] }))
+        .mount(fake.server())
+        .await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    listing(&fake, &second, 4).await;
+    assert_eq!(titles(&account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read")), ["Lab review, moved"]);
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 8);
+}
+
+/// Cera's own change is kept from Proton's answer, which holds the event as Proton keeps it: a range read before
+/// shows it at once, without asking Proton again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_kept_from_protons_answer() {
+    let fake = calendar().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let event = &body["Events"][0]["Event"];
+            // Proton answers a delete with no item.
+            let responses = if event.is_null() {
+                json!([])
+            } else {
+                json!([{ "Index": 0, "Response": { "Code": 1000, "Event": kept_event(event, &event["SharedKeyPacket"]) } }])
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").is_empty());
+
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let read = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read again");
+    assert_eq!(read.iter().map(|found| found.summary.as_str()).collect::<Vec<_>>(), ["Lab review"]);
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 4, "listed once");
+
+    // Deleted: gone from the store with Proton's answer.
+    account.delete_event(CALENDAR, "ev1").await.expect("deleted");
+    assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").is_empty());
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 4, "still listed once");
 }

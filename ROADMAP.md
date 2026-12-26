@@ -166,9 +166,17 @@ attachments are cleared when the core opens and closes.
   split off with its own UID; the changes of one action in one request; a series given a new time loses its single
   edits): tested against the fake, and for lab account A with `cera-dev change-occurrence` and `delete-occurrence`
   (one changed and moved, one deleted, the changed one deleted, a COUNT series split, both deleted; Proton read each
-  back as written). Left: events with attendees (through invitations), the web calendar's "smart" carrying of a
-  whole-series change into its single edits that only changed words (Cera keeps them as they are), and the queued,
-  at-once form through the store.
+  back as written). The store the same day (`cera_core::calendar::store`, ARCHITECTURE.md, "Calendar"): the ranges
+  a view read kept in Cera's tables in the account's store, events in Proton's sealed form; a range inside a kept
+  one read without asking Proton; each calendar's change log followed from before its first fetch
+  (`poll_calendar`: a deleted event forgotten, a changed one fetched again by itself when read, Proton's refresh
+  starting the calendar over); Cera's own changes kept from Proton's answer. Tested against the fake, and for lab
+  account A with `cera-dev week` and `poll` (a first look 5 requests, a second none; an event made shows with no
+  fetch; the poll after Cera's own change fetches nothing again; a delete gone at once). Left: events with attendees
+  (through invitations), the web calendar's "smart" carrying of a whole-series change into its single edits that
+  only changed words (Cera keeps them as they are), the store's live views (a week view told of changes), the poll's
+  cadence (shown calendars at the base interval, the others less often), changes shown before Proton answers and
+  queued while offline, and the next weeks of every calendar kept for reminders.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting

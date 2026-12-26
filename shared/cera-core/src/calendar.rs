@@ -1,6 +1,6 @@
 //! An open account's calendars, read from Proton (ARCHITECTURE.md, "Calendar"): the list of calendars, and one range
-//! of events fetched as Proton's web calendar fetches it, decrypted with the calendar's key, and expanded into
-//! occurrences by `cera_calendar::recurrence`. The ground the calendar store (M1) will keep.
+//! of events fetched as Proton's web calendar fetches it and kept in the calendar's store (`store`), decrypted with
+//! the calendar's key, and expanded into occurrences by `cera_calendar::recurrence`.
 
 use std::collections::HashMap;
 
@@ -19,6 +19,7 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
 mod edit;
+mod store;
 pub use edit::{EventFields, Occurrences, Reminder, When};
 
 /// One of the account's calendars.
@@ -73,7 +74,7 @@ struct RawMember {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct EventsPage {
-    events: Vec<CalendarEvent>,
+    events: Vec<serde_json::Value>,
     more: u8,
 }
 
@@ -108,7 +109,7 @@ impl OpenAccount {
         let session = self.context().session();
         let id = CalendarId::from(calendar_id.to_owned());
         let bootstrap = session.get_calendar_bootstrap(&id).await.map_err(sdk)?;
-        let events = self.events_between(calendar_id, from, to).await?;
+        let events = self.kept_events(calendar_id, from, to).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
         let zone = from.time_zone().clone();
@@ -161,8 +162,47 @@ impl OpenAccount {
         Ok(found)
     }
 
-    /// Every event Proton has touching the range, in pages.
-    async fn events_between(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<CalendarEvent>, MailError> {
+    /// The events touching the range from the calendar's store, the range fetched first if the store has not got
+    /// all of it, and each event known only by its times fetched again by itself.
+    async fn kept_events(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<CalendarEvent>, MailError> {
+        let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
+        let mut tether = self.context().user_stash().connection();
+        if !store::covers(&mut tether, calendar_id, start, end).await? {
+            if store::since(&mut tether, calendar_id).await?.is_none() {
+                // The change log is followed from before the fetch, so nothing between the two is missed.
+                let latest = self.calendar_latest(calendar_id).await?;
+                store::keep_since(&mut tether, calendar_id, &latest).await?;
+            }
+            let fetched = self.events_between(calendar_id, from, to).await?;
+            store::keep_range(&mut tether, calendar_id, start, end, &fetched).await?;
+        }
+        let mut events = Vec::new();
+        for (id, raw) in store::events(&mut tether, calendar_id, start, end).await? {
+            let raw = match raw {
+                Some(raw) => raw,
+                None => match self.stored_event(calendar_id, &id).await {
+                    Ok(raw) => {
+                        store::keep_event(&mut tether, calendar_id, &raw).await?;
+                        raw
+                    }
+                    Err(error) => {
+                        // Gone since the change that named it; the log will say so too.
+                        tracing::warn!(event = %id, %error, "a changed calendar event could not be fetched");
+                        store::forget_event(&mut tether, calendar_id, &id).await?;
+                        continue;
+                    }
+                },
+            };
+            match serde_json::from_value::<CalendarEvent>(raw) {
+                Ok(event) => events.push(event),
+                Err(error) => tracing::warn!(event = %id, %error, "a kept calendar event could not be read"),
+            }
+        }
+        Ok(events)
+    }
+
+    /// Every event Proton has touching the range, in pages, as Proton gives them.
+    async fn events_between(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<serde_json::Value>, MailError> {
         let path = format!("/calendar/v1/{calendar_id}/events");
         let start = from.timestamp().as_second().max(0).to_string();
         let end = to.timestamp().as_second().max(0).to_string();
@@ -193,7 +233,7 @@ impl OpenAccount {
         }
         // An event can come under two kinds; keep each once.
         let mut seen = std::collections::HashSet::new();
-        events.retain(|event| seen.insert(event.id.to_string()));
+        events.retain(|event| seen.insert(event["ID"].as_str().unwrap_or_default().to_owned()));
         Ok(events)
     }
 }
@@ -219,6 +259,40 @@ impl OpenAccount {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| MailError::Sdk("no CalendarModelEventID".into()))
+    }
+
+    /// Brings what the store keeps of `calendar_id` up to date from its change log, as the web calendar polls it,
+    /// and says whether anything changed. Until a view has read the calendar there is nothing to keep current, and
+    /// Proton is not asked.
+    pub async fn poll_calendar(&self, calendar_id: &str) -> Result<bool, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let Some(mut since) = store::since(&mut tether, calendar_id).await? else { return Ok(false) };
+        let mut changed = false;
+        loop {
+            let body = self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/{since}")).await?;
+            let flag = |name: &str| body.get(name).and_then(serde_json::Value::as_u64).is_some_and(|value| value != 0);
+            if flag("Refresh") {
+                store::forget_calendar(&mut tether, calendar_id).await?;
+                return Ok(true);
+            }
+            for change in body["CalendarEvents"].as_array().into_iter().flatten() {
+                let Some(id) = change["ID"].as_str() else { continue };
+                match (change["Action"].as_u64(), change.get("Event")) {
+                    // `EVENT_ACTIONS.DELETE`.
+                    (Some(0), _) => store::forget_event(&mut tether, calendar_id, id).await?,
+                    (Some(_), Some(event)) => store::keep_times(&mut tether, calendar_id, event).await?,
+                    _ => continue,
+                }
+                changed = true;
+            }
+            if let Some(next) = body["CalendarModelEventID"].as_str() {
+                next.clone_into(&mut since);
+                store::keep_since(&mut tether, calendar_id, &since).await?;
+            }
+            if !flag("More") {
+                return Ok(changed);
+            }
+        }
     }
 
     /// One poll of a calendar's change log from `since`.
