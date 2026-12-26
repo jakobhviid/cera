@@ -24,6 +24,9 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
+0. **Go To and the pickers held to their rules** (DESIGN.md, "What Go To is for, and its rules", 2026-12-26): a review
+   of Go To, Move to…, Label As… and the command table against them, and every drift fixed (Label As's checks and
+   Apply first), with tests where a rule can be checked.
 1. **The rest of the composer** (step 5; the window and its drafts are built, below): (b) recipients as tokens
    completed from Contacts, with Proton's encryption state, behind the plain fields' seam
    (`linux/cera/src/composer/recipients.rs`); (c) Send through the action queue with Undo Send and Schedule Send,

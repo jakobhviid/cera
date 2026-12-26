@@ -35,6 +35,11 @@ lab).
 - **The macOS test VMs are shared** with Vox Nubis and Verso, one agent per VM across all three: take the VM's lock
   on the workstation before touching it, never break another's, and follow the Mac rules (the `mac-test-vm` skill).
   Building on the build Mac needs no lock.
+- **Go To and every list on its engine follow DESIGN.md, "What Go To is for, and its rules".** Read them before
+  touching Go To, a picker or the search field's suggestions (`goto.rs`, `pickers.rs`, `cera_core::pickers`,
+  `cera_core::commands`, and their Mac counterparts), and quote the test in any brief that does. A brief, a design
+  line or a review that asks for a checkbox, an Apply button, a modifier on Enter or a hidden key is wrong: raise it
+  with the maintainer, never build it (maintainer, 2026-12-26).
 - **Guard every trap in Proton's SDK where Cera meets it.** Proton's requests are not Cera's to change; how and when
   Cera makes them is. A call that panics, an error that hides its cause, a stale cache, a wasted request: guard it in
   `cera-core` (a helper, a check, a clearer error, fewer or coalesced calls), test it against the fake server where it
