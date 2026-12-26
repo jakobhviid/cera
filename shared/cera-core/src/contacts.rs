@@ -9,6 +9,7 @@ use mail_core_common::datatypes::contact_details::{ContactField, InspectableCont
 use mail_core_common::models::{Contact, action_delete_contacts};
 use mail_crypto_inbox::proton_crypto_account::keys::UserKeySelector;
 use mail_stash::orm::Model as _;
+use mail_vcard::values::date_and_or_time::MaybeDateAndOrTime;
 
 use crate::actions::{Pending, failed};
 use crate::core::OpenAccount;
@@ -34,10 +35,71 @@ pub struct ContactCard {
     pub name: String,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
-    /// Each address on one line, its parts joined with commas.
-    pub addresses: Vec<String>,
+    /// In the order Proton's SDK sorts them, by street first.
+    pub addresses: Vec<PostalAddress>,
+    pub birthday: Option<Birthday>,
     pub organizations: Vec<String>,
     pub notes: Vec<String>,
+}
+
+/// A postal address, in the parts Proton's contact window shows (vCard ADR, less the post box and the extended
+/// address, which a change keeps as they were).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PostalAddress {
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+}
+
+impl PostalAddress {
+    /// The address on one line, its parts joined with commas.
+    pub fn line(&self) -> String {
+        self.parts().into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parts().iter().all(|part| part.trim().is_empty())
+    }
+
+    fn parts(&self) -> [&str; 5] {
+        [&self.street, &self.postal_code, &self.city, &self.region, &self.country]
+    }
+
+    /// The address with each part trimmed.
+    pub(crate) fn trimmed(&self) -> Self {
+        let trim = |part: &String| part.trim().to_owned();
+        Self {
+            street: trim(&self.street),
+            postal_code: trim(&self.postal_code),
+            city: trim(&self.city),
+            region: trim(&self.region),
+            country: trim(&self.country),
+        }
+    }
+}
+
+/// A birthday as a card gives it: a date, perhaps without its year, or words ("circa 1900").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Birthday {
+    Date { year: Option<u16>, month: u8, day: u8 },
+    Text(String),
+}
+
+impl Birthday {
+    /// A birthday as Proton's SDK reads one: a date needs its month and day; anything else is shown as written.
+    pub(crate) fn read(value: MaybeDateAndOrTime) -> Option<Self> {
+        let birthday = match value {
+            MaybeDateAndOrTime::DateAndOrTime(date) => match (date.0.month, date.0.day) {
+                (Some(month), Some(day)) => Self::Date { year: date.0.year, month, day },
+                _ => Self::Text(date.0.year?.to_string()),
+            },
+            MaybeDateAndOrTime::Text(text) if text.trim().is_empty() => return None,
+            MaybeDateAndOrTime::Text(text) => Self::Text(text),
+        };
+        Some(birthday)
+    }
 }
 
 impl OpenAccount {
@@ -114,14 +176,14 @@ fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
                 card.emails.extend(emails.into_iter().map(|email| email.email.as_clear_text_str().to_owned()));
             }
             ContactField::Phones(phones) => card.phones.extend(phones.into_iter().map(|phone| phone.number)),
-            ContactField::Address(addresses) => card.addresses.extend(addresses.into_iter().map(|address| {
-                [address.street, address.postal_code, address.city, address.region, address.country]
-                    .into_iter()
-                    .flatten()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+            ContactField::Address(addresses) => card.addresses.extend(addresses.into_iter().map(|address| PostalAddress {
+                street: address.street.unwrap_or_default(),
+                postal_code: address.postal_code.unwrap_or_default(),
+                city: address.city.unwrap_or_default(),
+                region: address.region.unwrap_or_default(),
+                country: address.country.unwrap_or_default(),
             })),
+            ContactField::Birthday(birthday) => card.birthday = Birthday::read(birthday),
             ContactField::Organizations(organizations) => card.organizations.extend(organizations),
             ContactField::Notes(notes) => card.notes.extend(notes),
             _ => {}

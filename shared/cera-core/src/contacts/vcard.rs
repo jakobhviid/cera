@@ -22,22 +22,24 @@ impl Property {
         Self { group, name: name.to_owned(), params: Vec::new(), value: escape(text).replace(';', "\\;") }
     }
 
+    /// A property whose value has `parts` (ADR), each part escaped, a semicolon in it too.
+    pub fn parts(group: Option<String>, name: &str, parts: &[&str]) -> Self {
+        let value = parts.iter().map(|part| escape(part).replace(';', "\\;")).collect::<Vec<_>>().join(";");
+        Self { group, name: name.to_owned(), params: Vec::new(), value }
+    }
+
     /// The value as text, unescaped.
     pub fn unescaped(&self) -> String {
-        let mut out = String::new();
-        let mut chars = self.value.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('n' | 'N') => out.push('\n'),
-                    Some(other) => out.push(other),
-                    None => {}
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        out
+        unescape(&self.value)
+    }
+
+    /// The value's parts (split at semicolons), each unescaped, a part's own list (split at commas) joined with
+    /// `", "`, as Proton's SDK reads them.
+    pub fn components(&self) -> Vec<String> {
+        split(&self.value, ';')
+            .into_iter()
+            .map(|part| split(part, ',').into_iter().map(unescape).collect::<Vec<_>>().join(", "))
+            .collect()
     }
 
     /// Sets the `PREF` parameter to `pref`, dropping any it had.
@@ -59,6 +61,42 @@ pub(crate) fn escape(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => {}
             c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `value` split at each `at` not escaped.
+fn split(value: &str, at: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut escaped = false;
+    for (index, c) in value.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == at {
+            parts.push(&value[start..index]);
+            start = index + c.len_utf8();
+        }
+    }
+    parts.push(&value[start..]);
+    parts
+}
+
+fn unescape(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n' | 'N') => out.push('\n'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(c);
         }
     }
     out
@@ -185,6 +223,15 @@ mod tests {
         assert_eq!(property.value, "one; two\\, three\\\\four\\nfive");
         assert_eq!(Property::part(None, "ORG", "A; B").value, "A\\; B");
         assert_eq!(property.unescaped(), "one; two, three\\four\nfive");
+    }
+
+    #[test]
+    fn parts_are_split_where_not_escaped() {
+        let property = Property::parts(None, "ADR", &["", "", "Main St 1, floor 2", "Odense; C", "", "5000", "Denmark"]);
+        assert_eq!(property.value, ";;Main St 1\\, floor 2;Odense\\; C;;5000;Denmark");
+        assert_eq!(property.components(), ["", "", "Main St 1, floor 2", "Odense; C", "", "5000", "Denmark"]);
+        let listed = Property { value: "PO 1;;Road 2,Back house;A\\\\;;;".to_owned(), ..property };
+        assert_eq!(listed.components(), ["PO 1", "", "Road 2, Back house", "A\\", "", "", ""]);
     }
 
     #[test]

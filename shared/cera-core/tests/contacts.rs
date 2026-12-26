@@ -121,7 +121,7 @@ impl wiremock::Respond for Serve {
 /// back through the SDK's decryption; a change keeps what Cera does not show.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contact_is_made_and_changed() {
-    use cera_core::contacts::ContactFields;
+    use cera_core::contacts::{Birthday, ContactFields, PostalAddress};
     let fake = two_contacts().await;
     let kept = Kept::default();
     Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
@@ -133,6 +133,14 @@ async fn a_contact_is_made_and_changed() {
         name: "Ada Lovelace".to_owned(),
         emails: vec!["ada@example.com".to_owned()],
         phones: vec!["+44 20 7946 0000".to_owned()],
+        addresses: vec![PostalAddress {
+            street: "12 St James's Square, first floor".to_owned(),
+            postal_code: "SW1Y 4JH".to_owned(),
+            city: "London".to_owned(),
+            region: String::new(),
+            country: "United Kingdom".to_owned(),
+        }],
+        birthday: Some(Birthday::Date { year: Some(1815), month: 12, day: 10 }),
         organizations: vec!["Analytical Engines".to_owned()],
         notes: vec!["Met at the lab; likes numbers, mostly".to_owned()],
     };
@@ -142,7 +150,9 @@ async fn a_contact_is_made_and_changed() {
     assert_eq!(types, [2, 3]);
     let signed = sent[0]["Data"].as_str().expect("the signed card");
     assert!(signed.contains("FN:Ada Lovelace\r\n") && signed.contains("ITEM1.EMAIL;PREF=1:ada@example.com\r\n"), "{signed}");
-    assert!(!sent.to_string().contains("Analytical"), "words in the clear");
+    for private in ["Analytical", "London", "1815"] {
+        assert!(!sent.to_string().contains(private), "{private} in the clear");
+    }
 
     let card = account.contact(id).await.expect("read back");
     assert_eq!(card.name, "Ada Lovelace");
@@ -150,13 +160,26 @@ async fn a_contact_is_made_and_changed() {
     assert_eq!(card.phones, ["+44 20 7946 0000"]);
     assert_eq!(card.organizations, ["Analytical Engines"]);
     assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
+    assert_eq!(card.addresses, ada.addresses);
+    assert_eq!(card.birthday, ada.birthday);
     assert!(account.contacts().await.expect("the list").iter().any(|row| row.id == id && row.name == "Ada Lovelace"));
 
-    let changed = ContactFields { emails: vec!["ada@example.com".to_owned(), "countess@example.com".to_owned()], phones: vec![], ..ada };
+    let mut addresses = ada.addresses.clone();
+    addresses.push(PostalAddress { city: "Ockham".to_owned(), ..PostalAddress::default() });
+    let changed = ContactFields {
+        emails: vec!["ada@example.com".to_owned(), "countess@example.com".to_owned()],
+        phones: vec![],
+        addresses: addresses.clone(),
+        birthday: Some(Birthday::Date { year: None, month: 12, day: 10 }),
+        ..ada
+    };
     account.update_contact(id, &changed).await.expect("changed");
     let card = account.contact(id).await.expect("read back");
     assert_eq!(card.emails, ["ada@example.com", "countess@example.com"]);
     assert!(card.phones.is_empty());
+    // Proton's SDK reads them sorted.
+    assert!(card.addresses.len() == 2 && addresses.iter().all(|address| card.addresses.contains(address)), "{:?}", card.addresses);
+    assert_eq!(card.birthday, Some(Birthday::Date { year: None, month: 12, day: 10 }));
     assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
     let sent = kept.0.lock().expect("kept").clone();
     let signed = sent[0]["Data"].as_str().expect("the signed card");

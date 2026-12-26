@@ -3,8 +3,8 @@
 //! name, the UID, the addresses and their sending preferences), an encrypted and signed card for the rest, and a clear
 //! card for the contact's groups, all signed with the user's primary key, the private card encrypted to it.
 //!
-//! A change keeps every property Cera does not show (a picture, a birthday, an address's sending preferences, its
-//! groups), and the UID.
+//! A change keeps every property Cera does not show (a picture, an address's sending preferences, its groups), and
+//! the UID; a phone number or a postal address left as it was keeps its type.
 
 use mail_core_common::datatypes::LocalContactId;
 use mail_core_common::models::Contact;
@@ -14,10 +14,12 @@ use mail_crypto_inbox::proton_crypto_account::contacts::{DecryptableVerifiableCa
 use mail_crypto_inbox::proton_crypto_account::keys::{UnlockedUserKeys, UserKeySelector};
 use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
 use mail_stash::orm::Model as _;
+use mail_vcard::values::date_and_or_time::MaybeDateAndOrTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::vcard::{self, Property};
+use super::{Birthday, PostalAddress};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::problem::Problem;
@@ -29,6 +31,8 @@ pub struct ContactFields {
     pub name: String,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
+    pub addresses: Vec<PostalAddress>,
+    pub birthday: Option<Birthday>,
     pub organizations: Vec<String>,
     pub notes: Vec<String>,
 }
@@ -43,7 +47,7 @@ const SIGNED: [&str; 11] =
     ["PRODID", "FN", "UID", "EMAIL", "KEY", "X-PM-MIMETYPE", "X-PM-ENCRYPT", "X-PM-ENCRYPT-UNTRUSTED", "X-PM-SIGN", "X-PM-SCHEME", "X-PM-TLS"];
 
 /// The properties a contact's fields set; every other property is kept as it was.
-const SHOWN: [&str; 5] = ["FN", "EMAIL", "TEL", "ORG", "NOTE"];
+const SHOWN: [&str; 7] = ["FN", "EMAIL", "TEL", "ADR", "BDAY", "ORG", "NOTE"];
 
 impl OpenAccount {
     /// Creates a contact and gives its ID, once it is in the store.
@@ -189,6 +193,16 @@ fn check(fields: &ContactFields) -> Result<(), MailError> {
     if let Some(bad) = fields.emails.iter().find(|email| !email.trim().contains('@')) {
         return Err(MailError::Proton(Problem::Refused { code: 0, message: format!("{bad} is not an email address") }));
     }
+    if let Some(Birthday::Date { year, month, day }) = fields.birthday {
+        // Without a year, 29 February is a day; 2000 was a leap year.
+        let year = year.map_or(Some(2000), |year| i16::try_from(year).ok());
+        let real = year.is_some_and(|year| {
+            jiff::civil::Date::new(year, i8::try_from(month).unwrap_or(0), i8::try_from(day).unwrap_or(0)).is_ok()
+        });
+        if !real {
+            return Err(MailError::Proton(Problem::Refused { code: 0, message: "the birthday is not a day".to_owned() }));
+        }
+    }
     Ok(())
 }
 
@@ -199,6 +213,8 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     let is_shown = |property: &Property| SHOWN.contains(&property.name.as_str());
     let old_emails: Vec<Property> = kept.iter().filter(|property| property.name == "EMAIL").cloned().collect();
     let old_phones: Vec<Property> = kept.iter().filter(|property| property.name == "TEL").cloned().collect();
+    let old_addresses: Vec<Property> = kept.iter().filter(|property| property.name == "ADR").cloned().collect();
+    let old_birthday = kept.iter().find(|property| property.name == "BDAY").cloned();
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let new_emails: Vec<&str> = fields.emails.iter().map(|email| email.trim()).filter(|email| !email.is_empty()).collect();
     let gone_groups: Vec<String> = old_emails
@@ -236,6 +252,22 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
         };
         properties.push(property.with_pref(n + 1));
     }
+    for address in fields.addresses.iter().filter(|address| !address.is_empty()).map(PostalAddress::trimmed) {
+        let property = match old_addresses.iter().find(|old| postal(old) == address) {
+            Some(old) => old.clone(),
+            None => Property::parts(
+                None,
+                "ADR",
+                &["", "", &address.street, &address.city, &address.region, &address.postal_code, &address.country],
+            ),
+        };
+        properties.push(property);
+    }
+    let words = |birthday: &&Birthday| !matches!(birthday, Birthday::Text(text) if text.trim().is_empty());
+    if let Some(birthday) = fields.birthday.as_ref().filter(words) {
+        let kept = old_birthday.filter(|old| Birthday::read(MaybeDateAndOrTime::from(old.unescaped())).as_ref() == Some(birthday));
+        properties.push(kept.unwrap_or_else(|| birthday_property(birthday)));
+    }
     for organization in fields.organizations.iter().filter(|text| !text.trim().is_empty()) {
         properties.push(Property::part(None, "ORG", organization.trim()));
     }
@@ -243,6 +275,28 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
         properties.push(Property::text(None, "NOTE", note.trim()));
     }
     properties
+}
+
+/// An ADR property's parts as [`PostalAddress`] has them (post box; extended address; street; city; region; postal
+/// code; country).
+fn postal(property: &Property) -> PostalAddress {
+    let parts = property.components();
+    let part = |at: usize| parts.get(at).map(|part| part.trim().to_owned()).unwrap_or_default();
+    PostalAddress { street: part(2), city: part(3), region: part(4), postal_code: part(5), country: part(6) }
+}
+
+/// A birthday as the web app writes one (`yyyyMMdd`), a day without a year as vCard 4 writes it (`--MMdd`), words as
+/// text.
+fn birthday_property(birthday: &Birthday) -> Property {
+    match birthday {
+        Birthday::Date { year: Some(year), month, day } => {
+            Property { value: format!("{year:04}{month:02}{day:02}"), ..Property::text(None, "BDAY", "") }
+        }
+        Birthday::Date { year: None, month, day } => {
+            Property { value: format!("--{month:02}{day:02}"), ..Property::text(None, "BDAY", "") }
+        }
+        Birthday::Text(text) => Property { params: vec!["VALUE=text".to_owned()], ..Property::text(None, "BDAY", text.trim()) },
+    }
 }
 
 /// A random UUID (version 4), for a new contact's UID.
@@ -268,13 +322,54 @@ mod tests {
             "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Old\r\nUID:u\r\nITEM1.EMAIL;PREF=1:a@example.com\r\nITEM1.X-PM-SIGN:true\r\n\
              ITEM2.EMAIL;PREF=2:b@example.com\r\nITEM2.CATEGORIES:Friends\r\nBDAY:19151210\r\nEND:VCARD",
         );
-        let properties = written(kept, &fields(&["b@example.com", "c@example.com"]));
-        let line = |property: &Property| vcard::write(std::slice::from_ref(property)).lines().nth(2).unwrap_or_default().to_owned();
-        let lines: Vec<String> = properties.iter().map(line).collect();
+        let fields = ContactFields {
+            birthday: Some(Birthday::Date { year: Some(1915), month: 12, day: 10 }),
+            ..fields(&["b@example.com", "c@example.com"])
+        };
+        let lines = lines(&written(kept, &fields));
         assert_eq!(
             lines,
-            ["FN:Ada", "UID:u", "ITEM2.CATEGORIES:Friends", "BDAY:19151210", "ITEM2.EMAIL;PREF=1:b@example.com", "ITEM3.EMAIL;PREF=2:c@example.com"]
+            [
+                "FN:Ada",
+                "UID:u",
+                "ITEM2.CATEGORIES:Friends",
+                "ITEM2.EMAIL;PREF=1:b@example.com",
+                "ITEM3.EMAIL;PREF=2:c@example.com",
+                "BDAY:19151210"
+            ]
         );
+    }
+
+    fn lines(properties: &[Property]) -> Vec<String> {
+        let line = |property: &Property| vcard::write(std::slice::from_ref(property)).lines().nth(2).unwrap_or_default().to_owned();
+        properties.iter().map(line).collect()
+    }
+
+    #[test]
+    fn an_address_left_as_it_was_keeps_its_type_and_post_box() {
+        let kept = vcard::parse(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nADR;TYPE=home:PO 7;;Main St 1;Odense;;5000;Denmark\r\n\
+             ADR;TYPE=work:;;Old Road 2;Vejle;;7100;Denmark\r\nBDAY:--1210\r\nEND:VCARD",
+        );
+        let home = PostalAddress {
+            street: "Main St 1".to_owned(),
+            postal_code: "5000".to_owned(),
+            city: "Odense".to_owned(),
+            country: "Denmark".to_owned(),
+            ..PostalAddress::default()
+        };
+        let new = PostalAddress { street: " New Road 3, back ".to_owned(), city: "Aarhus".to_owned(), ..PostalAddress::default() };
+        let with = ContactFields { addresses: vec![home, new, PostalAddress::default()], ..fields(&[]) };
+        assert_eq!(
+            lines(&written(kept.clone(), &with)),
+            ["FN:Ada", "ADR;TYPE=home:PO 7;;Main St 1;Odense;;5000;Denmark", "ADR:;;New Road 3\\, back;Aarhus;;;"]
+        );
+        let birthday = |birthday| lines(&written(kept.clone(), &ContactFields { birthday, ..fields(&[]) }));
+        assert_eq!(birthday(Some(Birthday::Date { year: None, month: 12, day: 10 })), ["FN:Ada", "BDAY:--1210"]);
+        assert_eq!(birthday(Some(Birthday::Date { year: Some(815), month: 2, day: 3 })), ["FN:Ada", "BDAY:08150203"]);
+        assert_eq!(birthday(Some(Birthday::Text("circa 1900, spring".to_owned()))), ["FN:Ada", "BDAY;VALUE=text:circa 1900\\, spring"]);
+        assert_eq!(birthday(Some(Birthday::Text(" ".to_owned()))), ["FN:Ada"]);
+        assert_eq!(birthday(None), ["FN:Ada"]);
     }
 
     #[test]
@@ -282,5 +377,10 @@ mod tests {
         assert!(check(&ContactFields::default()).is_err());
         assert!(check(&fields(&["not an address"])).is_err());
         assert!(check(&fields(&["ada@example.com"])).is_ok());
+        let born = |year, month, day| check(&ContactFields { birthday: Some(Birthday::Date { year, month, day }), ..fields(&[]) });
+        assert!(born(None, 2, 29).is_ok());
+        assert!(born(Some(2023), 2, 29).is_err());
+        assert!(born(Some(2024), 13, 1).is_err());
+        assert!(born(Some(1915), 12, 10).is_ok());
     }
 }

@@ -14,6 +14,7 @@ mail-calendar-api-v1 = { workspace = true }
 mail-crypto-calendar = { workspace = true }
 mail-crypto-inbox = { workspace = true }
 mail-ical = { workspace = true }
+mail-vcard = { workspace = true }
 serde = { workspace = true }
 mail-common = { workspace = true }
 mail-action-queue = { workspace = true }

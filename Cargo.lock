@@ -581,6 +581,7 @@ dependencies = [
  "mail-log-service",
  "mail-muon",
  "mail-stash",
+ "mail-vcard",
  "proton-crypto-subtle",
  "regex",
  "secrecy",

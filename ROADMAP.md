@@ -150,8 +150,11 @@ attachments are cleared when the core opens and closes.
   for Proton's server, the rest encrypted and signed with the user key, the groups in the clear; a change keeps every
   property Cera does not show, and an address kept keeps its group, so its sending preferences and contact groups).
   Tested against the fake (read back through the SDK's decryption) and for lab account A with `cera-dev
-  create-contact`, `update-contact`, `delete-contact`. Left: postal addresses, birthdays and pictures in the window's
-  fields, contact groups, and Proton's web app showing a contact Cera made (To check).
+  create-contact`, `update-contact`, `delete-contact`. Postal addresses and birthdays in the fields too, the same
+  day (`PostalAddress`, `Birthday`: an address left as it was keeps its type and post box; a birthday written
+  `yyyyMMdd` as the web app writes it, `--MMdd` without a year, words as text; the SDK reads addresses sorted):
+  tested, and made, changed and deleted for lab account A. Left: pictures in the window's fields, contact groups,
+  and Proton's web app showing a contact Cera made (To check).
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only

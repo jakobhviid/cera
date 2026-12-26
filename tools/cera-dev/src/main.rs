@@ -72,10 +72,11 @@ usage:
   cera-dev contacts <account>   the account's contacts
   cera-dev contact <account> <id>
                                 one contact's card
-  cera-dev create-contact <account> <name> [email...]
+  cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD ...]
                                 makes a contact
-  cera-dev update-contact <account> <id> <name> [email...]
-                                changes a contact's name and addresses, keeping the rest
+  cera-dev update-contact <account> <id> <name> [the same...]
+                                changes a contact's name and email addresses (and its postal addresses or
+                                birthday, if given), keeping the rest
   cera-dev delete-contact <account> <id>
                                 deletes a contact
   cera-dev calendar-changes <account> <calendar> [since]
@@ -679,7 +680,6 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
     for (label, values) in [
         ("Email", &card.emails),
         ("Phone", &card.phones),
-        ("Address", &card.addresses),
         ("Organization", &card.organizations),
         ("Note", &card.notes),
     ] {
@@ -687,28 +687,71 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
             println!("{label}: {value}");
         }
     }
+    for address in &card.addresses {
+        println!("Address: {}", address.line());
+    }
+    match &card.birthday {
+        Some(cera_core::contacts::Birthday::Date { year: Some(year), month, day }) => println!("Birthday: {year:04}-{month:02}-{day:02}"),
+        Some(cera_core::contacts::Birthday::Date { year: None, month, day }) => println!("Birthday: --{month:02}-{day:02}"),
+        Some(cera_core::contacts::Birthday::Text(text)) => println!("Birthday: {text}"),
+        None => {}
+    }
     Ok(())
 }
 
 /// Makes a contact, or changes `id`'s name and addresses, keeping what else its card says.
-async fn save_contact(which: &str, id: Option<u64>, name: &str, emails: &[&str]) -> Result<(), String> {
+/// Saves a contact: each of `rest` an email address, `adr:street|postal code|city|region|country`, or
+/// `bday:1915-12-10` (`bday:--12-10` without a year, other words as they are). A change keeps the card's addresses
+/// and birthday unless new ones are given.
+async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -> Result<(), String> {
+    use cera_core::contacts::{Birthday, ContactFields, PostalAddress};
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    let emails = emails.iter().map(|&email| email.to_owned()).collect();
+    let mut fields = ContactFields { name: name.to_owned(), ..Default::default() };
+    let mut addresses = Vec::new();
+    let mut birthday = None;
+    for &arg in rest {
+        if let Some(address) = arg.strip_prefix("adr:") {
+            let mut parts = address.split('|').map(str::to_owned);
+            let mut part = || parts.next().unwrap_or_default();
+            addresses.push(PostalAddress { street: part(), postal_code: part(), city: part(), region: part(), country: part() });
+        } else if let Some(day) = arg.strip_prefix("bday:") {
+            let date = |text: &str| {
+                let mut numbers = text.split('-').map(str::parse::<u16>);
+                match (numbers.next(), numbers.next(), numbers.next(), numbers.next()) {
+                    (Some(Ok(year)), Some(Ok(month)), Some(Ok(day)), None) => Some((Some(year), month, day)),
+                    _ => None,
+                }
+            };
+            let parsed = match day.strip_prefix("--") {
+                Some(rest) => date(&format!("0-{rest}")).map(|(_, month, day)| (None, month, day)),
+                None => date(day),
+            };
+            birthday = Some(match parsed {
+                Some((year, month, day)) => Birthday::Date {
+                    year,
+                    month: u8::try_from(month).map_err(|_| format!("not a month: {month}"))?,
+                    day: u8::try_from(day).map_err(|_| format!("not a day: {day}"))?,
+                },
+                None => Birthday::Text(day.to_owned()),
+            });
+        } else {
+            fields.emails.push(arg.to_owned());
+        }
+    }
     match id {
         None => {
-            let fields = cera_core::contacts::ContactFields { name: name.to_owned(), emails, ..Default::default() };
+            fields.addresses = addresses;
+            fields.birthday = birthday;
             println!("{}", account.create_contact(&fields).await.map_err(|error| error.to_string())?);
         }
         Some(id) => {
             let card = account.contact(id).await.map_err(|error| error.to_string())?;
-            let fields = cera_core::contacts::ContactFields {
-                name: name.to_owned(),
-                emails,
-                phones: card.phones,
-                organizations: card.organizations,
-                notes: card.notes,
-            };
+            fields.phones = card.phones;
+            fields.organizations = card.organizations;
+            fields.notes = card.notes;
+            fields.addresses = if addresses.is_empty() { card.addresses } else { addresses };
+            fields.birthday = birthday.or(card.birthday);
             account.update_contact(id, &fields).await.map_err(|error| error.to_string())?;
         }
     }
