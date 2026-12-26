@@ -175,9 +175,9 @@ async fn a_contact_is_made_and_changed() {
         phones: vec![],
         addresses: addresses.clone(),
         birthday: Some(Birthday::Date { year: None, month: 12, day: 10 }),
-        ..ada
+        ..ada.clone()
     };
-    account.update_contact(id, &changed).await.expect("changed");
+    account.update_contact(id, &ada, &changed).await.expect("changed");
     let card = account.contact(id).await.expect("read back");
     assert_eq!(card.emails, ["ada@example.com", "countess@example.com"]);
     assert!(card.phones.is_empty());
@@ -190,6 +190,37 @@ async fn a_contact_is_made_and_changed() {
     let signed = sent[0]["Data"].as_str().expect("the signed card");
     assert!(signed.contains("UID:cera-"), "the UID kept: {signed}");
     assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
+}
+
+/// A change made on another device that the store has not had yet (the event loop's next poll would bring it)
+/// survives a change made in Cera from the older card: a field the person left as shown takes what Proton has now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_made_elsewhere_is_kept() {
+    use cera_core::contacts::ContactFields;
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let grace = ContactFields { name: "Grace Hopper".to_owned(), emails: vec!["grace@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&grace).await.expect("made");
+
+    // The other device's cards, made here, become what Proton keeps, while the store has the card before them.
+    let with_phone = ContactFields { phones: vec!["+1 202 555 0100".to_owned()], ..grace.clone() };
+    account.update_contact(id, &grace, &with_phone).await.expect("the phone number");
+    let elsewhere = kept.0.lock().expect("kept").clone();
+    account.update_contact(id, &with_phone, &grace).await.expect("back as it was");
+    *kept.0.lock().expect("kept") = elsewhere;
+    let shown: ContactFields = account.contact(id).await.expect("the card").into();
+    assert!(shown.phones.is_empty(), "the store has not had the other device's change");
+
+    let renamed = ContactFields { name: "Grace Brewster Hopper".to_owned(), ..shown.clone() };
+    account.update_contact(id, &shown, &renamed).await.expect("renamed");
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!(card.name, "Grace Brewster Hopper");
+    assert_eq!(card.emails, ["grace@example.com"]);
+    assert_eq!(card.phones, ["+1 202 555 0100"], "the other device's phone number stays");
 }
 
 /// Contact groups: listed from the store with their members, made, filled and emptied by address, and deleted, as

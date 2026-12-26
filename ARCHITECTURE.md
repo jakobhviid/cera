@@ -435,6 +435,12 @@ managing groups. `cera-contacts` adds creating and editing cards: Proton keeps e
 the web app does, ported from WebClients. The Contacts window shows and edits them; the composer and Calendar use the
 same contacts for suggestions and for attendees.
 
+A change is saved against the contact as Proton has it, not as the store has it: the store learns of a change made
+elsewhere only at the event loop's next poll, so `update_contact` takes the fields the window read with those the
+person wrote, reads the contact fresh (one request, on saving), and keeps Proton's value for each field the person
+left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
+whole.
+
 ## How state reaches the windows
 
 Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, and the windows draw what it says.**

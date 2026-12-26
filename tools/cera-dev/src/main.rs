@@ -65,7 +65,7 @@ usage:
                                 one as Proton's web calendar makes it; prints its ID
   cera-dev week <account> [<from> <days>]
                                 this week's occurrences in every calendar, in the local zone,
-                                or those of <days> days from the day <from>
+                                or those of <days> days from the day <from>, each calendar caught up first
   cera-dev create-event <account> <calendar> <title> <start> <end> [rule] [reminders] [attendees]
                                 makes an event: 2026-12-28T10:00[Europe/Copenhagen] (or in the
                                 local zone without one), or 2026-12-28 for all day; a rule as
@@ -73,7 +73,7 @@ usage:
                                 (or -), attendees as addresses, ? after one for optional: a@x,b@y?
                                 (each is mailed the invitation)
   cera-dev event <account> <calendar> <event>
-                                what an event says
+                                what an event says, its calendar caught up first
   cera-dev update-event <account> <calendar> <event> <title> <start> <end> [attendees]
                                 changes an event the same way (its place, words, rule and reminders
                                 kept, and its attendees unless given, - for none; each mailed the
@@ -97,7 +97,7 @@ usage:
   cera-dev apply-reply <account> <message>
                                 puts an attendee's answer by mail into the event you organize
   cera-dev senders <account>    the addresses a new draft can go from, its own first
-  cera-dev contacts <account>   the account's contacts
+  cera-dev contacts <account>   the account's contacts, caught up on Proton's events first
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
                                 change log, and says which changed
   cera-dev reminders <account> [hours]
@@ -106,12 +106,12 @@ usage:
                                 a contact's picture on the web, through Proton's image proxy if
                                 the account has it on (or from the site with direct): its type and size
   cera-dev contact <account> <id>
-                                one contact's card
+                                one contact's card, caught up on Proton's events first
   cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> ...]
                                 makes a contact
   cera-dev update-contact <account> <id> <name> [the same...]
                                 changes a contact's name and email addresses (and its postal addresses or
-                                birthday, if given), keeping the rest
+                                birthday, if given), keeping the rest and any change made elsewhere since
   cera-dev delete-contact <account> <id>
                                 deletes a contact
   cera-dev groups <account>     the account's contact groups, and how many addresses each holds
@@ -760,6 +760,8 @@ async fn week(which: &str, range: Option<(&str, &str)>) -> Result<(), String> {
     let to = from.checked_add(jiff::Span::new().days(days)).map_err(|error| error.to_string())?;
     let mut all: Vec<EventOccurrence> = Vec::new();
     for calendar in account.calendars().await.map_err(|error| error.to_string())? {
+        // Caught up first, as a window is when it opens: the store may be behind a change made elsewhere.
+        account.poll_calendar(&calendar.id).await.map_err(|error| error.to_string())?;
         all.extend(account.occurrences(&calendar.id, &from, &to).await.map_err(|error| error.to_string())?);
     }
     all.sort_by_key(|event| event.occurrence.moment);
@@ -930,6 +932,7 @@ async fn create_calendar(which: &str, named: Option<(&str, &str)>) -> Result<(),
 async fn show_event(which: &str, calendar: &str, event: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
+    account.poll_calendar(calendar).await.map_err(|error| error.to_string())?;
     let fields = account.event(calendar, event).await.map_err(|error| error.to_string())?;
     println!("{fields:#?}");
     Ok(())
@@ -1044,6 +1047,7 @@ async fn reminders(which: &str, hours: &str) -> Result<(), String> {
 async fn contacts(which: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
     for row in account.contacts().await.map_err(|error| error.to_string())? {
         println!("{:>6}  {}  {}", row.id, row.name, row.emails.join(", "));
     }
@@ -1053,6 +1057,7 @@ async fn contacts(which: &str) -> Result<(), String> {
 async fn contact(which: &str, id: u64) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
     let card = account.contact(id).await.map_err(|error| error.to_string())?;
     println!("Name: {}", card.name);
     for (label, values) in [
@@ -1137,14 +1142,15 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
             println!("{}", account.create_contact(&fields).await.map_err(|error| error.to_string())?);
         }
         Some(id) => {
-            let card = account.contact(id).await.map_err(|error| error.to_string())?;
-            fields.phones = card.phones;
-            fields.organizations = card.organizations;
-            fields.notes = card.notes;
-            fields.addresses = if addresses.is_empty() { card.addresses } else { addresses };
-            fields.birthday = birthday.or(card.birthday);
-            fields.picture = picture.or(card.picture);
-            account.update_contact(id, &fields).await.map_err(|error| error.to_string())?;
+            // As a window would: from the card as the store has it, which Cera checks against Proton's.
+            let shown: ContactFields = account.contact(id).await.map_err(|error| error.to_string())?.into();
+            fields.phones.clone_from(&shown.phones);
+            fields.organizations.clone_from(&shown.organizations);
+            fields.notes.clone_from(&shown.notes);
+            fields.addresses = if addresses.is_empty() { shown.addresses.clone() } else { addresses };
+            fields.birthday = birthday.or_else(|| shown.birthday.clone());
+            fields.picture = picture.or_else(|| shown.picture.clone());
+            account.update_contact(id, &shown, &fields).await.map_err(|error| error.to_string())?;
         }
     }
     Ok(())

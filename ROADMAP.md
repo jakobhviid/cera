@@ -161,13 +161,15 @@ attachments are cleared when the core opens and closes.
   calendar's `Notifications`), the same day: tested, and a weekly event with two reminders made, read back and
   deleted for lab account A. Moving an event to another calendar the same day (`move_event`, as the web calendar's
   calendar switch: made in the new calendar from the same event, its session key sealed to that calendar's key and
-  Proton told its source, then deleted from the old one as moved; tested, reading back in the new calendar; lab
-  account A has one calendar, so not tried live: To check). One occurrence of a series, or it and the following
+  Proton told its source, then deleted from the old one as moved; tested, reading back in the new calendar, and
+  tried live with lab account A's second calendar, below). One occurrence of a series, or it and the following
   ones, or the whole series, changed or deleted the same day (`occurrence`, `update_occurrences`,
   `delete_occurrences` with `Occurrences`, as the web calendar's recurring actions: a single edit with the series'
   UID and a RECURRENCE-ID, an EXDATE, the series ended the day before with an UNTIL or a smaller COUNT and a new one
   split off with its own UID; the changes of one action in one request; a series given a new time loses its single
   edits): tested against the fake, and for lab account A with `cera-dev change-occurrence` and `delete-occurrence`
+  (Proton's web calendar shows Cera's events, its single edit and its split series as its own, 2026-12-26: times,
+  zone, reminders and rule; an event renamed and placed on the web reads back in Cera with its reminder)
   (one changed and moved, one deleted, the changed one deleted, a COUNT series split, both deleted; Proton read each
   back as written). The store the same day (`cera_core::calendar::store`, ARCHITECTURE.md, "Calendar"): the ranges
   a view read kept in Cera's tables in the account's store, events in Proton's sealed form; a range inside a kept
@@ -269,8 +271,13 @@ attachments are cleared when the core opens and closes.
   `PictureLoad`, `shows_remote_pictures`, as the web app's `useLoadContactImage`: shown at once only when remote
   content loads in mail, through Proton's image proxy when the person has it on and over `https`, from the site
   only when the proxy could not get it and the person asked; only `http(s)`): tested against the fake, and loaded
-  through the proxy for lab account A with `cera-dev remote-picture`. Left: Proton's web app showing a contact Cera
-  made (To check).
+  through the proxy for lab account A with `cera-dev remote-picture`. Proton's web app shows and edits a contact
+  Cera made (2026-12-26, lab account A: its address, postal address and birthday; its edit form shows the first and
+  last names empty, as Cera writes FN alone, which the web app reads and saves as its own, `prepareForEdition`). A
+  change made on another device kept the same day: a change the web made was lost when Cera wrote its older card
+  back before the event loop brought the new one, so `update_contact` now takes the fields the window read, reads
+  the contact fresh from Proton, and keeps Proton's value for each field the person left alone: tested against the
+  fake, and for lab account A (a phone number and a note added on the web, the name changed in Cera, all kept).
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
@@ -374,12 +381,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   none). Left: that `Occurrence` keeps the trigger on the clock across a change to summer time, which can be seen
   only in the days before one (the next, 28 March 2027); Cera takes the occurrence's start from `EventOccurrence`
   and works it out (`cera_calendar::alarms`) only without one.
-- A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.
 - Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
   answers' shape is assumed from the web app, which reads none of it.
-- An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
-- A series Cera split or changed in one occurrence, in Proton's web calendar: that the single edit and the split
-  series show and edit there as the web calendar's own.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.

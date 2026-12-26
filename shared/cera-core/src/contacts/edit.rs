@@ -75,13 +75,18 @@ impl OpenAccount {
         self.kept(remote).await
     }
 
-    /// Changes the contact `id` to say `fields`, keeping what Cera does not show.
-    pub async fn update_contact(&self, id: u64, fields: &ContactFields) -> Result<(), MailError> {
+    /// Changes the contact `id` from `shown`, the fields the window read, to `fields`, keeping what Cera does not
+    /// show. The contact is read fresh from Proton first, and a field the person left as shown takes what Proton has
+    /// now: a change made on another device since the window read the card, that the event loop has not brought yet,
+    /// is kept rather than written over with the old card.
+    pub async fn update_contact(&self, id: u64, shown: &ContactFields, fields: &ContactFields) -> Result<(), MailError> {
         check(fields)?;
         let local = LocalContactId::from(id);
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
-        Contact::sync_with_card(local, user.session(), &mut tether).await.map_err(sdk)?;
+        Contact::force_sync_with_card(local, user.session(), &mut tether).await.map_err(sdk)?;
+        let fields = &merged(shown, fields, self.contact(id).await?.into());
+        check(fields)?;
         let mut contact = Contact::load(local, &tether)
             .await
             .map_err(sdk)?
@@ -181,6 +186,31 @@ struct Answer {
     code: u32,
     error: Option<String>,
     contact: Option<Value>,
+}
+
+impl From<super::ContactCard> for ContactFields {
+    fn from(card: super::ContactCard) -> Self {
+        let super::ContactCard { id: _, name, emails, phones, addresses, birthday, picture, organizations, notes } = card;
+        Self { name, emails, phones, addresses, birthday, picture, organizations, notes }
+    }
+}
+
+/// `mine` where the person changed a field from what they were `shown`, and what Proton has now (`theirs`) for each
+/// field they left alone.
+fn merged(shown: &ContactFields, mine: &ContactFields, theirs: ContactFields) -> ContactFields {
+    fn pick<T: PartialEq + Clone>(shown: &T, mine: &T, theirs: T) -> T {
+        if mine == shown { theirs } else { mine.clone() }
+    }
+    ContactFields {
+        name: pick(&shown.name, &mine.name, theirs.name),
+        emails: pick(&shown.emails, &mine.emails, theirs.emails),
+        phones: pick(&shown.phones, &mine.phones, theirs.phones),
+        addresses: pick(&shown.addresses, &mine.addresses, theirs.addresses),
+        birthday: pick(&shown.birthday, &mine.birthday, theirs.birthday),
+        picture: pick(&shown.picture, &mine.picture, theirs.picture),
+        organizations: pick(&shown.organizations, &mine.organizations, theirs.organizations),
+        notes: pick(&shown.notes, &mine.notes, theirs.notes),
+    }
 }
 
 fn check(fields: &ContactFields) -> Result<(), MailError> {
@@ -326,6 +356,27 @@ mod tests {
 
     fn fields(emails: &[&str]) -> ContactFields {
         ContactFields { name: "Ada".to_owned(), emails: emails.iter().map(|&e| e.to_owned()).collect(), ..ContactFields::default() }
+    }
+
+    /// What the person changed is theirs, even where Proton's card changed too; what they left takes Proton's.
+    #[test]
+    fn a_field_left_as_shown_takes_protons_and_a_changed_one_the_persons() {
+        let shown = ContactFields { phones: vec!["1".to_owned()], ..fields(&["a@example.com"]) };
+        let mine = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec![], ..shown.clone() };
+        let theirs = ContactFields {
+            name: "Ada King".to_owned(),
+            phones: vec!["1".to_owned(), "2".to_owned()],
+            notes: vec!["from the phone".to_owned()],
+            ..fields(&["a@example.com", "b@example.com"])
+        };
+        let expected = ContactFields {
+            name: "Ada Lovelace".to_owned(),
+            emails: vec![],
+            phones: vec!["1".to_owned(), "2".to_owned()],
+            notes: vec!["from the phone".to_owned()],
+            ..ContactFields::default()
+        };
+        assert_eq!(merged(&shown, &mine, theirs), expected);
     }
 
     #[test]
