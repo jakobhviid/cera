@@ -481,7 +481,8 @@ async fn one_occurrence_is_changed_and_deleted() {
 }
 
 /// A whole series changed in its words only: its single edits take the new words too, keeping their own title, as the
-/// web calendar's "smart rules" carry them; a change that leaves a single edit as it was does not send it.
+/// web calendar's "smart rules" carry them; a change that leaves a single edit as it was does not send it. The series
+/// deleted takes its single edits with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_series_change_is_carried_into_its_single_edits() {
     use cera_core::calendar::Occurrences;
@@ -522,6 +523,12 @@ async fn a_series_change_is_carried_into_its_single_edits() {
     let alone = sent(&fake, 3).await;
     let ids: Vec<&Value> = alone["Events"].as_array().expect("changes").iter().map(|item| &item["ID"]).collect();
     assert_eq!(ids, [&json!("ev1")]);
+
+    // The series deleted: its single edit goes with it, in the same request.
+    chained(&fake, &[&renamed_series, &kept_edit]).await;
+    account.delete_event(CALENDAR, "ev1").await.expect("deleted");
+    let deleted = sent(&fake, 4).await;
+    assert_eq!(deleted["Events"], json!([{ "ID": "ev1", "DeletionReason": 0 }, { "ID": "ev2", "DeletionReason": 0 }]));
 }
 
 fn jiff_moment_off_the_rule() -> cera_calendar::recurrence::Moment {

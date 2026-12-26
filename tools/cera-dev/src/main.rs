@@ -75,8 +75,9 @@ usage:
   cera-dev event <account> <calendar> <event>
                                 what an event says
   cera-dev update-event <account> <calendar> <event> <title> <start> <end> [attendees]
-                                changes an event the same way (its attendees kept unless given, - for
-                                none; each mailed the update, invitation or cancellation it makes)
+                                changes an event the same way (its place, words, rule and reminders
+                                kept, and its attendees unless given, - for none; each mailed the
+                                update, invitation or cancellation it makes)
   cera-dev delete-event <account> <calendar> <event>
                                 deletes an event
   cera-dev move-event <account> <calendar> <event> <to calendar>
@@ -787,9 +788,17 @@ async fn create_event(
     let core = open().await?;
     let account = open_account(&core, which).await?;
     let mut fields = fields;
-    if let (Some(event), None) = (event, attendees) {
-        // A change that names no attendees keeps those the event has.
-        fields.attendees = account.event(calendar, event).await.map_err(|error| error.to_string())?.attendees;
+    if let Some(event) = event {
+        // A change keeps what it cannot name: the event's place, words, rule and reminders, and its attendees when it
+        // names none.
+        let before = account.event(calendar, event).await.map_err(|error| error.to_string())?;
+        fields.location = before.location;
+        fields.description = before.description;
+        fields.repeat = before.repeat;
+        fields.reminders = before.reminders;
+        if attendees.is_none() {
+            fields.attendees = before.attendees;
+        }
     }
     match event {
         None => println!("{}", account.create_event(calendar, &fields).await.map_err(|error| error.to_string())?),

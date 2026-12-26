@@ -372,8 +372,8 @@ impl OpenAccount {
         Ok(moved)
     }
 
-    /// Deletes the event `event_id`, every occurrence of it. A series' single edits stay; deleting the series with
-    /// them is [`Self::delete_occurrences`] with [`Occurrences::All`]. An event with attendees that the person
+    /// Deletes the event `event_id`, every occurrence of it: a series with its single edits, as
+    /// [`Self::delete_occurrences`] with [`Occurrences::All`] deletes it (a series with attendees keeps them). An event with attendees that the person
     /// organizes is cancelled for them first, by mail, as the web calendar cancels it (`getDeleteEventActions`); an
     /// invitation they had said yes or maybe to is declined first.
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
@@ -386,10 +386,21 @@ impl OpenAccount {
             Some(raw) => raw,
             None => self.stored_event(calendar_id, event_id).await?,
         };
+        // A series goes with its single edits, as the web calendar deletes all of a series' events
+        // (`getDeleteRecurringEventActions`, `RECURRING_TYPES.ALL`). One with attendees keeps them: an attendee's
+        // stay there, and an organizer's would each need their own cancellation.
+        let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !invite::has_attendees(&raw))
+            .then(|| raw["UID"].as_str().map(str::to_owned))
+            .flatten();
         if invite::has_attendees(&raw) {
             self.before_delete(&bootstrap, raw).await?;
         }
-        self.sync_all(calendar_id, &bootstrap, vec![delete_item(event_id)]).await?;
+        let mut items = vec![delete_item(event_id)];
+        if let Some(uid) = series_uid {
+            let chain = self.chain(calendar_id, &uid).await?;
+            items.extend(chain.iter().filter(|linked| linked.id != event_id).map(|linked| delete_item(&linked.id)));
+        }
+        self.sync_all(calendar_id, &bootstrap, items).await?;
         Ok(())
     }
 
