@@ -378,8 +378,27 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   remembered across runs); the sidebar's context menus (Mark All as Read, New Subfolder…, Rename…, Colour, Delete…,
   Empty Spam… and Empty Trash…); the Categories switcher above the Inbox; folders' open state from Proton's
   (`Sidebar::expand_folder`); Snoozed and Scheduled show only when Proton lists them (it leaves them out empty).
+- Step 2 built the same day: a row opens its conversation beside the list (`linux/cera/src/conversation.rs`), oldest
+  first, each message a card that opens and folds (the last and the unread open, the view at the first unread),
+  marked read at Proton on opening; the window as three panes (`AdwOverlaySplitView` around `AdwNavigationSplitView`)
+  folding below 1000sp (the places over the list) and 700sp (the list and the conversation as pages). Bodies in
+  WebKitGTK 6 (`linux/cera/src/body_view.rs`): no scripts of the page's own, a content filter blocking every load but
+  the message's pictures (`cid:`, Proton's proxy) and `data:`, links through Proton's Open Link? dialog, a wide body
+  shrunk to fit, each as tall as its body; Proton's notices with Load and Show, and Show Quoted Text. Checked on the
+  VM with Jane and John: threads of two and three messages, Proton's own HTML mail with its pictures, a link opened
+  and its address handed to the system, the wheel over a body scrolling the conversation, both folds, Back and the
+  same row opened again; the eight conversations opened were marked unread again after. Fixed on the way: a changed
+  row replaced its object, so the list lost its place and jumped to the top under the pointer (rows now change in
+  place); a body measured before the page took a new width, or kept tall by WebKit's natural size, or scrolled inside
+  itself while squeezed; the lab VM's GPU (`video` group, and WebKit's DMA-BUF renderer off in `in-session`, since
+  the VM's virtio-gpu has no 3D).
+- Left of step 2: the lock line and its popover, attachment cards, the invitation card, a long thread's middle folded
+  ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, avatars, "to me and 3
+  others", Hide Quoted Text, notices and remote content seen on live mail (the lab's mail has none blocked).
+- A design review of the sidebar and list (`docs/design/review-mail-sidebar-list.md`, 2026-12-26) waits to be read
+  against DESIGN.md: its agreed points go into DESIGN.md and the code, its matters of taste to the maintainer.
 - Left for the Mail window: the accounts in the main menu (and signing
-  one out), a message read (WebKitGTK 6, sandboxed), the
+  one out), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the

@@ -30,14 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 10 | 0 |
-| Partly | 1 | 0 |
-| Designed | 163 | 156 |
-| Not built | 3 | 14 |
+| Built | 13 | 0 |
+| Partly | 5 | 0 |
+| Designed | 157 | 154 |
+| Not built | 3 | 17 |
 | N/A | 8 | 15 |
 
-Of the 185 rows, 12 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 77 **on purpose**, 2
-wait on a check, 1 Proton cannot give (previews), and 92 are the same on both. No gaps.
+Of the 186 rows, 19 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 76 **on purpose**, 2
+wait on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -57,7 +57,7 @@ wait on a check, 1 Proton cannot give (previews), and 92 are the same on both. N
 | New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
-| Windows fold to phone width | Designed | N/A | on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
+| Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
 | Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
 | Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Designed | Designed | |
@@ -126,16 +126,17 @@ wait on a check, 1 Proton cannot give (previews), and 92 are the same on both. N
 | Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Designed | Designed | |
-| Conversation oldest first, newest at the foot; Mail's order as a setting | Designed | Designed | |
-| Conversation or single-message mode, Proton's setting | Designed | Designed | |
+| Conversation oldest first, newest at the foot; Mail's order as a setting | Partly | Designed | not yet: oldest first built on GNOME, opening at the first unread, read ones folded; the setting later, the Mac's in M3 |
+| Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Designed | Designed | on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
 | Forward as Attachment | Designed | Designed | |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
 | Proton badge; trackers shield with its list | Designed | Designed | |
-| Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Designed | Designed | |
-| Remote content blocked, loaded through Proton's proxy | Designed | Designed | |
-| Link confirmation: Open Link, Copy Link, Do not ask again for this domain | Designed | Designed | |
+| Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: up to three shown on GNOME, Proton's verdict first, with Load and Show; Unsubscribe's button later; not yet seen on live mail (the lab's mail has none) |
+| Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content |
+| Link confirmation: Open Link, Copy Link, Do not ask again for this domain | Partly | Designed | not yet: Open Link and Copy Link built on GNOME, the domain in bold; Proton's setting and Do not ask again later |
+| A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
 | Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |
 | Text zoom; dark backgrounds for messages | Designed | Designed | |

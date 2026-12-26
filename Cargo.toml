@@ -32,6 +32,8 @@ cera-linux = { path = "linux/cera-linux" }
 # GNOME (ARCHITECTURE.md, "Linux"), as Vox Nubis's: GTK 4.18 and libadwaita 1.8 at least.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+# Mail bodies (ARCHITECTURE.md, "Linux"): WebKitGTK 6.0, 2.50 at least (Fedora 44 has 2.54).
+webkit6 = { version = "0.6", features = ["v2_50"] }
 async-channel = "2"
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 serde = { version = "1", features = ["derive"] }

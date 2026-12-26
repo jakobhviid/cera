@@ -1,0 +1,424 @@
+//! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages oldest first, the newest and every
+//! unread one open, the read ones folded to their sender and date until clicked; each open message with its head,
+//! its notices (at most three, Proton's verdict first) and its body. Opening an unread conversation marks it read at
+//! Proton, as Proton's apps do. A message in single-message mode is shown the same way, alone.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::actions::Act;
+use cera_core::bodies::{Notice, Opened, Showing};
+use cera_core::core::OpenAccount;
+use cera_core::mail::MessageRow;
+use gtk::glib;
+
+use crate::body_view::BodyView;
+use crate::mail_window::MailWindow;
+use crate::tasks;
+
+/// The pane's content; dropping it lets its views go.
+pub struct ConversationView {
+    widget: gtk::Stack,
+}
+
+/// What the pane was opened on: a row of a place's list, and where it came from.
+pub struct Opening {
+    pub account: Arc<OpenAccount>,
+    /// The place the row was listed in, for marking a conversation read as shown there.
+    pub place: u64,
+    pub row: MessageRow,
+    /// The account's name, when more than one account is open.
+    pub account_name: Option<String>,
+}
+
+impl ConversationView {
+    pub fn new(window: &MailWindow, opening: Opening) -> Self {
+        let widget = gtk::Stack::new();
+        widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
+        let column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(12)
+            .margin_bottom(24)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        let clamp = adw::Clamp::builder().maximum_size(900).tightening_threshold(700).child(&column).build();
+        let viewport = gtk::Viewport::builder().child(&clamp).build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&viewport)
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        widget.add_named(&scrolled, Some("messages"));
+        widget.set_visible_child_name("loading");
+
+        let bodies: Rc<RefCell<Vec<BodyView>>> = Rc::default();
+        // A body re-wraps when the column's width changes, so it is measured again.
+        {
+            let bodies = Rc::clone(&bodies);
+            scrolled.hadjustment().connect_page_size_notify(move |_| {
+                for body in bodies.borrow().iter() {
+                    body.measure();
+                }
+            });
+        }
+
+        let Opening { account, place, row, account_name } = opening;
+        let (shown, window) = (widget.clone(), window.clone());
+        let loading = Arc::clone(&account);
+        let conversation = row.conversation;
+        let id = row.id;
+        let unread = row.unread;
+        let alone = row.clone();
+        tasks::run(
+            async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
+            move |messages| match messages {
+                Ok(messages) if !messages.is_empty() => {
+                    let last = messages.len() - 1;
+                    let target = messages.iter().position(|message| message.unread).unwrap_or(last);
+                    let mut target_card = None;
+                    for (at, message) in messages.into_iter().enumerate() {
+                        let open = at == last || message.unread;
+                        let card = card(&window, &account, message, open, account_name.clone(), &bodies);
+                        column.append(&card);
+                        if at == target {
+                            target_card = Some(card);
+                        }
+                    }
+                    shown.set_visible_child_name("messages");
+                    if let Some(card) = target_card {
+                        scroll_to(&viewport, &card);
+                    }
+                    if unread {
+                        mark_read(&window, account, place, id, conversation);
+                    }
+                }
+                Ok(_) => shown.set_visible_child_name("loading"),
+                Err(error) => {
+                    let page = adw::StatusPage::builder()
+                        .icon_name("dialog-warning-symbolic")
+                        .title("The Message Could Not Open")
+                        .description(error.to_string())
+                        .build();
+                    shown.add_named(&page, Some("failed"));
+                    shown.set_visible_child_name("failed");
+                }
+            },
+        );
+        Self { widget }
+    }
+
+    pub fn widget(&self) -> &gtk::Stack {
+        &self.widget
+    }
+}
+
+/// Puts the card's top at the top of the view once the column has its heights, and again when the bodies above it
+/// have measured, unless the person has scrolled in between. A card taller than the view is read from its head.
+fn scroll_to(viewport: &gtk::Viewport, card: &gtk::Widget) {
+    let placed: Rc<Cell<Option<f64>>> = Rc::default();
+    for delay in [0, 600] {
+        let (viewport, card, placed) = (viewport.downgrade(), card.downgrade(), Rc::clone(&placed));
+        glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+            let (Some(viewport), Some(card)) = (viewport.upgrade(), card.upgrade()) else { return };
+            let (Some(adjustment), Some(child)) = (viewport.vadjustment(), viewport.child()) else { return };
+            if placed.get().is_some_and(|value| (adjustment.value() - value).abs() > 1.0) {
+                return;
+            }
+            let Some(top) = card.compute_point(&child, &gtk::graphene::Point::zero()) else { return };
+            let value = (f64::from(top.y()) - 12.0).clamp(0.0, (adjustment.upper() - adjustment.page_size()).max(0.0));
+            adjustment.set_value(value);
+            placed.set(Some(adjustment.value()));
+        });
+    }
+}
+
+fn mark_read(window: &MailWindow, account: Arc<OpenAccount>, place: u64, id: u64, conversation: bool) {
+    let window = window.clone();
+    tasks::run(
+        async move {
+            if conversation {
+                account.act_on_threads(Act::Read, place, &[id]).await.map(drop)
+            } else {
+                account.act(Act::Read, &[id]).await.map(drop)
+            }
+        },
+        move |marked| {
+            if let Err(error) = marked {
+                window.toast(&format!("Could not mark as read: {error}"));
+            }
+        },
+    );
+}
+
+/// One message: its head, and when open its notices and body; a click on the head opens or folds it.
+fn card(
+    window: &MailWindow,
+    account: &Arc<OpenAccount>,
+    message: MessageRow,
+    open: bool,
+    account_name: Option<String>,
+    bodies: &Rc<RefCell<Vec<BodyView>>>,
+) -> gtk::Widget {
+    let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    card.add_css_class("card");
+    let head = head(&message, account_name);
+    card.append(&head);
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+    card.append(&body);
+
+    let loaded = Rc::new(Cell::new(false));
+    let toggle = {
+        let (window, account, body, bodies, loaded) =
+            (window.clone(), Arc::clone(account), body.clone(), Rc::clone(bodies), Rc::clone(&loaded));
+        let id = message.id;
+        move || {
+            let opening = !body.is_visible();
+            body.set_visible(opening);
+            if opening && !loaded.get() {
+                loaded.set(true);
+                let view = BodyView::new(window.window(), Arc::clone(&account), id);
+                bodies.borrow_mut().push(view.clone());
+                load(&window, &account, id, &body, view, Showing::default());
+            }
+        }
+    };
+    let click = gtk::GestureClick::new();
+    let toggling = toggle.clone();
+    click.connect_released(move |gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        toggling();
+    });
+    head.add_controller(click);
+    head.set_focusable(true);
+    let key = gtk::EventControllerKey::new();
+    let keyed = toggle.clone();
+    key.connect_key_pressed(move |_, key, _, _| {
+        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::space) {
+            keyed();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    head.add_controller(key);
+    if open {
+        toggle();
+    }
+    card.upcast()
+}
+
+/// The head: the sender by name with the address dim, who it went to, and when.
+fn head(message: &MessageRow, account_name: Option<String>) -> gtk::Widget {
+    let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
+    let sender = gtk::Label::builder().label(name.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    sender.add_css_class("heading");
+    let address = gtk::Label::builder()
+        .label(message.from.as_str())
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .visible(!message.from_name.is_empty())
+        .build();
+    address.add_css_class("dim-label");
+    let first = gtk::Box::builder().spacing(6).build();
+    first.append(&sender);
+    first.append(&address);
+    let to = gtk::Label::builder()
+        .label(if message.to.is_empty() { String::new() } else { format!("to {}", message.to) })
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .visible(!message.to.is_empty())
+        .build();
+    to.add_css_class("dim-label");
+    to.add_css_class("caption");
+    let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    who.append(&first);
+    who.append(&to);
+    let line = gtk::Box::builder().spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
+    line.append(&who);
+    if let Some(name) = account_name {
+        let account = gtk::Label::new(Some(&name));
+        account.add_css_class("dim-label");
+        account.add_css_class("caption");
+        line.append(&account);
+    }
+    let when = gtk::Label::new(Some(&when(message.time)));
+    when.add_css_class("dim-label");
+    when.add_css_class("numeric");
+    when.set_valign(gtk::Align::Start);
+    line.append(&when);
+    line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
+    line.upcast()
+}
+
+/// Opens the body as `showing` says and puts it in the card, with its notices above and the quote's button below.
+fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, view: BodyView, showing: Showing) {
+    let (window, account, area) = (window.clone(), Arc::clone(account), area.clone());
+    let opening = Arc::clone(&account);
+    tasks::run(async move { opening.open(id, showing).await }, move |opened| {
+        while let Some(child) = area.first_child() {
+            area.remove(&child);
+        }
+        match opened {
+            Ok(opened) => {
+                let reload = {
+                    let (window, account, area, view) = (window.clone(), Arc::clone(&account), area.clone(), view.clone());
+                    move |showing: Showing| load(&window, &account, id, &area, view.clone(), showing)
+                };
+                fill(&area, &view, opened, showing, reload);
+            }
+            Err(error) => {
+                let label = gtk::Label::builder()
+                    .label(format!("The message could not open: {error}"))
+                    .wrap(true)
+                    .xalign(0.0)
+                    .margin_start(12)
+                    .margin_end(12)
+                    .margin_bottom(12)
+                    .build();
+                area.append(&label);
+            }
+        }
+    });
+}
+
+fn fill(area: &gtk::Box, view: &BodyView, opened: Opened, showing: Showing, reload: impl Fn(Showing) + Clone + 'static) {
+    for notice in shown_notices(&opened.notices) {
+        let (text, button) = words(notice);
+        let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();
+        let label = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).wrap(true).build();
+        label.add_css_class("dim-label");
+        row.append(&label);
+        if let Some((name, next)) = button.map(|(name, change)| (name, change(showing))) {
+            let button = gtk::Button::with_label(name);
+            button.add_css_class("flat");
+            let reload = reload.clone();
+            button.connect_clicked(move |_| reload(next));
+            row.append(&button);
+        }
+        area.append(&row);
+    }
+    let frame = crate::body_view::BodyHolder::new();
+    frame.set_margin_start(12);
+    frame.set_margin_end(12);
+    view.place_in(&frame);
+    area.append(&frame);
+    let area_for_error = area.clone();
+    view.show(opened.html, move |why| {
+        area_for_error.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
+    });
+    if opened.quote_hidden {
+        let button = gtk::Button::builder()
+            .label("Show Quoted Text")
+            .halign(gtk::Align::Start)
+            .margin_start(12)
+            .margin_top(6)
+            .build();
+        button.add_css_class("flat");
+        button.connect_clicked(move |_| reload(Showing { quote: true, ..showing }));
+        area.append(&button);
+    }
+    // The card's foot.
+    area.append(&gtk::Box::builder().height_request(12).build());
+}
+
+/// At most three notices, in DESIGN.md's order: Proton's verdict first, then what expires, then hidden content.
+fn shown_notices(notices: &[Notice]) -> Vec<&Notice> {
+    let rank = |notice: &Notice| match notice {
+        Notice::Phishing { .. } | Notice::Spam { .. } | Notice::UnableToDecrypt | Notice::SenderNotAuthenticated => 0,
+        Notice::BlockedSender => 1,
+        Notice::Expires(_) | Notice::AutoDeleted(_) | Notice::ScheduledSend(_) | Notice::Snoozed(_) => 2,
+        Notice::RemoteContentHidden | Notice::EmbeddedImagesHidden => 3,
+        Notice::Unsubscribe { .. } => 4,
+    };
+    let mut shown: Vec<&Notice> = notices
+        .iter()
+        // Unsubscribe comes with the conversation's actions (ROADMAP.md, M2).
+        .filter(|notice| !matches!(notice, Notice::Unsubscribe { already: false }))
+        .collect();
+    shown.sort_by_key(|notice| rank(notice));
+    shown.truncate(3);
+    shown
+}
+
+type Change = fn(Showing) -> Showing;
+
+/// A notice's words, and its button with what it changes, if it has one.
+fn words(notice: &Notice) -> (String, Option<(&'static str, Change)>) {
+    let at = |seconds: &u64| when_long(*seconds);
+    match notice {
+        Notice::BlockedSender => ("You blocked this sender".into(), None),
+        Notice::Phishing { auto: true } => ("Proton marked this message as phishing".into(), None),
+        Notice::Phishing { auto: false } => ("You marked this message as phishing".into(), None),
+        Notice::Spam { auto: true } => ("Proton marked this message as spam".into(), None),
+        Notice::Spam { auto: false } => ("You marked this message as spam".into(), None),
+        Notice::Expires(seconds) => (format!("Expires on {}", at(seconds)), None),
+        Notice::AutoDeleted(seconds) => (format!("Deleted for good on {}", at(seconds)), None),
+        Notice::Unsubscribe { .. } => ("Unsubscribed from this mailing list".into(), None),
+        Notice::ScheduledSend(seconds) => (format!("Scheduled to send on {}", at(seconds)), None),
+        Notice::Snoozed(seconds) => (format!("Snoozed until {}", at(seconds)), None),
+        Notice::EmbeddedImagesHidden => (
+            "Pictures in this message are hidden".into(),
+            Some(("Show", |showing| Showing { embedded_images: Some(true), ..showing })),
+        ),
+        Notice::RemoteContentHidden => (
+            "Remote content is blocked".into(),
+            Some(("Load", |showing| Showing { remote_content: Some(true), ..showing })),
+        ),
+        Notice::UnableToDecrypt => ("This message could not be decrypted".into(), None),
+        Notice::SenderNotAuthenticated => ("The sender's address could not be verified".into(), None),
+    }
+}
+
+/// A message's time in its head: the hour today, else the day and hour.
+fn when(seconds: u64) -> String {
+    let Ok(time) = glib::DateTime::from_unix_local(seconds as i64) else { return String::new() };
+    let Ok(now) = glib::DateTime::now_local() else { return String::new() };
+    let format = if time.ymd() == now.ymd() {
+        "%H:%M"
+    } else if time.year() == now.year() {
+        "%e %b, %H:%M"
+    } else {
+        "%e %b %Y, %H:%M"
+    };
+    time.format(format).map(|text| text.trim().to_owned()).unwrap_or_default()
+}
+
+/// A time in a notice's words: "2 January at 14:00".
+fn when_long(seconds: u64) -> String {
+    glib::DateTime::from_unix_local(seconds as i64)
+        .ok()
+        .and_then(|time| time.format("%e %B at %H:%M").ok())
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_most_three_notices_with_protons_verdict_first() {
+        let notices = [
+            Notice::RemoteContentHidden,
+            Notice::Unsubscribe { already: false },
+            Notice::Expires(1),
+            Notice::EmbeddedImagesHidden,
+            Notice::Spam { auto: true },
+        ];
+        let shown = shown_notices(&notices);
+        assert_eq!(shown, [&Notice::Spam { auto: true }, &Notice::Expires(1), &Notice::RemoteContentHidden]);
+    }
+
+    #[test]
+    fn load_and_show_change_only_their_part() {
+        let (_, button) = words(&Notice::RemoteContentHidden);
+        let (name, change) = button.expect("a button");
+        assert_eq!(name, "Load");
+        let next = change(Showing { quote: true, ..Showing::default() });
+        assert_eq!(next, Showing { quote: true, remote_content: Some(true), ..Showing::default() });
+    }
+}

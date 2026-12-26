@@ -1,0 +1,445 @@
+//! A message's body in WebKitGTK (ARCHITECTURE.md, "Linux"; DESIGN.md, "The conversation"): the SDK's cleaned HTML in
+//! a web view that runs none of the page's scripts and reaches no network. Every load is blocked by a content filter
+//! but the body itself and its pictures, which come through the schemes the SDK writes them with (`cid:` for those
+//! sent inside the message, `proton-https:` for those from the web once allowed), each asked of the core, which
+//! fetches web pictures through Proton's proxy. A link opens in the browser only after the person says so.
+//!
+//! The view is as tall as its body, so a conversation stacks several in one scrolled column: Cera measures the body
+//! from outside the page (WebKit's `enable-javascript-markup` off keeps the page's own scripts from running, while
+//! the app may still ask the page's height).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::core::OpenAccount;
+use gtk::{gio, glib};
+use webkit6::prelude::*;
+
+use crate::tasks;
+
+/// The schemes the SDK writes a body's pictures with; each request goes to the core.
+const PICTURE_SCHEMES: [&str; 3] = ["cid", "proton-http", "proton-https"];
+
+/// The content filter's rules: block every load, then let through the body's own pictures and inline data. One rule
+/// per scheme: WebKit's content-blocker patterns have no alternation (`|`).
+const FILTER: &str = r#"[
+  {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+  {"trigger": {"url-filter": "^cid:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^proton-https?:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}
+]"#;
+
+/// What every body view shares: the content manager holding the filter once compiled, the ephemeral network session
+/// (nothing kept on disk), and which message each view shows, for its picture requests.
+struct Shared {
+    content: webkit6::UserContentManager,
+    session: webkit6::NetworkSession,
+    filter: RefCell<Filter>,
+    /// By the view's widget name: the account and message it shows.
+    showing: RefCell<HashMap<String, (Arc<OpenAccount>, u64)>>,
+    next: std::cell::Cell<u64>,
+}
+
+/// The filter, compiling or compiled; views wait for it before they load anything.
+enum Filter {
+    Compiling(Vec<Box<dyn FnOnce()>>),
+    Ready,
+    /// It could not compile: views load nothing, and say why.
+    Failed(String),
+}
+
+thread_local! {
+    static SHARED: RefCell<Option<Rc<Shared>>> = const { RefCell::new(None) };
+}
+
+fn shared() -> Rc<Shared> {
+    SHARED.with(|slot| {
+        if let Some(shared) = &*slot.borrow() {
+            return Rc::clone(shared);
+        }
+        let shared = Rc::new(Shared {
+            content: webkit6::UserContentManager::new(),
+            session: webkit6::NetworkSession::new_ephemeral(),
+            filter: RefCell::new(Filter::Compiling(Vec::new())),
+            showing: RefCell::default(),
+            next: std::cell::Cell::new(0),
+        });
+        slot.replace(Some(Rc::clone(&shared)));
+        register_schemes();
+        compile_filter(&shared);
+        shared
+    })
+}
+
+/// Hands each picture request to the core: the message is the requesting view's, the address the body's.
+fn register_schemes() {
+    let Some(context) = webkit6::WebContext::default() else { return };
+    for scheme in PICTURE_SCHEMES {
+        context.register_uri_scheme(scheme, |request| {
+            let request = request.clone();
+            let found = request.web_view().and_then(|view| {
+                let name = view.widget_name();
+                shared().showing.borrow().get(name.as_str()).cloned()
+            });
+            let (Some((account, message)), Some(url)) = (found, request.uri()) else {
+                refuse(&request, "no message asks for it");
+                return;
+            };
+            let url = url.to_string();
+            tasks::run(async move { account.picture(message, &url).await }, move |picture| match picture {
+                Ok(picture) => {
+                    let length = picture.data.len() as i64;
+                    let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(picture.data));
+                    request.finish(&stream, length, Some(&picture.mime));
+                }
+                Err(error) => refuse(&request, &error.to_string()),
+            });
+        });
+    }
+}
+
+fn refuse(request: &webkit6::URISchemeRequest, why: &str) {
+    let mut error = glib::Error::new(gio::IOErrorEnum::NotFound, why);
+    request.finish_error(&mut error);
+}
+
+fn compile_filter(shared: &Rc<Shared>) {
+    let folder = glib::user_cache_dir().join(cera_linux::APP_ID).join("content-filters");
+    let store = webkit6::UserContentFilterStore::new(&folder.to_string_lossy());
+    let shared = Rc::clone(shared);
+    store.save("block-all-but-the-body", &glib::Bytes::from_static(FILTER.as_bytes()), gio::Cancellable::NONE, move |made| {
+        let state = match made {
+            Ok(filter) => {
+                shared.content.add_filter(&filter);
+                Filter::Ready
+            }
+            Err(error) => Filter::Failed(error.to_string()),
+        };
+        let waiting = match shared.filter.replace(state) {
+            Filter::Compiling(waiting) => waiting,
+            _ => Vec::new(),
+        };
+        for then in waiting {
+            then();
+        }
+    });
+}
+
+/// Calls `then` once the filter is in place, at once if it is; says why when it never will be.
+fn when_filtered(then: impl FnOnce(Result<(), String>) + 'static) {
+    let shared = shared();
+    let mut filter = shared.filter.borrow_mut();
+    match &mut *filter {
+        Filter::Ready => {
+            drop(filter);
+            then(Ok(()));
+        }
+        Filter::Failed(why) => {
+            let why = why.clone();
+            drop(filter);
+            then(Err(why));
+        }
+        Filter::Compiling(waiting) => {
+            waiting.push(Box::new(move || {
+                let outcome = match &*self::shared().filter.borrow() {
+                    Filter::Failed(why) => Err(why.clone()),
+                    _ => Ok(()),
+                };
+                then(outcome);
+            }));
+        }
+    }
+}
+
+/// A web view for one message's body; [`BodyView::show`] puts the HTML in.
+#[derive(Clone)]
+pub struct BodyView {
+    view: webkit6::WebView,
+}
+
+impl BodyView {
+    pub fn new(window: &impl IsA<gtk::Widget>, account: Arc<OpenAccount>, message: u64) -> Self {
+        let shared = shared();
+        let view = webkit6::WebView::builder()
+            .network_session(&shared.session)
+            .user_content_manager(&shared.content)
+            .vexpand(false)
+            .hexpand(true)
+            .build();
+        let name = format!("cera-body-{}", shared.next.get());
+        shared.next.set(shared.next.get() + 1);
+        view.set_widget_name(&name);
+        shared.showing.borrow_mut().insert(name.clone(), (account, message));
+        view.connect_destroy(move |_| {
+            self::shared().showing.borrow_mut().remove(&name);
+        });
+        if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
+            // No script of the page's own; the app's measuring still runs (`enable-javascript-markup`).
+            settings.set_enable_javascript(true);
+            settings.set_enable_javascript_markup(false);
+            settings.set_javascript_can_open_windows_automatically(false);
+            settings.set_enable_developer_extras(false);
+            settings.set_enable_webgl(false);
+            settings.set_enable_webaudio(false);
+            settings.set_enable_media(false);
+            settings.set_enable_media_stream(false);
+            settings.set_enable_encrypted_media(false);
+            settings.set_enable_html5_local_storage(false);
+            settings.set_enable_html5_database(false);
+            settings.set_allow_file_access_from_file_urls(false);
+            settings.set_allow_universal_access_from_file_urls(false);
+            settings.set_enable_back_forward_navigation_gestures(false);
+            settings.set_enable_site_specific_quirks(false);
+        }
+        view.set_background_color(&gtk::gdk::RGBA::TRANSPARENT);
+        // The body is loaded once; anything else the page would open is a link, which goes to the browser if the
+        // person says so, or nothing.
+        let owner = window.as_ref().downgrade();
+        view.connect_decide_policy(move |_, decision, kind| {
+            use webkit6::PolicyDecisionType as Kind;
+            let Some(navigation) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>() else {
+                return false;
+            };
+            let Some(action) = navigation.navigation_action() else {
+                decision.ignore();
+                return true;
+            };
+            let uri = action.request().and_then(|request| request.uri()).map(|uri| uri.to_string()).unwrap_or_default();
+            let link = action.navigation_type() == webkit6::NavigationType::LinkClicked;
+            if kind == Kind::NavigationAction && !link && uri == "about:blank" {
+                // The body itself, put in by `load_html`.
+                decision.use_();
+                return true;
+            }
+            decision.ignore();
+            if (link || kind == Kind::NewWindowAction)
+                && !uri.is_empty()
+                && let Some(owner) = owner.upgrade()
+            {
+                confirm_link(&owner, &uri);
+            }
+            true
+        });
+        // Measured when the body has loaded, and again a little later for the pictures that came after it.
+        view.connect_load_changed(|view, event| {
+            if event == webkit6::LoadEvent::Finished {
+                measure(view, TRIES);
+                for delay in [300, 1500] {
+                    let view = view.downgrade();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+                        if let Some(view) = view.upgrade() {
+                            measure(&view, TRIES);
+                        }
+                    });
+                }
+            }
+        });
+        Self { view }
+    }
+
+    /// Puts the body in, once the filter that blocks every other load is in place; `failed` is told if it never is.
+    pub fn show(&self, html: String, failed: impl FnOnce(String) + 'static) {
+        let view = self.view.downgrade();
+        when_filtered(move |ready| match ready {
+            Ok(()) => {
+                if let Some(view) = view.upgrade() {
+                    view.load_html(&html, None);
+                }
+            }
+            Err(why) => failed(why),
+        });
+    }
+
+    /// Measures the body again when the column's width changed, from full size: a body that fills its view reads as
+    /// fitting at any zoom, so only a fresh start finds that it fits at a larger one now.
+    pub fn measure(&self) {
+        if self.view.zoom_level() < 1.0 {
+            self.view.set_zoom_level(1.0);
+        }
+        measure(&self.view, TRIES);
+    }
+}
+
+/// The widget a body sits in, its margins given by the caller: exactly as tall as the body measured. WebKit gives
+/// its contents' size as its natural height, and a page is at least as tall as its view, so in a plain box a view once
+/// too tall (laid out at a narrower width a moment ago) would never shrink.
+mod holder {
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct Imp;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Imp {
+        const NAME: &'static str = "CeraBodyHolder";
+        type Type = super::BodyHolder;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Imp {
+        fn dispose(&self) {
+            while let Some(body) = self.obj().first_child() {
+                body.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Imp {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(body) = self.obj().first_child() else { return (0, 0, -1, -1) };
+            let size = match orientation {
+                gtk::Orientation::Vertical => body.height_request().max(0),
+                _ => body.measure(orientation, -1).0,
+            };
+            (size, size, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            if let Some(body) = self.obj().first_child() {
+                body.allocate(width, height, -1, None);
+            }
+        }
+    }
+}
+
+gtk::glib::wrapper! {
+    pub struct BodyHolder(ObjectSubclass<holder::Imp>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl BodyHolder {
+    pub fn new() -> Self {
+        gtk::glib::Object::new()
+    }
+}
+
+impl BodyView {
+    /// Puts the body in `holder`, out of the one it was in (a body shown again, with its remote content or its quote,
+    /// moves to the new holder).
+    pub fn place_in(&self, holder: &BodyHolder) {
+        if self.view.parent().is_some() {
+            self.view.unparent();
+        }
+        self.view.set_parent(holder);
+    }
+}
+
+/// How often a measure waits for the page to take the view's new width, 60 ms apart.
+const TRIES: u8 = 20;
+
+/// The smallest zoom a wide body is shrunk to; past it, the reader zooms in or the body scrolls sideways.
+const LEAST_ZOOM: f64 = 0.5;
+
+/// Makes the view as tall as its body, and shrinks a body laid out wider than the view (a newsletter's fixed
+/// 600-pixel table, say) to fit it, as Apple Mail and Geary do. It measures again after a zoom, until the two agree,
+/// and while the page is still laid out for an old width (the web process takes a resize a moment after GTK does).
+fn measure(view: &webkit6::WebView, tries: u8) {
+    let weak = view.downgrade();
+    view.evaluate_javascript(
+        // The height is the content's own, not the root's box: a page styled `height: 100%` keeps the root as tall
+        // as the view, so a view once too tall would never shrink.
+        // The page never scrolls inside the view, which is as tall as it: one squeezed narrow a moment ago (as the
+        // panes fold) may have, so it goes back to its top.
+        "window.scrollTo(0, 0); const e = document.documentElement, b = document.body; \
+         const r = document.createRange(); r.selectNodeContents(b); \
+         const below = (n) => { const s = getComputedStyle(n); \
+           return ['paddingBottom', 'borderBottomWidth', 'marginBottom'].reduce((t, k) => t + (parseFloat(s[k]) || 0), 0); }; \
+         const h = r.getBoundingClientRect().bottom + below(b) + below(e); \
+         `${e.scrollWidth} ${window.innerWidth} ${h}`",
+        Some("cera"),
+        None,
+        gio::Cancellable::NONE,
+        move |measured| {
+            let (Some(view), Ok(measured)) = (weak.upgrade(), measured) else { return };
+            let Some((content, inner, height)) = sizes(&measured.to_str()) else { return };
+            let zoom = view.zoom_level();
+            let stale = view.width() > 0 && (inner * zoom - f64::from(view.width())).abs() > 2.0;
+            if stale && tries > 0 {
+                let weak = view.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+                    if let Some(view) = weak.upgrade() {
+                        measure(&view, tries - 1);
+                    }
+                });
+                return;
+            }
+            let fit = fitting_zoom(zoom, content, inner);
+            if (fit - zoom).abs() > 0.01 && tries > 0 {
+                view.set_zoom_level(fit);
+                measure(&view, tries - 1);
+                return;
+            }
+            // WebKit's natural height is the larger of the document and the view; above the view's own height, the
+            // document overflows what was measured (spacing the measure missed), and a view shorter than its
+            // document paints nothing, so it grows to it.
+            let natural = view.measure(gtk::Orientation::Vertical, view.width()).1;
+            let height = ((height * zoom).ceil() as i32).max(if natural > view.height() { natural } else { 0 });
+            if height > 0 && view.height_request() != height {
+                view.set_height_request(height);
+            }
+        },
+    );
+}
+
+/// The page's width, its viewport's width and its height, in CSS pixels.
+fn sizes(measured: &str) -> Option<(f64, f64, f64)> {
+    let mut parts = measured.split(' ').map(str::parse::<f64>);
+    Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?))
+}
+
+/// The zoom at which `content` CSS pixels fit the view, now `inner` CSS pixels wide at `zoom`: never above 1, never
+/// below the least.
+fn fitting_zoom(zoom: f64, content: f64, inner: f64) -> f64 {
+    if content <= 0.0 || inner <= 0.0 {
+        return zoom;
+    }
+    (zoom * inner / content).clamp(LEAST_ZOOM, 1.0)
+}
+
+/// Proton's link confirmation (DESIGN.md, "Links"): the whole address with its domain in bold; Cancel is the default.
+fn confirm_link(owner: &gtk::Widget, uri: &str) {
+    let Ok(parsed) = glib::Uri::parse(uri, glib::UriFlags::NONE) else { return };
+    let host = parsed.host().map(|host| host.to_string()).unwrap_or_default();
+    let escaped = glib::markup_escape_text(uri).to_string();
+    let host_escaped = glib::markup_escape_text(&host).to_string();
+    let body = if host.is_empty() {
+        escaped
+    } else {
+        escaped.replacen(&host_escaped, &format!("<b>{host_escaped}</b>"), 1)
+    };
+    let dialog = adw::AlertDialog::builder().heading("Open Link?").body(body).body_use_markup(true).build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("copy", "Copy Link"), ("open", "Open Link")]);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    let (uri, clipboard) = (uri.to_owned(), owner.clipboard());
+    let parent = owner.root().and_downcast::<gtk::Window>();
+    dialog.connect_response(None, move |_, response| match response {
+        "open" => gtk::UriLauncher::new(&uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
+        "copy" => clipboard.set_text(&uri),
+        _ => {}
+    });
+    dialog.present(Some(owner));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 600-pixel newsletter in a 450-pixel view shrinks to fit; a body that fills its view stays; the zoom never
+    /// goes above full size or below the least.
+    #[test]
+    fn a_wide_body_shrinks_to_fit_and_grows_back() {
+        assert_eq!(fitting_zoom(1.0, 600.0, 450.0), 0.75);
+        assert_eq!(fitting_zoom(0.75, 600.0, 600.0), 0.75);
+        assert_eq!(fitting_zoom(0.75, 800.0, 800.0), 0.75);
+        assert_eq!(fitting_zoom(0.75, 600.0, 1200.0), 1.0);
+        assert_eq!(fitting_zoom(1.0, 2000.0, 400.0), LEAST_ZOOM);
+        assert_eq!(sizes("600 450 1234.5"), Some((600.0, 450.0, 1234.5)));
+    }
+}

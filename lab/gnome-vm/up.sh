@@ -52,7 +52,7 @@ vm sh -c 'dnf -y install "$@" >/var/log/gnome-vm-dnf.log 2>&1 || { tail -20 /var
 step "packages installed"
 
 # The test user: linger starts its systemd --user manager and session bus at boot, with no login.
-vm sh -c "id $TESTER >/dev/null 2>&1 || useradd -m $TESTER; loginctl enable-linger $TESTER"
+vm sh -c "id $TESTER >/dev/null 2>&1 || useradd -m $TESTER; usermod -aG video,render $TESTER; loginctl enable-linger $TESTER"
 # There is no browser: an address the app opens (Proton's sign-in page) is written to ~/opened-uris instead, to be
 # opened in a browser that has the lab accounts' web sessions (lab/gnome-vm/session.sh says where).
 inc exec --project "$P" "$VM" -- sh -c 'cat > /usr/local/bin/lab-uri-catcher && chmod 0755 /usr/local/bin/lab-uri-catcher' <<'SH'

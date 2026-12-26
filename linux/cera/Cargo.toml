@@ -14,3 +14,4 @@ cera-core = { workspace = true }
 cera-linux = { workspace = true }
 gtk = { workspace = true }
 tokio = { workspace = true }
+webkit6 = { workspace = true }

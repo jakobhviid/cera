@@ -1,5 +1,6 @@
-//! The Mail window: the places beside the messages, as GNOME's split view (Vox Nubis's frame: a sidebar of 280 to 380
-//! points that folds away below 640sp), or the sign-in when no account is open.
+//! The Mail window (DESIGN.md, "The Mail window"): the places, the list and the conversation in three columns, as
+//! `AdwOverlaySplitView` (the places) around `AdwNavigationSplitView` (the list and the conversation); at most 1000sp
+//! the places overlay, at most 700sp one pane shows at a time. Or the sign-in when no account is open.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use adw::prelude::*;
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
+use crate::conversation::{ConversationView, Opening};
 use crate::message_list::MessageList;
 use crate::model::{Model, shown_name};
 use crate::sidebar::{Selected, Sidebar};
@@ -25,6 +27,21 @@ struct Content {
     page: adw::NavigationPage,
 }
 
+/// The conversation's pane.
+#[derive(Clone)]
+struct Reading {
+    toolbar: adw::ToolbarView,
+    title: adw::WindowTitle,
+    page: adw::NavigationPage,
+}
+
+/// How folded the window is, as its breakpoints say: the places overlaying, and one pane at a time.
+#[derive(Clone, Copy, Default)]
+struct Folded {
+    places: bool,
+    panes: bool,
+}
+
 /// The window and what it shows; cloning it shares both.
 #[derive(Clone)]
 pub struct MailWindow {
@@ -32,8 +49,16 @@ pub struct MailWindow {
     toasts: adw::ToastOverlay,
     /// The list shown, kept so its feed stays open while it is; replacing it closes the old feed.
     list: Rc<RefCell<Option<MessageList>>>,
-    /// The split view shown, which the window's one breakpoint folds.
+    /// The split views shown, which the window's breakpoints fold: the places around the rest, and the list beside
+    /// the conversation.
+    overlay: Rc<RefCell<Option<adw::OverlaySplitView>>>,
     split: Rc<RefCell<Option<adw::NavigationSplitView>>>,
+    folded: Rc<Cell<Folded>>,
+    reading: Rc<RefCell<Option<Reading>>>,
+    /// The conversation shown, and what it was opened on (the account, the ID, whether a conversation), so the same
+    /// row selected again (its look changed) does not open it anew.
+    conversation: Rc<RefCell<Option<ConversationView>>>,
+    showing: Rc<RefCell<Option<(usize, u64, bool)>>>,
     /// The model last shown, for the window's actions.
     model: Rc<RefCell<Option<Rc<Model>>>>,
     /// The accounts shown, and the pane their lists go in.
@@ -65,7 +90,12 @@ impl MailWindow {
             window,
             toasts,
             list: Rc::default(),
+            overlay: Rc::default(),
             split: Rc::default(),
+            folded: Rc::default(),
+            reading: Rc::default(),
+            conversation: Rc::default(),
+            showing: Rc::default(),
             model: Rc::default(),
             opened: Rc::default(),
             content: Rc::default(),
@@ -79,21 +109,34 @@ impl MailWindow {
             })
             .build();
         this.window.add_action_entries([add_account]);
-        // One breakpoint for the window's life, folding whichever split view is shown: one added per split would pile
-        // up as the window shows the mail again.
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 640sp").expect("a condition"));
-        for (signal, collapsed) in [("apply", true), ("unapply", false)] {
-            let split = Rc::clone(&this.split);
-            narrow.connect_local(signal, false, move |_| {
-                if let Some(split) = &*split.borrow() {
-                    split.set_collapsed(collapsed);
-                }
-                None
-            });
+        // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
+        // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
+        // and the next applied folds as it says.
+        for (condition, folded) in
+            [("max-width: 1000sp", Folded { places: true, panes: false }), ("max-width: 700sp", Folded { places: true, panes: true })]
+        {
+            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
+            for (signal, now) in [("apply", folded), ("unapply", Folded::default())] {
+                let this = this.clone();
+                breakpoint.connect_local(signal, false, move |_| {
+                    this.fold(now);
+                    None
+                });
+            }
+            this.window.add_breakpoint(breakpoint);
         }
-        this.window.add_breakpoint(narrow);
         this.set_page(&waiting("Opening…"), None);
         this
+    }
+
+    fn fold(&self, folded: Folded) {
+        self.folded.set(folded);
+        if let Some(overlay) = &*self.overlay.borrow() {
+            overlay.set_collapsed(folded.places);
+        }
+        if let Some(split) = &*self.split.borrow() {
+            split.set_collapsed(folded.panes);
+        }
     }
 
     pub fn present(&self) {
@@ -201,11 +244,62 @@ impl MailWindow {
         content.title.set_title(&selected.title);
         content.title.set_subtitle(if merged { "All Accounts" } else { "" });
         content.page.set_title(&selected.title);
-        let list = MessageList::new(self, places, names, selected.recipients);
+        let window = self.clone();
+        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = selected
+            .places
+            .iter()
+            .zip(&places)
+            .zip(&names)
+            .map(|((&(account, _), (open, place)), name)| (account, Arc::clone(open), *place, name.clone()))
+            .collect();
+        let list = MessageList::new(self, places, names, selected.recipients, move |at, row| {
+            if let Some((account, open, place, name)) = accounts.get(at) {
+                window.open_conversation(*account, Opening { account: Arc::clone(open), place: *place, row, account_name: name.clone() });
+            }
+        });
         content.toolbar.set_content(Some(list.widget()));
         self.list.replace(Some(list));
-        if chosen && let Some(split) = &*self.split.borrow() {
+        self.clear_reading();
+        if chosen {
+            if let Some(overlay) = &*self.overlay.borrow()
+                && overlay.is_collapsed()
+            {
+                overlay.set_show_sidebar(false);
+            }
+            if let Some(split) = &*self.split.borrow() {
+                split.set_show_content(false);
+            }
+        }
+    }
+
+    /// Shows a row's conversation (or message) in the pane beside the list, unless it shows already.
+    fn open_conversation(&self, account: usize, opening: Opening) {
+        let key = (account, opening.row.id, opening.row.conversation);
+        if *self.showing.borrow() == Some(key) {
+            return;
+        }
+        let Some(reading) = self.reading.borrow().clone() else { return };
+        self.showing.replace(Some(key));
+        let subject = if opening.row.subject.is_empty() { "(No Subject)".to_owned() } else { opening.row.subject.clone() };
+        reading.title.set_title(&subject);
+        reading.page.set_title(&subject);
+        let view = ConversationView::new(self, opening);
+        reading.toolbar.set_content(Some(view.widget()));
+        self.conversation.replace(Some(view));
+        if let Some(split) = &*self.split.borrow() {
             split.set_show_content(true);
+        }
+    }
+
+    /// The conversation's pane with nothing in it.
+    fn clear_reading(&self) {
+        self.showing.replace(None);
+        self.conversation.replace(None);
+        if let Some(reading) = &*self.reading.borrow() {
+            reading.title.set_title("");
+            reading.page.set_title("Message");
+            let empty = adw::StatusPage::builder().icon_name("mail-read-symbolic").title("No Message Selected").build();
+            reading.toolbar.set_content(Some(&empty));
         }
     }
 
@@ -263,6 +357,10 @@ impl MailWindow {
         toolbar.set_content(Some(page));
         self.stop_following();
         self.content.replace(None);
+        self.reading.replace(None);
+        self.conversation.replace(None);
+        self.showing.replace(None);
+        self.overlay.replace(None);
         self.split.replace(None);
         self.toasts.set_child(Some(&toolbar));
     }
@@ -278,13 +376,17 @@ impl MailWindow {
             .build();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_end(&menu_button);
+        let sidebar_header_title = adw::WindowTitle::new("Cera Mail", "");
+        sidebar_header.set_title_widget(Some(&sidebar_header_title));
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(places.widget()));
-        let sidebar = adw::NavigationPage::builder().title("Cera Mail").tag("places").child(&sidebar_toolbar).build();
 
         let title = adw::WindowTitle::new("", "");
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
+        // The places, when they overlay.
+        let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Mailboxes").build();
+        content_header.pack_start(&show_places);
         let content_toolbar = adw::ToolbarView::new();
         content_toolbar.add_top_bar(&content_header);
         if let Some(banner) = banner {
@@ -294,17 +396,46 @@ impl MailWindow {
         let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
         self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone() }));
 
+        let reading_title = adw::WindowTitle::new("", "");
+        let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
+        let reading_toolbar = adw::ToolbarView::new();
+        reading_toolbar.add_top_bar(&reading_header);
+        let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();
+        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone() }));
+        self.clear_reading();
+
         let split = adw::NavigationSplitView::builder()
-            .sidebar(&sidebar)
-            .content(&content)
-            .min_sidebar_width(280.0)
-            .max_sidebar_width(380.0)
+            .sidebar(&content)
+            .content(&reading)
+            .min_sidebar_width(320.0)
+            .max_sidebar_width(480.0)
+            .sidebar_width_fraction(0.4)
             .build();
-        // The content first when folded, as a window opened on its inbox shows the messages.
-        split.set_show_content(true);
-        split.set_collapsed(self.window.current_breakpoint().is_some());
-        self.split.replace(Some(split.clone()));
-        self.toasts.set_child(Some(&split));
+        let overlay = adw::OverlaySplitView::builder()
+            .sidebar(&sidebar_toolbar)
+            .content(&split)
+            .min_sidebar_width(220.0)
+            .max_sidebar_width(300.0)
+            .build();
+        overlay.bind_property("show-sidebar", &show_places, "active").bidirectional().sync_create().build();
+        overlay.bind_property("collapsed", &show_places, "visible").sync_create().build();
+        self.overlay.replace(Some(overlay.clone()));
+        // Back to the list on a narrow window lets the row go: tapping the same row again opens it again, as a selected
+        // row tapped once more would not.
+        {
+            let this = self.clone();
+            split.connect_show_content_notify(move |split| {
+                if split.is_collapsed() && !split.shows_content() {
+                    this.showing.replace(None);
+                    if let Some(list) = &*this.list.borrow() {
+                        list.unselect();
+                    }
+                }
+            });
+        }
+        self.split.replace(Some(split));
+        self.fold(self.folded.get());
+        self.toasts.set_child(Some(&overlay));
     }
 }
 

@@ -3,14 +3,17 @@
 //! (`cera_core::views::feed`), which wakes the window once when something changed and gives the changes by place, so
 //! the list changes only what changed and keeps its scroll, focus and a screen reader's place.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
+use cera_core::mail::MessageRow;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
+use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
 use crate::mail_window::MailWindow;
@@ -22,22 +25,31 @@ const PAGE: usize = 50;
 /// The list, and the feed that keeps it current; dropping it closes the feed.
 pub struct MessageList {
     widget: gtk::Stack,
+    selection: gtk::SingleSelection,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
 impl MessageList {
     /// The list of `places`, each an account's place, merged; `names` names each place's account on its rows (none
     /// with one account open, ARCHITECTURE.md, "Accounts"); with `recipients`, rows name who the mail went to.
+    /// `opened` is told each row the person selects, with its place's position in `places`.
     pub fn new(
         window: &MailWindow,
         places: Vec<(Arc<OpenAccount>, u64)>,
         names: Vec<Option<String>>,
         recipients: bool,
+        opened: impl Fn(usize, MessageRow) + 'static,
     ) -> Self {
-        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let store = gio::ListStore::new::<RowObject>();
         let names = Rc::new(names);
+        let selection = gtk::SingleSelection::builder().model(&store).autoselect(false).can_unselect(true).build();
+        selection.connect_selected_item_notify(move |selection| {
+            let Some(object) = selection.selected_item().and_downcast::<RowObject>() else { return };
+            let feed = object.row();
+            opened(feed.account, feed.row);
+        });
         let list = gtk::ListView::builder()
-            .model(&gtk::SingleSelection::builder().model(&store).autoselect(false).can_unselect(true).build())
+            .model(&selection)
             .factory(&factory(names, recipients))
             .build();
         list.add_css_class("navigation-sidebar");
@@ -116,11 +128,16 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, _feed: feed }
+        Self { widget, selection, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
         &self.widget
+    }
+
+    /// No row selected.
+    pub fn unselect(&self) {
+        self.selection.unselect_all();
     }
 }
 
@@ -134,12 +151,14 @@ fn apply(store: &gio::ListStore, taken: Taken) {
     }
     for at in &taken.changes.inserted {
         if let Some(row) = rows.get(at) {
-            store.insert(*at as u32, &glib::BoxedAnyObject::new(row.clone()));
+            store.insert(*at as u32, &RowObject::new(row.clone()));
         }
     }
+    // A changed row keeps its object, so the view keeps its focus, selection and scroll (replacing the focused
+    // row's object loses GTK's anchor and jumps the list to its top).
     for at in &taken.changes.changed {
-        if let Some(row) = rows.get(at) {
-            store.splice(*at as u32, 1, &[glib::BoxedAnyObject::new(row.clone())]);
+        if let (Some(row), Some(object)) = (rows.get(at), store.item(*at as u32).and_downcast::<RowObject>()) {
+            object.set(row.clone());
         }
     }
     debug_assert_eq!(store.n_items() as usize, taken.count, "the list follows the feed");
@@ -183,12 +202,44 @@ fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListI
         row.append(&subject);
         item.set_child(Some(&row));
     });
+    let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, recipients));
+    {
+        let draw = Rc::clone(&draw);
+        // The row redraws when its item changes in place, through the item it holds now.
+        factory.connect_setup(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let following: Rc<RefCell<Option<(RowObject, glib::SignalHandlerId)>>> = Rc::default();
+            let draw = Rc::clone(&draw);
+            item.connect_item_notify(move |item| {
+                if let Some((object, handler)) = following.borrow_mut().take() {
+                    object.disconnect(handler);
+                }
+                let Some(object) = item.item().and_downcast::<RowObject>() else { return };
+                let (weak, draw) = (item.downgrade(), Rc::clone(&draw));
+                let handler = object.connect_local("changed", false, move |_| {
+                    if let Some(item) = weak.upgrade() {
+                        draw(&item);
+                    }
+                    None
+                });
+                following.replace(Some((object, handler)));
+            });
+        });
+    }
     factory.connect_bind(move |_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let (Some(object), Some(child)) = (item.item(), item.child()) else { return };
-        let Ok(object) = object.downcast::<glib::BoxedAnyObject>() else { return };
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            draw(item);
+        }
+    });
+    factory
+}
+
+/// Fills a row's widgets from its item.
+fn draw(item: &gtk::ListItem, names: &[Option<String>], recipients: bool) {
+    {
+        let (Some(object), Some(child)) = (item.item().and_downcast::<RowObject>(), item.child()) else { return };
         let Some(parts) = RowParts::of(&child) else { return };
-        let feed = object.borrow::<FeedRow>();
+        let feed = object.row();
         let row = &feed.row;
         // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
         // message names no one.
@@ -231,8 +282,57 @@ fn factory(names: Rc<Vec<Option<String>>>, recipients: bool) -> gtk::SignalListI
             parts.subject.label(),
             parts.time.label()
         ))]);
-    });
-    factory
+    }
+}
+
+/// A row of the list: the feed's row, which changes in place and says so with `changed`.
+mod row_object {
+    use std::cell::RefCell;
+    use std::sync::OnceLock;
+
+    use cera_core::views::feed::FeedRow;
+    use gtk::glib;
+    use gtk::glib::subclass::Signal;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct Imp {
+        pub row: RefCell<Option<FeedRow>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Imp {
+        const NAME: &'static str = "CeraMessageRow";
+        type Type = super::RowObject;
+    }
+
+    impl ObjectImpl for Imp {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+            SIGNALS.get_or_init(|| vec![Signal::builder("changed").build()])
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct RowObject(ObjectSubclass<row_object::Imp>);
+}
+
+impl RowObject {
+    fn new(row: FeedRow) -> Self {
+        let object: Self = glib::Object::new();
+        object.imp().row.replace(Some(row));
+        object
+    }
+
+    fn row(&self) -> FeedRow {
+        self.imp().row.borrow().clone().expect("a row is made with its feed row")
+    }
+
+    fn set(&self, row: FeedRow) {
+        self.imp().row.replace(Some(row));
+        self.emit_by_name::<()>("changed", &[]);
+    }
 }
 
 /// The labels of a row, found again from its widget.
@@ -311,7 +411,7 @@ mod tests {
 
     fn subjects(store: &gio::ListStore) -> Vec<String> {
         (0..store.n_items())
-            .map(|at| store.item(at).and_downcast::<glib::BoxedAnyObject>().expect("a row").borrow::<FeedRow>().row.subject.clone())
+            .map(|at| store.item(at).and_downcast::<RowObject>().expect("a row").row().row.subject)
             .collect()
     }
 
@@ -319,7 +419,7 @@ mod tests {
     /// insertions and changes in place by their new one.
     #[test]
     fn the_list_follows_the_feed() {
-        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let store = gio::ListStore::new::<RowObject>();
         let first = Taken {
             changes: Changes { inserted: vec![0, 1, 2], ..Changes::default() },
             rows: vec![(0, row(3, "c")), (1, row(2, "b")), (2, row(1, "a"))],
