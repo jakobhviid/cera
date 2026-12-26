@@ -40,6 +40,19 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_alarms (calendar_id TEXT NOT NULL, alarm_id TEXT NOT NULL, \
+                 event_id TEXT NOT NULL, fires INTEGER NOT NULL, event_start INTEGER, alarm_trigger TEXT NOT NULL, \
+                 PRIMARY KEY (calendar_id, alarm_id))",
+                vec![],
+            )
+            .await?;
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_alarm_windows (calendar_id TEXT PRIMARY KEY, \
+                 start INTEGER NOT NULL, end INTEGER NOT NULL)",
+                vec![],
+            )
+            .await?;
             Ok(())
         })
         .await
@@ -218,18 +231,20 @@ pub(crate) async fn keep_times(tether: &mut Tether, calendar_id: &str, event: &V
         .map_err(sdk)
 }
 
-/// Forgets an event Proton deleted.
+/// Forgets an event Proton deleted, and its reminders: Proton's change log does not delete those with it.
 pub(crate) async fn forget_event(tether: &mut Tether, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
     tables(tether).await?;
     let key = (calendar_id.to_owned(), event_id.to_owned());
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id) = key;
-            tx.execute(
-                "DELETE FROM cera_calendar_events WHERE calendar_id = ? AND event_id = ?",
-                params(vec![Box::new(calendar), Box::new(id)]),
-            )
-            .await?;
+            for table in ["cera_calendar_events", "cera_calendar_alarms"] {
+                tx.execute(
+                    format!("DELETE FROM {table} WHERE calendar_id = ? AND event_id = ?"),
+                    params(vec![Box::new(calendar.clone()), Box::new(id.clone())]),
+                )
+                .await?;
+            }
             Ok(())
         })
         .await
@@ -243,7 +258,9 @@ pub(crate) async fn forget_calendar(tether: &mut Tether, calendar_id: &str) -> R
     let calendar = calendar_id.to_owned();
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
-            for table in ["cera_calendar_events", "cera_calendar_ranges", "cera_calendar_since"] {
+            for table in
+                ["cera_calendar_events", "cera_calendar_ranges", "cera_calendar_since", "cera_calendar_alarms", "cera_calendar_alarm_windows"]
+            {
                 tx.execute(format!("DELETE FROM {table} WHERE calendar_id = ?"), params(vec![Box::new(calendar.clone())]))
                     .await?;
             }
@@ -281,4 +298,178 @@ pub(crate) async fn keep_since(tether: &mut Tether, calendar_id: &str, since: &s
         })
         .await
         .map_err(sdk)
+}
+
+/// One reminder as kept: Proton's alarm, which its server worked out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeptAlarm {
+    pub alarm_id: String,
+    pub event_id: String,
+    /// When it fires, in seconds.
+    pub fires: i64,
+    /// When the occurrence it is for starts, as Proton gives it (`EventOccurrence`).
+    pub event_start: Option<i64>,
+    pub trigger: String,
+}
+
+fn alarm_row(alarm: &Value) -> Option<KeptAlarm> {
+    Some(KeptAlarm {
+        alarm_id: alarm["ID"].as_str()?.to_owned(),
+        event_id: alarm["EventID"].as_str()?.to_owned(),
+        fires: alarm["Occurrence"].as_i64()?,
+        event_start: alarm["EventOccurrence"].as_i64(),
+        trigger: alarm["Trigger"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+/// The span of time whose alarms are kept for `calendar_id`, if any.
+pub(crate) async fn alarm_window(tether: &mut Tether, calendar_id: &str) -> Result<Option<(i64, i64)>, MailError> {
+    tables(tether).await?;
+    let found = tether
+        .do_query(
+            "SELECT start, end FROM cera_calendar_alarm_windows WHERE calendar_id = ?",
+            params(vec![Box::new(calendar_id.to_owned())]),
+            |mut rows| match rows.next() {
+                Ok(Some(row)) => row.get::<_, i64>(0).ok().zip(row.get::<_, i64>(1).ok()),
+                _ => None,
+            },
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(found)
+}
+
+/// Keeps the alarms Proton gave for `from` to `to` in `calendar_id`, in place of those kept before.
+pub(crate) async fn keep_alarms(
+    tether: &mut Tether,
+    calendar_id: &str,
+    from: i64,
+    to: i64,
+    alarms: &[Value],
+) -> Result<(), MailError> {
+    tables(tether).await?;
+    let rows: Vec<KeptAlarm> = alarms.iter().filter_map(alarm_row).collect();
+    let calendar = calendar_id.to_owned();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("DELETE FROM cera_calendar_alarms WHERE calendar_id = ?", params(vec![Box::new(calendar.clone())]))
+                .await?;
+            for row in rows {
+                tx.execute(
+                    "INSERT OR REPLACE INTO cera_calendar_alarms \
+                     (calendar_id, alarm_id, event_id, fires, event_start, alarm_trigger) VALUES (?, ?, ?, ?, ?, ?)",
+                    params(vec![
+                        Box::new(calendar.clone()),
+                        Box::new(row.alarm_id),
+                        Box::new(row.event_id),
+                        Box::new(row.fires),
+                        Box::new(row.event_start),
+                        Box::new(row.trigger),
+                    ]),
+                )
+                .await?;
+            }
+            tx.execute(
+                "INSERT INTO cera_calendar_alarm_windows (calendar_id, start, end) VALUES (?, ?, ?) \
+                 ON CONFLICT (calendar_id) DO UPDATE SET start = excluded.start, end = excluded.end",
+                params(vec![Box::new(calendar.clone()), Box::new(from), Box::new(to)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Keeps one alarm from the change log, if it fires within the kept window (as the web calendar keeps them).
+pub(crate) async fn keep_alarm(tether: &mut Tether, calendar_id: &str, alarm: &Value) -> Result<(), MailError> {
+    let Some(row) = alarm_row(alarm) else { return Ok(()) };
+    let Some((_, end)) = alarm_window(tether, calendar_id).await? else { return Ok(()) };
+    if row.fires > end {
+        return Ok(());
+    }
+    let calendar = calendar_id.to_owned();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute(
+                "INSERT OR REPLACE INTO cera_calendar_alarms \
+                 (calendar_id, alarm_id, event_id, fires, event_start, alarm_trigger) VALUES (?, ?, ?, ?, ?, ?)",
+                params(vec![
+                    Box::new(calendar),
+                    Box::new(row.alarm_id),
+                    Box::new(row.event_id),
+                    Box::new(row.fires),
+                    Box::new(row.event_start),
+                    Box::new(row.trigger),
+                ]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+pub(crate) async fn forget_alarm(tether: &mut Tether, calendar_id: &str, alarm_id: &str) -> Result<(), MailError> {
+    tables(tether).await?;
+    let key = (calendar_id.to_owned(), alarm_id.to_owned());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, id) = key;
+            tx.execute(
+                "DELETE FROM cera_calendar_alarms WHERE calendar_id = ? AND alarm_id = ?",
+                params(vec![Box::new(calendar), Box::new(id)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The kept alarms of `calendar_id` firing from `from` to `to` (seconds), soonest first.
+pub(crate) async fn alarms_between(
+    tether: &mut Tether,
+    calendar_id: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<KeptAlarm>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT alarm_id, event_id, fires, event_start, alarm_trigger FROM cera_calendar_alarms \
+             WHERE calendar_id = ? AND fires >= ? AND fires <= ? ORDER BY fires, alarm_id",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(from), Box::new(to)]),
+            |mut rows| {
+                let mut found = Vec::new();
+                while let Ok(Some(row)) = rows.next() {
+                    let alarm = (|| {
+                        Some(KeptAlarm {
+                            alarm_id: row.get(0).ok()?,
+                            event_id: row.get(1).ok()?,
+                            fires: row.get(2).ok()?,
+                            event_start: row.get(3).ok()?,
+                            trigger: row.get(4).ok()?,
+                        })
+                    })();
+                    found.extend(alarm);
+                }
+                found
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
+/// Proton's event kept for `event_id`, if its parts are kept.
+pub(crate) async fn kept_event(tether: &mut Tether, calendar_id: &str, event_id: &str) -> Result<Option<Value>, MailError> {
+    tables(tether).await?;
+    let raw = tether
+        .query_value_opt::<String>(
+            "SELECT raw AS value FROM cera_calendar_events WHERE calendar_id = ? AND event_id = ? AND raw IS NOT NULL",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(event_id.to_owned())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(raw.and_then(|raw| serde_json::from_str(&raw).ok()))
 }

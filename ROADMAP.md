@@ -174,12 +174,18 @@ attachments are cleared when the core opens and closes.
   account A with `cera-dev week` and `poll` (a first look 5 requests, a second none; an event made shows with no
   fetch; the poll after Cera's own change fetches nothing again; a delete gone at once). Left: events with attendees
   (through invitations), the web calendar's "smart" carrying of a whole-series change into its single edits that
-  only changed words (Cera keeps them as they are), changes shown before Proton answers and queued while offline,
-  and the next weeks of every calendar kept for reminders. The poll's cadence and a watch on the store the same day
+  only changed words (Cera keeps them as they are), changes shown before Proton answers and queued while offline.
+  The poll's cadence and a watch on the store the same day
   (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
   loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its
   turn; a calendar no view read never asked; the watch rings after each change to the kept events): unit-tested, and
-  the watch tested against the fake; the platforms' timer comes with the windows (M2, M3).
+  the watch tested against the fake; the platforms' timer comes with the windows (M2, M3). Reminders the same day
+  (`reminders`, `DueReminder`, as the web calendar's alarms: Proton's own, the next two days of every calendar kept
+  and fetched again two minutes before that runs out, kept current from the change log's `CalendarAlarms`, each with
+  its event's words and its occurrence's start; one missed by more than a minute left out, one whose event is gone
+  dropped, since Proton's log does not delete a deleted event's alarms): tested against the fake, and for lab account
+  A with `cera-dev reminders` (an event with a 15-minute reminder made, its alarm brought by the poll with its
+  title, then deleted and its alarm dropped). Left: each platform's posting at the time (M2, M3).
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting
@@ -301,9 +307,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - Proton's rate limits for the event loop with several accounts.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
 - The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
-  `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`); left: that
-  `Occurrence` keeps the trigger on the clock across a change to summer time as `cera_calendar::alarms` assumes, and
-  the alarm changes in a calendar's events.
+  `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`), and the alarm changes
+  in a calendar's change log seen (an alarm comes a moment after its event, as a `CalendarAlarms` create; none is
+  deleted with its event). Left: that `Occurrence` keeps the trigger on the clock across a change to summer time; Cera
+  takes the occurrence's start from `EventOccurrence` and works it out (`cera_calendar::alarms`) only without one.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
 - A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.

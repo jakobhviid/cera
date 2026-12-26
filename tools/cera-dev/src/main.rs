@@ -85,6 +85,8 @@ usage:
   cera-dev contacts <account>   the account's contacts
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
                                 change log, and says which changed
+  cera-dev reminders <account> [hours]
+                                the reminders of every calendar in the next hours (24 at most 47)
   cera-dev remote-picture <account> <url> [direct]
                                 a contact's picture on the web, through Proton's image proxy if
                                 the account has it on (or from the site with direct): its type and size
@@ -200,6 +202,8 @@ fn main() -> ExitCode {
         ["contract", account, "record"] => run(contract(account, true)),
         ["contacts", account] => run(contacts(account)),
         ["poll", account] => run(poll(account)),
+        ["reminders", account] => run(reminders(account, "24")),
+        ["reminders", account, hours] => run(reminders(account, hours)),
         ["remote-picture", account, url] => run(remote_picture(account, url, false)),
         ["remote-picture", account, url, "direct"] => run(remote_picture(account, url, true)),
         ["contact", account, id] => match id.parse() {
@@ -878,6 +882,23 @@ async fn poll(which: &str) -> Result<(), String> {
     for calendar in account.calendars().await.map_err(|error| error.to_string())? {
         let changed = account.poll_calendar(&calendar.id).await.map_err(|error| error.to_string())?;
         println!("{}  {}", calendar.name, if changed { "changed" } else { "as it was" });
+    }
+    Ok(())
+}
+
+async fn reminders(which: &str, hours: &str) -> Result<(), String> {
+    let hours: i64 = hours.parse().map_err(|error| format!("{hours}: {error}"))?;
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let calendars: Vec<String> =
+        account.calendars().await.map_err(|error| error.to_string())?.into_iter().map(|calendar| calendar.id).collect();
+    let now = jiff::Timestamp::now();
+    let due = account
+        .reminders(&calendars, now, jiff::SignedDuration::from_hours(hours))
+        .await
+        .map_err(|error| error.to_string())?;
+    for reminder in due {
+        println!("{} for {}  {}", reminder.fires_at, reminder.starts_at, reminder.title);
     }
     Ok(())
 }

@@ -20,9 +20,11 @@ use crate::mail::{MailError, sdk};
 
 mod edit;
 mod poll;
+mod reminders;
 mod store;
 pub use edit::{EventFields, Occurrences, Reminder, When};
 pub use poll::{KEPT_INTERVAL, PollPlan};
+pub use reminders::{DueReminder, LOOK_AHEAD};
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,6 +285,15 @@ impl OpenAccount {
                     // `EVENT_ACTIONS.DELETE`.
                     (Some(0), _) => store::forget_event(&mut tether, calendar_id, id).await?,
                     (Some(_), Some(event)) => store::keep_times(&mut tether, calendar_id, event).await?,
+                    _ => continue,
+                }
+                changed = true;
+            }
+            for change in body["CalendarAlarms"].as_array().into_iter().flatten() {
+                let Some(id) = change["ID"].as_str() else { continue };
+                match (change["Action"].as_u64(), change.get("Alarm")) {
+                    (Some(0), _) => store::forget_alarm(&mut tether, calendar_id, id).await?,
+                    (Some(_), Some(alarm)) => store::keep_alarm(&mut tether, calendar_id, alarm).await?,
                     _ => continue,
                 }
                 changed = true;

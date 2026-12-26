@@ -679,3 +679,56 @@ async fn a_watch_rings_when_the_store_changes() {
     tokio::time::timeout(std::time::Duration::from_secs(5), watch.next()).await.expect("rang").expect("a ring");
     assert!(!account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("not due"), "asked again only when due");
 }
+
+/// Reminders come from Proton's alarms, kept for the next two days: each with its event's words and the start of
+/// the occurrence it is for; asked again neither for the alarms nor for the event while kept; one whose event is
+/// gone dropped; one missed by more than a minute left out; one the change log deletes gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn reminders_come_from_protons_alarms() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    stored(&fake, &kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"])).await;
+    let fires = at(10).checked_sub(jiff::Span::new().minutes(15)).expect("a time");
+    let alarms = json!({ "Code": 1000, "Alarms": [{
+        "ID": "a1", "CalendarID": CALENDAR, "EventID": "ev1", "MemberID": "member1", "Action": 1,
+        "Occurrence": fires.timestamp().as_second(), "EventOccurrence": at(10).timestamp().as_second(), "Trigger": "-PT15M",
+    }, {
+        // Its event deleted since: Proton's log keeps no account of that for alarms, and fetching it fails.
+        "ID": "a2", "CalendarID": CALENDAR, "EventID": "gone", "MemberID": "member1", "Action": 1,
+        "Occurrence": fires.timestamp().as_second(), "EventOccurrence": at(10).timestamp().as_second(), "Trigger": "-PT15M",
+    }] });
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
+    let recorded = cera_core::contract::recorded(&folder, "calendar-alarms").expect("a recorded shape");
+    assert!(cera_core::contract::fits(&recorded, &cera_core::contract::shape(&alarms)).is_empty(), "the mock fits Proton's");
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/alarms")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(alarms))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+
+    let now = at(9).timestamp();
+    let calendars = [CALENDAR.to_owned()];
+    let day = jiff::SignedDuration::from_hours(24);
+    let due = account.reminders(&calendars, now, day).await.expect("reminders");
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].title.as_str(), due[0].location.as_deref()), ("Lab review", Some("The lab")));
+    assert_eq!((due[0].fires_at, due[0].starts_at), (fires.timestamp(), at(10).timestamp()));
+    assert_eq!(account.reminders(&calendars, now, day).await.expect("again"), due, "from the store");
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events/ev1")).await.len(), 1);
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events/gone")).await.len(), 1, "dropped once gone");
+    assert!(account.reminders(&calendars, now, jiff::SignedDuration::from_mins(30)).await.expect("soon").is_empty());
+    let late = fires.timestamp().checked_add(jiff::SignedDuration::from_mins(2)).expect("a time");
+    assert!(account.reminders(&calendars, late, day).await.expect("late").is_empty(), "missed by more than a minute");
+
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m2",
+            "More": 0, "Refresh": 0, "CalendarAlarms": [{ "ID": "a1", "Action": 0 }] })))
+        .mount(fake.server())
+        .await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    assert!(account.reminders(&calendars, now, day).await.expect("after").is_empty(), "deleted");
+}
