@@ -277,7 +277,8 @@ yet.
 | WebKitGTK gives its contents' size as its natural height, and a page is at least as tall as its view, so a body view once too tall never shrinks; a view shorter than its document paints nothing; a measure taken right after a resize reads the old width | Bodies sit in a `BodyHolder` that is exactly as tall as measured; the measure counts the content and the root's spacing, grows to WebKit's natural height only when that exceeds the view, waits until the page has the view's width, and puts the page back at its top (`linux/cera/src/body_view.rs`) |
 | A scroller answers from the cache at once and fetches the next page from Proton in the background, which arrives later as a refresh; a run that stops at the first answer lists only what the cache had (threads synced as messages were missing), and dropping the scroller cancels the fetch | `scroll::first_rows` waits until it holds as many rows as the label has, up to the count, asking for more pages only while the scroller says Proton has more (the list changes' application tested) |
 | `action_label_as` (the SDK's Label As) takes off every label it is not told to keep: a label left out of its lists is removed from every row, so a picker that did not show a label (one only some accounts of a merged selection have) would strip it | `OpenAccount::label_as` names the labels to add and to take off, and passes every other label of the account as one to keep, so nothing else changes (tested: a label on one row of two stays) |
-| `available_label_as_actions` refuses an empty list of rows rather than answering that no row has a label | `OpenAccount::label_checks` answers an empty list itself, with no call (tested) |
+| `available_label_as_actions` refuses an empty list of rows rather than answering that no row has a label, and says only all, some or none, not how many | `OpenAccount::label_counts` reads the rows' labels from the store itself (one query, no request) and counts them, and answers an empty list with no call (tested) |
+| A conversation scroller does not give a row again when only its labels change: a list's rows still showed a label taken off or put on moments before (seen on the VM, 2026-12-27), so a count made from them would make Label As… say "Label As Travel" on rows that have it | Go To and Label As… read the labels of the rows selected from the store as they open (`label_counts`), never from the list's rows; the store has the change at once (tested on the fake) |
 | A folder or label just made has no counts in the SDK's store until Proton's event telling of it arrives (the SDK makes them from that event), and moving or labelling mail into it before then fails in the store ("Failed to apply destination label") | `OpenAccount::made` waits until Proton has the place, then, if its counts are missing, catches up once (one poll, which the event loop would make a little later anyway); New Folder and New Label go through it (tested: the move fails before, works after, one poll) |
 | *Open:* a draft deleted moments after its first save showed again in Drafts until the next poll (seen once on the VM, 2026-12-26): the discard leaves the store, then Proton's event of the draft made brings it back, and its deletion's event takes it away | Not guarded: the poll a moment later puts it right, and catching up at once would be a request the event loop makes anyway. Worth a test on the fake before guarding |
 | *Open:* the SDK labels, unlabels and moves conversations one per request (`split_request(ids, 1, …)`; messages go 150 at a time), so twenty conversations moved or labelled are twenty requests, though the endpoint takes a list | Not changed: how the SDK asks is Proton's, and a patch should know why it asks one at a time. Seen on the fake (`tests/core/pickers.rs`); worth asking Proton |
@@ -348,15 +349,27 @@ opened, a week never fetched) pretends to work.
   carried over by hand.
 - **Move to… and Label As…** take what they offer from the core (`cera_core::pickers`): for the rows selected, the
   folders and the system places a move makes sense to (not the rows' own place; no Inbox or Spam for messages moved
-  out of Sent, as the SDK's `MoveTo`), and the labels with each one's state over every row (all, some, none), from the
-  SDK's store with no request. A selection spanning accounts is merged by name, compared without case, as the sidebar
+  out of Sent, as the SDK's `MoveTo`), and the labels with how many of the rows selected have each, from the SDK's store with no request
+  (`OpenAccount::label_counts`). A selection spanning accounts is merged by name, compared without case, as the sidebar
   merges the system places: a name is offered only when every account the selection touches has it, and each
-  account's rows go to its own place of that name. What applying the checks changes is the core's too
-  (`label_changes`: only the labels turned, each account's own), so both apps label alike. New Folder and New Label
+  account's rows go to its own place of that name. New Folder and New Label
   use an account's place of that name where it has one and make it where it has not, in one colour per name
   (`colour_for`). The windows rank the rows with `quickpick` and learn what is picked in a store of their own
   (`pickers.json` on GNOME), as Go To does. Flatpak impact: none (no new permission; the store sits in the app's data
   folder).
+- **Every list on Go To's engine shows the core's rows** (`cera_core::goto`, DESIGN.md, "What Go To is for, and its
+  rules"): one `Row` type with one act and no state of its own (no check, no toggle), its kind, its key and whether
+  Enter opens a list in place ("›"). The core decides what a row says Enter does: the ways of a verb with an
+  opposite over a selection (`ways`: adding where none has it, removing where all have it, both where some have it,
+  each with how many it changes), the label rows and the change one makes in each account (`label_rows`,
+  `label_change`: one label added or taken off, one change and one Undo), the move rows with the keys of Archive,
+  Move to Trash and Move to Spam, "Go to <place>", the creation row's condition (`creation`: only without an exact
+  match), a person's actions (`person_actions`) and the last row (`search_row`); the command rows come from the table
+  (`commands::rows`), only those that would do something, the toggle key (Ctrl+D, Ctrl+U) only on the row it does
+  (`toggled`, which the key's own action follows too). The windows rank and draw them, so GNOME and the Mac cannot
+  disagree on a row. GNOME draws every list in one dialog (`linux/cera/src/goto.rs`): a picker is Go To narrowed to
+  one verb, and a "›" row puts its list in the same place. Flatpak impact: none (Copy Address uses the toolkit's
+  clipboard, which a sandbox allows).
 - **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
   core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
   Calendar window.

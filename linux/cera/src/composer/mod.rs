@@ -120,6 +120,8 @@ pub struct Composer {
     loading: Cell<bool>,
     /// Closing has begun (or the draft was deleted): nothing more is saved from here.
     closing: Cell<bool>,
+    /// Who a new message is to as it opens.
+    to_begin: RefCell<Vec<String>>,
 }
 
 thread_local! {
@@ -128,9 +130,12 @@ thread_local! {
 }
 
 impl Composer {
-    /// A new message from `account` (its place among the Mail window's open accounts), from its default address.
-    pub fn new_message(mail: &MailWindow, account: usize) {
+    /// A new message from `account` (its place among the Mail window's open accounts), from its default address, to
+    /// `to` (a person's New Message in Go To): a new message with only them in To is still one with nothing written,
+    /// thrown away when closed.
+    pub fn new_message(mail: &MailWindow, account: usize, to: Vec<String>) {
         let Some(this) = Self::build(mail) else { return };
+        this.to_begin.replace(to);
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
@@ -331,6 +336,7 @@ impl Composer {
             generation: Cell::new(0),
             loading: Cell::new(true),
             closing: Cell::new(false),
+            to_begin: RefCell::default(),
         });
         this.add_actions();
         this.add_keys();
@@ -481,7 +487,9 @@ impl Composer {
     /// Shows what the draft says, from `sender`.
     fn show(&self, fields: &DraftFields, sender: &str, plain: bool, new: bool) {
         self.loading.set(true);
-        self.to.set_addresses(&fields.to);
+        let begun = self.to_begin.take();
+        let to_given = new && fields.to.is_empty() && !begun.is_empty();
+        self.to.set_addresses(if to_given { &begun } else { &fields.to });
         self.cc.set_addresses(&fields.cc);
         self.bcc.set_addresses(&fields.bcc);
         self.cc_row.set_visible(!fields.cc.is_empty() || self.cc_row.is_visible());
@@ -503,7 +511,9 @@ impl Composer {
         self.set_state(if new { "" } else { "Saved" }, false);
         self.loading.set(false);
         self.show_title();
-        if fields.to.is_empty() {
+        if to_given {
+            self.subject.grab_focus();
+        } else if fields.to.is_empty() {
             self.to.grab_focus();
         } else {
             self.body.view().grab_focus();

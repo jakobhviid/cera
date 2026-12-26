@@ -24,9 +24,6 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-0. **Go To and the pickers held to their rules** (DESIGN.md, "What Go To is for, and its rules", 2026-12-26): a review
-   of Go To, Move to…, Label As… and the command table against them, and every drift fixed (Label As's checks and
-   Apply first), with tests where a rule can be checked.
 1. **The rest of the composer** (step 5; the window and its drafts are built, below): (b) recipients as tokens
    completed from Contacts, with Proton's encryption state, behind the plain fields' seam
    (`linux/cera/src/composer/recipients.rs`); (c) Send through the action queue with Undo Send and Schedule Send,
@@ -35,7 +32,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
-4. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks.
+4. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
+   and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
+   rule 3).
 5. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
@@ -550,11 +549,13 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   scope, and the note on searching content; To Me; Go To's Settings rows and Forget (Privacy); Calendar's and
   Contacts' rows; the shortcuts window read from the table; the Mac.
 - **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
-  To and the keyboard"): dialogs on Go To's engine, the most used first and "Suggested" (Ctrl+Shift+M, Return), checks
-  for all, some or none, several turned and applied as one change, New Folder and New Label, a selection across
+  To and the keyboard"): Go To's list narrowed to one verb, the most used first and "Suggested" (Ctrl+Shift+M, Return),
+  rows that say what Return does ("Label As Travel", "Remove Label Travel", both with how many each changes where
+  some rows have it; rebuilt from a checklist on 2026-12-27 after the review against DESIGN.md's rules,
+  `docs/design/review-goto.md`), New Folder and New Label, a selection across
   accounts merged by name (made in each account, found where an account has the name), the next row selected, Undo;
   in the conversation's header bar and menu, and in Go To ("Move to Receipts" before "Go to Receipts", "Label As
-  Travel"). The core gained `label_checks`, `label_as` (only the labels turned change) and `made` (a new place usable
+  Travel" or "Remove Label Travel"). The core gained `label_counts`, `label_as` (only the labels named change) and `made` (a new place usable
   at once), each tested on the fake Proton. Checked on the VM with Jane and John: one and several moved, across both
   accounts, New Folder in one account and then in both, labels made in both, added, taken off (out of the label's own
   list) and undone, Go To's rows, Escape, the header bar and menu; the lab mail put back as found after. Left:

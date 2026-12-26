@@ -1,5 +1,6 @@
 //! What Move to… and Label As… offer for the rows selected (DESIGN.md, "Go To and the keyboard"): the folders and
-//! system places a move makes sense to, and the labels with each one's state over the selection. A selection may
+//! system places a move makes sense to, and the labels with how many of the rows selected have each. The rows they
+//! are shown as are [`crate::goto`]'s. A selection may
 //! span accounts: places are merged by name, as the sidebar merges the system places ([`crate::places::merged`]),
 //! and a name is offered only when every account the selection touches has it, each account's rows going to its own.
 //! Both apps read this; the windows only draw it and rank it with `quickpick`.
@@ -37,38 +38,6 @@ pub struct Target {
     pub each: Vec<(usize, u64)>,
 }
 
-/// A label's state over the rows selected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Check {
-    /// Every row has it.
-    All,
-    /// Some rows have it, some not.
-    Some,
-    /// No row has it.
-    None,
-}
-
-impl Check {
-    /// The state over two sets of rows together.
-    pub fn and(self, other: Check) -> Check {
-        match (self, other) {
-            (Check::All, Check::All) => Check::All,
-            (Check::None, Check::None) => Check::None,
-            _ => Check::Some,
-        }
-    }
-
-    /// The state after a click: off and on, and back to some rows for a label only some rows had (`was`).
-    pub fn toggled(self, was: Check) -> Check {
-        match self {
-            Check::Some => Check::All,
-            Check::All => Check::None,
-            Check::None if was == Check::Some => Check::Some,
-            Check::None => Check::All,
-        }
-    }
-}
-
 /// A label Label As… offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LabelTarget {
@@ -76,23 +45,24 @@ pub struct LabelTarget {
     pub key: String,
     pub name: String,
     pub color: Option<String>,
-    /// Its state over every row selected, in every account.
-    pub check: Check,
+    /// How many of the rows selected have it, in every account together.
+    pub have: usize,
     /// Each account's own label of that name, in the order the accounts are touched.
     pub each: Vec<(usize, u64)>,
 }
 
-/// One account's labels with their states over its rows selected ([`crate::core::OpenAccount::label_checks`]).
+/// One account's labels with how many of its rows selected have each
+/// ([`crate::core::OpenAccount::label_counts`]).
 pub struct AccountLabels<'a> {
     pub account: usize,
     /// The account's labels, in Proton's order.
     pub labels: &'a [Place],
-    /// Each label's state; a label left out is on no row.
-    pub checks: &'a [(u64, Check)],
+    /// How many rows have each label; a label left out is on no row.
+    pub counts: &'a [(u64, usize)],
 }
 
-/// What Label As… does to one account's rows: labels added to every row and taken from every row. Every other label
-/// stays as it is.
+/// What a label row does to one account's rows (`crate::goto::label_change`): labels added to every row and taken
+/// from every row. Every other label stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LabelChange {
     pub add: Vec<u64>,
@@ -192,57 +162,28 @@ pub fn move_targets(accounts: &[&Places], touched: &[Touched]) -> Vec<Target> {
 }
 
 /// The labels Label As… offers for the rows of `accounts` (one entry per account touched, in order): merged by name, a
-/// name offered only when every account has it, its state over all the rows. In the first account's order.
+/// name offered only when every account has it, with how many rows have it in all the accounts. In the first account's
+/// order.
 pub fn label_targets(accounts: &[AccountLabels<'_>]) -> Vec<LabelTarget> {
     let Some(first) = accounts.first() else { return Vec::new() };
-    let check_of = |account: &AccountLabels<'_>, id: u64| {
-        account.checks.iter().find(|(label, _)| *label == id).map_or(Check::None, |(_, check)| *check)
+    let count_of = |account: &AccountLabels<'_>, id: u64| {
+        account.counts.iter().find(|(label, _)| *label == id).map_or(0, |(_, count)| *count)
     };
     let mut offered = Vec::new();
     'labels: for label in first.labels {
         let key = format!("label:{}", fold_name(&label.name));
         let mut each = Vec::new();
-        let mut check: Option<Check> = None;
+        let mut have = 0;
         for account in accounts {
             let Some(own) = account.labels.iter().find(|own| fold_name(&own.name) == fold_name(&label.name)) else {
                 continue 'labels;
             };
-            let own_check = check_of(account, own.id);
-            check = Some(check.map_or(own_check, |so_far| so_far.and(own_check)));
+            have += count_of(account, own.id);
             each.push((account.account, own.id));
         }
-        offered.push(LabelTarget {
-            key,
-            name: label.name.clone(),
-            color: label.color.clone(),
-            check: check.unwrap_or(Check::None),
-            each,
-        });
+        offered.push(LabelTarget { key, name: label.name.clone(), color: label.color.clone(), have, each });
     }
     offered
-}
-
-/// What applying `chosen` (each target's state now, in the order of `targets`) does in each account: a label
-/// turned on is added to every row, one turned off taken from every row, one back to its first state left alone.
-pub fn label_changes(targets: &[LabelTarget], chosen: &[Check]) -> Vec<(usize, LabelChange)> {
-    let mut changes: Vec<(usize, LabelChange)> = Vec::new();
-    for (target, &now) in targets.iter().zip(chosen) {
-        if now == target.check || now == Check::Some {
-            continue;
-        }
-        for &(account, id) in &target.each {
-            let at = match changes.iter().position(|(known, _)| *known == account) {
-                Some(at) => at,
-                None => {
-                    changes.push((account, LabelChange::default()));
-                    changes.len() - 1
-                }
-            };
-            let change = &mut changes[at].1;
-            if now == Check::All { change.add.push(id) } else { change.remove.push(id) }
-        }
-    }
-    changes
 }
 
 /// The account's top-level folder (or label, for `Kind::Label`) named `name`, compared as [`fold_name`] does: New
@@ -328,41 +269,19 @@ mod tests {
     fn labels_merge_by_name_with_their_state_over_every_row() {
         let jane_labels = vec![place(30, Kind::Label, "Travel"), place(31, Kind::Label, "Later")];
         let john_labels = vec![place(130, Kind::Label, "Later"), place(131, Kind::Label, "Travel"), place(132, Kind::Label, "Bills")];
-        let jane = [(30, Check::All)];
-        let john = [(131, Check::All), (130, Check::Some)];
+        let jane = [(30, 2)];
+        let john = [(131, 3), (130, 1)];
         let targets = label_targets(&[
-            AccountLabels { account: 0, labels: &jane_labels, checks: &jane },
-            AccountLabels { account: 1, labels: &john_labels, checks: &john },
+            AccountLabels { account: 0, labels: &jane_labels, counts: &jane },
+            AccountLabels { account: 1, labels: &john_labels, counts: &john },
         ]);
-        let named: Vec<(&str, Check)> = targets.iter().map(|target| (target.name.as_str(), target.check)).collect();
-        assert_eq!(named, [("Travel", Check::All), ("Later", Check::Some)], "Bills is John's alone");
+        let named: Vec<(&str, usize)> = targets.iter().map(|target| (target.name.as_str(), target.have)).collect();
+        assert_eq!(named, [("Travel", 5), ("Later", 1)], "counted over both accounts; Bills is John's alone");
         assert_eq!(targets[0].each, [(0, 30), (1, 131)]);
 
-        let alone = label_targets(&[AccountLabels { account: 1, labels: &john_labels, checks: &[] }]);
-        assert!(alone.iter().all(|target| target.check == Check::None));
+        let alone = label_targets(&[AccountLabels { account: 1, labels: &john_labels, counts: &[] }]);
+        assert!(alone.iter().all(|target| target.have == 0));
         assert_eq!(alone.len(), 3);
-    }
-
-    #[test]
-    fn a_check_turns_and_only_what_changed_is_applied() {
-        assert_eq!(Check::None.toggled(Check::None), Check::All);
-        assert_eq!(Check::All.toggled(Check::All), Check::None);
-        assert_eq!(Check::Some.toggled(Check::Some), Check::All);
-        assert_eq!(Check::None.toggled(Check::Some), Check::Some, "back to as it was");
-        assert_eq!(Check::All.and(Check::None), Check::Some);
-
-        let targets = vec![
-            LabelTarget { key: "label:travel".into(), name: "Travel".into(), color: None, check: Check::None, each: vec![(0, 30), (1, 131)] },
-            LabelTarget { key: "label:later".into(), name: "Later".into(), color: None, check: Check::Some, each: vec![(0, 31), (1, 130)] },
-            LabelTarget { key: "label:bills".into(), name: "Bills".into(), color: None, check: Check::All, each: vec![(1, 132)] },
-        ];
-        let changes = label_changes(&targets, &[Check::All, Check::Some, Check::None]);
-        assert_eq!(
-            changes,
-            [(0, LabelChange { add: vec![30], remove: vec![] }), (1, LabelChange { add: vec![131], remove: vec![132] })],
-            "Later is left as it was on each row"
-        );
-        assert!(label_changes(&targets, &[Check::None, Check::Some, Check::All]).is_empty());
     }
 
     #[test]

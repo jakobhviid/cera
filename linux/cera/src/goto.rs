@@ -1,125 +1,263 @@
-//! Go To on GNOME (DESIGN.md, "Go To and the keyboard"; Vox Nubis's palette): Ctrl+K, or a letter typed in the list.
-//! One flat list of mailboxes, people and commands, ranked by the shared engine (`quickpick`, copied from Vox Nubis),
-//! learning what is picked for what was typed, on this device only. A leading `>` lists commands alone. The last row
-//! searches mail for what was typed. With rows selected, a folder's name also offers "Move to <name>", ranked before
-//! "Go to" it, and a label's "Label As <name>".
+//! Go To on GNOME, and the one list every picker is (DESIGN.md, "What Go To is for, and its rules"; Vox Nubis's
+//! `docs/palette.md`, section 2). An `AdwDialog` with a search field over a `GtkListView`; what it shows is a stack of
+//! [`Level`]s: Go To's own list (Ctrl+K, or a letter typed in the list), Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), a
+//! person's actions. A row whose Enter opens a list ("›") puts that list in the same place; Escape, Backspace in the
+//! empty field or the back button go back a level, and at the top Escape closes, the focus going back where it was.
 //!
-//! - **The window** is an `AdwDialog`: a search entry, and a `GtkListView` under it. The focus stays in the entry; Up
-//!   and Down move the selection, Return picks, Escape closes. Each row shows its kind and its key, dimly, at the end.
-//! - **What it searches** is gathered as it opens, so the order holds still while it is open.
+//! **The test** for every list here: from what is on the screen, can the person tell exactly what Enter will do,
+//! without remembering anything done earlier in the list? So the rows are the core's ([`cera_core::goto::Row`]):
+//! one act each, said in the title, with no check or state of their own; Enter or a click does it. ↑, ↓, Page Up,
+//! Page Down, Home and End move the highlight, and no other key acts on a row.
+//!
+//! What is searched is gathered as each level opens, and ordered only by what is typed and what was learned
+//! (`quickpick`, copied from Vox Nubis), on this device only; the first row is highlighted from the start.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use adw::prelude::*;
-use cera_core::commands::{Context, Platform, registry};
-use cera_core::pickers::{LabelTarget, Target, fold_name};
-use cera_core::places::Kind as PlaceKind;
+use cera_core::goto::{Creates, Row, creation, search_row};
 use gtk::{gdk, gio, glib};
-use quickpick::{Candidate, Entry, FileStore, Hit, Kind, Query, Ranker};
+use quickpick::{Candidate, FileStore, Hit, Query, Ranker};
 
-use crate::sidebar::Selected;
-
-/// What the person picked.
-pub enum Picked {
-    /// A mailbox, by its sidebar key.
-    Place(String),
-    /// A command, by its name in the core's table.
-    Command(String),
-    /// A person: their mail is searched for.
-    Person(String),
-    /// Mail searched for the text typed.
-    Search(String),
-    /// The rows selected moved to a place, by its key in `cera_core::pickers`.
-    Move(String),
-    /// A label added to the rows selected, by its key.
-    Label(String),
-}
-
-/// What Go To finds, gathered by the window as it opens.
-pub struct Sources {
-    pub places: Vec<Selected>,
-    pub context: Context,
-    /// Each contact's name and address, across the accounts.
-    pub people: Vec<(String, String)>,
-    /// Where the rows selected can be moved, and the labels they can be given; empty with no row selected.
-    pub moves: Vec<Target>,
-    pub labels: Vec<LabelTarget>,
-}
-
-/// One row of the list.
-#[derive(Clone)]
-struct Row {
-    id: String,
-    title: String,
-    detail: Option<String>,
-    /// "Mailbox", "Folder", "Label", "Person", "Command", "Search".
-    kind: &'static str,
-    shortcut: Option<String>,
-}
-
-/// Go To, kept for the window's life, with what it has learned.
-pub struct GoTo {
+/// What is learned of one family of lists, in one file of the data folder.
+pub struct Learned {
     store: RefCell<Option<FileStore>>,
-    /// The field of the Go To shown, while one is.
-    showing: RefCell<glib::WeakRef<gtk::SearchEntry>>,
+}
+
+impl Learned {
+    /// `file` in the data folder: `goto.json`, `pickers.json`.
+    pub fn open(file: &str) -> Rc<Self> {
+        let path: Option<PathBuf> = cera_linux::paths::paths().map(|paths| paths.data.join(file));
+        Rc::new(Self { store: RefCell::new(path.map(FileStore::open)) })
+    }
+
+    /// `id` picked for `typed`.
+    pub fn learn(&self, id: &str, typed: &str) {
+        let mut store = self.store.borrow_mut();
+        let Some(store) = store.as_mut() else { return };
+        let key = Query::parse(typed).key();
+        let now = SystemTime::now();
+        store.change(|learned| if key.is_empty() { learned.used(id, now) } else { learned.picked(id, &key, now) });
+        if let Err(error) = store.save() {
+            glib::g_warning!("cera", "Go To could not keep what it learned: {error}");
+        }
+    }
+
+    fn used(&self, id: &str) -> bool {
+        self.store.borrow().as_ref().is_some_and(|store| store.store().last_used(id).is_some())
+    }
+
+    fn with<T>(&self, read: impl FnOnce(&quickpick::Store) -> T) -> T {
+        let store = self.store.borrow();
+        let empty = quickpick::Store::new();
+        read(store.as_ref().map_or(&empty, FileStore::store))
+    }
+}
+
+/// What shows before anything is typed.
+#[derive(Clone, Copy)]
+pub enum Before {
+    /// Go To's: the places, those used most lately first, at most this many.
+    Places(usize),
+    /// A picker's or a person's: every row, those used most lately first.
+    All,
+}
+
+/// What Enter on a row does, told the row and the text typed: for a row that opens a list ("›"), the list. For any
+/// other row it is called once the dialog has closed, and gives none.
+pub type Act = Rc<dyn Fn(&Row, &str) -> Option<Level>>;
+
+/// One list: its rows, gathered as it opens, and what Enter does on them.
+pub struct Level {
+    /// What it is, for a screen reader and the dialog's title: "Go To", "Move to…", a person's name.
+    pub title: String,
+    pub placeholder: String,
+    /// Which one it is about, shown at the top: a person's name and address (rule 3).
+    pub header: Option<(String, String)>,
+    pub rows: Vec<Row>,
+    pub before: Before,
+    /// The creation row (rule 9): what it makes, and the names it must not match.
+    pub create: Option<(Creates, Vec<String>)>,
+    /// Go To's last row (rule 11), with the search field's key.
+    pub search: Option<Option<String>>,
+    /// Move to…: the first row before anything is typed, once it was used, is marked "Suggested".
+    pub suggest: bool,
+    pub learned: Rc<Learned>,
+    pub act: Act,
+}
+
+/// A row as shown: the row, and the word at its end.
+#[derive(Clone)]
+struct Shown {
+    row: Row,
+    kind: &'static str,
+}
+
+/// A level opened, with what was typed in it when the next one opened over it.
+struct Open {
+    level: Level,
+    candidates: Vec<Candidate>,
+    index: HashMap<String, usize>,
+    typed: String,
+}
+
+impl Open {
+    fn new(level: Level) -> Self {
+        let candidates = level.rows.iter().map(|row| Candidate::new(row.entry())).collect();
+        let index = level.rows.iter().enumerate().map(|(at, row)| (row.id.clone(), at)).collect();
+        Open { level, candidates, index, typed: String::new() }
+    }
+
+    /// The rows for `text`: before anything is typed what `before` says, else the ranked matches; then the creation
+    /// row, then Go To's search row.
+    fn rows(&self, text: &str) -> Vec<Shown> {
+        let level = &self.level;
+        let query = Query::parse(text);
+        let hits: Vec<Hit> = level.learned.with(|store| {
+            let ranker = Ranker::new(store, SystemTime::now());
+            match (query.is_empty(), level.before) {
+                (false, _) => ranker.rank(&query, &self.candidates),
+                (true, Before::All) => ranker.initial(&self.candidates, usize::MAX),
+                (true, Before::Places(limit)) => {
+                    let places: Vec<Candidate> = self
+                        .candidates
+                        .iter()
+                        .filter(|candidate| candidate.id().starts_with("place:"))
+                        .cloned()
+                        .collect();
+                    ranker.initial(&places, limit)
+                }
+            }
+        });
+        let mut shown: Vec<Shown> = hits
+            .iter()
+            .filter_map(|hit| self.index.get(hit.id()))
+            .map(|&at| Shown { row: level.rows[at].clone(), kind: level.rows[at].kind.word() })
+            .collect();
+        if level.suggest
+            && text.trim().is_empty()
+            && let Some(first) = shown.first_mut()
+            && level.learned.used(&first.row.id)
+        {
+            first.kind = "Suggested";
+        }
+        if let Some((creates, names)) = &level.create
+            && let Some(row) = creation(text, names.iter().map(String::as_str), *creates)
+        {
+            shown.push(Shown { kind: row.kind.word(), row });
+        }
+        if let Some(key) = &level.search
+            && !query.commands_only
+            && let Some(row) = search_row(text, key.clone())
+        {
+            shown.push(Shown { kind: row.kind.word(), row });
+        }
+        shown
+    }
+}
+
+/// The dialog shown, while one is.
+struct Showing {
+    dialog: adw::Dialog,
+    entry: gtk::SearchEntry,
+}
+
+/// Go To and the pickers, kept for the window's life.
+pub struct GoTo {
+    showing: RefCell<Option<Showing>>,
 }
 
 impl GoTo {
     pub fn new() -> Rc<Self> {
-        let store = cera_linux::paths::paths().map(|paths| FileStore::open(paths.data.join("goto.json")));
-        Rc::new(Self { store: RefCell::new(store), showing: RefCell::default() })
+        Rc::new(Self { showing: RefCell::default() })
     }
 
-    /// Opens over `parent` with `text` typed, finding in `sources`; `picked` is told what the person chose. While one
-    /// is open, `text` is added to its field instead: letters typed quickly in the list before its field has the
-    /// focus go there, not to a second Go To.
-    pub fn open(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, sources: Sources, text: &str, picked: impl Fn(Picked) + 'static) {
-        if let Some(field) = self.showing.borrow().upgrade() {
-            let mut at = field.text().chars().count() as i32;
-            field.insert_text(text, &mut at);
-            field.set_position(-1);
-            return;
+    pub fn is_open(&self) -> bool {
+        self.showing.borrow().is_some()
+    }
+
+    /// Closes what is shown, if anything.
+    pub fn close(&self) {
+        let dialog = self.showing.borrow().as_ref().map(|showing| showing.dialog.clone());
+        if let Some(dialog) = dialog {
+            dialog.close();
         }
-        let candidates = Rc::new(candidates(&sources));
-        let kinds: Rc<Vec<(String, &'static str)>> = Rc::new(kinds(&sources));
+    }
+
+    /// Closes what is shown and gives what was typed in it: Ctrl+Shift+K hands it to the search field.
+    pub fn hand_off(&self) -> Option<String> {
+        let text = self.showing.borrow().as_ref().map(|showing| showing.entry.text().to_string());
+        self.close();
+        text
+    }
+
+    /// Adds `text` to the field of what is shown: letters typed quickly in the list before the field has the focus.
+    pub fn type_in(&self, text: &str) -> bool {
+        let Some(entry) = self.showing.borrow().as_ref().map(|showing| showing.entry.clone()) else { return false };
+        let mut at = entry.text().chars().count() as i32;
+        entry.insert_text(text, &mut at);
+        entry.set_position(-1);
+        true
+    }
+
+    /// Opens `level` over `parent` with `text` typed; what was shown before closes.
+    pub fn open(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, level: Level, text: &str) {
+        self.close();
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let selection = gtk::SingleSelection::builder().model(&store).autoselect(true).build();
-        let list = gtk::ListView::builder().model(&selection).factory(&factory()).single_click_activate(true).build();
+        let list = gtk::ListView::builder()
+            .model(&selection)
+            .factory(&factory())
+            .single_click_activate(true)
+            // The focus stays in the field; a click is Enter.
+            .can_focus(false)
+            .build();
         list.add_css_class("navigation-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Results")]);
-        let scrolled = gtk::ScrolledWindow::builder()
-            .child(&list)
-            .vexpand(true)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .build();
-        let entry = gtk::SearchEntry::builder()
-            .placeholder_text("Go to a mailbox, a person or a command")
-            .hexpand(true)
-            .build();
-        entry.update_property(&[gtk::accessible::Property::Label("Go To")]);
-        let bar = gtk::Box::builder().margin_start(12).margin_end(12).margin_top(12).margin_bottom(6).build();
+        let scrolled =
+            gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        let entry = gtk::SearchEntry::builder().hexpand(true).build();
+        let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Escape)").visible(false).build();
+        back.add_css_class("flat");
+        back.update_property(&[gtk::accessible::Property::Label("Back")]);
+        let bar = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).margin_top(12).margin_bottom(6).build();
+        bar.append(&back);
         bar.append(&entry);
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&bar);
-        toolbar.set_content(Some(&scrolled));
-        let dialog = adw::Dialog::builder()
-            .title("Go To")
-            .content_width(560)
-            .content_height(440)
-            .child(&toolbar)
+        // Which one a list is about: a person's name and address (rule 3).
+        let name = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        name.add_css_class("heading");
+        let address = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        address.add_css_class("dimmed");
+        let header = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .margin_start(18)
+            .margin_end(18)
+            .margin_top(6)
+            .margin_bottom(6)
+            .visible(false)
             .build();
+        header.append(&name);
+        header.append(&address);
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        top.append(&bar);
+        top.append(&header);
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&top);
+        toolbar.set_content(Some(&scrolled));
+        let dialog = adw::Dialog::builder().content_width(560).content_height(440).child(&toolbar).build();
 
-        let picked = Rc::new(picked);
+        let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(vec![Open::new(level)]));
         let fill = {
-            let (this, store, candidates, kinds, list, selection) =
-                (Rc::clone(self), store.clone(), Rc::clone(&candidates), Rc::clone(&kinds), list.clone(), selection.clone());
+            let (levels, store, list, selection) = (Rc::clone(&levels), store.clone(), list.clone(), selection.clone());
             move |text: &str| {
-                let rows = this.rows(text, &candidates, &kinds);
+                let rows = levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default();
                 let objects: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
                 store.splice(0, store.n_items(), &objects);
-                // The first row is what Return picks, shown selected from the start.
+                // The first row is what Enter does, highlighted from the start.
                 if store.n_items() > 0 {
                     selection.set_selected(0);
                     if list.is_mapped() {
@@ -128,29 +266,94 @@ impl GoTo {
                 }
             }
         };
+        let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
+        // Shows the top level: its words, its header, and the back button below the first.
+        let dress = {
+            let (levels, entry, dialog, back, header, name, address) =
+                (Rc::clone(&levels), entry.clone(), dialog.clone(), back.clone(), header.clone(), name.clone(), address.clone());
+            move || {
+                let levels = levels.borrow();
+                let Some(open) = levels.last() else { return };
+                dialog.set_title(&open.level.title);
+                entry.set_placeholder_text(Some(&open.level.placeholder));
+                entry.update_property(&[gtk::accessible::Property::Label(&open.level.title)]);
+                back.set_visible(levels.len() > 1);
+                match &open.level.header {
+                    Some((who, what)) => {
+                        name.set_label(who);
+                        address.set_label(what);
+                        address.set_visible(!what.is_empty() && what != who);
+                        header.set_visible(true);
+                    }
+                    None => header.set_visible(false),
+                }
+            }
+        };
+        let dress: Rc<dyn Fn()> = Rc::new(dress);
+        // Back a level, with what was typed there; at the top, closes.
+        let go_back = {
+            let (levels, entry, dialog, fill, dress) = (Rc::clone(&levels), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
+            move || {
+                let typed = {
+                    let mut levels = levels.borrow_mut();
+                    if levels.len() < 2 {
+                        None
+                    } else {
+                        levels.pop();
+                        levels.last().map(|open| open.typed.clone())
+                    }
+                };
+                match typed {
+                    Some(typed) => {
+                        dress();
+                        entry.set_text(&typed);
+                        entry.set_position(-1);
+                        fill(&typed);
+                    }
+                    None => {
+                        dialog.close();
+                    }
+                }
+            }
+        };
+        let go_back: Rc<dyn Fn()> = Rc::new(go_back);
         let choose = {
-            let (this, store, entry, dialog, picked) = (Rc::clone(self), store.clone(), entry.clone(), dialog.clone(), Rc::clone(&picked));
+            let (levels, store, entry, dialog, fill, dress) =
+                (Rc::clone(&levels), store.clone(), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
             move |at: u32| {
-                let Some(row) = store.item(at).and_downcast::<glib::BoxedAnyObject>().map(|row| row.borrow::<Row>().clone())
+                let Some(shown) = store.item(at).and_downcast::<glib::BoxedAnyObject>().map(|item| item.borrow::<Shown>().clone())
                 else {
                     return;
                 };
                 let typed = entry.text().to_string();
-                this.learn(&row.id, &typed);
-                dialog.close();
-                let choice = match row.id.split_once(':') {
-                    Some(("place", key)) => Picked::Place(key.to_owned()),
-                    Some(("cmd", name)) => Picked::Command(name.to_owned()),
-                    Some(("person", address)) => Picked::Person(address.to_owned()),
-                    Some(("move", key)) => Picked::Move(key.to_owned()),
-                    Some(("label", key)) => Picked::Label(key.to_owned()),
-                    _ => Picked::Search(typed.trim().to_owned()),
+                let (learned, act) = {
+                    let levels = levels.borrow();
+                    let Some(open) = levels.last() else { return };
+                    (Rc::clone(&open.level.learned), Rc::clone(&open.level.act))
                 };
-                picked(choice);
+                if !shown.row.id.starts_with("new:") && !shown.row.id.starts_with("search:") {
+                    learned.learn(&shown.row.id, &typed);
+                }
+                if shown.row.opens {
+                    let Some(next) = act(&shown.row, &typed) else { return };
+                    {
+                        let mut levels = levels.borrow_mut();
+                        if let Some(open) = levels.last_mut() {
+                            open.typed = typed;
+                        }
+                        levels.push(Open::new(next));
+                    }
+                    dress();
+                    entry.set_text("");
+                    fill("");
+                } else {
+                    dialog.close();
+                    act(&shown.row, &typed);
+                }
             }
         };
         {
-            let fill = fill.clone();
+            let fill = Rc::clone(&fill);
             entry.connect_search_changed(move |entry| fill(&entry.text()));
         }
         {
@@ -161,47 +364,78 @@ impl GoTo {
             let choose = choose.clone();
             list.connect_activate(move |_, at| choose(at));
         }
-        // The arrows move the selection while the focus stays in the entry.
+        {
+            let go_back = Rc::clone(&go_back);
+            back.connect_clicked(move |_| go_back());
+        }
+        // Escape is the field's own (stop-search): back a level, or closed at the top.
+        {
+            let go_back = Rc::clone(&go_back);
+            entry.connect_stop_search(move |_| go_back());
+        }
+        // The keys that move the highlight while the focus stays in the field, and Backspace in the empty field.
         let keys = gtk::EventControllerKey::new();
         {
-            let (selection, list) = (selection.clone(), list.clone());
-            keys.connect_key_pressed(move |_, key, _, _| {
+            let (selection, list, levels, entry, go_back) =
+                (selection.clone(), list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back));
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                // The keys that open, switch or close the list do not act on a row and stay (rule 1): Ctrl+K closes,
+                // Ctrl+Shift+K hands the text to the window's search field. The window's own shortcuts do not reach
+                // a dialog's field, so they are heard here.
+                let control = modifiers & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
+                if matches!(key.to_lower(), gdk::Key::k) && control.contains(gdk::ModifierType::CONTROL_MASK) && !control.contains(gdk::ModifierType::ALT_MASK) {
+                    if control.contains(gdk::ModifierType::SHIFT_MASK) {
+                        let _ = entry.activate_action("win.search", None);
+                    } else if let Some(dialog) = entry.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+                        dialog.close();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::BackSpace
+                    && entry.text().is_empty()
+                    && levels.borrow().len() > 1
+                    && !modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+                {
+                    go_back();
+                    return glib::Propagation::Stop;
+                }
                 let count = selection.n_items();
-                if count == 0 {
+                if count == 0 || !modifiers.is_empty() {
                     return glib::Propagation::Proceed;
                 }
                 let at = selection.selected().min(count - 1);
                 let next = match key {
-                    gdk::Key::Down => (at + 1).min(count - 1),
-                    gdk::Key::Up => at.saturating_sub(1),
-                    gdk::Key::Page_Down => (at + 8).min(count - 1),
-                    gdk::Key::Page_Up => at.saturating_sub(8),
+                    gdk::Key::Down | gdk::Key::KP_Down => (at + 1).min(count - 1),
+                    gdk::Key::Up | gdk::Key::KP_Up => at.saturating_sub(1),
+                    gdk::Key::Page_Down | gdk::Key::KP_Page_Down => (at + 8).min(count - 1),
+                    gdk::Key::Page_Up | gdk::Key::KP_Page_Up => at.saturating_sub(8),
+                    gdk::Key::Home | gdk::Key::KP_Home => 0,
+                    gdk::Key::End | gdk::Key::KP_End => count - 1,
                     _ => return glib::Propagation::Proceed,
                 };
                 list.scroll_to(next, gtk::ListScrollFlags::SELECT, None);
                 glib::Propagation::Stop
             });
         }
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         entry.add_controller(keys);
+        dress();
         fill("");
-        // Escape is the field's own (stop-search): it closes Go To.
+        self.showing.replace(Some(Showing { dialog: dialog.clone(), entry: entry.clone() }));
         {
-            let dialog = dialog.clone();
-            entry.connect_stop_search(move |_| {
-                dialog.close();
-            });
-        }
-        self.showing.replace(entry.downgrade());
-        {
-            let this = Rc::clone(self);
+            let (this, shown) = (Rc::downgrade(self), dialog.downgrade());
             dialog.connect_closed(move |_| {
-                this.showing.replace(glib::WeakRef::new());
+                let Some(this) = this.upgrade() else { return };
+                let mine = this.showing.borrow().as_ref().is_some_and(|showing| Some(&showing.dialog) == shown.upgrade().as_ref());
+                if mine {
+                    this.showing.replace(None);
+                }
             });
         }
         dialog.present(Some(parent));
         // The dialog focuses its field once it has opened, which selects the field's text: a letter typed in the list
-        // goes in after that, before anything typed since, the caret after it, so the next letter adds to it. Should
-        // the dialog not focus the field, it is focused here a moment later.
+        // goes in after that, the caret after it, so the next letter adds to it. Should the dialog not focus the
+        // field, it is focused here a moment later.
         let done = Rc::new(std::cell::Cell::new(text.is_empty()));
         let put = {
             let (done, field, typed) = (Rc::clone(&done), entry.downgrade(), text.to_owned());
@@ -227,124 +461,21 @@ impl GoTo {
         }
         let field = entry.downgrade();
         glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
-            if !done.get()
-                && let Some(entry) = field.upgrade()
+            if let Some(entry) = field.upgrade()
+                && !entry.has_focus()
+                && entry.delegate().is_none_or(|inner| !inner.has_focus())
             {
                 entry.grab_focus();
+            }
+            if !done.get() {
                 put();
             }
         });
     }
-
-    /// The rows for `text`: what was used most lately before anything is typed; else the ranked hits and, last, the
-    /// search for the text.
-    fn rows(&self, text: &str, candidates: &[Candidate], kinds: &[(String, &'static str)]) -> Vec<Row> {
-        let query = Query::parse(text);
-        let store_guard = self.store.borrow();
-        let empty = quickpick::Store::new();
-        let store = store_guard.as_ref().map_or(&empty, FileStore::store);
-        let ranker = Ranker::new(store, SystemTime::now());
-        let hits: Vec<Hit> = if query.is_empty() {
-            let places: Vec<Candidate> =
-                candidates.iter().filter(|candidate| candidate.entry.kind == Kind::Place).cloned().collect();
-            ranker.initial(&places, 12)
-        } else {
-            ranker.rank(&query, candidates)
-        };
-        let kind_of = |id: &str| kinds.iter().find(|(known, _)| known == id).map_or("Command", |(_, kind)| kind);
-        let mut rows: Vec<Row> = hits
-            .into_iter()
-            .map(|hit| Row {
-                id: hit.entry.id.clone(),
-                title: hit.entry.title.clone(),
-                detail: hit.entry.detail.clone(),
-                kind: kind_of(&hit.entry.id),
-                shortcut: hit.entry.shortcut.clone(),
-            })
-            .collect();
-        let words = text.trim();
-        if !words.is_empty() && !query.commands_only {
-            rows.push(Row {
-                id: "search:".to_owned(),
-                title: format!("Search Mail for “{words}”"),
-                detail: None,
-                kind: "Search",
-                shortcut: None,
-            });
-        }
-        rows
-    }
-
-    fn learn(&self, id: &str, typed: &str) {
-        let mut store = self.store.borrow_mut();
-        let Some(store) = store.as_mut() else { return };
-        let key = Query::parse(typed).key();
-        let now = SystemTime::now();
-        store.change(|learned| {
-            if key.is_empty() { learned.used(id, now) } else { learned.picked(id, &key, now) }
-        });
-        if let Err(error) = store.save() {
-            glib::g_warning!("cera", "Go To could not keep what it learned: {error}");
-        }
-    }
 }
 
-/// Everything Go To finds, folded once. With rows selected, "Move to Receipts" and "Label As Travel" match the
-/// place's name as its title would, and the mailbox of that name ranks a tier lower, so the move comes first (DESIGN.md,
-/// "Go To and the keyboard").
-fn candidates(sources: &Sources) -> Vec<Candidate> {
-    // Archive, Move to Trash and Move to Spam are commands of their own, with their keys.
-    let moves: Vec<&Target> = sources
-        .moves
-        .iter()
-        .filter(|target| !matches!(target.kind, PlaceKind::Archive | PlaceKind::Trash | PlaceKind::Spam))
-        .collect();
-    let twins: Vec<String> = moves
-        .iter()
-        .map(|target| fold_name(&target.name))
-        .chain(sources.labels.iter().map(|target| fold_name(&target.name)))
-        .collect();
-    let places = sources.places.iter().map(|place| {
-        let entry = Entry::new(format!("place:{}", place.key), Kind::Place, place.title.clone());
-        let entry = if twins.contains(&fold_name(&place.title)) { entry.rank_offset(1) } else { entry };
-        match &place.subtitle {
-            Some(whose) => entry.detail(whose.clone()).terms([whose.clone()]),
-            None => entry,
-        }
-    });
-    let people = sources.people.iter().map(|(name, address)| {
-        let title = if name.trim().is_empty() { address.clone() } else { name.clone() };
-        Entry::new(format!("person:{address}"), Kind::Place, title).detail(address.clone()).aliases([address.clone()])
-    });
-    let moves = moves.iter().map(|target| {
-        let entry = Entry::new(format!("move:{}", target.key), Kind::Command, format!("Move to {}", target.name)).other_title(target.name.clone());
-        match target.within.is_empty() {
-            true => entry,
-            false => entry.detail(format!("in {}", target.within.join(" ▸ "))),
-        }
-    });
-    let labels = sources.labels.iter().map(|target| {
-        Entry::new(format!("label:{}", target.key), Kind::Command, format!("Label As {}", target.name)).other_title(target.name.clone())
-    });
-    let commands = registry(Platform::Linux).applicable(&sources.context).cloned().collect::<Vec<_>>();
-    places.chain(people).chain(moves).chain(labels).chain(commands).map(Candidate::new).collect()
-}
-
-/// Each place's and person's kind as a row says it.
-fn kinds(sources: &Sources) -> Vec<(String, &'static str)> {
-    let places = sources.places.iter().map(|place| {
-        let kind = match place.kind {
-            Some(PlaceKind::Folder) => "Folder",
-            Some(PlaceKind::Label) => "Label",
-            _ => "Mailbox",
-        };
-        (format!("place:{}", place.key), kind)
-    });
-    let people = sources.people.iter().map(|(_, address)| (format!("person:{address}"), "Person"));
-    places.chain(people).collect()
-}
-
-/// A row: the title (with its detail under it), then the kind and the key, dimly.
+/// A row: the title (with its second line under it), then dimly its kind and its key, and "›" where Enter opens a
+/// list in the same place (rule 2).
 fn factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
@@ -362,34 +493,40 @@ fn factory() -> gtk::SignalListItemFactory {
         let key = gtk::Label::new(None);
         key.add_css_class("dimmed");
         key.add_css_class("caption");
+        let opens = gtk::Label::builder().label("›").width_chars(1).build();
+        opens.add_css_class("dimmed");
         let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         row.append(&texts);
         row.append(&kind);
         row.append(&key);
+        row.append(&opens);
         item.set_child(Some(&row));
     });
     factory.connect_bind(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(object), Some(child)) = (item.item().and_downcast::<glib::BoxedAnyObject>(), item.child()) else { return };
-        let row = object.borrow::<Row>().clone();
+        let shown = object.borrow::<Shown>().clone();
         let texts = child.first_child();
         let title = texts.as_ref().and_then(gtk::Widget::first_child).and_downcast::<gtk::Label>();
         let detail = title.as_ref().and_then(|title| title.next_sibling()).and_downcast::<gtk::Label>();
         let kind = texts.as_ref().and_then(gtk::Widget::next_sibling).and_downcast::<gtk::Label>();
         let key = kind.as_ref().and_then(|kind| kind.next_sibling()).and_downcast::<gtk::Label>();
-        let (Some(title), Some(detail), Some(kind), Some(key)) = (title, detail, kind, key) else { return };
+        let opens = key.as_ref().and_then(|key| key.next_sibling()).and_downcast::<gtk::Label>();
+        let (Some(title), Some(detail), Some(kind), Some(key), Some(opens)) = (title, detail, kind, key, opens) else { return };
+        let row = &shown.row;
         title.set_label(&row.title);
         detail.set_label(row.detail.as_deref().unwrap_or_default());
         detail.set_visible(row.detail.is_some());
-        kind.set_label(row.kind);
-        let shortcut = row.shortcut.as_deref().and_then(gtk::accelerator_parse).map(|(key, mods)| gtk::accelerator_get_label(key, mods));
+        kind.set_label(shown.kind);
+        let shortcut = row.key.as_deref().and_then(gtk::accelerator_parse).map(|(key, mods)| gtk::accelerator_get_label(key, mods));
         key.set_label(shortcut.as_deref().unwrap_or_default());
         key.set_visible(shortcut.is_some());
-        let spoken = [Some(row.title.as_str()), row.detail.as_deref(), Some(row.kind), shortcut.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
+        // Kept in place when hidden, so the kinds and keys line up whether or not a row opens a list.
+        opens.set_opacity(if row.opens { 1.0 } else { 0.0 });
+        let mut spoken = row.spoken(shortcut.as_deref());
+        if shown.kind != row.kind.word() {
+            spoken = spoken.replacen(row.kind.word(), shown.kind, 1);
+        }
         child.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     });
     factory

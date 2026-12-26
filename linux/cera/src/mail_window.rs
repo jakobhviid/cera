@@ -13,14 +13,17 @@ use gtk::{gio, glib};
 use crate::composer::Composer;
 use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
-use crate::goto::{GoTo, Picked, Sources};
-use crate::pickers::{self, Pickers};
+use crate::goto::{Before, GoTo, Learned, Level};
+use crate::pickers;
 use crate::message_list::{MessageList, Source};
 use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
 use crate::{sign_in, tasks, triage};
-use cera_core::commands::{COMMANDS, Context};
+use cera_core::actions::Act;
+use cera_core::commands::{self, COMMANDS, Context, Platform};
+use cera_core::goto::{Row, Window, label_rows, move_rows, person_actions, person_row, place_row};
+use cera_core::pickers::fold_name;
 use cera_core::places::{Kind, Places};
 use cera_core::views::feed::FeedRow;
 use cera_core::views::shape::{Shape, Sort};
@@ -96,8 +99,12 @@ pub struct MailWindow {
     searching: Rc<RefCell<Option<String>>>,
     /// Each mailbox's filter and order.
     shapes: Rc<RefCell<Shapes>>,
+    /// Go To and the pickers: one list, and what each family of lists has learned.
     goto: Rc<GoTo>,
-    pickers: Rc<Pickers>,
+    goto_learned: Rc<Learned>,
+    pickers: Rc<Learned>,
+    /// Go To waits for the selection's labels: what was typed meanwhile.
+    goto_pending: Rc<RefCell<Option<String>>>,
     /// Each open account's places as last read, in the accounts' order, for Move to… and Label As….
     places: Rc<RefCell<Vec<Places>>>,
     /// The contacts of every open account, as Go To finds them: name and address.
@@ -146,7 +153,9 @@ impl MailWindow {
             searching: Rc::default(),
             shapes: Rc::new(RefCell::new(Shapes::load())),
             goto: GoTo::new(),
-            pickers: Pickers::new(),
+            goto_learned: Learned::open("goto.json"),
+            pickers: Learned::open("pickers.json"),
+            goto_pending: Rc::default(),
             places: Rc::default(),
             people: Rc::default(),
             draft: Rc::default(),
@@ -259,11 +268,26 @@ impl MailWindow {
             action.connect_activate(move |_, _| run(&this));
             self.window.add_action(&action);
         };
-        plain("go-to", |this| this.go_to(""));
+        // Ctrl+K again closes Go To (or a picker) where one is open.
+        plain("go-to", |this| {
+            if this.goto.is_open() {
+                this.goto.close();
+            } else {
+                this.go_to("");
+            }
+        });
+        // Ctrl+Shift+K: the search field, with what Go To had typed when it was open (rule 11).
         plain("search", |this| {
+            let handed = this.goto.hand_off();
             if let Some(content) = &*this.content.borrow() {
-                content.search.grab_focus();
-                content.search.select_region(0, -1);
+                if let Some(text) = handed.filter(|text| !text.trim().is_empty()) {
+                    content.search.set_text(text.trim());
+                    content.search.grab_focus();
+                    content.search.set_position(-1);
+                } else {
+                    content.search.grab_focus();
+                    content.search.select_region(0, -1);
+                }
             }
         });
         plain("filter", |this| {
@@ -386,59 +410,166 @@ impl MailWindow {
         self.enable("clear-filter", !saved.is_default());
     }
 
-    /// Go To over the window, `text` typed in it.
+    /// Go To over the window, `text` typed in it; while one is open, `text` goes into its field. With rows selected,
+    /// their labels are read from the store first (a moment), and letters typed meanwhile wait for the field.
     pub fn go_to(&self, text: &str) {
-        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
-        let rows = self.with_list(MessageList::selected).unwrap_or_default();
-        let shaped =
-            self.selected.borrow().as_ref().is_some_and(|selected| !self.shapes.borrow().get(&selected.key).is_default());
-        let context = Context {
-            selected: rows.len(),
-            any_unread: rows.iter().any(|row| row.row.unread),
-            any_read: rows.iter().any(|row| !row.row.unread),
-            any_starred: rows.iter().any(|row| row.row.starred),
-            any_unstarred: rows.iter().any(|row| !row.row.starred),
-            place: self.kind(),
-            searching: self.searching.borrow().is_some(),
-            shaped,
-        };
-        // With rows selected, the folders and labels they can go to: "Move to Receipts", "Label As Travel".
-        let (moves, labels) = match triage::selection(self) {
-            Some(selection) => (pickers::move_targets_for(self, &selection), pickers::label_names_for(self, &selection)),
-            None => (Vec::new(), Vec::new()),
-        };
-        let sources = Sources { places, context, people: self.people.borrow().clone(), moves, labels };
-        let this = self.clone();
-        self.goto.open(&self.window, sources, text, move |picked| this.picked(picked));
+        if !text.is_empty() && self.goto.type_in(text) {
+            return;
+        }
+        if let Some(pending) = self.goto_pending.borrow_mut().as_mut() {
+            pending.push_str(text);
+            return;
+        }
         self.read_people();
+        let Some(selection) = triage::selection(self) else {
+            let level = self.go_to_level(None);
+            self.goto.open(&self.window, level, text);
+            return;
+        };
+        self.goto_pending.replace(Some(text.to_owned()));
+        let this = self.clone();
+        triage::read_labels(self, selection, move |selection| {
+            let typed = this.goto_pending.take().unwrap_or_default();
+            let level = this.go_to_level(Some(selection));
+            this.goto.open(&this.window, level, &typed);
+        });
     }
 
-    /// What Go To's pick does.
-    fn picked(&self, picked: Picked) {
-        match picked {
-            Picked::Place(key) => {
-                let Some(sidebar) = self.sidebar.borrow().clone() else { return };
+    /// Go To's own list (DESIGN.md, "What Go To is for, and its rules"): the places, the people, and with rows
+    /// selected the moves and labels for them, then the commands that apply; the last row searches mail.
+    fn go_to_level(&self, selection: Option<triage::Selection>) -> Level {
+        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
+        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let saved = self.selected.borrow().as_ref().map(|selected| self.shapes.borrow().get(&selected.key)).unwrap_or_default();
+        let context = Context {
+            selected: rows.len(),
+            unread: rows.iter().filter(|row| row.row.unread).count(),
+            starred: rows.iter().filter(|row| row.row.starred).count(),
+            place: self.kind(),
+            searching: self.searching.borrow().is_some(),
+            shape: saved.shape,
+            shaped: !saved.is_default(),
+            can_undo: !self.undos.borrow().is_empty(),
+        };
+        // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
+        // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
+        // Label rows only with the labels read: unread, a row could not say which way Enter goes.
+        // A place with a verb of its name (a move, Archive, Move to Trash, a label) ranks below the verb (rule 4).
+        let mut twins: Vec<String> = Vec::new();
+        let (moves, labels) = match &selection {
+            Some(selection) => {
+                let (moves, system): (Vec<_>, Vec<_>) = pickers::move_targets_for(self, selection)
+                    .into_iter()
+                    .partition(|target| !matches!(target.kind, Kind::Archive | Kind::Trash | Kind::Spam));
+                let targets = pickers::label_targets_for(self, selection);
+                twins.extend(moves.iter().chain(&system).map(|target| fold_name(&target.name)));
+                twins.extend(targets.iter().map(|target| fold_name(&target.name)));
+                let labels = match selection.labels {
+                    Some(_) => label_rows(&targets, selection.keys.len()),
+                    None => Vec::new(),
+                };
+                (moves, labels)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        let place_rows = places.iter().map(|place| {
+            let row = place_row(&place.key, &place.title, place.kind, place.subtitle.as_deref());
+            if twins.contains(&fold_name(&place.title)) { row.rank_offset(1) } else { row }
+        });
+        let people = self.people.borrow().iter().map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
+        let mut all: Vec<Row> = place_rows.collect();
+        all.extend(people);
+        all.extend(move_rows(&moves, Platform::Linux));
+        all.extend(labels);
+        all.extend(commands::rows(Platform::Linux, &context));
+        let search_key = cera_core::commands::definition("search-messages").and_then(|definition| definition.key(Platform::Linux));
+        let this = self.clone();
+        let read = selection.filter(|selection| selection.labels.is_some());
+        Level {
+            title: "Go To".to_owned(),
+            placeholder: "Go to a mailbox, a person or a command".to_owned(),
+            header: None,
+            rows: all,
+            before: Before::Places(12),
+            create: None,
+            search: Some(search_key),
+            suggest: false,
+            learned: Rc::clone(&self.goto_learned),
+            act: Rc::new(move |row, typed| this.picked(row, typed, read.as_ref())),
+        }
+    }
+
+    /// What Enter on Go To's row does: for a row that opens a list, the list. `read` is the selection Go To opened
+    /// over, its labels read, for Label As….
+    fn picked(&self, row: &Row, typed: &str, read: Option<&triage::Selection>) -> Option<Level> {
+        let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
+        match kind {
+            "place" => {
+                let sidebar = self.sidebar.borrow().clone()?;
                 let current = self.selected.borrow().clone();
                 match current {
                     // The sidebar says nothing of a row chosen again: its list opens anew from here (search results
                     // give their place back).
-                    Some(selected) if selected.key == key => self.open_list(&selected, true),
-                    _ => sidebar.choose(&key),
+                    Some(selected) if selected.key == rest => self.open_list(&selected, true),
+                    _ => sidebar.choose(rest),
                 }
                 self.with_list(MessageList::focus);
             }
-            Picked::Command(name) => {
-                let _ = WidgetExt::activate_action(&self.window, &format!("win.{}", action_of(&name)), None);
-            }
-            Picked::Move(key) => pickers::move_by_key(self, &key),
-            Picked::Label(key) => pickers::label_by_key(self, &key),
-            Picked::Person(words) | Picked::Search(words) => {
-                if let Some(content) = &*self.content.borrow() {
-                    content.search.set_text(&words);
+            "person" => return Some(self.person_level(&row.title, rest)),
+            "move" => pickers::move_by_key(self, rest),
+            "add" | "remove" => pickers::label_by_row(self, &row.id),
+            "cmd" => match rest {
+                "move-to" => return pickers::move_level(self),
+                "label-as" => return read.and_then(|selection| pickers::label_level(self, selection.clone())),
+                "star" => triage::set_mark(self, Act::Star),
+                "unstar" => triage::set_mark(self, Act::Unstar),
+                "mark-read" => triage::set_mark(self, Act::Read),
+                "mark-unread" => triage::set_mark(self, Act::Unread),
+                name => {
+                    let _ = WidgetExt::activate_action(&self.window, &format!("win.{}", action_of(name)), None);
                 }
-                self.search(&words);
-            }
+            },
+            _ => self.search_for(typed.trim()),
         }
+        None
+    }
+
+    /// A person's actions (rule 3), with the person at the top: Show Mail, New Message, Copy Address.
+    fn person_level(&self, name: &str, address: &str) -> Level {
+        let this = self.clone();
+        let address = address.to_owned();
+        let header = (name.to_owned(), address.clone());
+        Level {
+            title: name.to_owned(),
+            placeholder: format!("Actions for {name}"),
+            header: Some(header),
+            rows: person_actions(Window::Mail),
+            before: Before::All,
+            create: None,
+            search: None,
+            suggest: false,
+            learned: Rc::clone(&self.goto_learned),
+            act: Rc::new(move |row, _| {
+                match row.id.as_str() {
+                    "act:show-mail" => this.search_for(&address),
+                    "act:new-message" => this.new_message_to(&address),
+                    "act:copy-address" => {
+                        this.window.clipboard().set_text(&address);
+                        this.toast("Address copied");
+                    }
+                    _ => {}
+                }
+                None
+            }),
+        }
+    }
+
+    /// Searches mail for `words`, with them in the search field.
+    fn search_for(&self, words: &str) {
+        if let Some(content) = &*self.content.borrow() {
+            content.search.set_text(words);
+        }
+        self.search(words);
     }
 
     /// Reads the open accounts' contacts for Go To, in the background; the next opening finds them.
@@ -543,8 +674,14 @@ impl MailWindow {
         self.opened.borrow().iter().position(|(_, open)| Arc::ptr_eq(open, account))
     }
 
-    pub fn pickers(&self) -> Rc<Pickers> {
+    /// What Move to… and Label As… have learned.
+    pub fn pickers(&self) -> Rc<Learned> {
         Rc::clone(&self.pickers)
+    }
+
+    /// Go To and the pickers' list.
+    pub fn goto(&self) -> Rc<GoTo> {
+        Rc::clone(&self.goto)
     }
 
     pub fn push_undo(&self, undo: Undo) {
@@ -681,6 +818,15 @@ impl MailWindow {
 
     /// New Message: from the account whose mailbox shows, or the first account when they are merged.
     fn new_message(&self) {
+        self.new_message_to_all(&[]);
+    }
+
+    /// New Message to `address`, from the account New Message uses (a person's New Message in Go To).
+    fn new_message_to(&self, address: &str) {
+        self.new_message_to_all(&[address.to_owned()]);
+    }
+
+    fn new_message_to_all(&self, to: &[String]) {
         if self.opened.borrow().is_empty() {
             return;
         }
@@ -688,7 +834,7 @@ impl MailWindow {
             [(account, _)] => Some(*account),
             _ => None,
         });
-        Composer::new_message(self, account.unwrap_or(0));
+        Composer::new_message(self, account.unwrap_or(0), to.to_vec());
     }
 
     /// The open accounts the mail shows, in the core's order.
@@ -1144,11 +1290,11 @@ impl MailWindow {
 
 /// The window's action for the core's command `name` (`cera_core::commands`): a pair of commands that turn around
 /// (Mark as Read and Unread) share one.
+/// The window's action for a command of the core's table. Star, Unstar and the Mark rows are not here: Go To runs
+/// each in its own direction ([`triage::set_mark`]), while their window actions are the keys' toggles.
 fn action_of(name: &str) -> &str {
     match name {
         "not-spam" => "spam",
-        "mark-read" | "mark-unread" => "read",
-        "unstar" => "star",
         "search-messages" | "search-field" => "search",
         other => other,
     }

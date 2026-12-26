@@ -2,10 +2,16 @@
 //! title, the words people type for it, its keys on GNOME and on the Mac (`docs/shortcuts.md`), whether it asks
 //! first, and when it applies, as a test over [`Context`]. Go To lists what applies; GNOME's accelerators come from
 //! the table, so a key and its command never drift apart. Vox Nubis's table, in Cera's terms.
+//!
+//! [`rows`] is what Go To shows of it (DESIGN.md, "What Go To is for, and its rules"): only what applies (rule 10), a
+//! verb with an opposite as the way or ways that apply with how many rows each changes (rule 5), and a key only on the
+//! row the key does (rule 2).
 
 use quickpick::{Command, Entry, Kind, Registry};
 
+use crate::goto::{Held, Row, RowKind, Way, toggled};
 use crate::places::Kind as PlaceKind;
+use crate::views::shape::{Shape, Sort};
 
 /// Which app the table is read for: keys and a few titles differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,18 +25,40 @@ pub enum Platform {
 pub struct Context {
     /// How many rows are selected in the list.
     pub selected: usize,
-    /// Some row selected is unread; some is read.
-    pub any_unread: bool,
-    pub any_read: bool,
-    /// Some row selected is starred; some is not.
-    pub any_starred: bool,
-    pub any_unstarred: bool,
+    /// How many of them are unread, and how many starred.
+    pub unread: usize,
+    pub starred: usize,
     /// What the list shows: a place's kind, or none for search results.
     pub place: Option<PlaceKind>,
     /// The list shows search results.
     pub searching: bool,
-    /// A filter hides rows, or the order is not the default.
+    /// The list's filter and order.
+    pub shape: Shape,
+    /// A filter hides rows (one account's alone too), or the order is not the default.
     pub shaped: bool,
+    /// Something can be undone.
+    pub can_undo: bool,
+}
+
+impl Context {
+    /// How many rows selected are starred.
+    fn stars(&self) -> Held {
+        Held { have: self.starred, of: self.selected }
+    }
+
+    /// How many rows selected are read.
+    fn reads(&self) -> Held {
+        Held { have: self.selected - self.unread.min(self.selected), of: self.selected }
+    }
+}
+
+/// One of a verb's two ways (Star and Unstar): how many rows selected have it, and the second line for how many a way
+/// changes.
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub way: Way,
+    pub held: fn(&Context) -> Held,
+    pub changes: fn(usize) -> String,
 }
 
 /// A command as the table has it.
@@ -47,6 +75,10 @@ pub struct Definition {
     /// Asks first: never shown before anything is typed.
     pub destructive: bool,
     pub applies: fn(&Context) -> bool,
+    /// One way of a verb with an opposite, whose key turns it both ways (rule 5).
+    pub pair: Option<Pair>,
+    /// Enter opens a list in Go To's place, marked "›" (Move to…, Label As…).
+    pub opens: bool,
 }
 
 impl Definition {
@@ -54,15 +86,53 @@ impl Definition {
         format!("cmd:{}", self.name)
     }
 
-    /// Go To's entry for it.
-    pub fn entry(&self, platform: Platform) -> Entry {
-        let shortcut = match platform {
+    /// Its key on `platform`, the one shown.
+    pub fn key(&self, platform: Platform) -> Option<String> {
+        match platform {
             Platform::Linux => self.linux.first().map(|key| (*key).to_owned()),
             Platform::Mac => self.mac.map(str::to_owned),
-        };
-        let aliases = self.aliases.split(',').map(str::trim).filter(|alias| !alias.is_empty());
-        Entry::new(self.id(), Kind::Command, self.title).aliases(aliases).shortcut(shortcut).destructive(self.destructive)
+        }
     }
+
+    fn alias_list(&self) -> impl Iterator<Item = &'static str> {
+        self.aliases.split(',').map(str::trim).filter(|alias| !alias.is_empty())
+    }
+
+    /// Its entry in the table's registry, for the alias rules.
+    pub fn entry(&self, platform: Platform) -> Entry {
+        Entry::new(self.id(), Kind::Command, self.title)
+            .aliases(self.alias_list())
+            .shortcut(self.key(platform))
+            .destructive(self.destructive)
+    }
+
+    /// Its row in Go To as `context` stands: for one way of a pair, how many rows it changes, and its key only where
+    /// the key does this way.
+    pub fn row(&self, platform: Platform, context: &Context) -> Row {
+        let (key, detail) = match self.pair {
+            Some(pair) => {
+                let held = (pair.held)(context);
+                let changed = match pair.way {
+                    Way::Add => held.of - held.have.min(held.of),
+                    Way::Remove => held.have,
+                };
+                let key = (toggled(held) == pair.way).then(|| self.key(platform)).flatten();
+                (key, (held.of > 1).then(|| (pair.changes)(changed)))
+            }
+            None => (self.key(platform), None),
+        };
+        let row = Row::new(self.id(), RowKind::Command, self.title)
+            .aliases(self.alias_list())
+            .key(key)
+            .detail(detail)
+            .destructive(self.destructive);
+        if self.opens { row.opens() } else { row }
+    }
+}
+
+/// Go To's command rows for `platform` as `context` stands, in the table's order: only those that apply.
+pub fn rows(platform: Platform, context: &Context) -> Vec<Row> {
+    COMMANDS.iter().filter(|definition| (definition.applies)(context)).map(|definition| definition.row(platform, context)).collect()
 }
 
 fn some(context: &Context) -> bool {
@@ -77,8 +147,16 @@ fn in_place(context: &Context, kinds: &[PlaceKind]) -> bool {
     context.place.is_some_and(|kind| kinds.contains(&kind))
 }
 
+fn listing(context: &Context) -> bool {
+    !context.searching
+}
+
 const fn command(name: &'static str, title: &'static str, applies: fn(&Context) -> bool) -> Definition {
-    Definition { name, title, aliases: "", linux: &[], mac: None, destructive: false, applies }
+    Definition { name, title, aliases: "", linux: &[], mac: None, destructive: false, applies, pair: None, opens: false }
+}
+
+const fn pair(way: Way, held: fn(&Context) -> Held, changes: fn(usize) -> String) -> Option<Pair> {
+    Some(Pair { way, held, changes })
 }
 
 /// Every command, in the order `>` lists them before any is used.
@@ -111,32 +189,37 @@ pub const COMMANDS: &[Definition] = &[
         aliases: "file, folder",
         linux: &["<Control><Shift>m"],
         mac: Some("⇧⌘M"),
+        opens: true,
         ..command("move-to", "Move to…", some)
     },
-    Definition { aliases: "tag", linux: &["<Control>b"], mac: Some("⌃⌘L"), ..command("label-as", "Label As…", some) },
+    Definition { aliases: "tag", linux: &["<Control>b"], mac: Some("⌃⌘L"), opens: true, ..command("label-as", "Label As…", some) },
     Definition {
         aliases: "seen",
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
-        ..command("mark-read", "Mark as Read", |context| some(context) && context.any_unread)
+        pair: pair(Way::Add, Context::reads, |count| format!("marks {count} read")),
+        ..command("mark-read", "Mark as Read", |context| some(context) && context.unread > 0)
     },
     Definition {
         aliases: "new",
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
-        ..command("mark-unread", "Mark as Unread", |context| some(context) && !context.any_unread)
+        pair: pair(Way::Remove, Context::reads, |count| format!("marks {count} unread")),
+        ..command("mark-unread", "Mark as Unread", |context| some(context) && context.unread < context.selected)
     },
     Definition {
         aliases: "flag, favourite, favorite",
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
-        ..command("star", "Star", |context| some(context) && context.any_unstarred)
+        pair: pair(Way::Add, Context::stars, |count| format!("stars {count}")),
+        ..command("star", "Star", |context| some(context) && context.starred < context.selected)
     },
     Definition {
         aliases: "unflag",
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
-        ..command("unstar", "Unstar", |context| some(context) && !context.any_unstarred)
+        pair: pair(Way::Remove, Context::stars, |count| format!("unstars {count}")),
+        ..command("unstar", "Unstar", |context| some(context) && context.starred > 0)
     },
     Definition {
         aliases: "erase, destroy",
@@ -147,7 +230,7 @@ pub const COMMANDS: &[Definition] = &[
             some(context) && in_place(context, &[PlaceKind::Trash, PlaceKind::Spam])
         })
     },
-    Definition { linux: &["<Control>z"], mac: Some("⌘Z"), ..command("undo", "Undo", always) },
+    Definition { linux: &["<Control>z"], mac: Some("⌘Z"), ..command("undo", "Undo", |context| context.can_undo) },
     Definition { linux: &["<Alt>Down"], mac: Some("⌃⌘↓"), ..command("next-message", "Next Message", always) },
     Definition { linux: &["<Alt>Up"], mac: Some("⌃⌘↑"), ..command("previous-message", "Previous Message", always) },
     Definition { linux: &["<Alt><Shift>Down"], mac: Some("⌥⌘↓"), ..command("next-unread", "Next Unread Message", always) },
@@ -163,23 +246,26 @@ pub const COMMANDS: &[Definition] = &[
         ..command("search-messages", "Search Messages", always)
     },
     Definition {
-        aliases: "find",
+        aliases: "search box",
         linux: &["<Control><Alt>f"],
         mac: Some("⌥⌘F"),
         ..command("search-field", "Go to the Search Field", always)
     },
-    Definition { linux: &["<Control>l"], mac: Some("⌘L"), ..command("filter", "Filter and Sort…", |context| !context.searching) },
-    command("show-unread", "Show Unread Only", |context| !context.searching),
-    command("show-starred", "Show Starred Only", |context| !context.searching),
-    command("show-attachments", "Show Only With Attachments", |context| !context.searching),
+    Definition { linux: &["<Control>l"], mac: Some("⌘L"), ..command("filter", "Filter and Sort…", listing) },
+    command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread),
+    command("show-starred", "Show Starred Only", |context| listing(context) && !context.shape.starred),
+    command("show-attachments", "Show Only With Attachments", |context| listing(context) && !context.shape.attachments),
     Definition { aliases: "reset", ..command("clear-filter", "Show All Messages", |context| context.shaped) },
-    command("sort-date", "Sort by Date", |context| !context.searching),
-    Definition { aliases: "from", ..command("sort-sender", "Sort by Sender", |context| !context.searching) },
-    command("sort-subject", "Sort by Subject", |context| !context.searching),
-    command("sort-size", "Sort by Size", |context| !context.searching),
-    command("sort-unread", "Sort Unread First", |context| !context.searching),
+    command("sort-date", "Sort by Date", |context| listing(context) && context.shape.sort != Sort::Date),
     Definition {
-        aliases: "compose, write, mail, email",
+        aliases: "from",
+        ..command("sort-sender", "Sort by Sender", |context| listing(context) && context.shape.sort != Sort::Sender)
+    },
+    command("sort-subject", "Sort by Subject", |context| listing(context) && context.shape.sort != Sort::Subject),
+    command("sort-size", "Sort by Size", |context| listing(context) && context.shape.sort != Sort::Size),
+    command("sort-unread", "Sort Unread First", |context| listing(context) && context.shape.sort != Sort::UnreadFirst),
+    Definition {
+        aliases: "compose, write, email",
         linux: &["<Control>n"],
         mac: Some("⌘N"),
         ..command("new-message", "New Message", always)
@@ -193,7 +279,7 @@ pub fn definition(name: &str) -> Option<&'static Definition> {
     COMMANDS.iter().find(|definition| definition.name == name)
 }
 
-/// Go To's commands for `platform`.
+/// The table as the engine's registry, for its alias rules ([`Registry::check`]); Go To shows [`rows`].
 pub fn registry(platform: Platform) -> Registry<Context> {
     Registry::new(
         COMMANDS
@@ -207,42 +293,114 @@ pub fn registry(platform: Platform) -> Registry<Context> {
 mod tests {
     use super::*;
 
+    fn shown(context: &Context) -> Vec<Row> {
+        rows(Platform::Linux, context)
+    }
+
     fn titles(context: &Context) -> Vec<String> {
-        registry(Platform::Linux).applicable(context).map(|entry| entry.title.clone()).collect()
+        shown(context).into_iter().map(|row| row.title).collect()
+    }
+
+    fn row<'a>(rows: &'a [Row], title: &str) -> Option<&'a Row> {
+        rows.iter().find(|row| row.title == title)
+    }
+
+    fn inbox(selected: usize, unread: usize, starred: usize) -> Context {
+        Context { selected, unread, starred, place: Some(PlaceKind::Inbox), ..Context::default() }
     }
 
     #[test]
     fn commands_apply_as_the_selection_stands() {
-        let nothing = titles(&Context { place: Some(PlaceKind::Inbox), ..Context::default() });
-        assert!(!nothing.contains(&"Archive".to_owned()), "nothing selected");
-        assert!(!nothing.contains(&"Move to…".to_owned()) && !nothing.contains(&"Label As…".to_owned()));
+        let nothing = titles(&inbox(0, 0, 0));
+        for title in ["Archive", "Move to…", "Label As…", "Star", "Unstar", "Mark as Read", "Mark as Unread", "Undo"] {
+            assert!(!nothing.contains(&title.to_owned()), "{title} with nothing selected or done");
+        }
         assert!(nothing.contains(&"Next Message".to_owned()));
 
-        let unread = Context { selected: 2, any_unread: true, any_read: true, any_unstarred: true, place: Some(PlaceKind::Inbox), ..Context::default() };
-        let offered = titles(&unread);
-        for title in ["Archive", "Move to Trash", "Move to Spam", "Mark as Read", "Star", "Move to…", "Label As…"] {
+        let offered = titles(&Context { can_undo: true, ..inbox(2, 1, 0) });
+        for title in ["Archive", "Move to Trash", "Move to Spam", "Mark as Read", "Mark as Unread", "Star", "Move to…", "Label As…", "Undo"] {
             assert!(offered.contains(&title.to_owned()), "{title}");
         }
-        for title in ["Mark as Unread", "Unstar", "Not Spam", "Delete Forever…", "Show All Messages"] {
-            assert!(!offered.contains(&title.to_owned()), "{title}");
+        for title in ["Unstar", "Not Spam", "Delete Forever…", "Show All Messages", "Sort by Date"] {
+            assert!(!offered.contains(&title.to_owned()), "{title} would do nothing here");
         }
 
-        let in_spam = titles(&Context { selected: 1, any_read: true, any_starred: true, place: Some(PlaceKind::Spam), ..Context::default() });
+        let in_spam = titles(&Context { selected: 1, starred: 1, place: Some(PlaceKind::Spam), ..Context::default() });
         for title in ["Not Spam", "Mark as Unread", "Unstar", "Delete Forever…"] {
             assert!(in_spam.contains(&title.to_owned()), "{title}");
         }
         assert!(!in_spam.contains(&"Move to Spam".to_owned()));
+
+        let sorted = titles(&Context { shape: Shape { unread: true, sort: Sort::Sender, ..Shape::default() }, shaped: true, ..inbox(0, 0, 0) });
+        assert!(sorted.contains(&"Sort by Date".to_owned()) && !sorted.contains(&"Sort by Sender".to_owned()));
+        assert!(!sorted.contains(&"Show Unread Only".to_owned()) && sorted.contains(&"Show All Messages".to_owned()));
+    }
+
+    /// Rule 5 for each verb with an opposite: none, some and all; rule 2 for its key.
+    #[test]
+    fn a_verb_with_an_opposite_shows_its_ways_with_counts_and_the_key_on_the_one_it_does() {
+        let pairs = [("Star", "Unstar", "<Control>d"), ("Mark as Read", "Mark as Unread", "<Control>u")];
+        for (add, remove, key) in pairs {
+            let held = |have: usize| if add == "Star" { inbox(5, 0, have) } else { inbox(5, 5 - have, 0) };
+            let none = shown(&held(0));
+            let all = shown(&held(5));
+            let some = shown(&held(2));
+            assert!(row(&none, add).is_some() && row(&none, remove).is_none(), "{add}: none has it");
+            assert!(row(&all, add).is_none() && row(&all, remove).is_some(), "{remove}: all have it");
+            let (adding, removing) = (row(&some, add).expect(add), row(&some, remove).expect(remove));
+            let at = |title: &str| some.iter().position(|row| row.title == title);
+            assert!(at(add) < at(remove), "adding first");
+            assert_eq!(adding.key.as_deref(), Some(key), "{key} does {add} while any row lacks it");
+            assert_eq!(removing.key, None, "{key} would not do {remove} here");
+            assert_eq!(row(&all, remove).expect(remove).key.as_deref(), Some(key));
+            assert!(adding.detail.as_deref().is_some_and(|detail| detail.contains('3')), "{:?}", adding.detail);
+            assert!(removing.detail.as_deref().is_some_and(|detail| detail.contains('2')), "{:?}", removing.detail);
+        }
+        assert_eq!(row(&shown(&inbox(5, 0, 2)), "Star").and_then(|row| row.detail.as_deref()), Some("stars 3"));
+        assert_eq!(row(&shown(&inbox(5, 3, 0)), "Mark as Unread").and_then(|row| row.detail.as_deref()), Some("marks 2 unread"));
+        assert_eq!(row(&shown(&inbox(1, 1, 0)), "Mark as Read").and_then(|row| row.detail.clone()), None, "one row: no count");
     }
 
     #[test]
-    fn every_command_is_named_once_and_its_keys_are_shown() {
+    fn no_two_commands_share_a_title_and_every_key_shows() {
         let mut names: Vec<&str> = COMMANDS.iter().map(|definition| definition.name).collect();
+        let mut titles: Vec<&str> = COMMANDS.iter().map(|definition| definition.title).collect();
         names.sort_unstable();
         names.dedup();
+        titles.sort_unstable();
+        titles.dedup();
         assert_eq!(names.len(), COMMANDS.len());
-        let trash = definition("trash").expect("trash").entry(Platform::Linux);
-        assert_eq!(trash.shortcut.as_deref(), Some("Delete"));
-        assert_eq!(definition("archive").expect("archive").entry(Platform::Mac).shortcut.as_deref(), Some("⌃⌘A"));
+        assert_eq!(titles.len(), COMMANDS.len(), "two commands of one title");
+        // Every command with a key shows it in a context where it applies and the selection agrees.
+        let contexts = [
+            Context { can_undo: true, shaped: true, shape: Shape { sort: Sort::Size, ..Shape::default() }, ..inbox(3, 3, 0) },
+            Context { can_undo: true, ..inbox(3, 0, 3) },
+            Context { place: Some(PlaceKind::Spam), ..inbox(3, 3, 3) },
+            Context { place: Some(PlaceKind::Trash), ..inbox(1, 0, 0) },
+        ];
+        for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
+            let shown_with_key = contexts.iter().any(|context| {
+                rows(Platform::Linux, context).iter().any(|row| row.id == definition.id() && row.key.as_deref() == Some(definition.linux[0]))
+            });
+            assert!(shown_with_key, "{} shows its key", definition.name);
+        }
+        for context in &contexts {
+            let rows = rows(Platform::Linux, context);
+            let mut seen: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), rows.len(), "one title once");
+        }
+        assert!(registry(Platform::Linux).check(&[]).is_empty(), "{:?}", registry(Platform::Linux).check(&[]));
+        assert_eq!(definition("archive").expect("archive").key(Platform::Mac).as_deref(), Some("⌃⌘A"));
         assert!(definition("delete-forever").expect("delete").destructive);
+    }
+
+    #[test]
+    fn rows_mark_what_enter_does() {
+        let rows = shown(&inbox(1, 0, 0));
+        assert!(row(&rows, "Move to…").expect("move").opens && row(&rows, "Label As…").expect("label").opens, "›");
+        assert!(rows.iter().filter(|row| row.opens).all(|row| row.title.ends_with('…')));
+        assert!(!row(&rows, "Archive").expect("archive").opens);
     }
 }

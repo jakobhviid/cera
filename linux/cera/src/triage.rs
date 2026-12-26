@@ -11,6 +11,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::actions::{Act, Pending, TakeBack};
 use cera_core::core::OpenAccount;
+use cera_core::goto::{Held, Way, toggled};
 use cera_core::mail::MailError;
 use cera_core::pickers::{LabelChange, Touched, colour_for, named};
 use cera_core::places::Kind;
@@ -32,9 +33,9 @@ pub enum Verb {
     Trash,
     /// Move to Spam; Not Spam (back to the Inbox) in Spam.
     Spam,
-    /// Mark as Read; Mark as Unread when every row is read.
+    /// Mark as Read; Mark as Unread when every row is read (the toggle, Ctrl+U).
     Read,
-    /// Star; Unstar when every row is starred.
+    /// Star; Unstar when every row is starred (the toggle, Ctrl+D).
     Star,
     DeleteForever,
 }
@@ -57,7 +58,12 @@ pub struct Group {
     pub ids: Vec<u64>,
 }
 
+/// One account's labels counted over its rows selected: its place among the window's open accounts, and how many rows
+/// have each label.
+pub type AccountCounts = (usize, Vec<(u64, usize)>);
+
 /// The rows selected in the window's list, as the commands and the pickers take them.
+#[derive(Clone)]
 pub struct Selection {
     pub groups: Vec<Group>,
     pub keys: Vec<RowKey>,
@@ -66,6 +72,9 @@ pub struct Selection {
     /// Each group as the core's pickers take it (`cera_core::pickers`), its account by its place among the window's
     /// open accounts ([`MailWindow::account_places`]); in the order of `groups`.
     pub touched: Vec<Touched>,
+    /// For each account touched, by its place among the window's open accounts: how many rows selected have each
+    /// label, read from the store as Go To and Label As… open ([`read_labels`]); none until read.
+    pub labels: Option<Vec<AccountCounts>>,
 }
 
 /// The rows selected in the window's list; none when no row is.
@@ -85,7 +94,42 @@ pub fn selection(window: &MailWindow) -> Option<Selection> {
         .collect();
     let keys = rows.iter().map(key_of).collect();
     let threads = rows.iter().all(|row| row.row.conversation);
-    Some(Selection { groups, keys, threads, touched })
+    Some(Selection { groups, keys, threads, touched, labels: None })
+}
+
+/// Reads how many rows of `selection` have each label from the store (one read per group, no request to Proton), and
+/// gives the selection with them to `then`; with the labels left unknown if the store cannot say.
+pub fn read_labels(window: &MailWindow, mut selection: Selection, then: impl FnOnce(Selection) + 'static) {
+    let reads: Vec<(usize, Group)> =
+        selection.touched.iter().map(|touched| touched.account).zip(selection.groups.iter().cloned()).collect();
+    let window = window.clone();
+    tasks::run(
+        async move {
+            let mut each: Vec<AccountCounts> = Vec::new();
+            for (account, group) in reads {
+                let counts = group.account.label_counts(group.threads, &group.ids).await.map_err(|error| error.to_string())?;
+                match each.iter_mut().find(|(known, _)| *known == account) {
+                    Some((_, known)) => {
+                        for (label, count) in counts {
+                            match known.iter_mut().find(|(id, _)| *id == label) {
+                                Some((_, sum)) => *sum += count,
+                                None => known.push((label, count)),
+                            }
+                        }
+                    }
+                    None => each.push((account, counts)),
+                }
+            }
+            Ok::<_, String>(each)
+        },
+        move |read| {
+            match read {
+                Ok(each) => selection.labels = Some(each),
+                Err(problem) => window.toast(&format!("Could not read the labels: {problem}")),
+            }
+            then(selection);
+        },
+    );
 }
 
 fn groups(rows: &[FeedRow], places: &[(Arc<OpenAccount>, u64)]) -> Vec<Group> {
@@ -118,10 +162,15 @@ fn meaning(verb: Verb, rows: &[FeedRow], here: Option<Kind>) -> Option<Meaning> 
         Verb::Trash => to(Kind::Trash),
         Verb::Spam if here == Some(Kind::Spam) => Some(Meaning::Move(Kind::Inbox)),
         Verb::Spam => to(Kind::Spam),
-        Verb::Read if rows.iter().any(|row| row.row.unread) => Some(Meaning::Mark(Act::Read)),
-        Verb::Read => Some(Meaning::Mark(Act::Unread)),
-        Verb::Star if rows.iter().any(|row| !row.row.starred) => Some(Meaning::Mark(Act::Star)),
-        Verb::Star => Some(Meaning::Mark(Act::Unstar)),
+        // The way the key goes is the core's, so the key shown on Go To's row is the key that does it.
+        Verb::Read => {
+            let read = Held { have: rows.iter().filter(|row| !row.row.unread).count(), of: rows.len() };
+            Some(Meaning::Mark(if toggled(read) == Way::Add { Act::Read } else { Act::Unread }))
+        }
+        Verb::Star => {
+            let starred = Held { have: rows.iter().filter(|row| row.row.starred).count(), of: rows.len() };
+            Some(Meaning::Mark(if toggled(starred) == Way::Add { Act::Star } else { Act::Unstar }))
+        }
         Verb::DeleteForever => matches!(here, Some(Kind::Trash | Kind::Spam)).then_some(Meaning::Delete),
     }
 }
@@ -172,6 +221,19 @@ pub fn run(window: &MailWindow, verb: Verb) {
         Meaning::Move(kind) => move_to(window, groups, keys, To::System(kind), threads),
         Meaning::Delete => delete(window, groups, keys, threads),
     }
+}
+
+/// Sets `act` (Mark as Read or Unread, Star or Unstar) on the rows selected, whichever way they stand: Go To's rows
+/// for the two ways of a verb, each making every row selected match it (rule 5).
+pub fn set_mark(window: &MailWindow, act: Act) {
+    let Some((rows, places)) = window.with_list(|list| (list.selected(), list.places())) else { return };
+    let changed: Vec<FeedRow> = rows.iter().filter(|row| changes(act, row)).cloned().collect();
+    if changed.is_empty() {
+        return;
+    }
+    let groups = groups(&changed, &places);
+    let undo = opposite(act).map(|back| (groups.clone(), back));
+    mark(window, groups, act, undo);
 }
 
 /// Whether `act` changes `row`.

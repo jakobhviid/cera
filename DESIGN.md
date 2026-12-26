@@ -787,7 +787,10 @@ modifier, and Go To finds each by name.
 Settled with the maintainer on 2026-12-26, after Label As… was first built as a checklist with an Apply button and
 Shift+Return to turn a check: a form inside a palette, the opposite of what a palette is for. These rules hold for Go
 To, for every picker on its engine (Move to…, Label As…, and later Snooze Until…, Move to Calendar…, Add to Group…)
-and for the search field's suggestions, on both platforms. AGENTS.md makes them a hard rule.
+and for the search field's suggestions, on both platforms. AGENTS.md makes them a hard rule. The test and rules 1 to
+10 are the family's, and their source is Vox Nubis's `docs/palette.md`, section 2, "The rules every list on the engine
+follows" (the same author's app on the same engine), so Cera's text and Vox's stay one; a person's and an event's
+actions (rule 3's lists) and the search field (rule 11) are Cera's own applications of them.
 
 **What it is for.** Getting to a place, or doing something done often, in a few keystrokes, faster than the mouse
 (Vox Nubis's `docs/palette.md`): fast because what it returns is predictable, not because it holds everything. It is
@@ -796,33 +799,39 @@ also how a person learns the keys: every row shows its key, so the next time Go 
 **The test** every list and every change to one must pass: **from what is on the screen, can the person tell exactly
 what Enter will do, without remembering anything done earlier in the list?**
 
-1. **Enter is the only key that acts.** A click is the same as Enter. ↑ and ↓ (and Page Up, Page Down, Home, End)
-   move the highlight; Escape goes back a level, and at the top closes, the focus going back where it was; Backspace
-   in an empty field goes back a level too. No modifier changes what Enter does, and no other key acts: no
-   Shift+Return, no Tab for actions, nothing that is not on the screen.
+1. **Enter is the only key that acts on a row.** A click is the same as Enter. ↑ and ↓ (and Page Up, Page Down, Home,
+   End) move the highlight; Escape goes back a level, and at the top closes, the focus going back where it was;
+   Backspace in an empty field goes back a level too. No modifier changes what Enter does, and no other key acts on a
+   row: no Shift+Return, no ⌘Return or Ctrl+Return, no Tab or → for actions, no key that forgets a row, nothing that
+   is not on the screen. The keys that open Go To, switch it to another of its lists or close it (⌘K or Ctrl+K, ⇧⌘K or
+   Ctrl+Shift+K) do not act on a row and stay.
 2. **A row shows what Enter does.** No mark: Enter does it now ("Archive", "Go to Inbox", "Move to Receipts"). A title
    ending in "…": Enter opens a window that asks for more ("Snooze Until Custom…", "New Folder…"). A "›" at the row's
    end: Enter opens a list in the same place ("Move to…  ›" opens the folders; a person's row opens their actions).
-   Its kind (Mailbox, Folder, Label, Person, Event, Message, Command, Setting) is dim at the end, with its key.
+   Its kind (Mailbox, Folder, Label, Person, Event, Message, Command, Setting; Search on the last row, New on a
+   creation row) is dim at the end, with its key.
 3. **An object with one act people want most acts on Enter:** a place goes there, a command does itself, a message
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
    shows at the top which one it is (name and address, or title and time, so the right one of three Peters is
    picked), then its actions, each with its key, the most used first; typing filters them, so "pet", Enter, "wr",
    Enter writes to Peter. A person's actions: Show Mail, New Message, Show Contact, Edit Contact, New Event With,
    Copy Address (the window's own act first before anything is learned: Show Mail in Mail, Show Contact in
-   Contacts). An event's: Open, Join (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
+   Contacts). Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
+   matches are few; a mail account's contacts run to thousands, so Cera keeps no verb rows on people and opens their
+   actions instead (maintainer, 2026-12-27). An event's: Open, Join (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
    Mail, Email Attendees, Duplicate. At most about seven each; a new one is added here first.
 4. **Verbs on the selection are rows.** With mail selected, typing a folder's name gives "Move to Receipts" above
    "Go to Receipts", and a label's "Label As Travel"; with an event selected in Calendar, "Accept", "Move to Work";
    with a message selected, "New Event from Message". Commands that need a selection do not show without one.
 5. **A verb with an opposite** (Label As and Remove Label, Star and Unstar, Mark as Read and Mark as Unread) shows
-   the row that applies: on a selection where every row has the label, "Remove Label Travel"; where none has it,
-   "Label As Travel". Where some have it, both rows, each saying how many it changes ("adds to 3", "removes from 2"),
-   adding first. Enter makes every selected row match the row picked.
+   the row that applies and says which way it goes, never "Toggle": on a selection where every row has the label,
+   "Remove Label Travel"; where none has it, "Label As Travel". Where some have it, both rows, each saying how many
+   it changes ("adds to 3", "removes from 2"), adding first. Enter makes every selected row match the row picked. A
+   key that turns the verb both ways (⌘D or Ctrl+D for Star) shows only on the row it does as the selection stands.
 6. **No modes:** no checkboxes, no selecting several rows, no Apply or OK button, no key that changes what Enter does.
    Two things are two picks; learning makes the second a keystroke or two. A task that truly needs several items at
-   once (a message's recipients, a group's members) is not a palette list but a form with a token field, completed
-   by the same engine.
+   once (a message's recipients, the people a message is forwarded to, a group's members) is not a palette list but a
+   form with a token field, completed by the same engine.
 7. **Rows hold still.** What is searched is gathered as the list opens and ordered only by what is typed and what is
    learned; nothing that arrives later moves a row under the highlight. The first row is highlighted from the start,
    also before anything is typed, where the most used show.
@@ -830,17 +839,19 @@ what Enter will do, without remembering anything done earlier in the list?**
    text that cannot be read gives no row. Nothing acts on a guess the person cannot see.
 9. **A creation row** ("New Folder “Recipts”", "New Label “…”") shows only when nothing matches the text exactly,
    always last, saying what it makes.
-10. **Commands that do not apply are left out,** not dimmed; a row is dimmed only while it waits (offline), saying
-   why. Destructive commands are in, with the app's usual confirmation; everything that can be undone is undone with
+10. **Commands that do not apply are left out,** not dimmed; a row is dimmed only while it waits (offline, or an
+   account that must sign in again), saying why. Destructive commands are in, with the app's usual confirmation; everything that can be undone is undone with
    ⌘Z or Ctrl+Z and the toast, as from its button.
 11. **Searching mail is the search field's** (⇧⌘K, Ctrl+Shift+K): Return lists the results in the list, to be worked
-   through as any list; Go To's last row, "Search mail for “…”", hands its text to the field. The field's suggestions
+   through as any list; Go To's last row, "Search Mail for “…”" with the field's key, hands its text to the field, as
+   ⇧⌘K or Ctrl+Shift+K pressed in Go To does. The field's suggestions
    while typing (people, and messages already on this computer, Proton's below them later) follow these rules; Enter
    on a message opens it.
 
 **Go To is Vox Nubis's palette** (Vox Nubis's `docs/palette.md`, settled with the maintainer 2026-12-23), so the
-family's apps work alike, with the rules above where Cera goes further (the "›" lists in place of Vox's unmarked → and
-Tab for a row's actions, and Forget in Privacy in place of Ctrl+Delete on a row):
+family's apps work alike; the rules above hold for both (Vox's → and Tab for a row's actions, its ⌘Return on a row and
+its Ctrl+Delete to forget one are gone from the family: a row's actions are a "›" list or commands, and Forget is in
+Privacy):
 - ⌘K or Ctrl+K from every window; ⌘K again or Escape closes it and the focus goes back where it was.
 - One flat list, ranked by how well a row matches and how much it is picked; it learns per typed text, on this
   device only, with Forget in Privacy. A leading `>` shows commands alone; no other prefix.
@@ -865,7 +876,9 @@ Duplicate, Join); in Contacts for the selected cards (Add to Group, New Message,
 conversations or messages, as each account's Proton setting lists them), through the action queue, undone with ⌘Z or
 Ctrl+Z and the toast's Undo as any triage:
 - **Move to…** (⇧⌘M, Ctrl+Shift+M, the maintainer's habit; on GNOME also in the conversation's header bar and menu)
-  opens a field over the account's folders and the system places a move makes sense to from where the rows are
+  is Go To narrowed to one verb, its rows Go To's "Move to Receipts" (Move to Archive, Trash and Spam with the keys of
+  Archive, Move to Trash and Move to Spam); from Go To's "Move to…  ›" it opens in Go To's place, and Escape goes back.
+  It opens a field over the account's folders and the system places a move makes sense to from where the rows are
   (Inbox, Archive, Spam, Trash, never the rows' own place, and no Inbox or Spam for messages moved out of Sent, as
   Proton's apps), the most used first, ranked as Go To ranks. Type, Enter moves, Escape leaves with the focus back
   where it was; a move selects the next row. Before anything is used the person's folders come first, then Inbox,
@@ -876,7 +889,9 @@ Ctrl+Z and the toast's Undo as any triage:
 - **Label As…** (⌃⌘L, Ctrl+B; on GNOME also in the header bar and menu) the same over the labels, each row saying
   what Enter does to the rows selected (rule 5): "Label As Travel" where none has it, "Remove Label Travel" where all
   have it, both where some have it, each with how many it changes. Enter (or a click) does it, as one change with one
-  Undo, and closes; two labels are Ctrl+B twice. A label taken off the rows of its own list takes them out of it,
+  Undo, and closes; two labels are Ctrl+B twice. From Go To's "Label As…  ›" it opens in Go To's place. What each
+  row says is read from the store as it opens, so it holds after a change made a moment before. A label taken off
+  the rows of its own list takes them out of it,
   and the next row is selected. The last row is "New Label “…”", made and added.
 - **A selection spanning accounts** (decided by the coordinator, 2026-12-26, for the maintainer to confirm): folders
   and labels are offered merged by name, as the sidebar merges places, a name compared without case; each account's

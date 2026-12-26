@@ -17,10 +17,10 @@ use mail_common::models::{Conversation, Message};
 use mail_core_common::datatypes::{LabelType, LocalLabelId};
 use mail_core_common::models::Label;
 use mail_stash::UserDb;
+use mail_stash::orm::Model as _;
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, action_error, classify, sdk};
-use crate::pickers::Check;
 
 /// One thing done to messages. Places are [`crate::places::Place::id`]s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,32 +240,32 @@ impl OpenAccount {
         Ok(Pending { finished, id, failed, undo })
     }
 
-    /// Each label's state over the rows `ids` (conversations when `conversations`), from the store: a label on no row is
-    /// left out.
-    pub async fn label_checks(&self, conversations: bool, ids: &[u64]) -> Result<Vec<(u64, Check)>, MailError> {
-        // The SDK refuses an empty list rather than answering that no row has a label.
+    /// How many of the rows `ids` (conversations when `conversations`) have each label, from the store: a label on no
+    /// row is left out. One read of the store, no request to Proton, as Go To and Label As… open: the store has a
+    /// change of labels at once, while a list's rows may not show it.
+    pub async fn label_counts(&self, conversations: bool, ids: &[u64]) -> Result<Vec<(u64, usize)>, MailError> {
+        // The SDK's own readers refuse an empty list rather than answer that no row has a label.
         if ids.is_empty() {
             return Ok(Vec::new());
         }
         let tether = self.context().user_stash().connection();
-        let actions = if conversations {
-            let ids = ids.iter().map(|&id| LocalConversationId::from(id)).collect();
-            Conversation::available_label_as_actions(ids, &tether).await.map_err(sdk)?
+        let listed = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let labels: Vec<Vec<u64>> = if conversations {
+            Conversation::find(format!("WHERE deleted = 0 AND local_id IN ({listed})"), vec![], &tether)
+                .await
+                .map_err(sdk)?
+                .into_iter()
+                .map(|conversation| conversation.custom_labels.iter().map(|label| label.local_id.as_u64()).collect())
+                .collect()
         } else {
-            let ids = ids.iter().map(|&id| LocalMessageId::from(id)).collect();
-            Message::available_label_as_actions(ids, &tether).await.map_err(sdk)?
+            Message::find(format!("WHERE local_id IN ({listed})"), vec![], &tether)
+                .await
+                .map_err(sdk)?
+                .into_iter()
+                .map(|message| message.custom_labels.iter().map(|label| label.local_id.as_u64()).collect())
+                .collect()
         };
-        Ok(actions
-            .into_iter()
-            .filter_map(|action| {
-                let check = match action.is_selected {
-                    Some(true) => Check::All,
-                    Some(false) => return None,
-                    None => Check::Some,
-                };
-                Some((action.label_id.as_u64(), check))
-            })
-            .collect())
+        Ok(crate::goto::label_counts(labels.iter().map(Vec::as_slice)))
     }
 
     /// Labels the rows `ids` (conversations when `conversations`) listed in `shown_in` (0 for search results): adds each of

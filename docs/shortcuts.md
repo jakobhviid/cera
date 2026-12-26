@@ -101,7 +101,7 @@ means no key on purpose.
 | Archive | Ctrl+E | ⌃⌘A | Mail; Geary's Ctrl+K is Go To and Ctrl+A selects all; E is Gmail's and Superhuman's archive letter | verified (GNOME on the VM, 2026-12-26) |
 | Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |
 | Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row, the place picked most lately, marked Suggested; no ⌃⌘ on GNOME | verified (GNOME on the VM, 2026-12-26) |
-| Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules; in the picker Shift+Return turns a check, Return applies | GNOME verified (on the VM, 2026-12-26) |
+| Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules; each row says what Return does ("Label As Travel", "Remove Label Travel") | GNOME verified (on the VM, 2026-12-27) |
 | Snooze… | Ctrl+H | ⌃⌘H | new; Proton's snooze; H is Superhuman's; the HIG's Ctrl+H (replace) has no use in a list | unverified |
 | Mark as Read or Unread | Ctrl+U | ⇧⌘U | Geary; Mail (⌘U is underline) | verified |
 | Mark All as Read | Ctrl+Alt+Shift+C | ⌥⇧⌘C | Mail; GNOME the Mac's | unverified |
@@ -205,16 +205,19 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 ### Go To and pickers
 
+Return is the only key that acts on a row, and a click is the same (DESIGN.md, "What Go To is for, and its rules",
+rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that forgets a row (Forget is in Privacy).
+
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Open; close | Ctrl+K; Ctrl+K or Escape | ⌘K; ⌘K or Escape | Vox Nubis | unverified |
+| Open; close | Ctrl+K; Ctrl+K or Escape | ⌘K; ⌘K or Escape | Vox Nubis | GNOME verified (VM, 2026-12-27) |
 | Commands only | type `>` | type `>` | Vox Nubis | unverified |
-| Move; choose | Up, Down; Return | ↑, ↓; Return | Vox Nubis | unverified |
-| A row's actions; back | Tab or Right; Shift+Tab or Left | Tab or →; ⇧Tab or ← | Vox Nubis | unverified |
-| Forget a row shown before typing | Ctrl+Delete | as Vox Nubis's Mac | Vox Nubis | unverified |
-| Message mode; back to Go To | Ctrl+Shift+K; BackSpace in the empty field | ⇧⌘K; ⌫ in the empty field | Vox Nubis | unverified |
-| Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | unverified |
-| Label As…: check labels, apply | Space checks the row, Return applies | Space, Return | new | unverified |
+| Move the highlight | Up, Down, Page Up, Page Down, Home, End | ↑, ↓, Page Up, Page Down, Home, End | rule 1 | GNOME verified (VM, 2026-12-27) |
+| Do the row | Return or a click | Return or a click | rule 1 | GNOME verified (VM, 2026-12-27) |
+| Open a "›" list (a person's actions, Move to…, Label As…); back | Return; Escape, BackSpace in the empty field, or the back button | Return; Escape or ⌫ in the empty field | rules 1 and 2 | GNOME verified (VM, 2026-12-27) |
+| Hand the text to the search field | Ctrl+Shift+K, or the last row | ⇧⌘K, or the last row | rule 11; in Mail the field is message mode | GNOME verified (VM, 2026-12-27) |
+| Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | GNOME verified (VM, 2026-12-27) |
+| Label As…: add or take off a label | type, Return on "Label As Travel" or "Remove Label Travel"; Escape | the same | rule 5 | GNOME verified (VM, 2026-12-27) |
 | Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | unverified |
 
 ## 3. Clash check
@@ -249,7 +252,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Geary's Ctrl+Space (Remove Formatting) switches input methods on many setups; ⌃Space switches input sources on the Mac | Remove Formatting on Ctrl+Shift+Y and ⇧⌘Y, Thunderbird's other key for it |
 | Gmail's Ctrl+Shift+7 and Ctrl+Shift+8 (lists): with Shift held the key types another character ("&", "/"), which GTK's shortcut triggers do not match, so `<Control><Shift>7` never fires | The composer's body knows them by the key that types the digit at any level, on any layout (the keypad's too) |
 | Gmail's Ctrl+\ (Remove Formatting) needs AltGr on Danish and German layouts | Not bound; Ctrl+Shift+Y |
-| Ctrl+Delete and Ctrl+BackSpace delete a word in text | Card and event deletion is Delete with the list or grid focused; Go To's forget key acts only on a row shown before typing |
+| Ctrl+Delete and Ctrl+BackSpace delete a word in text | Card and event deletion is Delete with the list or grid focused; Go To has no key that forgets a row (Forget is in Privacy) |
 | NSTextView's Emacs keys (⌃A, ⌃E, ⌃K, ⌃H and others) | No ⌃ with a letter on the Mac, only ⌃⌘ |
 | ⌥⌘C is Apple's Copy Style in rich text | No Show Cc key on the Mac; Cc always shows, as in Mail |
 | ⌘[ and ⌘] indent in Mail's composer; ⌘← and ⌘→ move the caret | Contacts' card keys only in Contacts; Calendar's period keys only with the grid focused |
@@ -285,7 +288,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | the same |
 | Extend the selection; all; none | Shift+arrows, Ctrl+click; Ctrl+A; Escape | ⇧ arrows, ⌘-click; ⌘A; Escape | none |
 | Open; back | Return; Escape | Return; Escape | Return opens a message's menu in Vox |
-| Open in its own window; close it | Ctrl+O; Ctrl+W | ⌘O; ⌘W | ⌘Return on a row (Vox's Mac) |
+| Open in its own window; close it | Ctrl+O; Ctrl+W | ⌘O; ⌘W | Open in New Window, a command (Vox dropped ⌘Return on a palette row on 2026-12-27: a modifier on Return) |
 | Person pane or inspector | Ctrl+Alt+I | ⌥⌘I | F9; ⌥⌘I |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3; ⌘0 Mail | ⌘0 main window (Mac) |
 | The app's windows in turn | the Shell's Super+` and Alt+` | the system's ⌘` | the same |
@@ -329,6 +332,10 @@ Plasma's sources, and Apple's pages; links at the end.
 19. **Composer:** Numbered and Bulleted List on Ctrl+Shift+7, Ctrl+Shift+8 (Gmail's) and Remove Formatting on
     Ctrl+Shift+Y (Thunderbird's), from the composer's review (`docs/design/review-composer.md`); Remove Formatting
     had no key.
+20. **Go To and the pickers** (DESIGN.md, "What Go To is for, and its rules", 2026-12-26; `docs/design/review-goto.md`):
+    Label As's Shift+Return (turn a check) and Space removed with its checks and Apply; Tab and Right for a row's
+    actions, Ctrl+Delete to forget a row and Vox's ⌘Return on a row removed (rule 1); Home and End move the highlight;
+    Ctrl+K closes Go To, Ctrl+Shift+K hands its text to the search field.
 
 ## 6. Open points
 

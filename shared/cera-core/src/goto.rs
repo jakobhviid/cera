@@ -1,0 +1,470 @@
+//! What Go To and every list on its engine show, row by row (DESIGN.md, "What Go To is for, and its rules"; Vox
+//! Nubis's `docs/palette.md`, section 2): the one row type both apps draw, the rows a selection gives for a verb with
+//! an opposite, the creation row's condition, a person's actions, and the last row that hands its text to the search
+//! field. The windows draw these and rank them with `quickpick`; what a row says Enter does is decided here, so GNOME
+//! and the Mac cannot disagree.
+//!
+//! **The test** for every row: from what is on the screen, can the person tell exactly what Enter will do, without
+//! remembering anything done earlier in the list?
+
+use quickpick::{Entry, Kind as EntryKind};
+
+use crate::commands::{Platform, definition};
+use crate::pickers::{LabelChange, LabelTarget, Target, fold_name};
+use crate::places::Kind as PlaceKind;
+
+/// What a row is, said dimly at its end (rule 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Mailbox,
+    Folder,
+    Label,
+    Person,
+    Event,
+    Message,
+    Command,
+    Setting,
+    /// The last row, which hands the text to the search field (rule 11).
+    Search,
+    /// A creation row (rule 9).
+    New,
+}
+
+impl RowKind {
+    /// The word shown at the row's end.
+    pub fn word(self) -> &'static str {
+        match self {
+            RowKind::Mailbox => "Mailbox",
+            RowKind::Folder => "Folder",
+            RowKind::Label => "Label",
+            RowKind::Person => "Person",
+            RowKind::Event => "Event",
+            RowKind::Message => "Message",
+            RowKind::Command => "Command",
+            RowKind::Setting => "Setting",
+            RowKind::Search => "Search",
+            RowKind::New => "New",
+        }
+    }
+}
+
+/// One row of Go To or a picker. **A row has exactly one act, Enter's (a click is the same), and no state of its
+/// own** (rules 1, 2 and 6): what Enter does is in its title, with "…" when Enter opens a window that asks for more
+/// and [`Row::opens`] when Enter opens a list in the same place. There is no check, toggle or selection here, and one
+/// must not be added: a list that needs one is a form with a token field, not a palette list (rule 6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// The same in every run, for what is learned: `place:`, `cmd:`, `move:`, `add:`, `remove:`, `person:`, ...
+    pub id: String,
+    /// What Enter does: "Archive", "Go to Inbox", "Label As Travel", "Move to…".
+    pub title: String,
+    /// The second line: how many rows the act changes, the folders a folder is inside, a person's address.
+    pub detail: Option<String>,
+    pub kind: RowKind,
+    /// The key that does the same from the window, in the platform's notation (a GTK accelerator, a Mac key
+    /// equivalent), so the next time Go To is not needed. Only the key that does exactly this row.
+    pub key: Option<String>,
+    /// Enter opens a list in the same place, marked "›" at the row's end (rule 2).
+    pub opens: bool,
+    /// A verb on the selection: ranked as a command, and listed by a leading `>`.
+    pub verb: bool,
+    /// Matched as the title is, never shown: a place's or a label's name alone, so "trav" finds "Label As Travel".
+    pub name: Option<String>,
+    /// A few words people type for it, matched as word starts.
+    pub aliases: Vec<String>,
+    /// Asks first, so never shown before anything is typed.
+    pub destructive: bool,
+    /// How many coarse tiers lower it ranks: a place with a move of the same name ranks below the move.
+    pub rank_offset: u8,
+}
+
+impl Row {
+    pub fn new(id: impl Into<String>, kind: RowKind, title: impl Into<String>) -> Self {
+        Row {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            kind,
+            key: None,
+            opens: false,
+            verb: false,
+            name: None,
+            aliases: Vec::new(),
+            destructive: false,
+            rank_offset: 0,
+        }
+    }
+
+    pub fn detail(mut self, detail: Option<String>) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    pub fn key(mut self, key: Option<String>) -> Self {
+        self.key = key;
+        self
+    }
+
+    pub fn opens(mut self) -> Self {
+        self.opens = true;
+        self
+    }
+
+    pub fn verb(mut self) -> Self {
+        self.verb = true;
+        self
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn aliases<S: Into<String>>(mut self, aliases: impl IntoIterator<Item = S>) -> Self {
+        self.aliases = aliases.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+
+    pub fn rank_offset(mut self, offset: u8) -> Self {
+        self.rank_offset = offset;
+        self
+    }
+
+    /// The engine's entry for ranking it.
+    pub fn entry(&self) -> Entry {
+        let kind = match self.kind {
+            _ if self.verb => EntryKind::Command,
+            RowKind::Command | RowKind::Search | RowKind::New => EntryKind::Command,
+            RowKind::Setting => EntryKind::Setting,
+            _ => EntryKind::Place,
+        };
+        let entry = Entry::new(self.id.clone(), kind, self.title.clone())
+            .aliases(self.aliases.iter().cloned())
+            .shortcut(self.key.clone())
+            .destructive(self.destructive)
+            .rank_offset(self.rank_offset);
+        let entry = match &self.name {
+            Some(name) => entry.other_title(name.clone()),
+            None => entry,
+        };
+        match &self.detail {
+            Some(detail) if self.kind == RowKind::Person || matches!(self.kind, RowKind::Mailbox | RowKind::Folder) => {
+                entry.detail(detail.clone()).terms([detail.clone()])
+            }
+            Some(detail) => entry.detail(detail.clone()),
+            None => entry,
+        }
+    }
+
+    /// What a screen reader says for the row: its title, its second line, its kind, its key as the window shows it
+    /// (`key_label`), and the mark (as Vox's rule 2 has it: "Anna Berg, Person, opens a list").
+    pub fn spoken(&self, key_label: Option<&str>) -> String {
+        let mark = self.opens.then_some("opens a list");
+        [Some(self.title.as_str()), self.detail.as_deref(), Some(self.kind.word()), key_label, mark]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// How many of the rows selected have something: a label, a star, being read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub have: usize,
+    pub of: usize,
+}
+
+/// Which way a verb with an opposite goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Label As, Star, Mark as Read.
+    Add,
+    /// Remove Label, Unstar, Mark as Unread.
+    Remove,
+}
+
+/// The rows a verb with an opposite shows over a selection (rule 5), each with how many rows it changes: adding where
+/// no row has it, removing where every row has it, both where some have it, adding first. Enter on either makes every
+/// selected row match it.
+pub fn ways(held: Held) -> Vec<(Way, usize)> {
+    let have = held.have.min(held.of);
+    match (have, held.of) {
+        (_, 0) => Vec::new(),
+        (0, of) => vec![(Way::Add, of)],
+        (have, of) if have == of => vec![(Way::Remove, of)],
+        (have, of) => vec![(Way::Add, of - have), (Way::Remove, have)],
+    }
+}
+
+/// What a key that turns a verb both ways does (Ctrl+D, Ctrl+U): adds while any row lacks it, else removes. The row it
+/// does is the one that shows the key.
+pub fn toggled(held: Held) -> Way {
+    if held.have < held.of { Way::Add } else { Way::Remove }
+}
+
+/// The second line of a verb's row: how many rows it changes, when more than one row is selected.
+fn changes(of: usize, words: String) -> Option<String> {
+    (of > 1).then_some(words)
+}
+
+/// Go To's and Label As…'s rows for the labels offered (`targets`, with how many of the `of` rows selected have each):
+/// "Label As Travel" where no row has it, "Remove Label Travel" where every row has it, both where some have it, each
+/// saying how many it changes. Their IDs are `add:` or `remove:` and the label's key ([`label_pick`]).
+pub fn label_rows(targets: &[LabelTarget], of: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for target in targets {
+        for (way, count) in ways(Held { have: target.have, of }) {
+            let (id, title, words) = match way {
+                Way::Add => (format!("add:{}", target.key), format!("Label As {}", target.name), format!("adds to {count}")),
+                Way::Remove => {
+                    (format!("remove:{}", target.key), format!("Remove Label {}", target.name), format!("removes from {count}"))
+                }
+            };
+            rows.push(Row::new(id, RowKind::Label, title).detail(changes(of, words)).name(target.name.clone()).verb());
+        }
+    }
+    rows
+}
+
+/// The label and the way of a label row's ID.
+pub fn label_pick(id: &str) -> Option<(Way, &str)> {
+    if let Some(key) = id.strip_prefix("add:") {
+        return Some((Way::Add, key));
+    }
+    id.strip_prefix("remove:").map(|key| (Way::Remove, key))
+}
+
+/// What a label row does in each account: the label added to every row selected, or taken from every row. Every other
+/// label stays as it is.
+pub fn label_change(target: &LabelTarget, way: Way) -> Vec<(usize, LabelChange)> {
+    target
+        .each
+        .iter()
+        .map(|&(account, id)| {
+            let change = match way {
+                Way::Add => LabelChange { add: vec![id], remove: Vec::new() },
+                Way::Remove => LabelChange { add: Vec::new(), remove: vec![id] },
+            };
+            (account, change)
+        })
+        .collect()
+}
+
+/// Go To's and Move to…'s rows for where the rows selected can go: "Move to Receipts", "in Work" under a folder inside
+/// another; Move to Archive, Trash and Spam with the keys of the commands that do the same on `platform` (Archive,
+/// Move to Trash, Move to Spam: a target is offered only where the rows are not, so the key does the move). Their IDs
+/// are `move:` and the target's key.
+pub fn move_rows(targets: &[Target], platform: Platform) -> Vec<Row> {
+    targets
+        .iter()
+        .map(|target| {
+            let kind = if target.kind == PlaceKind::Folder { RowKind::Folder } else { RowKind::Mailbox };
+            let within = (!target.within.is_empty()).then(|| format!("in {}", target.within.join(" ▸ ")));
+            let command = match target.kind {
+                PlaceKind::Archive => Some("archive"),
+                PlaceKind::Trash => Some("trash"),
+                PlaceKind::Spam => Some("spam"),
+                _ => None,
+            };
+            let key = command.and_then(definition).and_then(|command| command.key(platform));
+            Row::new(format!("move:{}", target.key), kind, format!("Move to {}", target.name))
+                .detail(within)
+                .key(key)
+                .name(target.name.clone())
+                .verb()
+        })
+        .collect()
+}
+
+/// A place's row in Go To: "Go to Receipts", found by its name; `whose` (the account, in a list of several) under it.
+pub fn place_row(key: &str, name: &str, kind: Option<PlaceKind>, whose: Option<&str>) -> Row {
+    let kind = match kind {
+        Some(PlaceKind::Folder) => RowKind::Folder,
+        Some(PlaceKind::Label) => RowKind::Label,
+        _ => RowKind::Mailbox,
+    };
+    Row::new(format!("place:{key}"), kind, format!("Go to {name}")).name(name).detail(whose.map(str::to_owned))
+}
+
+/// What a creation row makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Creates {
+    Folder,
+    Label,
+}
+
+/// The creation row for `typed` (rule 9): "New Folder “Recipts”", only when no name offered (`names`) is the text
+/// typed, compared as [`fold_name`] does; the caller puts it last. Its ID is `new:`.
+pub fn creation<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>, creates: Creates) -> Option<Row> {
+    let words = typed.trim();
+    if words.is_empty() || names.into_iter().any(|name| fold_name(name) == fold_name(words)) {
+        return None;
+    }
+    let what = match creates {
+        Creates::Folder => "New Folder",
+        Creates::Label => "New Label",
+    };
+    Some(Row::new("new:", RowKind::New, format!("{what} “{words}”")))
+}
+
+/// A person's row in Go To: their name (or address), the address under it, and "›": Enter opens their actions
+/// (rule 3). Its ID is `person:` and the address.
+pub fn person_row(name: &str, address: &str) -> Row {
+    let title = if name.trim().is_empty() { address } else { name };
+    Row::new(format!("person:{address}"), RowKind::Person, title)
+        .detail(Some(address.to_owned()))
+        .aliases([address.to_owned()])
+        .opens()
+}
+
+/// The window a person's actions are offered from: its own act comes first before anything is learned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    Mail,
+}
+
+/// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, Copy Address.
+/// Show Contact, Edit Contact and New Event With come with the Contacts and Calendar windows. Their IDs are `act:` and
+/// the action's name; none has a key of its own (Ctrl+N is a new message to no one).
+pub fn person_actions(window: Window) -> Vec<Row> {
+    match window {
+        Window::Mail => vec![
+            Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search"]),
+            Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]),
+            Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]),
+        ],
+    }
+}
+
+/// Go To's last row for what is typed (rule 11): "Search Mail for “…”", which hands the text to the search field and
+/// lists the results there; `key` the search field's key. None for nothing typed. Its ID is `search:`.
+pub fn search_row(typed: &str, key: Option<String>) -> Option<Row> {
+    let words = typed.trim();
+    (!words.is_empty()).then(|| Row::new("search:", RowKind::Search, format!("Search Mail for “{words}”")).key(key))
+}
+
+/// How many of the rows have each label: the labels on each row (`rows`), counted per label, in the order first met.
+pub fn label_counts<'a>(rows: impl IntoIterator<Item = &'a [u64]>) -> Vec<(u64, usize)> {
+    let mut counts: Vec<(u64, usize)> = Vec::new();
+    for labels in rows {
+        for label in labels {
+            match counts.iter_mut().find(|(known, _)| known == label) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((*label, 1)),
+            }
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(name: &str, have: usize) -> LabelTarget {
+        LabelTarget {
+            key: format!("label:{}", name.to_lowercase()),
+            name: name.into(),
+            color: None,
+            have,
+            each: vec![(0, 30), (1, 130)],
+        }
+    }
+
+    fn shown(rows: &[Row]) -> Vec<(&str, Option<&str>)> {
+        rows.iter().map(|row| (row.title.as_str(), row.detail.as_deref())).collect()
+    }
+
+    #[test]
+    fn a_verb_with_an_opposite_shows_the_way_that_applies_adding_first() {
+        assert_eq!(ways(Held { have: 0, of: 5 }), [(Way::Add, 5)], "none has it");
+        assert_eq!(ways(Held { have: 5, of: 5 }), [(Way::Remove, 5)], "all have it");
+        assert_eq!(ways(Held { have: 2, of: 5 }), [(Way::Add, 3), (Way::Remove, 2)], "some: both, adding first");
+        assert!(ways(Held { have: 0, of: 0 }).is_empty(), "nothing selected");
+        assert_eq!(toggled(Held { have: 2, of: 5 }), Way::Add, "the toggle key adds while any row lacks it");
+        assert_eq!(toggled(Held { have: 5, of: 5 }), Way::Remove);
+    }
+
+    #[test]
+    fn label_rows_say_which_way_and_how_many() {
+        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 1)), [("Label As Travel", None)], "one row: no count");
+        assert_eq!(shown(&label_rows(&[target("Travel", 1)], 1)), [("Remove Label Travel", None)]);
+        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 3)), [("Label As Travel", Some("adds to 3"))]);
+        assert_eq!(shown(&label_rows(&[target("Travel", 3)], 3)), [("Remove Label Travel", Some("removes from 3"))]);
+        let some = label_rows(&[target("Travel", 2), target("Bills", 0)], 5);
+        assert_eq!(
+            shown(&some),
+            [("Label As Travel", Some("adds to 3")), ("Remove Label Travel", Some("removes from 2")), ("Label As Bills", Some("adds to 5"))]
+        );
+        assert_eq!(label_pick(&some[1].id), Some((Way::Remove, "label:travel")));
+        assert_eq!(label_pick(&some[0].id), Some((Way::Add, "label:travel")));
+        assert!(some.iter().all(|row| row.verb && !row.opens && row.name.is_some()));
+    }
+
+    #[test]
+    fn a_label_row_changes_that_label_alone_in_every_account() {
+        let travel = target("Travel", 1);
+        assert_eq!(
+            label_change(&travel, Way::Add),
+            [(0, LabelChange { add: vec![30], remove: vec![] }), (1, LabelChange { add: vec![130], remove: vec![] })]
+        );
+        assert_eq!(label_change(&travel, Way::Remove)[1].1, LabelChange { add: vec![], remove: vec![130] });
+    }
+
+    #[test]
+    fn the_creation_row_shows_only_without_an_exact_match() {
+        let names = ["Receipts", "Work"];
+        let row = creation("Recipts", names, Creates::Folder).expect("no folder of that name");
+        assert_eq!(row.title, "New Folder “Recipts”");
+        assert_eq!(row.kind, RowKind::New);
+        assert!(creation(" receipts ", names, Creates::Folder).is_none(), "an exact match, case and spaces aside");
+        assert!(creation("  ", names, Creates::Label).is_none(), "nothing typed");
+        assert_eq!(creation("Rec", names, Creates::Label).expect("a prefix is not a match").title, "New Label “Rec”");
+    }
+
+    #[test]
+    fn a_person_opens_their_actions_and_the_window_s_own_comes_first() {
+        let peter = person_row("Peter Berg", "peter@example.org");
+        assert!(peter.opens, "a person has no one act people want most");
+        assert_eq!(peter.detail.as_deref(), Some("peter@example.org"), "which Peter");
+        assert_eq!(peter.spoken(None), "Peter Berg, peter@example.org, Person, opens a list");
+        assert_eq!(person_row("", "a@example.org").title, "a@example.org");
+        let actions = person_actions(Window::Mail);
+        let titles: Vec<&str> = actions.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Show Mail", "New Message", "Copy Address"]);
+        assert!(actions.iter().all(|row| !row.opens && row.key.is_none()), "each does itself; none has a key that would do it");
+    }
+
+    #[test]
+    fn places_say_go_to_and_moves_say_move_to() {
+        let row = place_row("folder:1", "Receipts", Some(PlaceKind::Folder), None);
+        assert_eq!((row.title.as_str(), row.kind, row.name.as_deref()), ("Go to Receipts", RowKind::Folder, Some("Receipts")));
+        let target = Target {
+            key: "folder:work/clients".into(),
+            name: "Clients".into(),
+            within: vec!["Work".into()],
+            kind: PlaceKind::Folder,
+            color: None,
+            each: vec![(0, 21)],
+        };
+        let archive = Target { key: "archive".into(), name: "Archive".into(), within: vec![], kind: PlaceKind::Archive, color: None, each: vec![(0, 3)] };
+        let rows = move_rows(&[target, archive], Platform::Linux);
+        assert_eq!(shown(&rows), [("Move to Clients", Some("in Work")), ("Move to Archive", None)]);
+        assert_eq!(rows[0].entry().kind, EntryKind::Command, "a verb, listed by `>`");
+        assert_eq!((rows[0].key.as_deref(), rows[1].key.as_deref()), (None, Some("<Control>e")), "Archive's key does the same");
+        assert!(search_row(" ", None).is_none());
+        assert_eq!(search_row("anna", Some("<Control><Shift>k".into())).expect("a row").title, "Search Mail for “anna”");
+    }
+
+    #[test]
+    fn labels_are_counted_over_the_rows() {
+        let rows: [&[u64]; 3] = [&[30, 31], &[30], &[]];
+        assert_eq!(label_counts(rows), [(30, 2), (31, 1)]);
+    }
+}

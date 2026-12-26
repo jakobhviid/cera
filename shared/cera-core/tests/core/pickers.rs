@@ -1,4 +1,4 @@
-//! Move to… and Label As… (`cera_core::pickers`, `OpenAccount::label_checks`, `OpenAccount::label_as`) against a fake
+//! Move to… and Label As… (`cera_core::pickers`, `OpenAccount::label_counts`, `OpenAccount::label_as`) against a fake
 //! Proton: the targets read from the store, labels added and taken off as one change with the rest left alone, taken
 //! back whole, and a new folder made and moved into.
 
@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use cera_core::actions::Act;
 use cera_core::core::OpenAccount;
-use cera_core::pickers::{Check, Touched, colour_for, label_changes, label_targets, move_targets, named, AccountLabels};
+use cera_core::goto::{Way, label_change, label_pick, label_rows};
+use cera_core::pickers::{Touched, colour_for, label_targets, move_targets, named, AccountLabels};
 use cera_core::places::Kind;
 use crate::common::{FakeProton, mock_event, quiet_event};
 use mail_api::services::proton::common::ConversationId;
@@ -138,63 +139,67 @@ async fn wait_for(fake: &FakeProton, unlabel: bool, count: usize) {
     }
 }
 
-/// Each label's name and state over `ids`.
-async fn checks(account: &OpenAccount, ids: &[u64]) -> Vec<(String, Check)> {
+/// How many of `ids` have each label, by name.
+async fn counts(account: &OpenAccount, ids: &[u64]) -> Vec<(String, usize)> {
     let places = account.places().await.expect("the places");
-    let checks = account.label_checks(true, ids).await.expect("the states");
-    let mut named: Vec<(String, Check)> = checks
+    let counts = account.label_counts(true, ids).await.expect("the counts");
+    let mut named: Vec<(String, usize)> = counts
         .into_iter()
-        .map(|(id, check)| (places.labels.iter().find(|label| label.id == id).expect("a label").name.clone(), check))
+        .map(|(id, count)| (places.labels.iter().find(|label| label.id == id).expect("a label").name.clone(), count))
         .collect();
     named.sort_by(|left, right| left.0.cmp(&right.0));
     named
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn labels_are_added_and_taken_off_and_the_rest_left_alone() {
+async fn a_label_row_adds_or_takes_off_its_label_and_leaves_the_rest_alone() {
     let fake = two_labelled_threads().await;
     proton_labels(&fake).await;
     let (_core, account) = fake.sign_in().await;
     let threads = account.threads(10, WAIT).await.expect("the threads");
     let ids: Vec<u64> = threads.iter().map(|thread| thread.id).collect();
     assert_eq!(ids.len(), 2);
-    assert_eq!(checks(&account, &ids).await, [("Bills".to_owned(), Check::All), ("Later".to_owned(), Check::Some)]);
-    assert!(account.label_checks(true, &[]).await.expect("nothing selected").is_empty(), "no request of the SDK's that fails");
+    assert_eq!(counts(&account, &ids).await, [("Bills".to_owned(), 2), ("Later".to_owned(), 1)]);
+    assert!(account.label_counts(true, &[]).await.expect("nothing selected").is_empty(), "no request of the SDK's that fails");
 
-    // The picker's merge over one account, Travel turned on and Bills off, Later left as it was.
+    // The rows over both threads: Travel on none, Later on one, Bills on both.
     let places = account.places().await.expect("the places");
-    let states = account.label_checks(true, &ids).await.expect("the states");
-    let targets = label_targets(&[AccountLabels { account: 0, labels: &places.labels, checks: &states }]);
-    let chosen: Vec<Check> = targets
-        .iter()
-        .map(|target| match target.name.as_str() {
-            "Travel" => Check::All,
-            "Bills" => Check::None,
-            _ => target.check,
-        })
-        .collect();
-    assert_eq!(targets.len(), 3);
-    let changes = label_changes(&targets, &chosen);
-    let [(0, change)] = changes.as_slice() else { panic!("one account's change: {changes:?}") };
+    let held = account.label_counts(true, &ids).await.expect("the counts");
+    let targets = label_targets(&[AccountLabels { account: 0, labels: &places.labels, counts: &held }]);
+    let rows = label_rows(&targets, ids.len());
+    let mut titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+    let later = titles.iter().position(|title| *title == "Label As Later");
+    assert_eq!(later.map(|at| titles[at + 1]), Some("Remove Label Later"), "a label on some rows: both, adding first");
+    titles.sort_unstable();
+    assert_eq!(titles, ["Label As Later", "Label As Travel", "Remove Label Bills", "Remove Label Later"]);
 
+    // Enter on "Remove Label Bills": one change, Bills off both, the rest left as they are.
+    let bills_row = rows.iter().find(|row| row.title == "Remove Label Bills").expect("Bills");
+    let (way, key) = label_pick(&bills_row.id).expect("a label row");
+    assert_eq!(way, Way::Remove);
+    let bills = targets.iter().find(|target| target.key == key).expect("Bills");
+    let changes = label_change(bills, way);
+    let [(0, change)] = changes.as_slice() else { panic!("one account's change: {changes:?}") };
     let inbox = account.system_place(Kind::Inbox).await.expect("the store").expect("an inbox");
     let mut pending = account.label_as(true, inbox, &ids, &change.add, &change.remove).await.expect("labelled");
     let take_back = pending.take_back().expect("a change of labels is taken back");
-    assert_eq!(
-        checks(&account, &ids).await,
-        [("Later".to_owned(), Check::Some), ("Travel".to_owned(), Check::All)],
-        "the store has it before Proton answers"
-    );
+    assert_eq!(counts(&account, &ids).await, [("Later".to_owned(), 1)], "the store has it before Proton answers");
     pending.done(WAIT).await.expect("Proton has it");
     let both = vec!["c-1".to_owned(), "c-2".to_owned()];
-    assert_eq!(asked(&fake, false).await, [("l-travel".to_owned(), both.clone())]);
     assert_eq!(asked(&fake, true).await, [("l-bills".to_owned(), both.clone())], "Later is not taken off First");
+    assert!(asked(&fake, false).await.is_empty(), "nothing added");
 
     account.take_back(take_back).await.expect("taken back");
-    assert_eq!(checks(&account, &ids).await, [("Bills".to_owned(), Check::All), ("Later".to_owned(), Check::Some)]);
-    wait_for(&fake, true, 4).await;
-    wait_for(&fake, false, 4).await;
-    assert_eq!(asked(&fake, false).await, [("l-bills".to_owned(), both.clone()), ("l-travel".to_owned(), both.clone())]);
+    assert_eq!(counts(&account, &ids).await, [("Bills".to_owned(), 2), ("Later".to_owned(), 1)]);
+    wait_for(&fake, false, 2).await;
+    assert_eq!(asked(&fake, false).await, [("l-bills".to_owned(), both.clone())]);
+
+    // Enter on "Label As Later": added where it was not, kept where it was.
+    let later = targets.iter().find(|target| target.name == "Later").expect("Later");
+    let changes = label_change(later, Way::Add);
+    let [(0, change)] = changes.as_slice() else { panic!("one account's change: {changes:?}") };
+    account.label_as(true, inbox, &ids, &change.add, &change.remove).await.expect("labelled").done(WAIT).await.expect("Proton has it");
+    assert_eq!(counts(&account, &ids).await, [("Bills".to_owned(), 2), ("Later".to_owned(), 2)]);
 
     let nothing = account.label_as(true, inbox, &ids, &[], &[]).await.expect("nothing to do");
     nothing.done(WAIT).await.expect("nothing queued");
