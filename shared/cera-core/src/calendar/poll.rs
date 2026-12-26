@@ -1,0 +1,142 @@
+//! Keeping the calendar's store current (ARCHITECTURE.md, "Calendar"; PRINCIPLES.md, 12 and 13): each calendar's
+//! change log asked at the mail loop's pace while a window in use shows the calendar, every five minutes otherwise,
+//! all on one timer; and a watch on the store that rings after each change to the events kept, so a window reads its
+//! range again. A calendar no view has read yet is never asked.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use mail_stash::stash::WatcherHandle;
+use sqlite_watcher::watcher::TableObserver;
+
+use super::store;
+use crate::core::{EVENT_INTERVAL, OpenAccount};
+use crate::mail::{MailError, sdk};
+
+/// How often a calendar no window in use shows is asked for its changes: kept current for its reminders, more slowly.
+pub const KEPT_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// When each calendar's change log is asked next.
+#[derive(Debug, Default)]
+pub struct PollPlan {
+    shown: HashSet<String>,
+    in_use: bool,
+    asked: HashMap<String, Instant>,
+}
+
+impl PollPlan {
+    /// The calendars a window shows, and whether a window is in use (on screen and not left behind).
+    pub fn show(&mut self, calendars: impl IntoIterator<Item = String>, in_use: bool) {
+        self.shown = calendars.into_iter().collect();
+        self.in_use = in_use;
+    }
+
+    fn interval(&self, calendar: &str) -> Duration {
+        if self.in_use && self.shown.contains(calendar) { EVENT_INTERVAL } else { KEPT_INTERVAL }
+    }
+
+    fn due_in(&self, calendar: &str, now: Instant) -> Duration {
+        self.asked.get(calendar).map_or(Duration::ZERO, |asked| (*asked + self.interval(calendar)).saturating_duration_since(now))
+    }
+
+    /// The calendars due at `now`: never asked, or asked their interval ago.
+    pub fn due(&self, calendars: &[String], now: Instant) -> Vec<String> {
+        calendars.iter().filter(|calendar| self.due_in(calendar, now).is_zero()).cloned().collect()
+    }
+
+    /// Notes that `calendar` was asked at `at`, whether or not Proton answered, so a failing ask waits its turn.
+    pub fn asked(&mut self, calendar: &str, at: Instant) {
+        self.asked.insert(calendar.to_owned(), at);
+    }
+
+    /// How long the timer sleeps before the next calendar is due: zero when one is due now. Calendars on the same
+    /// interval come due together, so they are asked on the same wake.
+    pub fn wait(&self, calendars: &[String], now: Instant) -> Duration {
+        calendars.iter().map(|calendar| self.due_in(calendar, now)).min().unwrap_or(KEPT_INTERVAL)
+    }
+}
+
+impl OpenAccount {
+    /// Asks the change log of each of `calendars` that `plan` says is due, and says whether anything changed.
+    pub async fn poll_due(&self, plan: &mut PollPlan, calendars: &[String]) -> Result<bool, MailError> {
+        let now = Instant::now();
+        let mut changed = false;
+        for calendar in plan.due(calendars, now) {
+            plan.asked(&calendar, now);
+            changed |= self.poll_calendar(&calendar).await?;
+        }
+        Ok(changed)
+    }
+
+    /// A watch on the calendar's store: rings after each change to the events kept (a poll, Cera's own change, a
+    /// range fetched), so a window reads its range again. Dropping it stops it.
+    pub async fn watch_calendar_store(&self) -> Result<WatcherHandle, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        store::tables(&mut tether).await?;
+        self.context()
+            .user_stash()
+            .subscribe_to(|sender| {
+                let ring = move || {
+                    // A watch whose window went away has no one to tell.
+                    let _ = sender.send(());
+                };
+                Box::new(EventsTable { ring: Box::new(ring) }) as Box<dyn TableObserver>
+            })
+            .await
+            .map_err(sdk)
+    }
+}
+
+struct EventsTable {
+    ring: Box<dyn Fn() + Send + Sync>,
+}
+
+impl TableObserver for EventsTable {
+    fn tables(&self) -> Vec<String> {
+        vec![store::EVENTS.to_owned()]
+    }
+
+    fn on_tables_changed(&self, _: &BTreeSet<String>) {
+        (self.ring)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn shown_calendars_are_asked_at_the_mail_loops_pace_and_the_rest_more_slowly() {
+        let calendars = names(&["work", "home"]);
+        let mut plan = PollPlan::default();
+        plan.show(names(&["work"]), true);
+        let start = Instant::now();
+        assert_eq!(plan.due(&calendars, start), calendars, "never asked");
+        for calendar in &calendars {
+            plan.asked(calendar, start);
+        }
+        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL);
+        let later = start + EVENT_INTERVAL;
+        assert_eq!(plan.due(&calendars, later), names(&["work"]));
+        plan.asked("work", later);
+        assert_eq!(plan.wait(&calendars, later), EVENT_INTERVAL);
+        assert_eq!(plan.due(&calendars, start + KEPT_INTERVAL), calendars, "the other on its own pace");
+    }
+
+    #[test]
+    fn with_no_window_in_use_every_calendar_is_asked_slowly() {
+        let calendars = names(&["work"]);
+        let mut plan = PollPlan::default();
+        plan.show(names(&["work"]), false);
+        let start = Instant::now();
+        plan.asked("work", start);
+        assert!(plan.due(&calendars, start + EVENT_INTERVAL).is_empty());
+        assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
+        plan.show(names(&["work"]), true);
+        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "back in use, back to the mail loop's pace");
+    }
+}

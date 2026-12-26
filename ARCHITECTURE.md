@@ -358,7 +358,8 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   sealed, opened when a view reads them, as the web calendar keeps them; the ranges fetched; each calendar's place in
   its change log. A change in the log carries an event's times without its parts, so the event is fetched again by
   itself when a view reads it. Cera's own changes are kept from Proton's answer, which holds the event as Proton
-  keeps it. To come: live queries for the views, and changes applied before Proton answers, queued while offline.
+  keeps it. A watch on the kept events tells a window to read its range again. To come: changes applied before
+  Proton answers, queued while offline.
 - **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each
   calendar's own events (`calendar/v1/{id}/modelevents/{event id}`), so `cera-calendar` does the same: the calendars
   shown at the base interval, the others less often, all slower in the background (PRINCIPLES.md, 12 and 13). With a

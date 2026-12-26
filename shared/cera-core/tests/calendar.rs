@@ -649,3 +649,33 @@ async fn a_change_is_kept_from_protons_answer() {
     assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").is_empty());
     assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 4, "still listed once");
 }
+
+/// A window's watch on the store rings when a poll brings a change, so it reads its range again; a poll that finds
+/// nothing new leaves it quiet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_rings_when_the_store_changes() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    listing(&fake, &first, 4).await;
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read");
+
+    let watch = account.watch_calendar_store().await.expect("a watch");
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), watch.next()).await;
+    assert!(quiet.is_err(), "nothing changed yet");
+    let log = |since: &str, answer: Value| {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/{since}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+    };
+    log("m1", json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0,
+        "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })).mount(fake.server()).await;
+    let mut plan = cera_core::calendar::PollPlan::default();
+    plan.show([CALENDAR.to_owned()], true);
+    assert!(account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("polled"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch.next()).await.expect("rang").expect("a ring");
+    assert!(!account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("not due"), "asked again only when due");
+}

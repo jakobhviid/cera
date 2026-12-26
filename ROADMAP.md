@@ -174,9 +174,12 @@ attachments are cleared when the core opens and closes.
   account A with `cera-dev week` and `poll` (a first look 5 requests, a second none; an event made shows with no
   fetch; the poll after Cera's own change fetches nothing again; a delete gone at once). Left: events with attendees
   (through invitations), the web calendar's "smart" carrying of a whole-series change into its single edits that
-  only changed words (Cera keeps them as they are), the store's live views (a week view told of changes), the poll's
-  cadence (shown calendars at the base interval, the others less often), changes shown before Proton answers and
-  queued while offline, and the next weeks of every calendar kept for reminders.
+  only changed words (Cera keeps them as they are), changes shown before Proton answers and queued while offline,
+  and the next weeks of every calendar kept for reminders. The poll's cadence and a watch on the store the same day
+  (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
+  loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its
+  turn; a calendar no view read never asked; the watch rings after each change to the kept events): unit-tested, and
+  the watch tested against the fake; the platforms' timer comes with the windows (M2, M3).
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting

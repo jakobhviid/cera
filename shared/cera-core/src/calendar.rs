@@ -19,8 +19,10 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
 mod edit;
+mod poll;
 mod store;
 pub use edit::{EventFields, Occurrences, Reminder, When};
+pub use poll::{KEPT_INTERVAL, PollPlan};
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]

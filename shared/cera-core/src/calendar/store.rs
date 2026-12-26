@@ -12,11 +12,14 @@ use serde_json::Value;
 
 use crate::mail::{MailError, sdk};
 
+/// The table of kept events, which a window's watch follows (`poll`).
+pub(crate) const EVENTS: &str = "cera_calendar_events";
+
 /// The end of a repeating event's span: it may touch any range from its start on.
 const OPEN_END: i64 = i64::MAX;
 
 /// Makes the calendar's tables in the account's store, if they are not there yet.
-async fn tables(tether: &mut Tether) -> Result<(), MailError> {
+pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             tx.execute(
