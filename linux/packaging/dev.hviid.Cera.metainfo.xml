@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Cera's AppStream metadata. <releases> is written by ci/release.sh at build time. -->
+<component type="desktop-application">
+  <id>dev.hviid.Cera</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>Cera</name>
+  <summary>Proton Mail, Calendar and Contacts, native</summary>
+  <description>
+    <p>Cera is a native app for Proton Mail, Calendar and Contacts, on Proton's own API and Rust SDK, as Proton's web
+      app uses them: several accounts, signing in through the browser, mail end to end encrypted.</p>
+    <p>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</p>
+  </description>
+  <developer id="dev.hviid">
+    <name>Jakob Hviid</name>
+  </developer>
+  <url type="homepage">https://github.com/jakobhviid/cera</url>
+  <url type="bugtracker">https://github.com/jakobhviid/cera/issues</url>
+  <launchable type="desktop-id">dev.hviid.Cera.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases/>
+</component>

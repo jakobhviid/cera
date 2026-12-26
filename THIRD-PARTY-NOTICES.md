@@ -1,0 +1,42 @@
+# Third-party notices
+
+Code adapted from other projects under the MIT license keeps its notice here, once (AGENTS.md, "Hard rules"). Cera
+itself is AGPL-3.0-only ([LICENSE](LICENSE)), which may include MIT code.
+
+## Vox Nubis
+
+Go To's engine (`shared/quickpick`, copied whole; `shared/quickpick/NOTICE.md` names the revision), the desktop's
+clock format (`linux/cera/src/clock.rs`), the versioning and release scripts (`ci/version.sh`, `ci/release.sh`,
+`ci/cask.py`) and the `release` skill, and the release tarball's scripts (`linux/packaging/cera-tarball.sh`,
+`cera-launcher.sh`, `third-party-licenses.py`) are adapted from [Vox Nubis](https://github.com/jakobhviid/vox-nubis),
+by the same author, which adapted some of them from [Verso](https://github.com/jakobhviid/verso), by the same author,
+both under the MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2026 Jakob Hviid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Proton's SDK
+
+Proton's Rust SDK, vendored and patched in `third_party/proton-sdk/` (`third_party/README.md`), is Proton AG's, under
+the license in `third_party/proton-sdk/license/LICENSE`, with the notices in its files kept.

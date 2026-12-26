@@ -3,6 +3,36 @@
 Only what is left: to build, to check, and waiting for the maintainer. Finished work leaves this file (git's history
 keeps it).
 
+## Where things stand, and what is next (2026-12-26)
+
+**Built and checked on the GNOME VM:** the core (sign-in in the browser, several accounts, Mail, Calendar and
+Contacts reached through Proton's SDK, encrypted stores, the action queue, the fake-Proton test harness); the Mail
+window's first four steps (below, M2): the sidebar with merged places, the list (conversations, merged accounts,
+sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
+newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
+selection) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store). The
+Mac app, the Calendar and Contacts windows, the composer and packaging beyond the Linux tarball are not built.
+
+**Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit), beside the
+app icon, which the maintainer made a high priority (`linux/packaging/icons/`, drawn in its own session):
+1. **Move to… and Label As…** as searchable pickers on Go To's engine (Ctrl+Shift+M, Ctrl+B), with "New Folder…"
+   and "New Label…" at their foot (DESIGN.md, "Go To and the keyboard").
+2. **The composer** (step 5): a new message in its own window, the inline reply at the top of the conversation,
+   recipients as tokens with Proton's encryption state, drafts saved as one types, Send through the action queue with
+   Undo Send (DESIGN.md, "The composer"; the core has `drafts`, `composer` and `send` already).
+3. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
+4. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
+   selected after a move, sender pictures, Get Beta Versions.
+5. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks.
+6. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+
+**Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
+tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
+
+**Before testing on the lab accounts:** opening a message marks it read at Proton, and triage moves mail. Put the lab
+mail back as found afterwards (`cera-dev threads <account>` marks unread with `*`; `cera-dev act-thread <account> 1
+unread <id>`), so the next round starts from the same 21 unread conversations.
+
 ## Priority: following Proton's changes, the API's part
 
 `cera-upstream` reports what changed in Proton's code by the part of Cera that uses it (`third_party/README.md`).
@@ -510,6 +540,12 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - **Provisioning profiles** are copied into `~/Library/Developer/Xcode/UserData/Provisioning Profiles` on the Mac and
   named by UUID, never installed by opening them.
 - No Linux aarch64 builds unless a need shows.
+- **Built for Linux (2026-12-26):** `ci/release.sh` (build, builds, vm, publish beta|stable), `ci/version.sh`,
+  `ci/cask.py` (the `cera@beta` and `cera` casks, Linux's part alone), `linux/packaging/` (the tarball, its launcher,
+  the desktop entry, the AppStream metadata, the license notices), `cera --version` and About from
+  `cera_core::product`; the `release` skill. Cera's deploy key is on the tap (`cera-release`, the `TAP_DEPLOY_KEY`
+  secret). Left: the Flatpak; the packaging matrix on other distributions (Vox Nubis's `lab/packaging/`); a running
+  Cera restarting as the new version after an upgrade; the Mac's disk image, Sparkle and its feed with the Mac app.
 
 ## To check
 

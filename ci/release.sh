@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Cera's releases (AGENTS.md, "Versioning"; the `release` skill): a build is made once, here, from a clean worktree of
+# a commit, and the same files are published to beta and later to stable. Nothing on GitHub builds a release.
+#
+#   ci/release.sh                              the next version (ci/version.sh)
+#   ci/release.sh build [REF] [--version X.Y.Z] [--no-gate] [--vm]
+#                                              a candidate in target/builds/VERSION-BUILD/ (REF: develop)
+#   ci/release.sh builds                       the builds made here
+#   ci/release.sh vm [BUILD]                   a build's tarball unpacked as tester would, in the GNOME lab VM
+#   ci/release.sh publish BUILD beta|stable [--notes FILE] [--dry-run]
+#                                              a build's files on a channel: the tag, the GitHub release, the cask
+#
+# BUILD is a build number (202612261800), a build's folder name (0.1.0-202612261800) or `latest`.
+#
+# A build: a clean worktree of REF in ~/.cache/cera-release/cera; the version from ci/version.sh there (or --version);
+# the build number the UTC time to the minute; the gate (clippy twice and the tests) in the toolbox `cera`; the
+# AppStream <releases> written into the worktree; the tarball (linux/packaging/cera-tarball.sh), which holds
+# `bin/cera --version` to "Cera VERSION (build BUILD)"; SHA256SUMS; and manifest.json (the commit, the version, the
+# build number, whether the gate ran, the toolchain, each file's sha256 and size). The Rust caches are kept in
+# target/release-cache, so a build after another takes minutes. Linux's tarball alone for now: the Flatpak and the
+# Mac's disk image come with their packaging (ROADMAP.md).
+#
+# Publishing a beta holds each file to the manifest; tags the commit `vVERSION-build.BUILD` (signed by the SSH agent's
+# key; the commit must be on origin/develop) and pushes the tag; makes the release as a draft titled
+# "Cera VERSION (build BUILD)" with the files and the notes (--notes FILE, else the commit subjects since the last
+# published tag); holds the uploaded files' sha256 to the build's; publishes it as a pre-release (never Latest); and
+# writes `cera@beta` in a clone of the tap (ci/cask.py), committed to its main as "cera@beta VERSION (build BUILD)" and
+# pushed. Stable does the same with the tag `vVERSION`, the title "Cera VERSION", Latest, the notes in
+# docs/releases/VERSION.md (or --notes), both casks, and moves main forward to the commit. --dry-run says what would
+# change and changes nothing outside the checkout. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+repository=jakobhviid/cera
+tap_url=${CERA_TAP_URL:-git@github.com:jakobhviid/homebrew-tap.git}
+worktree=${CERA_RELEASE_WORKTREE:-$HOME/.cache/cera-release/cera}
+builds=$root/target/builds
+cache=$root/target/release-cache
+# The toolbox's environment for a build: the cargo linker this machine's config names is not in the toolbox.
+toolbox_env='export NO_COLOR=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc
+  CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar'
+export TMPDIR=$root/target/release-tmp
+mkdir -p "$TMPDIR"
+
+die() { echo "ci/release.sh: $*" >&2; exit 1; }
+step() { printf '\n== %s\n' "$*"; }
+in_toolbox() { toolbox run -c cera bash -c "$toolbox_env; $1" </dev/null; }
+
+# A build's folder from BUILD: its number, its folder's name, or `latest`.
+build_dir() {
+  local wanted=${1:?a build: its number, its folder name, or latest} found
+  if [ "$wanted" = latest ]; then
+    found=$(find "$builds" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -t- -k2 | tail -n 1)
+  elif [ -d "$builds/$wanted" ]; then
+    found=$wanted
+  else
+    found=$(find "$builds" -mindepth 1 -maxdepth 1 -type d -name "*-$wanted" -printf '%f\n' 2>/dev/null | head -n 1)
+  fi
+  [ -n "${found:-}" ] && [ -f "$builds/$found/manifest.json" ] || die "no build $wanted in $builds (ci/release.sh builds)"
+  echo "$builds/$found"
+}
+
+manifest() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1/manifest.json" "$2"; }
+
+cmd_build() {
+  local ref=develop version="" gate=1 vm=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --version) version=${2:?}; shift 2 ;;
+      --no-gate) gate=0; shift ;;
+      --vm) vm=1; shift ;;
+      -*) die "build: unknown option $1" ;;
+      *) ref=$1; shift ;;
+    esac
+  done
+  local commit started
+  commit=$(git rev-parse --verify "$ref^{commit}") || die "no commit $ref"
+  started=$(date +%s)
+  step "worktree of $ref ($commit)"
+  if [ -d "$worktree/.git" ] || [ -f "$worktree/.git" ]; then
+    git -C "$worktree" checkout --quiet --detach --force "$commit"
+    git -C "$worktree" clean --quiet -fdx
+  else
+    mkdir -p "$(dirname "$worktree")"
+    git worktree prune
+    git worktree add --quiet --detach --force "$worktree" "$commit"
+  fi
+  [ -n "$version" ] || version=$(cd "$worktree" && ci/version.sh)
+  echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "the version $version is not X.Y.Z"
+  local tagged
+  if tagged=$(git rev-parse --verify --quiet "refs/tags/v$version^{commit}") && [ "$tagged" != "$commit" ]; then
+    die "v$version is tagged on another commit ($tagged); choose another with --version"
+  fi
+  local build out
+  build=$(date -u +%Y%m%d%H%M)
+  out=$builds/$version-$build
+  mkdir -p "$out/logs"
+  echo "Cera $version (build $build) from $commit into $out"
+
+  if [ "$gate" = 1 ]; then
+    step "gate"
+    in_toolbox "cd '$worktree' && export CARGO_TARGET_DIR='$cache/gate' &&
+      cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace -- -D warnings &&
+      cargo test --workspace" > "$out/logs/gate.log" 2>&1 || die "the gate failed: $out/logs/gate.log"
+    grep -E '^test result' "$out/logs/gate.log" | awk '{p+=$4; f+=$6} END {print p " tests passed, " f " failed"}'
+  fi
+
+  step "tarball"
+  # The AppStream <releases>: this build's version, today.
+  python3 -I - "$worktree/linux/packaging/dev.hviid.Cera.metainfo.xml" "$version" "$(date -u +%Y-%m-%d)" <<'PY'
+import sys
+path, version, date = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+releases = f'<releases>\n    <release version="{version}" date="{date}"/>\n  </releases>'
+if "<releases/>" not in text:
+    sys.exit("the metainfo has no <releases/> to fill")
+open(path, "w", encoding="utf-8").write(text.replace("<releases/>", releases))
+PY
+  in_toolbox "cd '$worktree' && CERA_VERSION='$version' CERA_BUILD='$build' CERA_TARGET_ROOT='$cache/release' \
+    linux/packaging/cera-tarball.sh '$out/stage'" > "$out/logs/tarball.log" 2>&1 ||
+    die "the tarball failed: $out/logs/tarball.log"
+  local tarball=cera-$version-$build-x86_64.tar.gz
+  mv "$out/stage/cera-x86_64.tar.gz" "$out/$tarball"
+  rm -rf "$out/stage"
+  (cd "$out" && sha256sum "$tarball" > SHA256SUMS)
+  tail -n 1 "$out/logs/tarball.log" >/dev/null
+
+  step "manifest"
+  local rustc
+  rustc=$(in_toolbox 'rustc --version' 2>/dev/null | tail -n 1)
+  python3 -I - "$out" "$commit" "$version" "$build" "$gate" "$rustc" <<'PY'
+import hashlib, json, os, sys
+out, commit, version, build, gate, rustc = sys.argv[1:7]
+files = {}
+for name in sorted(os.listdir(out)):
+    path = os.path.join(out, name)
+    if os.path.isfile(path) and name != "manifest.json":
+        files[name] = {"sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(), "size": os.path.getsize(path)}
+json.dump({"commit": commit, "version": version, "build": build, "gate": gate == "1", "rustc": rustc, "files": files},
+          open(os.path.join(out, "manifest.json"), "w"), indent=2)
+PY
+  echo "Cera $version (build $build): $out ($(( $(date +%s) - started ))s)"
+  ls -la "$out" | sed -n '2,$p'
+  if [ "$vm" = 1 ]; then
+    cmd_vm "$version-$build"
+  fi
+}
+
+cmd_builds() {
+  find "$builds" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -t- -k2 | while read -r name; do
+    printf '%s  gate=%s  %s\n' "$name" "$(manifest "$builds/$name" gate 2>/dev/null)" \
+      "$(manifest "$builds/$name" commit 2>/dev/null | cut -c1-12)"
+  done
+}
+
+# The tarball unpacked as tester would, into ~/.local/opt/cera in the GNOME lab VM, its bin/cera asked its version.
+cmd_vm() {
+  local out tarball
+  out=$(build_dir "${1:-latest}")
+  tarball=$(find "$out" -maxdepth 1 -name 'cera-*-x86_64.tar.gz' -printf '%p\n' | head -n 1)
+  # shellcheck source=/dev/null
+  . lab/gnome-vm/common.sh
+  inc file push --project "$P" "$tarball" "$VM/tmp/cera.tar.gz" </dev/null
+  vm runuser -u "$TESTER" -- sh -c 'rm -rf ~/.local/opt/cera && mkdir -p ~/.local/opt && tar -xzf /tmp/cera.tar.gz -C ~/.local/opt && ~/.local/opt/cera/bin/cera --version'
+  echo "Run it: lab/gnome-vm/run-in-session.sh -d /home/$TESTER/.local/opt/cera/bin/cera"
+}
+
+cmd_publish() {
+  local wanted=${1:?publish BUILD beta|stable} channel=${2:?publish BUILD beta|stable} notes="" dry=0
+  shift 2
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --notes) notes=${2:?}; shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      *) die "publish: unknown option $1" ;;
+    esac
+  done
+  case $channel in beta | stable) ;; *) die "the channel is beta or stable, not $channel" ;; esac
+  local out version build commit
+  out=$(build_dir "$wanted")
+  version=$(manifest "$out" version)
+  build=$(manifest "$out" build)
+  commit=$(manifest "$out" commit)
+  [ "$(manifest "$out" gate)" = True ] || die "the build skipped the gate (--no-gate): it is for the lab alone"
+  gh auth status >/dev/null 2>&1 || die "gh is not signed in to GitHub (gh auth login)"
+
+  step "the build's files"
+  python3 -I - "$out" <<'PY'
+import hashlib, json, os, sys
+out = sys.argv[1]
+for name, expected in json.load(open(os.path.join(out, "manifest.json")))["files"].items():
+    got = hashlib.sha256(open(os.path.join(out, name), "rb").read()).hexdigest()
+    if got != expected["sha256"]:
+        sys.exit(f"{name} is not the file built ({got} != {expected['sha256']})")
+    print(f"{name}  {got}")
+PY
+  local files=()
+  while IFS= read -r name; do files+=("$out/$name"); done < <(python3 -I -c \
+    'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["files"]))' "$out/manifest.json")
+  local tarball=cera-$version-$build-x86_64.tar.gz sha
+  sha=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]]["sha256"])' \
+    "$out/manifest.json" "$tarball")
+
+  git fetch --quiet origin develop --tags
+  git merge-base --is-ancestor "$commit" origin/develop || die "the build's commit $commit is not on origin/develop: push it first"
+
+  local tag title
+  if [ "$channel" = beta ]; then
+    tag=v$version-build.$build
+    title="Cera $version (build $build)"
+  else
+    tag=v$version
+    title="Cera $version"
+    [ -n "$notes" ] || notes=docs/releases/$version.md
+    [ -f "$notes" ] || die "a stable release needs its notes, approved by the maintainer, in $notes"
+    ! gh release view "$tag" --repo "$repository" >/dev/null 2>&1 || die "$tag is released already"
+  fi
+  if [ -z "$notes" ]; then
+    notes=$TMPDIR/notes-$build.md
+    local since
+    since=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$commit^" 2>/dev/null || true)
+    { echo "## Changes"; echo
+      git log --format='- %s' ${since:+"$since.."}"$commit" | grep -Ev '^- (chore|ci|docs|test)(\(|:)'; } > "$notes"
+  fi
+  local body=$TMPDIR/body-$build.md
+  { cat "$notes"; printf '\n## Installing\n\n'
+    printf 'Linux (x86_64): `brew install --cask jakobhviid/tap/cera@beta`, or unpack `%s` anywhere and run `cera/bin/cera`. ' "$tarball"
+    printf 'Cera needs glibc 2.43, GNOME 49'"'"'s libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch. '
+    printf '`SHA256SUMS` holds the checksum. The Mac app is not built yet.\n\n'
+    printf 'Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.\n'
+  } > "$body"
+
+  if [ "$dry" = 1 ]; then
+    echo "dry run: would tag $commit as $tag, push it, release \"$title\" ($channel) with:"
+    printf '  %s\n' "${files[@]##*/}"
+    echo "--- notes ---"; cat "$body"; echo "---"
+    python3 -I ci/cask.py --channel "$channel" --version "$version" --build "$build" --sha256 "$sha" > "$TMPDIR/cask.rb"
+    echo "would write cera@beta$([ "$channel" = stable ] && echo ' and cera') in the tap: $TMPDIR/cask.rb"
+    return
+  fi
+
+  step "tag $tag"
+  if ! git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+    git tag -s -m "$title" "$tag" "$commit" || die "the tag could not be signed: is the SSH agent holding the key?"
+  fi
+  [ "$(git rev-parse "$tag^{commit}")" = "$commit" ] || die "$tag is on another commit"
+  git push --quiet origin "refs/tags/$tag"
+
+  step "release $title"
+  if ! gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
+    gh release create "$tag" "${files[@]}" --repo "$repository" --draft --title "$title" --notes-file "$body" --verify-tag
+  fi
+  local uploaded
+  uploaded=$(gh api "repos/$repository/releases/tags/$tag" --jq '.assets[] | "\(.name) \(.digest)"' 2>/dev/null ||
+    gh release view "$tag" --repo "$repository" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
+  python3 -I - "$out/manifest.json" "$uploaded" <<'PY'
+import json, sys
+files = json.load(open(sys.argv[1]))["files"]
+uploaded = dict(line.split(" ", 1) for line in sys.argv[2].splitlines() if line.strip())
+for name, built in files.items():
+    if uploaded.get(name) != "sha256:" + built["sha256"]:
+        sys.exit(f"the release's {name} is not the file built ({uploaded.get(name)})")
+print("the uploaded files are the build's")
+PY
+  if [ "$channel" = beta ]; then
+    gh release edit "$tag" --repo "$repository" --draft=false --prerelease --latest=false >/dev/null
+  else
+    gh release edit "$tag" --repo "$repository" --draft=false --prerelease=false --latest >/dev/null
+  fi
+  echo "https://github.com/$repository/releases/tag/$tag"
+
+  step "the tap"
+  local clone=$TMPDIR/tap-$build
+  rm -rf "$clone"
+  git clone --quiet --depth 1 "$tap_url" "$clone"
+  python3 -I ci/cask.py --channel beta --version "$version" --build "$build" --sha256 "$sha" > "$clone/Casks/cera@beta.rb"
+  local moved="cera@beta"
+  if [ "$channel" = stable ]; then
+    python3 -I ci/cask.py --channel stable --version "$version" --build "$build" --sha256 "$sha" > "$clone/Casks/cera.rb"
+    moved="cera, cera@beta"
+  fi
+  # The tap's README lists every cask; its own script keeps the list (the tap's checks fail a change that leaves it).
+  [ ! -f "$clone/scripts/gen-readme.py" ] || (cd "$clone" && python3 -I scripts/gen-readme.py >/dev/null)
+  git -C "$clone" add -A
+  if git -C "$clone" diff --cached --quiet; then
+    echo "the tap has these casks already"
+  else
+    git -C "$clone" commit --quiet -m "$moved $version (build $build)"
+    git -C "$clone" push --quiet origin HEAD:main
+    echo "$moved $version (build $build) in the tap"
+  fi
+  rm -rf "$clone"
+
+  if [ "$channel" = stable ]; then
+    step "main"
+    git push --quiet origin "$commit:main" || die "main could not move forward to $commit"
+  fi
+  echo "Published $title on $channel."
+}
+
+case ${1:-} in
+  "") (ci/version.sh) ;;
+  build) shift; cmd_build "$@" ;;
+  builds) cmd_builds ;;
+  vm) shift; cmd_vm "$@" ;;
+  publish) shift; cmd_publish "$@" ;;
+  -h | --help) sed -n '2,30p' "$0" ;;
+  *) die "unknown command $1 (--help)" ;;
+esac

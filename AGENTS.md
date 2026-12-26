@@ -13,7 +13,7 @@ lab).
 - **Never add AI attribution** to commits or pull requests: no `Co-Authored-By` trailer for an assistant, no
   "Generated with" line. AI use is disclosed once, in the README.
 - **No em-dashes** in anything written here: docs, code comments, commit messages.
-- **Do not commit or push unless the maintainer asks.** Conventional Commit prefixes when you do.
+- **Do not commit or push unless the maintainer asks.** Conventional Commit prefixes when you do ("Versioning").
 - **Proton's code may be used and ported.** Cera is AGPL-3.0, so Proton's AGPL Rust SDK and GPL web clients are
   compatible. Keep the credit (CREDITS.md, once it exists) and keep Proton's notices where code is taken. The other
   way, Proton may take anything of Cera's under any terms (README.md, "For Proton"); an outside contribution is
@@ -52,16 +52,17 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [README.md](README.md) | What Cera is, install, AI disclosure |
 | [PRINCIPLES.md](PRINCIPLES.md) | The invariants. Changed only after discussing it with the maintainer |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The model and every design decision with its reason |
+| [DESIGN.md](DESIGN.md) | How each window looks and behaves on both platforms, made from `docs/design/`; the maintainer's decisions dated |
 | [ROADMAP.md](ROADMAP.md) | Only what is left: to build, to check, to decide. Finished work leaves it |
 | [docs/parity.md](docs/parity.md) | Every user-facing feature on GNOME and the Mac, and why they differ. A change to one updates its row in the same commit |
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `mac-test-vm` |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `mac-test-vm`, `release` |
 
 The procedures are skills in `.claude/skills/`; agents that do not load skills read the `SKILL.md` directly.
 
-The rest of Vox Nubis's docs (SPEC.md, DESIGN.md, WORKFLOWS.md, SECURITY.md, CREDITS.md) are added
+The rest of Vox Nubis's docs (SPEC.md, WORKFLOWS.md, SECURITY.md, CREDITS.md) are added
 when first needed, on Vox Nubis's pattern. Decisions live in ARCHITECTURE.md; open questions in ROADMAP.md.
 
 ## Development environment
@@ -87,6 +88,28 @@ Keep `CARGO_TARGET_DIR` on disk (the default `target/`), never in `/tmp`: a debu
 **There is no CI service.** Everything runs locally: the gate before each push, the contract checks against the lab
 accounts, and releases, built on the maintainer's machines and uploaded to GitHub releases with `gh`.
 
+## Versioning
+
+**A release is a build published to a channel; nothing is built for a channel** (Vox Nubis's pattern, ROADMAP.md,
+"Releases", approved for Cera). A **build** is made once, on the maintainer's machine, from a clean worktree of a
+commit: `ci/release.sh build`, with a manifest of the commit, the version, the build number and every file's sha256.
+**Publishing** puts one build's files, byte for byte, on beta (`ci/release.sh publish BUILD beta`) and later, usually
+the same build, on stable (`publish BUILD stable`), so stable is exactly what beta tested. The procedure is the
+`release` skill.
+
+**A build has a version and a build number, nothing else:** "0.1.0 (build 202612261800)" in About, `cera --version`
+and the files' names (`cera-0.1.0-202612261800-x86_64.tar.gz`); no channel, no "beta.N" anywhere. The build number is
+the build's UTC time to the minute. A beta's tag is `v0.1.0-build.202612261800` (a pre-release), stable's `v0.1.0` on
+the same commit; the casks carry `version "0.1.0,202612261800"`. The code reads them from `CERA_VERSION` and
+`CERA_BUILD` (`cera_core::product`); a build of one's own says 0.0.0 with no build number, and Cargo.toml stays at
+0.0.0.
+
+`ci/version.sh` numbers a tree from the tags: the last stable tag with one bump, by the largest kind among the commit
+subjects since it (a breaking `type!:` the major, the minor while the major is 0; a `feat:` the minor; anything else
+the patch). A beta tag since that release is the least it gives. The first release, 0.1.0, had no tag to count from
+(`build --version 0.1.0`). Subjects are Conventional Commits from 0.1.0 on (`feat(linux): ...`, `fix: ...`), since a
+beta's notes are made from them; earlier subjects ("Mail: triage (step 3)") are not.
+
 ## The green gate
 
 ```sh
@@ -97,6 +120,19 @@ cargo test --workspace
 
 The second clippy builds without the tests: the SDK's test features (`test-utils`) join the build only with them, so
 code that leans on one (`ApiConfig::default`) passes the first and breaks the real build.
+
+## Picking up the work
+
+Start with ROADMAP.md, "Where things stand, and what is next": what is built, and the next steps in order. Then:
+- **Run the app** on Erebus's GNOME VM with the `lab-desktop-vm` skill (`lab/gnome-vm/`: `deploy.sh`, then
+  `run-in-session.sh -d /opt/cera/cera`, `shot.sh`, `input.sh`). Build first (`cargo build -p cera`): the gate's
+  clippy and tests leave no binary. Stop the VM when done (`incus stop --project lab ind-cera-gnome-1`).
+- **Drive the core with no window** with `cera-dev` (`./target/debug/cera-dev`, `--help`), on the lab accounts' kept
+  sessions ("Jane Doe", "John Smith"). Never `sign-out` them; mask their addresses in anything written down.
+- **Release** with the `release` skill (`ci/release.sh build`, then `publish BUILD beta`).
+- **Design** is DESIGN.md, made from `docs/design/`; a behaviour the maintainer settles is written there with its date.
+- Screenshots for the maintainer go to `~/developer/Private/Default/review/cera/`, linked relatively
+  (`review/cera/NAME.png`).
 
 ## Reference material
 

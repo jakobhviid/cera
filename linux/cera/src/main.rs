@@ -18,5 +18,10 @@ mod triage;
 use gtk::glib;
 
 fn main() -> glib::ExitCode {
+    // `cera --version`, before GTK: what the release's packaging checks, and what a person asks of a command.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("Cera {}", cera_core::product::version_line());
+        return glib::ExitCode::SUCCESS;
+    }
     application::run()
 }

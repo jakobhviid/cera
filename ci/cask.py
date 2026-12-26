@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Write Cera's Homebrew cask for a build, as `ci/release.sh publish` puts it in the tap (jakobhviid/homebrew-tap):
+`cera@beta` for the beta channel, `cera` for stable. Linux alone while there is no Mac app (ROADMAP.md, M3); the
+Mac's part comes with it, as Vox Nubis's casks have one. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md), which edits
+its casks in place; Cera's is written whole, being one part. Standard library only.
+
+    ci/cask.py --channel beta|stable --version 0.1.0 --build 202612261800 --sha256 HEX
+"""
+
+import argparse
+import re
+
+CASK = """\
+cask "{token}" do
+  # Why on_linux alone: there is no Mac app yet (ROADMAP.md, M3); its part comes with it, as Vox Nubis's casks have.
+  on_linux do
+    version "{version},{build}"
+    sha256 "{sha256}"
+
+    url "https://github.com/jakobhviid/cera/releases/download/{tag}/cera-#{{version.csv.first}}-#{{version.csv.second}}-x86_64.tar.gz"
+
+    depends_on arch: :x86_64
+
+    # Why no formula dependencies: it is built in Fedora 44 (x86_64) and links the desktop's own GTK 4 (4.18 at
+    # least), libadwaita (1.8 at least), WebKitGTK 6.0 and glibc (2.43 at least); Homebrew's own would be a second
+    # GTK beside the desktop's, which the program was not built against. bin/cera is a script that checks the
+    # system's glibc, libadwaita and WebKitGTK first and says why on an older one, then runs the window,
+    # libexec/cera.
+    binary "cera/bin/cera"
+    artifact "cera/share/applications/dev.hviid.Cera.desktop",
+             target: "#{{Dir.home}}/.local/share/applications/dev.hviid.Cera.desktop"
+    artifact "cera/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg",
+             target: "#{{Dir.home}}/.local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
+    artifact "cera/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg",
+             target: "#{{Dir.home}}/.local/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
+
+    # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade.
+    preflight_steps do
+      inreplace "cera/share/applications/dev.hviid.Cera.desktop",
+                /^Exec=.*$/,
+                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera"
+    end
+
+    postflight_steps do
+      run "update-desktop-database",
+          args:           ["."],
+          chdir:          "/home/{{{{user}}}}/.local/share/applications",
+          writable_paths: [".local/share/applications"],
+          writable_base:  :home,
+          must_succeed:   false
+      run "gtk-update-icon-cache",
+          args:           ["-f", "-t", "."],
+          chdir:          "/home/{{{{user}}}}/.local/share/icons/hicolor",
+          writable_paths: [".local/share/icons/hicolor"],
+          writable_base:  :home,
+          must_succeed:   false
+    end
+
+    uninstall_postflight_steps do
+      run "update-desktop-database",
+          args:           ["."],
+          chdir:          "/home/{{{{user}}}}/.local/share/applications",
+          writable_paths: [".local/share/applications"],
+          writable_base:  :home,
+          must_succeed:   false
+      run "gtk-update-icon-cache",
+          args:           ["-f", "-t", "."],
+          chdir:          "/home/{{{{user}}}}/.local/share/icons/hicolor",
+          writable_paths: [".local/share/icons/hicolor"],
+          writable_base:  :home,
+          must_succeed:   false
+    end
+
+    zap trash: [
+      "~/.cache/cera",
+      "~/.local/share/cera",
+    ]
+
+    caveats <<~EOS
+      Open Cera from the app grid and sign in to your Proton account in the
+      browser. Your session is kept in the desktop's keyring (GNOME Keyring or
+      KWallet), never your password.
+
+      Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18)
+      and WebKitGTK 6.0 or newer: Fedora 44 and newer, Ubuntu 26.04 LTS and
+      newer, Arch and other rolling distributions. Install WebKitGTK 6.0 from
+      your distribution if it is missing (webkitgtk6.0 on Fedora,
+      libwebkitgtk-6.0-4 on Ubuntu and Debian); Cera says so when it starts.
+
+      Cera is an independent, unofficial project, not affiliated with,
+      endorsed by, or sponsored by Proton AG.
+    EOS
+  end
+
+  name "{name}"
+  desc "{desc}"
+  homepage "https://github.com/jakobhviid/cera"
+
+  livecheck do
+    url "https://github.com/jakobhviid/cera"
+    strategy :github_releases
+  end
+end
+"""
+
+
+def cask(channel, version, build, sha256):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(f"cask.py: {version} is not a version (X.Y.Z)")
+    if not re.fullmatch(r"\d{12}", build):
+        raise SystemExit(f"cask.py: {build} is not a build number (YYYYMMDDHHMM)")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise SystemExit("cask.py: the sha256 is not 64 hex digits")
+    beta = channel == "beta"
+    return CASK.format(
+        token="cera@beta" if beta else "cera",
+        version=version,
+        build=build,
+        sha256=sha256,
+        # A beta's files are under its own tag; a stable release's are the same files under vX.Y.Z.
+        tag=f"v#{{version.csv.first}}-build.#{{version.csv.second}}" if beta else "v#{version.csv.first}",
+        name="Cera for Proton (beta)" if beta else "Cera for Proton",
+        desc="Proton Mail, Calendar and Contacts (unofficial, beta channel)"
+        if beta
+        else "Proton Mail, Calendar and Contacts (unofficial)",
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--channel", choices=["beta", "stable"], required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--build", required=True)
+    parser.add_argument("--sha256", required=True)
+    arguments = parser.parse_args()
+    print(cask(arguments.channel, arguments.version, arguments.build, arguments.sha256), end="")
+
+
+if __name__ == "__main__":
+    main()

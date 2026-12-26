@@ -30,6 +30,7 @@ pub mod pace;
 mod scroll;
 pub mod places;
 pub mod problem;
+pub mod product;
 pub mod senders;
 pub mod settings;
 pub mod sign_in;

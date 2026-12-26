@@ -11,9 +11,28 @@ Mac with SwiftUI, on one core in Rust.**
 
 ## Status
 
-In development and not ready for use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
+In development: early betas for Linux (below), not yet for daily use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
 and contacts with several accounts. The GNOME app has begun (its Mail window), and the Mac app follows.
 [ARCHITECTURE.md](ARCHITECTURE.md) holds what is decided, and [ROADMAP.md](ROADMAP.md) what is left.
+
+## Install
+
+Betas for Linux (x86_64), early and for trying out: the Mail window reads, triages and searches mail; there is no
+composer, Calendar or Contacts window yet. With [Homebrew](https://brew.sh):
+
+```sh
+brew trust --tap jakobhviid/tap
+brew install --cask jakobhviid/tap/cera@beta
+```
+
+Or download `cera-VERSION-BUILD-x86_64.tar.gz` from the [releases](https://github.com/jakobhviid/cera/releases),
+unpack it anywhere and run `cera/bin/cera`.
+
+Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and
+newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions. Install WebKitGTK 6.0 from your distribution
+if it is missing (`webkitgtk6.0` on Fedora, `libwebkitgtk-6.0-4` on Ubuntu and Debian); Cera says so when it starts.
+You sign in in your browser, on Proton's own page; Cera keeps the session in the desktop's keyring and never your
+password. The Mac app is not built yet.
 
 ## Why
 

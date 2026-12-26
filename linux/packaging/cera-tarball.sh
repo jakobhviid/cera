@@ -1,0 +1,63 @@
+#!/bin/bash
+# Build Cera's release tarball for this machine's Linux (x86_64) into OUT_DIR, as OUT_DIR/cera-x86_64.tar.gz, which
+# Homebrew's cask installs (ARCHITECTURE.md, "Packaging"). It is laid out as a prefix, `cera/`:
+#
+#   bin/cera                 the launcher (cera-launcher.sh), which says why on a system too old for the window
+#   libexec/cera             the window
+#   share/applications/      the desktop entry, `Exec=cera`, which the cask writes its own path into
+#   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
+#   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
+#   share/doc/cera/          the license, and every crate the window links with its license
+#
+# The window links the system's GTK 4, libadwaita, WebKitGTK 6.0 and libcrypto (OpenSSL, for the SDK's SQLCipher), as
+# the desktop's own, so none is carried. Run in the Fedora 44 toolbox `cera`, from the repository's root:
+# linux/packaging/cera-tarball.sh OUT_DIR.
+#
+# Its version is CERA_VERSION where given (ci/release.sh build), else the tree's (ci/version.sh), and its build number
+# CERA_BUILD where given (none for a tarball of one's own), both built into the window (`cera_core::product`, which
+# About and `--version` show). Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md).
+set -euo pipefail
+# A step that fails says which, where set -e alone would end the script without a word.
+trap 'echo "cera-tarball.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
+out=${1:?usage: linux/packaging/cera-tarball.sh OUT_DIR}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+arch=$(uname -m)
+[ "$arch" = x86_64 ] || { echo "cera-tarball.sh: no tarball for $arch, only x86_64 (ROADMAP.md, Releases)" >&2; exit 1; }
+CERA_VERSION=${CERA_VERSION:-$(ci/version.sh)}
+CERA_BUILD=${CERA_BUILD:-}
+export CERA_VERSION CERA_BUILD
+# A fixed place for the build where one is given (CERA_TARGET_ROOT, the release's cache), else the tree's.
+target=${CERA_TARGET_ROOT:-$PWD/target}
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ \
+    AR_x86_64_unknown_linux_gnu=ar
+CARGO_TARGET_DIR=$target cargo build --release --locked -p cera
+programs=$target/release
+
+stage=$out/cera
+rm -rf "$stage"
+mkdir -p "$stage/bin" "$stage/libexec"
+install -m 0755 linux/packaging/cera-launcher.sh "$stage/bin/cera"
+install -m 0755 "$programs/cera" "$stage/libexec/cera"
+strip "$stage/libexec/cera"
+install -D -m 0644 linux/packaging/dev.hviid.Cera.desktop "$stage/share/applications/dev.hviid.Cera.desktop"
+grep -qx 'Exec=cera' "$stage/share/applications/dev.hviid.Cera.desktop"
+install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/metainfo/dev.hviid.Cera.metainfo.xml"
+install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
+install -D -m 0644 linux/packaging/icons/dev.hviid.Cera-symbolic.svg \
+    "$stage/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
+install -D -m 0644 LICENSE "$stage/share/doc/cera/LICENSE"
+# Our notices for code taken from others, then every crate the window links, with its license.
+python3 linux/packaging/third-party-licenses.py "$stage/share/doc/cera/THIRD-PARTY-LICENSES.md" cera
+
+# The window finds every library on this system, and says the version it was built as.
+if ldd "$stage/libexec/cera" | grep -E 'not found'; then
+    exit 1
+fi
+built=$("$stage/bin/cera" --version)
+expected="Cera $CERA_VERSION${CERA_BUILD:+ (build $CERA_BUILD)}"
+[ "$built" = "$expected" ] || { echo "the window says \"$built\", not $expected" >&2; exit 1; }
+cd "$out"
+tar --owner=0 --group=0 --numeric-owner -czf "cera-$arch.tar.gz" cera
+echo "$built"
+sha256sum "cera-$arch.tar.gz"

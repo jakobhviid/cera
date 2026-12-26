@@ -1014,7 +1014,7 @@ fn about(window: &adw::ApplicationWindow) {
         .application_name("Cera")
         .application_icon(cera_linux::APP_ID)
         .developer_name("Jakob Hviid")
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(cera_core::product::version_line())
         .comments(cera_core::NOTICE)
         .license_type(gtk::License::Agpl30Only)
         .build();

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Cera
+GenericName=Mail
+Comment=Proton Mail, Calendar and Contacts (unofficial)
+Exec=cera
+Icon=dev.hviid.Cera
+Terminal=false
+StartupNotify=true
+DBusActivatable=false
+Categories=Network;Email;
+Keywords=mail;email;proton;protonmail;calendar;contacts;
