@@ -447,16 +447,27 @@ person wrote, reads the contact fresh (one request, on saving), and keeps Proton
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
 
-## Proton's features only, and view state on the computer
+## What Cera may keep itself
 
-Cera offers no feature whose behaviour needs Cera running (maintainer, 2026-12-26): a snooze, a scheduled send or a
-mail rule that Proton itself does not hold would fail while the app is closed, and mail clients that keep such
-features themselves have lost people's mail; Cera does not take that responsibility, so each such feature is Proton's
-or is not offered. Smart Mailboxes are Proton's own views alone, for the same reason kept simple.
+The test (maintainer, 2026-12-26): **if Cera vanished now (closed, crashed, uninstalled, the computer lost), would the
+person lose anything they wrote or received, or would something they were promised not happen?** If not, Cera may
+keep it; if so, the feature is Proton's or is not offered. Mail clients that keep such features themselves have lost
+people's mail, and Cera does not take that responsibility.
 
-View state is fine and is the app's: Favorites in Mail's sidebar, the window's place, column widths, Go To's learned
-ranking, kept in the platform's own settings on this computer, never in Proton and never in the core's stores; Cera
-keeps no copy of anything Proton keeps (PRINCIPLES.md, 4).
+- **Cera's to keep:** views (Favorites, the window's place, column widths, sorting and filters, Go To's learned
+  ranking), what can be built again (the search index, caches, the dock badge), and help that acts at once with its
+  result in Proton (Go To's commands, moving many messages, quick entry, inserting text into a draft). Kept in the
+  platform's settings or the core's stores on this computer, never in Proton; Cera keeps no copy of anything Proton
+  keeps (PRINCIPLES.md, 4).
+- **Proton's or not offered:** promises kept later (a snooze, a send later, mail rules, a reminder to follow up, that
+  Proton does not hold), and content kept only by Cera (notes on a message, local folders, contact fields Proton has
+  no place for).
+- **Between:** mail waiting to be sent offline is held by the SDK's queue, as in Proton's own apps, and always shown
+  as waiting ("Not Sent", Retry); nothing pending is ever silent. Reminders fire only while Cera runs: the alarms are
+  Proton's and no content is lost, so Cera says plainly that reminders need it running and offers Open at Login.
+- **Two-way sync** with the system's contacts and calendars (later) keeps Proton the one source of truth: a change
+  made in the system's store is written to Proton at once, never held by Cera, and its design is settled before it
+  is built.
 
 ## The system's calendars and contacts
 
