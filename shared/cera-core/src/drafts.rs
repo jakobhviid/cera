@@ -60,6 +60,14 @@ pub enum FileState {
     Failed(String),
 }
 
+/// An address a draft can go from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SenderAddress {
+    pub email: String,
+    /// The name it shows (Proton's display name for the address).
+    pub name: String,
+}
+
 /// A draft saved in the store and on its way to Proton.
 pub struct SavedDraft {
     /// Its local ID, for [`OpenAccount::draft`] and the rest.
@@ -207,6 +215,30 @@ impl OpenDraft {
         let finished = ActionAwaiter::new(self.context.action_queue());
         let queued = self.draft.save().await.map_err(sdk)?;
         Ok(Pending::new(finished, queued.id, failed::<Save>))
+    }
+
+    /// The address it goes from.
+    pub async fn sender(&self) -> Result<String, MailError> {
+        self.draft.sender().await.map_err(sdk)
+    }
+
+    /// The addresses it can go from: the account's addresses that send, in Proton's order, and the alias it was
+    /// written to first if it is a reply to one (`name+alias@`).
+    pub async fn senders(&self) -> Result<Vec<SenderAddress>, MailError> {
+        let addresses = self.draft.sender_addresses().await.map_err(sdk)?;
+        Ok(addresses.into_iter().map(|address| SenderAddress { email: address.email, name: address.display_name }).collect())
+    }
+
+    /// Makes it go from `email`, one of [`OpenDraft::senders`], after writing `fields` into it: the SDK swaps the
+    /// old address's signature for the new one's where the signature is still as written, and its public key if
+    /// the account attaches one. Gives the body as it now stands, for the window to take up. Nothing goes to Proton
+    /// until it is saved.
+    pub async fn change_sender(&self, email: &str, fields: &DraftFields) -> Result<Document, MailError> {
+        write(&self.draft, fields).await?;
+        if self.sender().await? != email {
+            self.draft.change_sender_address(email.to_owned()).await.map_err(sdk)?;
+        }
+        read_body(&self.draft).await
     }
 
     /// Attaches the file at `path`: the SDK keeps a copy and uploads it from its queue.

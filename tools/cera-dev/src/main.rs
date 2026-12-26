@@ -69,6 +69,7 @@ usage:
                                 changes an event the same way
   cera-dev delete-event <account> <calendar> <event>
                                 deletes an event
+  cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
   cera-dev contact <account> <id>
                                 one contact's card
@@ -156,6 +157,7 @@ fn main() -> ExitCode {
             run(create_event(account, calendar, Some(event), title, start, end, None, None))
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
+        ["senders", account] => run(senders(account)),
         ["contacts", account] => run(contacts(account)),
         ["contact", account, id] => match id.parse() {
             Ok(id) => run(contact(account, id)),
@@ -661,6 +663,21 @@ async fn delete_event(which: &str, calendar: &str, event: &str) -> Result<(), St
     let core = open().await?;
     let account = open_account(&core, which).await?;
     account.delete_event(calendar, event).await.map_err(|error| error.to_string())
+}
+
+async fn senders(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    // A new draft is not saved until something is written in it: nothing goes to Proton.
+    let draft = account.new_draft().await.map_err(|error| error.to_string())?;
+    let own = draft.sender().await.map_err(|error| error.to_string())?;
+    println!("{own}  (the draft's own)");
+    for sender in draft.senders().await.map_err(|error| error.to_string())? {
+        if sender.email != own {
+            println!("{}  {}", sender.email, sender.name);
+        }
+    }
+    Ok(())
 }
 
 async fn contacts(which: &str) -> Result<(), String> {

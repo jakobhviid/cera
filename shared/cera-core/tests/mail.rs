@@ -937,3 +937,35 @@ async fn a_new_draft_begins_with_the_signature() {
     let body = draft.fields().await.expect("its fields").body.to_text();
     assert_eq!(body, "\n\n\nJane at Example");
 }
+
+/// A draft goes from another of the account's addresses, its signature swapped for that address's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changes_its_sender_and_signature() {
+    let mut params = message_body_test_params();
+    params.addresses[0].signature = "Jane at Example".to_owned();
+    let mut work = params.addresses[0].clone();
+    work.id = "work-address".into();
+    work.email = "jane@work.example".to_owned();
+    work.display_name = "Jane at Work".to_owned();
+    work.signature = "Jane, Head of Engines".to_owned();
+    work.order = 1;
+    params.addresses.push(work);
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+    let draft = account.new_draft().await.expect("a draft");
+    let senders = draft.senders().await.expect("its senders");
+    let emails: Vec<&str> = senders.iter().map(|sender| sender.email.as_str()).collect();
+    assert_eq!(emails, ["rust_test@proton.ch", "jane@work.example"]);
+    assert_eq!(senders[1].name, "Jane at Work");
+    assert_eq!(draft.sender().await.expect("its sender"), "rust_test@proton.ch");
+
+    let mut fields = draft.fields().await.expect("its fields");
+    fields.subject = "Engines".to_owned();
+    // As a composer writes: words above the signature, which stays a block of its own.
+    let words = cera_core::composer::Document::from_text("Dear Charles,");
+    fields.body.blocks.splice(0..1, words.blocks);
+    let body = draft.change_sender("jane@work.example", &fields).await.expect("changed");
+    assert_eq!(body.to_text(), "Dear Charles,\n\n\nJane, Head of Engines");
+    assert_eq!(draft.sender().await.expect("its sender"), "jane@work.example");
+    assert_eq!(draft.fields().await.expect("its fields").subject, "Engines");
+}
