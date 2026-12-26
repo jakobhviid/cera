@@ -376,8 +376,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.
-- A rule repeating every minute or hour gives tens of thousands of occurrences in a month's view: whether to cap
-  what a range returns, and how to say so honestly.
+- A rule that gives thousands of occurrences in a month's view. Proton keeps only daily, weekly, monthly and yearly
+  rules within its limits (the web calendar's `getIsRruleSupported`; its server refuses others), and Cera refuses
+  the rest when writing (`cera_calendar::rules`, 2026-12-26); an invitation's rule may still carry BYHOUR and
+  BYMINUTE (Proton allows them there), up to 1,440 a day: whether to cap what a range returns for one.
 
 ## To decide with the maintainer
 

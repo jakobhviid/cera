@@ -3,3 +3,4 @@
 pub mod alarms;
 pub mod layout;
 pub mod recurrence;
+pub mod rules;

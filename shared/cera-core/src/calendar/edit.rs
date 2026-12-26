@@ -675,7 +675,13 @@ fn rule(value: &str) -> Result<ical::RRule, MailError> {
         prodid()
     );
     let parsed = ical::VCalendar::from_bytes(ics.as_bytes()).map_err(|_| refused())?;
-    parsed.cal.events.into_iter().next().and_then(|event| event.rrule).ok_or_else(refused)
+    let rule = parsed.cal.events.into_iter().next().and_then(|event| event.rrule).ok_or_else(refused)?;
+    // One Proton's apps would not make: Proton refuses it, and the web calendar could not edit it.
+    let until = value.split(';').find_map(|part| part.trim().strip_prefix("UNTIL="));
+    if !cera_calendar::rules::supported(&rule.value, until) {
+        return Err(MailError::Proton(Problem::Refused { code: 0, message: format!("Proton does not keep events repeating as {value}") }));
+    }
+    Ok(rule)
 }
 
 /// An RRULE's value, as Proton's iCal crate writes it.

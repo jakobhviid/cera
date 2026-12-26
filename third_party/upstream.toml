@@ -213,3 +213,10 @@ paths = [
     "applications/mail/src/app/helpers/calendar/inviteApi.ts",
     "applications/mail/src/app/helpers/calendar/invite.ts",
 ]
+
+[[uses]]
+cera = "shared/cera-calendar/src/rules.rs"
+source = "webclients"
+how = "ported"
+# The repeating rules Proton's apps make and keep.
+paths = ["packages/calendar/recurrence/rrule.ts", "packages/shared/lib/calendar/constants.ts"]
