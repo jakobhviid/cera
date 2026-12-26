@@ -611,8 +611,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - Whether Cera locks itself (drops keys) when the screen locks.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
-- When the repository goes public on GitHub, and the remaining docs Vox Nubis has (SPEC.md, WORKFLOWS.md, SECURITY.md,
-  CREDITS.md), added as each is first needed.
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`
   apart, a third reconciles them into DESIGN.md and `docs/parity.md`, and the questions of taste come to the
   maintainer. Direction: on the Mac, Apple's Calendar and Contacts mirrored, Mail modern and open; GNOME native, the
@@ -621,4 +619,5 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
   Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
-- Whether to tell Proton about Cera before the first release.
+- Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever
+  comes first (recommended: tell them, now that each build names its own version to their API).
