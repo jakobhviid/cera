@@ -1,0 +1,839 @@
+//! A draft's recipients as the composer shows them: To, Cc and Bcc as tokens, a person or a contact group, each
+//! with Proton's encryption state (DESIGN.md, "The composer"). The SDK checks an address once it is on the draft
+//! (its keys from Proton, then how mail to it goes: its privacy lock) and tells of each result; this module turns
+//! the SDK's states into Cera's, so GNOME and the Mac read the same, and guards what the SDK leaves unsettled
+//! (ARCHITECTURE.md, "Using the SDK").
+//!
+//! - **What the composer offers** while one types: [`OpenAccount::recipient_suggestions`], the SDK's suggestions
+//!   for a composer (each contact's addresses, the most recently written to first, and the contact groups), read
+//!   from the store with no request.
+//! - **What the composer reads** from typed or pasted text: [`address`] and [`addresses`], with Proton's own test
+//!   of what an address is.
+//! - **What a token says**: [`Protection`], from the SDK's [`ValidationState`] and [`PrivacyLockState`] by
+//!   [`protection`].
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mail_common::MailUserContext;
+use mail_common::draft::recipients::{
+    GroupRecipient, PrivacyLockState, Recipient, RecipientList, SingleRecipient, ValidationState,
+};
+use mail_common::draft::{Draft, DraftEvent, RecipientGroupId};
+use mail_common::models::MailSettings;
+use mail_core_common::datatypes::ContactSuggestionKind;
+use mail_core_common::models::Contact;
+use mail_core_common::services::crypto_key_service::mail_core_key_manager::{
+    PublicAddressKeyApiFetchPolicy, PublicAddressKeyContactFetchPolicy,
+};
+use mail_crypto_inbox::keys::ComposerPreference;
+use mail_crypto_inbox::lock_icon::{LockIcon, LockTooltip, UiLock};
+use mail_crypto_inbox::proton_crypto_account::errors::EncryptionPreferencesError;
+use non_empty_string::NonEmptyString;
+use tokio::sync::broadcast;
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+use crate::problem::Problem;
+
+/// One of a message's recipient fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    To,
+    Cc,
+    Bcc,
+}
+
+impl Field {
+    pub const ALL: [Field; 3] = [Field::To, Field::Cc, Field::Bcc];
+
+    fn of(group: RecipientGroupId) -> Self {
+        match group {
+            RecipientGroupId::To => Field::To,
+            RecipientGroupId::Cc => Field::Cc,
+            RecipientGroupId::Bcc => Field::Bcc,
+        }
+    }
+}
+
+/// How mail to a recipient goes, as its token shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Protection {
+    /// Being checked: Proton is asked for the address's keys. A spinner, or the token dimmed.
+    Checking,
+    /// Not checked: Proton could not be reached. Checked once it can; dimmed meanwhile.
+    NotChecked,
+    /// End to end: a Proton address, or a key published or pinned in the contact. `verified` when the key is
+    /// pinned (Proton's lock with a tick). A lock.
+    EndToEnd { verified: bool, words: String },
+    /// Not end to end: as plain mail, signed only, or zero-access where a Proton recipient has turned end to end
+    /// off. No lock; Proton's words, where it has some, in the tooltip.
+    Plain { words: Option<String> },
+    /// A problem with the recipient's keys, saying what: a warning.
+    Problem(String),
+    /// Mail cannot go to it: not an address, no such Proton address, or Proton would not check it. An error.
+    Invalid(String),
+}
+
+impl Protection {
+    /// Whether the message may be sent to it: everything but an address mail cannot go to.
+    pub fn can_send(&self) -> bool {
+        !matches!(self, Protection::Invalid(_))
+    }
+
+    /// What the token's tooltip says.
+    pub fn words(&self) -> String {
+        match self {
+            Protection::Checking => "Checking how mail to this address goes…".to_owned(),
+            Protection::NotChecked => "Not checked yet: Proton cannot be reached. It is checked once it can be.".to_owned(),
+            Protection::EndToEnd { words, .. } => words.clone(),
+            Protection::Plain { words } => words.clone().unwrap_or_else(|| "Not end-to-end encrypted".to_owned()),
+            Protection::Problem(words) | Protection::Invalid(words) => words.clone(),
+        }
+    }
+
+    /// How bad it is, for a group's token, which shows its worst member's: an error, then a warning, then still
+    /// being checked, then plain, then end to end.
+    fn weight(&self) -> u8 {
+        match self {
+            Protection::Invalid(_) => 5,
+            Protection::Problem(_) => 4,
+            Protection::Checking => 3,
+            Protection::NotChecked => 2,
+            Protection::Plain { .. } => 1,
+            Protection::EndToEnd { .. } => 0,
+        }
+    }
+}
+
+/// A person a token names, or a member of a group's token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Person {
+    /// The name it shows, empty for an address alone.
+    pub name: String,
+    pub email: String,
+    pub protection: Protection,
+}
+
+/// One token of a recipient field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Token {
+    Person(Person),
+    /// A contact group, its members each a recipient. `total` is how many the group has in Contacts.
+    Group { name: String, members: Vec<Person>, total: u64 },
+}
+
+impl Token {
+    /// The addresses it goes to.
+    pub fn addresses(&self) -> Vec<String> {
+        match self {
+            Token::Person(person) => vec![person.email.clone()],
+            Token::Group { members, .. } => members.iter().map(|member| member.email.clone()).collect(),
+        }
+    }
+
+    /// What the token shows: a person's own, or a group's worst member's, with how many it holds.
+    pub fn protection(&self) -> Protection {
+        match self {
+            Token::Person(person) => person.protection.clone(),
+            Token::Group { members, .. } => {
+                let Some(worst) = members.iter().map(|member| &member.protection).max_by_key(|protection| protection.weight())
+                else {
+                    return Protection::Invalid("The group has no members".to_owned());
+                };
+                match worst {
+                    Protection::EndToEnd { .. } => Protection::EndToEnd {
+                        verified: members.iter().all(|member| matches!(member.protection, Protection::EndToEnd { verified: true, .. })),
+                        words: "End-to-end encrypted to every member".to_owned(),
+                    },
+                    Protection::Plain { .. } => Protection::Plain { words: Some("Not end-to-end encrypted to every member".to_owned()) },
+                    Protection::Problem(_) | Protection::Invalid(_) => {
+                        let named: Vec<String> = members
+                            .iter()
+                            .filter(|member| member.protection.weight() == worst.weight())
+                            .map(|member| format!("{}: {}", member.email, member.protection.words()))
+                            .collect();
+                        if matches!(worst, Protection::Invalid(_)) && named.len() < members.len() {
+                            // The group still goes to the rest.
+                            Protection::Problem(named.join("\n"))
+                        } else if matches!(worst, Protection::Invalid(_)) {
+                            Protection::Invalid(named.join("\n"))
+                        } else {
+                            Protection::Problem(named.join("\n"))
+                        }
+                    }
+                    other => other.clone(),
+                }
+            }
+        }
+    }
+
+    /// Whether the message may go to it: a person mail can go to, or a group with one such member at least.
+    pub fn can_send(&self) -> bool {
+        match self {
+            Token::Person(person) => person.protection.can_send(),
+            Token::Group { members, .. } => members.iter().any(|member| member.protection.can_send()),
+        }
+    }
+}
+
+/// An address as typed, pasted or picked: a name, perhaps empty, and the address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub name: String,
+    pub email: String,
+}
+
+/// What a composer asks a field to hold, token by token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Person(Address),
+    /// A contact group by its name, with the members it goes to and how many the group has in Contacts.
+    Group { name: String, members: Vec<Address>, total: u64 },
+}
+
+impl Wanted {
+    fn addresses(&self) -> Vec<&str> {
+        match self {
+            Wanted::Person(address) => vec![address.email.as_str()],
+            Wanted::Group { members, .. } => members.iter().map(|member| member.email.as_str()).collect(),
+        }
+    }
+}
+
+/// What the composer offers as one types in a recipient field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestion {
+    /// The SDK's key for it, unique within an account.
+    pub key: String,
+    /// The contact's or the group's name (the address where a contact has none).
+    pub name: String,
+    pub kind: SuggestionKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SuggestionKind {
+    /// One of a contact's addresses: `proton` when Proton says it is a Proton address.
+    Person { email: String, proton: bool },
+    Group { members: Vec<Address> },
+}
+
+impl OpenAccount {
+    /// The SDK's suggestions for a composer: every address of every contact, Proton addresses first, then the most
+    /// recently written to (Proton keeps when each was last written to, and saves those one writes to as contacts
+    /// where the person has that on), then the contact groups with their members. From the store: no request.
+    pub async fn recipient_suggestions(&self) -> Result<Vec<Suggestion>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let suggestions = Contact::contact_suggestions(Vec::new(), &tether).await.map_err(sdk)?;
+        Ok(suggestions
+            .all()
+            .iter()
+            .filter_map(|suggestion| {
+                let kind = match &suggestion.kind {
+                    ContactSuggestionKind::ContactItem(item) => {
+                        SuggestionKind::Person { email: item.email.as_clear_text_str().to_owned(), proton: item.is_proton }
+                    }
+                    ContactSuggestionKind::ContactGroup(items) => SuggestionKind::Group {
+                        members: items
+                            .iter()
+                            .map(|item| Address { name: item.name.clone(), email: item.email.as_clear_text_str().to_owned() })
+                            .collect(),
+                    },
+                    // Cera reads no address book of the system's (ARCHITECTURE.md, "The system's calendars and contacts").
+                    ContactSuggestionKind::DeviceContact(_) => return None,
+                };
+                Some(Suggestion { key: suggestion.key.clone(), name: suggestion.name.clone(), kind })
+            })
+            .collect())
+    }
+}
+
+/// `text` read as one address, as a token is made from it: "anna@example.com", or "Anna Berg <anna@example.com>"
+/// (its name in quotes or not). Proton's own test of an address decides; anything else is not one.
+pub fn address(text: &str) -> Option<Address> {
+    let text = text.trim().trim_matches(|c: char| c == ',' || c == ';').trim();
+    let (name, email) = match (text.rfind('<'), text.ends_with('>')) {
+        (Some(open), true) => (text[..open].trim(), text[open + 1..text.len() - 1].trim()),
+        _ => ("", text.strip_prefix("mailto:").unwrap_or(text)),
+    };
+    if !mail_core_common::validation::is_valid_email_address(email) {
+        return None;
+    }
+    let name = name.trim_matches('"').trim();
+    Some(Address { name: if name.eq_ignore_ascii_case(email) { String::new() } else { name.to_owned() }, email: email.to_owned() })
+}
+
+/// The addresses in pasted text, each once, in order, and what in it is no address (kept for the field to show).
+/// Parts are split at commas, semicolons and line ends outside quotes and angle brackets, so
+/// `"Berg, Anna" <anna@example.com>` is one; a part may also be several addresses split by spaces.
+pub fn addresses(text: &str) -> (Vec<Address>, Vec<String>) {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let (mut quoted, mut angled) = (false, false);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angled = true,
+            '>' if !quoted => angled = false,
+            ',' | ';' | '\n' | '\r' if !quoted && !angled => {
+                parts.push(std::mem::take(&mut part));
+                continue;
+            }
+            _ => {}
+        }
+        part.push(c);
+    }
+    parts.push(part);
+    let (mut found, mut rest): (Vec<Address>, Vec<String>) = (Vec::new(), Vec::new());
+    let take = |address: Address, found: &mut Vec<Address>| {
+        if !found.iter().any(|known| known.email.eq_ignore_ascii_case(&address.email)) {
+            found.push(address);
+        }
+    };
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(address) = address(part) {
+            take(address, &mut found);
+            continue;
+        }
+        // "anna@example.com bo@example.org": addresses split by spaces alone.
+        let words: Vec<&str> = part.split_whitespace().collect();
+        if words.len() > 1 && words.iter().all(|word| address(word).is_some()) {
+            for word in words {
+                if let Some(address) = address(word) {
+                    take(address, &mut found);
+                }
+            }
+        } else {
+            rest.push(part.to_owned());
+        }
+    }
+    (found, rest)
+}
+
+/// Cera's state from the SDK's: whether the address was found to be one mail can go to (`state`) and how mail to it
+/// goes (`lock`), with `known`, what Cera found itself where the SDK's calculation failed. The tests below hold
+/// every case.
+pub fn protection(state: ValidationState, lock: PrivacyLockState, known: Option<&Known>) -> Protection {
+    match state {
+        ValidationState::InvalidEmail => Protection::Invalid("Not an email address".to_owned()),
+        ValidationState::DoesNotExist => Protection::Invalid("There is no such Proton address".to_owned()),
+        ValidationState::Unknown => Protection::Invalid("Proton could not check this address".to_owned()),
+        ValidationState::Validating => Protection::Checking,
+        // The check could not reach Proton (or has not begun): the lock, where one came from what was kept.
+        ValidationState::Unchecked => match lock {
+            PrivacyLockState::Calculated(found) => from_lock(found),
+            PrivacyLockState::Calculating => Protection::Checking,
+            PrivacyLockState::Default => Protection::NotChecked,
+        },
+        ValidationState::Valid { .. } => match lock {
+            PrivacyLockState::Calculated(found) => from_lock(found),
+            PrivacyLockState::Calculating => Protection::Checking,
+            // The SDK puts a lock back to `Default` when working it out failed, and says nothing more.
+            PrivacyLockState::Default => match known {
+                Some(Known::Lock(found)) => from_lock(*found),
+                Some(Known::Problem(words)) => Protection::Problem(words.clone()),
+                Some(Known::Offline) => Protection::NotChecked,
+                None => Protection::Checking,
+            },
+        },
+    }
+}
+
+fn from_lock(lock: Option<UiLock>) -> Protection {
+    let Some(lock) = lock else { return Protection::Plain { words: None } };
+    let words = lock.tooltip.to_string();
+    match (lock.icon, lock.tooltip) {
+        (_, LockTooltip::SendZeroAccessEncryptionDisabled) => Protection::Plain { words: Some(words) },
+        (LockIcon::ClosedLockWithTick, _) => Protection::EndToEnd { verified: true, words },
+        (LockIcon::ClosedLock | LockIcon::ClosedLockWithPen, _) => Protection::EndToEnd { verified: false, words },
+        (LockIcon::OpenLockWithPen | LockIcon::OpenLockWithTick, _) => Protection::Plain { words: Some(words) },
+        (LockIcon::ClosedLockWarning | LockIcon::OpenLockWarning, _) => Protection::Problem(words),
+    }
+}
+
+/// What Cera found out itself about an address whose lock the SDK could not work out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Known {
+    /// Asked again, the lock was found.
+    Lock(Option<UiLock>),
+    /// A problem with its keys, in words.
+    Problem(String),
+    /// Proton could not be reached.
+    Offline,
+}
+
+/// A key problem in words, from the SDK's error; its text where it is not one of the known kinds.
+fn key_problem(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if let Some(problem) = error.downcast_ref::<EncryptionPreferencesError>() {
+            return match problem {
+                EncryptionPreferencesError::InternalUserNoApiKeys => "Proton has no key for this address".to_owned(),
+                EncryptionPreferencesError::NoPrimaryKey => "Your own address has no primary key".to_owned(),
+                EncryptionPreferencesError::SelectedKeyCannotSend(_, _, obsolete, compromised, _) => {
+                    let why = if *compromised {
+                        "it is marked compromised"
+                    } else if *obsolete {
+                        "it is out of date"
+                    } else {
+                        "it cannot encrypt"
+                    };
+                    format!("The recipient's key cannot be used: {why}")
+                }
+                EncryptionPreferencesError::PinnedKeyNotProvidedByAPI(_) => {
+                    "The key trusted in this contact is not the one Proton has for the address now: check the contact's keys".to_owned()
+                }
+                EncryptionPreferencesError::ExternalUserNoValidPinnedKey(..) => {
+                    "The key trusted in this contact cannot be used: check the contact's keys".to_owned()
+                }
+                EncryptionPreferencesError::ExternalUserNoValidApiKey => "No key of this address can encrypt".to_owned(),
+            };
+        }
+        cause = error.source();
+    }
+    format!("Proton could not tell how mail to this address goes: {error}")
+}
+
+/// What a draft has found about its recipients, shared by the draft and its watch: each settled address's states,
+/// so an address taken off and put back (a token edited) is not looked up again, and what Cera found itself.
+#[derive(Default)]
+pub(crate) struct Memory {
+    settled: HashMap<String, (ValidationState, PrivacyLockState)>,
+    known: HashMap<String, Known>,
+    /// Addresses Proton would not check (`Unknown`) and that were asked once more.
+    retried: Vec<String>,
+}
+
+impl Memory {
+    fn remember(&mut self, list: &RecipientList) {
+        for single in singles(list) {
+            let settled_state = !matches!(single.state, ValidationState::Unchecked | ValidationState::Validating);
+            if settled_state && matches!(single.privacy_lock, PrivacyLockState::Calculated(_)) {
+                self.settled.insert(key(single.email.as_clear_text_str()), (single.state, single.privacy_lock));
+            }
+        }
+    }
+}
+
+fn key(email: &str) -> String {
+    email.to_lowercase()
+}
+
+fn singles(list: &RecipientList) -> impl Iterator<Item = &SingleRecipient> {
+    list.recipients().iter().flat_map(|recipient| match recipient {
+        Recipient::Single(single) => std::slice::from_ref(single).iter(),
+        Recipient::Group(group) => group.recipients.iter(),
+    })
+}
+
+pub(crate) async fn list(draft: &Draft, field: Field) -> Result<RecipientList, MailError> {
+    match field {
+        Field::To => draft.to_list().await,
+        Field::Cc => draft.cc_list().await,
+        Field::Bcc => draft.bcc_list().await,
+    }
+    .map_err(sdk)
+}
+
+async fn put(draft: &Draft, field: Field, list: RecipientList) -> Result<(), MailError> {
+    match field {
+        Field::To => draft.set_to_list(list).await,
+        Field::Cc => draft.set_cc_list(list).await,
+        Field::Bcc => draft.set_bcc_list(list).await,
+    }
+    .map_err(sdk)
+}
+
+/// A recipient for the SDK's list: as the list has it already, else with what was found of the address before
+/// (so it is not looked up again), else unchecked, which the SDK checks once the list is set.
+fn single(now: &RecipientList, memory: &Memory, address: &Address) -> SingleRecipient {
+    if let Some(found) = singles(now).find(|single| single.email.as_clear_text_str().eq_ignore_ascii_case(&address.email)) {
+        let mut found = found.clone();
+        if !address.name.is_empty() {
+            found.display_name = Some(address.name.as_str().into());
+        }
+        return found;
+    }
+    let (state, privacy_lock) = memory
+        .settled
+        .get(&key(&address.email))
+        .copied()
+        .unwrap_or((ValidationState::Unchecked, PrivacyLockState::Default));
+    SingleRecipient {
+        display_name: (!address.name.is_empty()).then(|| address.name.as_str().into()),
+        email: address.email.as_str().into(),
+        state,
+        privacy_lock,
+    }
+}
+
+/// Makes the draft's `field` hold `wanted`, token by token, each address once; sets nothing when it holds that
+/// already. The SDK checks what is new (once per address: what was found before is kept).
+pub(crate) async fn set(draft: &Draft, memory: &Mutex<Memory>, field: Field, wanted: &[Wanted]) -> Result<(), MailError> {
+    let now = list(draft, field).await?;
+    let made = {
+        let mut memory = memory.lock().expect("not poisoned");
+        memory.remember(&now);
+        let mut seen: Vec<String> = Vec::new();
+        let mut made = Vec::new();
+        for want in wanted {
+            let fresh: Vec<&str> = want.addresses().into_iter().filter(|email| !seen.contains(&key(email))).collect();
+            seen.extend(fresh.iter().map(|email| key(email)));
+            match want {
+                Wanted::Person(address) if !fresh.is_empty() => made.push(Recipient::Single(single(&now, &memory, address))),
+                Wanted::Group { name, members, total } => {
+                    let Ok(group_name) = NonEmptyString::new(name.clone()) else { continue };
+                    let recipients: Vec<SingleRecipient> = members
+                        .iter()
+                        .filter(|member| fresh.iter().any(|email| email.eq_ignore_ascii_case(&member.email)))
+                        .map(|member| single(&now, &memory, member))
+                        .collect();
+                    if !recipients.is_empty() {
+                        made.push(Recipient::Group(GroupRecipient { recipients, group_name, total_in_group: *total }));
+                    }
+                }
+                Wanted::Person(_) => {}
+            }
+        }
+        RecipientList::with(made)
+    };
+    if made == now {
+        return Ok(());
+    }
+    put(draft, field, made).await
+}
+
+/// The draft's `field` as tokens.
+pub(crate) fn tokens(list: &RecipientList, memory: &Memory) -> Vec<Token> {
+    let person = |single: &SingleRecipient| {
+        let email = single.email.as_clear_text_str().to_owned();
+        Person {
+            name: single.display_name.as_ref().map(|name| name.as_clear_text_str().to_owned()).unwrap_or_default(),
+            protection: protection(single.state, single.privacy_lock, memory.known.get(&key(&email))),
+            email,
+        }
+    };
+    list.recipients()
+        .iter()
+        .map(|recipient| match recipient {
+            Recipient::Single(single) => Token::Person(person(single)),
+            Recipient::Group(group) => Token::Group {
+                name: group.group_name.as_str().to_owned(),
+                members: group.recipients.iter().map(person).collect(),
+                total: group.total_in_group,
+            },
+        })
+        .collect()
+}
+
+/// Asks the SDK to check again what it could not: addresses left unchecked (offline, or saved in the store while a
+/// check was under way, which the SDK never takes up again), and once more an address Proton would not check.
+/// Gives whether it asked.
+pub(crate) async fn recheck(draft: &Draft, memory: &Mutex<Memory>) -> Result<bool, MailError> {
+    let mut asked = false;
+    for field in Field::ALL {
+        let mut list = list(draft, field).await?;
+        let mut changed = false;
+        {
+            let mut memory = memory.lock().expect("not poisoned");
+            let mut fix = |single: &mut SingleRecipient| {
+                let email = key(single.email.as_clear_text_str());
+                let again = match single.state {
+                    ValidationState::Validating => true,
+                    ValidationState::Unknown if !memory.retried.contains(&email) => {
+                        memory.retried.push(email.clone());
+                        true
+                    }
+                    ValidationState::Unchecked => matches!(single.privacy_lock, PrivacyLockState::Default),
+                    _ => false,
+                };
+                // A lock the SDK could not work out offline is worked out again with the check.
+                let lock_again = matches!(single.privacy_lock, PrivacyLockState::Default)
+                    && matches!(memory.known.get(&email), None | Some(Known::Offline));
+                if again {
+                    single.state = ValidationState::Unchecked;
+                }
+                if again || lock_again {
+                    single.privacy_lock = PrivacyLockState::Default;
+                    memory.known.remove(&email);
+                    changed = true;
+                }
+            };
+            let mut recipients = list.clone().into_recipients();
+            for recipient in &mut recipients {
+                match recipient {
+                    Recipient::Single(single) => fix(single),
+                    Recipient::Group(group) => group.recipients.iter_mut().for_each(&mut fix),
+                }
+            }
+            list = RecipientList::with(recipients);
+        }
+        if changed {
+            put(draft, field, list).await?;
+            asked = true;
+        }
+    }
+    Ok(asked)
+}
+
+/// Works out once, for each address whose lock the SDK could not, what went wrong (a request for its keys, only
+/// then and only while online): the SDK logs the error and leaves the lock as if never worked out.
+async fn explain(context: &MailUserContext, draft: &Draft, memory: &Mutex<Memory>, list: &RecipientList) {
+    let waiting: Vec<String> = {
+        let memory = memory.lock().expect("not poisoned");
+        singles(list)
+            .filter(|single| {
+                matches!(single.state, ValidationState::Valid { .. }) && matches!(single.privacy_lock, PrivacyLockState::Default)
+            })
+            .map(|single| single.email.as_clear_text_str().to_owned())
+            .filter(|email| !memory.known.contains_key(&key(email)))
+            .collect()
+    };
+    if waiting.is_empty() {
+        return;
+    }
+    let online = context.connection_status().is_online();
+    let tether = context.user_stash().connection();
+    let settings = MailSettings::get_or_default(&tether).await;
+    let mime = draft.mime_type().await.unwrap_or_default().into();
+    let preference = ComposerPreference {
+        encrypt_to_outside: draft.is_password_protected().await.unwrap_or(false),
+        composer_body_mime_type: mime,
+    };
+    for email in waiting {
+        let found = if online {
+            let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+            match context
+                .recipient_send_preferences(
+                    &pgp,
+                    &tether,
+                    email.as_str().into(),
+                    settings.crypto_mail_settings(),
+                    preference,
+                    PublicAddressKeyApiFetchPolicy::AllowCachedFallback,
+                    PublicAddressKeyContactFetchPolicy::AllowCachedFallback,
+                )
+                .await
+            {
+                Ok(preferences) => Known::Lock(UiLock::for_composer(&preferences)),
+                Err(error) if Problem::of(&error) == Some(Problem::Offline) => Known::Offline,
+                Err(error) => Known::Problem(key_problem(&error)),
+            }
+        } else {
+            Known::Offline
+        };
+        memory.lock().expect("not poisoned").known.insert(key(&email), found);
+    }
+}
+
+/// How often a watch looks whether what could not be checked offline can be checked now.
+const RECHECK_EVERY: Duration = Duration::from_secs(5);
+/// How seldom, at most, a watch asks again for what could not be checked while the account was online.
+const RECHECK_AT_MOST: Duration = Duration::from_secs(30);
+
+/// The draft's recipients as they change: each field's tokens again whenever the SDK has checked something, from
+/// the SDK's own updates. It ends when the draft is sent or thrown away.
+pub struct RecipientWatch {
+    pub(crate) context: Arc<MailUserContext>,
+    pub(crate) draft: Draft,
+    pub(crate) memory: Arc<Mutex<Memory>>,
+    pub(crate) events: broadcast::Receiver<DraftEvent>,
+    /// Every field is given first.
+    pub(crate) started: bool,
+    /// Whether the account reached Proton at the last look.
+    pub(crate) online: bool,
+    /// When to look again, kept across calls so a watch busy with updates still looks.
+    pub(crate) tick: Option<tokio::time::Interval>,
+    /// When it last asked for a check again.
+    pub(crate) rechecked: Option<tokio::time::Instant>,
+}
+
+impl RecipientWatch {
+    /// The next change: the fields it touched, each with all its tokens. The first gives every field.
+    pub async fn next(&mut self) -> Option<Vec<(Field, Vec<Token>)>> {
+        if !self.started {
+            self.started = true;
+            return self.all().await;
+        }
+        // Kept in the watch, not taken out: a call cancelled while it waits must not lose the time of the next look.
+        let tick = self.tick.get_or_insert_with(|| {
+            let mut tick = tokio::time::interval(RECHECK_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.reset();
+            tick
+        });
+        let change = loop {
+            tokio::select! {
+                event = self.events.recv() => break event,
+                _ = tick.tick() => {
+                    let online = self.context.connection_status().is_online();
+                    let back = online && !self.online;
+                    self.online = online;
+                    // Online: what could not be checked is checked now (its updates follow), at once when the
+                    // account is back, else at most every half minute, so a check that keeps failing does not
+                    // become a request every few seconds.
+                    let due = self.rechecked.is_none_or(|at| at.elapsed() >= RECHECK_AT_MOST);
+                    if online && (back || due) && recheck(&self.draft, &self.memory).await.unwrap_or(false) {
+                        self.rechecked = Some(tokio::time::Instant::now());
+                    }
+                }
+            }
+        };
+        match change {
+            Ok(DraftEvent::RecipientListUpdated { group, list }) => Some(vec![(Field::of(group), self.read(&list).await)]),
+            Ok(DraftEvent::RecipientListsUpdated { to, cc, bcc }) => {
+                let mut all = Vec::new();
+                for (field, list) in [(Field::To, to), (Field::Cc, cc), (Field::Bcc, bcc)] {
+                    all.push((field, self.read(&list).await));
+                }
+                Some(all)
+            }
+            // The SDK keeps eight updates for a watcher: one that fell behind lost some, and with them states that
+            // would never come again. Every field is read afresh instead.
+            Err(broadcast::error::RecvError::Lagged(_)) => self.all().await,
+            Ok(DraftEvent::Sent | DraftEvent::Discarded) | Err(broadcast::error::RecvError::Closed) => None,
+        }
+    }
+
+    async fn all(&mut self) -> Option<Vec<(Field, Vec<Token>)>> {
+        let mut all = Vec::new();
+        for field in Field::ALL {
+            let list = list(&self.draft, field).await.ok()?;
+            all.push((field, self.read(&list).await));
+        }
+        Some(all)
+    }
+
+    async fn read(&mut self, list: &RecipientList) -> Vec<Token> {
+        explain(&self.context, &self.draft, &self.memory, list).await;
+        let mut memory = self.memory.lock().expect("not poisoned");
+        memory.remember(list);
+        tokens(list, &memory)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mail_crypto_inbox::lock_icon::LockColor;
+
+    fn lock(icon: LockIcon, tooltip: LockTooltip) -> PrivacyLockState {
+        PrivacyLockState::Calculated(Some(UiLock { icon, color: LockColor::Blue, tooltip }))
+    }
+
+    const VALID: ValidationState = ValidationState::Valid { official: true, proton: true };
+
+    #[test]
+    fn a_proton_or_pinned_key_is_end_to_end() {
+        assert_eq!(
+            protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendE2E), None),
+            Protection::EndToEnd { verified: false, words: "End-to-end encrypted".into() }
+        );
+        assert_eq!(
+            protection(VALID, lock(LockIcon::ClosedLockWithTick, LockTooltip::SendE2EVerifiedRecipient), None),
+            Protection::EndToEnd { verified: true, words: "End-to-end encrypted to verified recipient".into() }
+        );
+    }
+
+    #[test]
+    fn plain_mail_has_no_lock() {
+        let outside = ValidationState::Valid { official: false, proton: false };
+        assert_eq!(protection(outside, PrivacyLockState::Calculated(None), None), Protection::Plain { words: None });
+        // Signed only, and zero-access where the recipient turned end to end off: no lock, Proton's words.
+        assert_eq!(
+            protection(outside, lock(LockIcon::OpenLockWithPen, LockTooltip::SendSignOnly), None),
+            Protection::Plain { words: Some("PGP-signed".into()) }
+        );
+        assert!(matches!(
+            protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendZeroAccessEncryptionDisabled), None),
+            Protection::Plain { words: Some(_) }
+        ));
+    }
+
+    #[test]
+    fn being_checked_shows_until_settled() {
+        for (state, lock) in [
+            (ValidationState::Validating, PrivacyLockState::Calculating),
+            (ValidationState::Validating, PrivacyLockState::Calculated(None)),
+            (VALID, PrivacyLockState::Calculating),
+            (ValidationState::Unchecked, PrivacyLockState::Calculating),
+            // A failed lock not yet looked into.
+            (VALID, PrivacyLockState::Default),
+        ] {
+            assert_eq!(protection(state, lock, None), Protection::Checking, "{state:?} {lock:?}");
+        }
+    }
+
+    #[test]
+    fn offline_is_not_checked() {
+        assert_eq!(protection(ValidationState::Unchecked, PrivacyLockState::Default, None), Protection::NotChecked);
+        assert_eq!(protection(VALID, PrivacyLockState::Default, Some(&Known::Offline)), Protection::NotChecked);
+        // A lock worked out from what was kept shows, though Proton was not reached.
+        assert!(matches!(
+            protection(ValidationState::Unchecked, lock(LockIcon::ClosedLock, LockTooltip::SendE2E), None),
+            Protection::EndToEnd { .. }
+        ));
+    }
+
+    #[test]
+    fn a_key_problem_is_a_warning_with_its_reason() {
+        let known = Known::Problem("The recipient's key cannot be used: it is out of date".into());
+        assert_eq!(protection(VALID, PrivacyLockState::Default, Some(&known)), Protection::Problem("The recipient's key cannot be used: it is out of date".into()));
+        assert!(matches!(protection(VALID, lock(LockIcon::ClosedLockWarning, LockTooltip::SendE2E), None), Protection::Problem(_)));
+        // Asked again, it was found after all.
+        assert!(matches!(
+            protection(VALID, PrivacyLockState::Default, Some(&Known::Lock(None))),
+            Protection::Plain { words: None }
+        ));
+    }
+
+    #[test]
+    fn mail_cannot_go_to_an_invalid_address() {
+        for state in [ValidationState::InvalidEmail, ValidationState::DoesNotExist, ValidationState::Unknown] {
+            let protection = protection(state, PrivacyLockState::Calculated(None), None);
+            assert!(matches!(protection, Protection::Invalid(_)), "{state:?}");
+            assert!(!protection.can_send());
+        }
+        assert!(Protection::Checking.can_send() && Protection::NotChecked.can_send());
+    }
+
+    #[test]
+    fn a_group_shows_its_worst_member() {
+        let member = |email: &str, protection: Protection| Person { name: String::new(), email: email.into(), protection };
+        let e2e = Protection::EndToEnd { verified: false, words: String::new() };
+        let group = |members| Token::Group { name: "Team".into(), members, total: 2 };
+        assert!(matches!(group(vec![member("a@x.ch", e2e.clone()), member("b@x.ch", e2e.clone())]).protection(), Protection::EndToEnd { .. }));
+        assert!(matches!(group(vec![member("a@x.ch", e2e.clone()), member("b@x.ch", Protection::Plain { words: None })]).protection(), Protection::Plain { .. }));
+        let one_bad = group(vec![member("a@x.ch", e2e.clone()), member("b@x.ch", Protection::Invalid("no".into()))]);
+        assert_eq!(one_bad.protection(), Protection::Problem("b@x.ch: no".into()), "the rest still get it");
+        assert!(one_bad.can_send());
+        let all_bad = group(vec![member("b@x.ch", Protection::Invalid("no".into()))]);
+        assert!(matches!(all_bad.protection(), Protection::Invalid(_)) && !all_bad.can_send());
+    }
+
+    #[test]
+    fn addresses_are_read_as_written() {
+        assert_eq!(address("anna@example.com"), Some(Address { name: String::new(), email: "anna@example.com".into() }));
+        assert_eq!(address("Anna Berg <anna@example.com>"), Some(Address { name: "Anna Berg".into(), email: "anna@example.com".into() }));
+        assert_eq!(address("\"Berg, Anna\" <anna@example.com>,"), Some(Address { name: "Berg, Anna".into(), email: "anna@example.com".into() }));
+        assert_eq!(address("mailto:anna@example.com").map(|address| address.email), Some("anna@example.com".into()));
+        for not in ["", "anna", "anna@", "@example.com", "anna@example", "two words@example.com", "Anna <anna>"] {
+            assert_eq!(address(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_pasted_list_is_each_address_once() {
+        let (found, rest) = addresses("\"Berg, Anna\" <anna@example.com>; bo@example.org\nANNA@example.com, not one, c@example.net d@example.net");
+        let emails: Vec<&str> = found.iter().map(|address| address.email.as_str()).collect();
+        assert_eq!(emails, ["anna@example.com", "bo@example.org", "c@example.net", "d@example.net"]);
+        assert_eq!(found[0].name, "Berg, Anna");
+        assert_eq!(rest, ["not one"]);
+        assert_eq!(addresses(" , ;"), (Vec::new(), Vec::new()));
+    }
+}

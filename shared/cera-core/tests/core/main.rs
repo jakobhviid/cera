@@ -11,6 +11,7 @@ mod contacts;
 mod drafts;
 mod mail;
 mod pickers;
+mod recipients;
 mod places;
 mod senders;
 mod settings;

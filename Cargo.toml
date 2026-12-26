@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 cera-core = { path = "shared/cera-core" }
 quickpick = { path = "shared/quickpick" }
+non-empty-string = "0.2.5"
 regex = "1.12"
 # The SDK's SQLite, built as SQLCipher: every store on disk is encrypted (ARCHITECTURE.md, "What is kept, and where").
 # Linux links the system's libcrypto (OpenSSL, updated by the distribution); the Mac uses CommonCrypto.

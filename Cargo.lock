@@ -675,6 +675,7 @@ dependencies = [
  "mail-muon",
  "mail-stash",
  "mail-vcard",
+ "non-empty-string",
  "proton-crypto-subtle",
  "psl",
  "quickpick",

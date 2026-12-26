@@ -13,8 +13,8 @@ use mail_common::MailUserContext;
 use mail_common::models::Attachment;
 use mail_common::datatypes::LocalMessageId;
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
-use mail_common::draft::recipients::{Recipient, RecipientEntry};
-use mail_common::draft::{Draft, RecipientGroupId};
+use mail_common::draft::recipients::Recipient;
+use mail_common::draft::{Draft, DraftActorOptions, DraftSyncStatus, RecipientGroupId};
 use mail_common::models::MessageMimeType;
 use mail_core_common::Origin;
 use mail_core_common::models::Address;
@@ -27,6 +27,7 @@ use crate::bodies::Picture;
 use crate::composer::Document;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, Sent, sdk, send_and_wait};
+use crate::recipients::{self, Field, Memory, RecipientWatch, Token, Wanted};
 
 /// What a draft says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,16 +130,38 @@ async fn addresses(draft: &Draft, group: RecipientGroupId) -> Result<Vec<String>
         .collect())
 }
 
-/// Makes one of the draft's recipient lists `wanted`, removing and adding only what differs.
-async fn set_addresses(draft: &Draft, group: RecipientGroupId, wanted: &[String]) -> Result<(), MailError> {
-    let now = addresses(draft, group).await?;
-    for gone in now.iter().filter(|address| !wanted.contains(address)) {
-        draft.remove_single_recipient(group, gone.as_str().into()).await.map_err(sdk)?;
+/// Makes one of the draft's recipient lists the addresses `wanted`, in their order, keeping what it has: a name, a
+/// state already checked, and a contact group whose members are still wanted (a group's address taken off goes
+/// from the group, which `remove_single_recipient` would leave).
+async fn set_addresses(draft: &Draft, memory: &Mutex<Memory>, field: Field, wanted: &[String]) -> Result<(), MailError> {
+    let now = recipients::list(draft, field).await?;
+    let wants = |email: &str| wanted.iter().any(|address| address.eq_ignore_ascii_case(email));
+    let name = |single: &mail_common::draft::recipients::SingleRecipient| recipients::Address {
+        name: single.display_name.as_ref().map(|name| name.as_clear_text_str().to_owned()).unwrap_or_default(),
+        email: single.email.as_clear_text_str().to_owned(),
+    };
+    let mut kept: Vec<Wanted> = Vec::new();
+    let mut groups_kept: Vec<&str> = Vec::new();
+    for address in wanted {
+        let same = |single: &mail_common::draft::recipients::SingleRecipient| single.email.as_clear_text_str().eq_ignore_ascii_case(address);
+        let held = now.recipients().iter().find(|recipient| match recipient {
+            Recipient::Single(single) => same(single),
+            Recipient::Group(group) => group.recipients.iter().any(same),
+        });
+        match held {
+            Some(Recipient::Single(single)) => kept.push(Wanted::Person(name(single))),
+            Some(Recipient::Group(group)) => {
+                // Its first address wanted brings the group, with every member still wanted.
+                if !groups_kept.contains(&group.group_name.as_str()) {
+                    groups_kept.push(group.group_name.as_str());
+                    let members = group.recipients.iter().filter(|member| wants(member.email.as_clear_text_str())).map(name).collect();
+                    kept.push(Wanted::Group { name: group.group_name.as_str().to_owned(), members, total: group.total_in_group });
+                }
+            }
+            None => kept.push(Wanted::Person(recipients::Address { name: String::new(), email: address.clone() })),
+        }
     }
-    for new in wanted.iter().filter(|address| !now.contains(address)) {
-        draft.add_single_recipient(group, RecipientEntry::new(new)).await.map_err(sdk)?;
-    }
-    Ok(())
+    recipients::set(draft, memory, field, &kept).await
 }
 
 /// Whether `draft` is written as plain text (the account's setting), not HTML.
@@ -157,10 +180,10 @@ async fn read_body(draft: &Draft) -> Result<Document, MailError> {
 }
 
 /// Writes `fields` into `draft`, changing only what differs.
-async fn write(draft: &Draft, fields: &DraftFields) -> Result<(), MailError> {
-    set_addresses(draft, RecipientGroupId::To, &fields.to).await?;
-    set_addresses(draft, RecipientGroupId::Cc, &fields.cc).await?;
-    set_addresses(draft, RecipientGroupId::Bcc, &fields.bcc).await?;
+async fn write(draft: &Draft, memory: &Mutex<Memory>, fields: &DraftFields) -> Result<(), MailError> {
+    set_addresses(draft, memory, Field::To, &fields.to).await?;
+    set_addresses(draft, memory, Field::Cc, &fields.cc).await?;
+    set_addresses(draft, memory, Field::Bcc, &fields.bcc).await?;
     if draft.subject().await.map_err(sdk)? != fields.subject {
         draft.set_subject(fields.subject.clone()).await.map_err(sdk)?;
     }
@@ -180,18 +203,33 @@ pub struct OpenDraft {
     saved: Mutex<Option<DraftFields>>,
     /// Whether Proton has a copy, or will: opened from Drafts, or saved once.
     at_proton: AtomicBool,
+    /// What was found of its recipients (`cera_core::recipients`).
+    memory: Arc<Mutex<Memory>>,
 }
 
 impl OpenDraft {
     fn new(context: &Arc<MailUserContext>, draft: Draft, at_proton: bool) -> Self {
-        Self { context: Arc::clone(context), draft, saved: Mutex::default(), at_proton: AtomicBool::new(at_proton) }
+        Self {
+            context: Arc::clone(context),
+            draft,
+            saved: Mutex::default(),
+            at_proton: AtomicBool::new(at_proton),
+            memory: Arc::default(),
+        }
     }
+}
+
+/// How a draft is held open: its recipients checked as they are added (each address's keys, then how mail to it
+/// goes), as Proton's apps hold one; saving stays Cera's, as one types ([`OpenDraft::save`]), so the SDK saves
+/// nothing of its own accord.
+fn options() -> DraftActorOptions {
+    DraftActorOptions { address_validation_enabled: true, auto_save_every: None }
 }
 
 impl OpenAccount {
     /// A new draft from the account's default address, not saved yet.
     pub async fn new_draft(&self) -> Result<OpenDraft, MailError> {
-        let draft = Draft::empty(self.context()).await.map_err(sdk)?;
+        let draft = Draft::empty_ex(self.context(), options()).await.map_err(sdk)?;
         Ok(OpenDraft::new(self.context(), draft, false))
     }
 
@@ -208,8 +246,13 @@ impl OpenAccount {
 
     /// The draft `id`, open for composing.
     pub async fn open_draft(&self, id: u64) -> Result<OpenDraft, MailError> {
-        let (draft, _) = Draft::open(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
+        let (draft, synced) = Draft::open_ex(self.context(), LocalMessageId::from(id), options()).await.map_err(sdk)?;
         let open = OpenDraft::new(self.context(), draft, true);
+        // Opened from Proton, the SDK checks every recipient; opened from the store (offline), it checks none, and
+        // the store keeps no lock (and a check under way when it was saved, never finished). Checked here.
+        if synced == DraftSyncStatus::Cached {
+            recipients::recheck(&open.draft, &open.memory).await?;
+        }
         let fields = open.fields().await?;
         open.saved.lock().expect("not poisoned").replace(fields);
         Ok(open)
@@ -292,11 +335,40 @@ impl OpenDraft {
         if self.saved.lock().expect("not poisoned").as_ref().is_some_and(|saved| saved.says_the_same(fields)) {
             return Ok(Pending::none(finished, failed::<Save>));
         }
-        write(&self.draft, fields).await?;
+        write(&self.draft, &self.memory, fields).await?;
         let queued = self.draft.save().await.map_err(sdk)?;
         self.saved.lock().expect("not poisoned").replace(fields.clone());
         self.at_proton.store(true, Ordering::Relaxed);
         Ok(Pending::new(finished, queued.id, failed::<Save>))
+    }
+
+    /// The recipients of `field` as tokens, each with how mail to it goes.
+    pub async fn tokens(&self, field: Field) -> Result<Vec<Token>, MailError> {
+        let list = recipients::list(&self.draft, field).await?;
+        Ok(recipients::tokens(&list, &self.memory.lock().expect("not poisoned")))
+    }
+
+    /// Makes `field` hold `wanted`, token by token, each address once, at once and with no request: the SDK checks
+    /// each new address in the background (its keys, once: an address taken off and put back is not looked up
+    /// again), and [`OpenDraft::watch_recipients`] tells of what it finds. Saved with the next
+    /// [`OpenDraft::save`], as the rest of the draft.
+    pub async fn set_recipients(&self, field: Field, wanted: &[Wanted]) -> Result<(), MailError> {
+        recipients::set(&self.draft, &self.memory, field, wanted).await
+    }
+
+    /// The recipients as the SDK checks them: every field first, then each change. What could not be checked
+    /// offline is checked again once the account is online.
+    pub fn watch_recipients(&self) -> RecipientWatch {
+        RecipientWatch {
+            context: Arc::clone(&self.context),
+            draft: self.draft.clone(),
+            memory: Arc::clone(&self.memory),
+            events: self.draft.subscribe(),
+            started: false,
+            online: self.context.connection_status().is_online(),
+            tick: None,
+            rechecked: None,
+        }
     }
 
     /// Forgets what was saved last, so the next [`OpenDraft::save`] saves even if nothing changed: after a save
@@ -346,7 +418,7 @@ impl OpenDraft {
     /// the account attaches one. Gives the body as it now stands, for the window to take up. Nothing goes to Proton
     /// until it is saved.
     pub async fn change_sender(&self, email: &str, fields: &DraftFields) -> Result<Document, MailError> {
-        write(&self.draft, fields).await?;
+        write(&self.draft, &self.memory, fields).await?;
         if self.sender().await? != email {
             self.draft.change_sender_address(email.to_owned()).await.map_err(sdk)?;
             // The sender is not among the fields: the next save must go even if they read the same.

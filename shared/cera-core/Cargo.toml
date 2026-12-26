@@ -50,6 +50,7 @@ idna = { workspace = true }
 quickpick = { workspace = true }
 psl = { workspace = true }
 mail-api = { workspace = true }
+non-empty-string = { workspace = true }
 
 [dev-dependencies]
 uuid = { workspace = true }

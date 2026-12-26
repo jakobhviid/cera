@@ -74,6 +74,20 @@ how = "follows"
 paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
 
 [[uses]]
+cera = "shared/cera-core/src/recipients.rs"
+source = "sdk"
+how = "follows"
+# A draft's recipients as Proton's apps hold them: the checked list and its states, the composer's lock, the draft's
+# updates, and the suggestions for a composer; Cera reads the states as its own (`protection`).
+paths = [
+    "project/mail/rust/mail/mail-common/src/draft/recipients.rs",
+    "project/mail/rust/mail/mail-common/src/draft.rs",
+    "project/mail/rust/mail/mail-uniffi/src/mail/draft/recipients.rs",
+    "project/mail/rust/crypto/crypto-inbox/src/lock_icon.rs",
+    "project/mail/rust/contacts/contacts-common/src/contact_list.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/pickers.rs"
 source = "sdk"
 how = "follows"
