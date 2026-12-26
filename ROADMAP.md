@@ -181,7 +181,13 @@ attachments are cleared when the core opens and closes.
   inline by a content ID the SDK makes, shown from the SDK's copy before it reaches Proton; `DraftFile::inline`
   keeps them out of the list of files; tested, and put in a draft, read back and discarded for lab account A with
   `cera-dev attach-picture`). Taking a picture out of the draft's files when the composer takes it out of
-  the body is the window's call (`detach_picture`), so an undo can put it back.
+  the body is the window's call (`detach_picture`), so an undo can put it back. What the composer window needs, the
+  same day: strikethrough and the person's own quotes in the document (`Marks::strike`, `Block::Quote`, written as
+  RoosterJS writes them), the document as a text view's lines and back (`composer::lines`), a save with nothing
+  changed asking nothing, a draft never saved thrown away with no request (`OpenDraft::discard`), Proton's
+  "(No Subject)" read as none, the account's sending addresses with no draft (`sending_addresses`), a draft moved to
+  another account's address with its signature (`new_draft_with`), a thread's draft (`draft_in`), and whether a save
+  waits to be online (`Pending::settled`, `OpenDraft::online`); tested against the fake.
   Bodies cleaned, the core's part done (2026-12-26): `OpenAccount::open(id, Showing)` (`cera_core::bodies`) gives
   the body through the SDK's HTML transformer (scripts and tracking parameters out, remote content and embedded
   pictures as the person's mail settings say unless the window asks, the quote left out until asked for, as

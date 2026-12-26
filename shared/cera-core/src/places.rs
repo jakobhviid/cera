@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use mail_action_queue::observers::ActionAwaiter;
 use mail_common::Sidebar;
 use mail_common::models::ConversationCounter;
 use mail_common::actions::labels::{Create, Delete, Update};
@@ -283,7 +282,7 @@ impl OpenAccount {
 
     async fn create(&self, create: Create, name: &str, kind: LabelType) -> Result<Created, MailError> {
         let queue = self.context().action_queue();
-        let finished = ActionAwaiter::new(queue);
+        let finished = crate::actions::Finished::new(self.context());
         let queued = queue.queue_action(create).await.map_err(|error| failed::<Create>(&error))?;
         // The SDK keeps the new place's ID to itself; Proton's names are unique within a kind.
         let tether = self.context().user_stash().connection();
@@ -352,7 +351,7 @@ impl OpenAccount {
         T::Error: std::error::Error + 'static,
     {
         let queue = self.context().action_queue();
-        let finished = ActionAwaiter::new(queue);
+        let finished = crate::actions::Finished::new(self.context());
         let queued = queue.queue_action(action).await.map_err(|error| failed::<T>(&error))?;
         Ok(Pending::new(finished, queued.id, failed::<T>))
     }

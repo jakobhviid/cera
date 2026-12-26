@@ -1,0 +1,188 @@
+//! A draft held open in a composer window (`cera_core::drafts::OpenDraft`) against a fake Proton: the guards the
+//! composer leans on as it saves while the person types (ARCHITECTURE.md, "Using the SDK").
+
+use std::time::Duration;
+
+use cera_core::composer::Document;
+use cera_core::drafts::DraftFields;
+use crate::common::{FakeProton, Line};
+use mail_api::services::proton::response_data::{Message as ApiMessage, MessageRecipient};
+use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};
+use mail_common::datatypes::SystemLabelId as _;
+use mail_core_api::services::proton::LabelId;
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Someone outside Proton.
+const OUTSIDE: &str = "someone@example.com";
+
+fn written(subject: &str) -> DraftFields {
+    DraftFields {
+        to: vec![OUTSIDE.to_owned()],
+        subject: subject.to_owned(),
+        body: Document::from_text("Dear Anna,"),
+        ..Default::default()
+    }
+}
+
+/// Proton saves a draft, the first time and each time after, answering it in Drafts with `subject`.
+async fn proton_saves(fake: &FakeProton, subject: &str) -> ApiMessage {
+    let mut draft = message_body_test_message_simple();
+    draft.metadata.subject = subject.to_owned();
+    draft.metadata.label_ids = vec![LabelId::drafts(), LabelId::all_drafts()];
+    draft.metadata.to_list = vec![MessageRecipient { address: OUTSIDE.into(), is_proton: false, name: String::new().into(), group: None }];
+    fake.proton.mock_create_draft_no_validation(draft.clone()).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/mail/v4/messages/{}", draft.metadata.id)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Message": draft})))
+        .mount(fake.server())
+        .await;
+    draft
+}
+
+/// The saves Proton got: the draft made, then each change.
+async fn saves(fake: &FakeProton, draft: &ApiMessage) -> (usize, usize) {
+    let made = fake.requests("POST", "/mail/v4/messages").await.len();
+    let changed = fake.requests("PUT", &format!("/mail/v4/messages/{}", draft.metadata.id)).await.len();
+    (made, changed)
+}
+
+/// The SDK queues a save each time it is asked, the same draft or not; a composer saving as one types would send
+/// Proton a copy it has already. Saving what was saved last asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_with_nothing_changed_asks_proton_nothing() {
+    let fake = FakeProton::new().await;
+    let draft = proton_saves(&fake, "Hello").await;
+    let (_core, account) = fake.sign_in().await;
+
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&written("Hello")).await.expect("saved").done(WAIT).await.expect("Proton has it");
+    open.save(&written("Hello")).await.expect("saved").done(WAIT).await.expect("nothing to do");
+    assert_eq!(saves(&fake, &draft).await, (1, 0));
+    open.save(&written("Hello again")).await.expect("saved").done(WAIT).await.expect("Proton has the change");
+    assert_eq!(saves(&fake, &draft).await, (1, 1));
+    // A save Proton refused is tried again only once forgotten.
+    open.forget_saved();
+    open.save(&written("Hello again")).await.expect("saved").done(WAIT).await.expect("saved again");
+    assert_eq!(saves(&fake, &draft).await, (1, 2));
+}
+
+/// A draft is made in the store as soon as it is begun; one never saved goes again with no request, and Delete
+/// Draft needs no asking for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_never_saved_goes_with_no_request() {
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+
+    let open = account.new_draft().await.expect("a draft");
+    assert!(!open.at_proton(), "never saved");
+    open.discard().await.expect("discarded").done(WAIT).await.expect("done");
+    assert!(fake.requests("PUT", "/mail/v4/messages/delete").await.is_empty());
+    assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty());
+}
+
+/// The SDK saves a draft with no subject as "(No Subject)", in the draft itself: opened again, it would show those
+/// words in the Subject field and send them. It opens with none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_saved_without_a_subject_opens_with_none() {
+    let fake = FakeProton::new().await;
+    let draft = proton_saves(&fake, "(No Subject)").await;
+    fake.proton.mock_get_message(&draft.metadata.id, draft.clone()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&written("")).await.expect("saved").done(WAIT).await.expect("Proton has it");
+    assert!(open.at_proton());
+    let made = &fake.requests("POST", "/mail/v4/messages").await[0];
+    assert_eq!(made.body_json::<serde_json::Value>().expect("JSON")["Message"]["Subject"], "(No Subject)");
+    let id = open.id().await.expect("its ID");
+    drop(open);
+    let again = account.open_draft(id).await.expect("opened again");
+    assert_eq!(again.fields().await.expect("its fields").subject, "");
+    assert!(again.at_proton(), "opened from Drafts");
+    // Opened, it says what it said: saving it unchanged asks nothing.
+    let fields = again.fields().await.expect("its fields");
+    again.save(&fields).await.expect("saved").done(WAIT).await.expect("nothing to do");
+    assert_eq!(saves(&fake, &draft).await, (1, 0));
+}
+
+/// Offline, a save waits in the SDK's queue with no word of it: the composer asks whether the account is online
+/// to say "Not saved: offline", and the save reaches Proton once it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_offline_waits_and_says_so() {
+    let fake = FakeProton::new().await;
+    let draft = proton_saves(&fake, "Hello").await;
+    let line = Line::to(fake.server()).await;
+    let (_core, account) = fake.sign_in_through(&line).await;
+    let open = account.new_draft().await.expect("a draft");
+    assert!(open.online());
+
+    line.cut();
+    let mut pending = open.save(&written("Hello")).await.expect("saved here");
+    // The SDK knows only once a request has failed (some ten seconds); the save is never taken for done meanwhile.
+    let cut = tokio::time::Instant::now();
+    while open.online() {
+        assert!(pending.settled(Duration::from_millis(500)).await.is_none(), "not saved while offline");
+        assert!(cut.elapsed() < Duration::from_secs(30), "the SDK never knew it was offline");
+    }
+    assert!(pending.settled(Duration::from_secs(1)).await.is_none(), "put back to wait for the network, not saved");
+    assert_eq!(saves(&fake, &draft).await, (0, 0));
+    line.mend();
+    let mended = tokio::time::Instant::now();
+    let saved = loop {
+        if let Some(saved) = pending.settled(Duration::from_secs(1)).await {
+            break saved;
+        }
+        assert!(mended.elapsed() < Duration::from_secs(60), "never saved once online");
+    };
+    saved.expect("Proton has it");
+    assert_eq!(saves(&fake, &draft).await.0, 1);
+}
+
+/// Every address an account sends from, its default first, read from the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_sends_from_its_addresses_its_default_first() {
+    let mut params = message_body_test_params();
+    let mut work = params.addresses[0].clone();
+    work.id = "work-address".into();
+    work.email = "jane@work.example".to_owned();
+    work.display_name = "Jane at Work".to_owned();
+    work.order = 0;
+    params.addresses[0].order = 1;
+    params.addresses.push(work);
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+    let senders = account.sending_addresses().await.expect("the addresses");
+    let emails: Vec<&str> = senders.iter().map(|sender| sender.email.as_str()).collect();
+    assert_eq!(emails, ["jane@work.example", "rust_test@proton.ch"]);
+    let draft = account.new_draft().await.expect("a draft");
+    assert_eq!(draft.sender().await.expect("its sender"), "jane@work.example", "a new draft goes from the first");
+}
+
+/// A draft moved to another address keeps what was written, its signature swapped for the new address's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_to_another_address_takes_its_signature() {
+    let mut params = message_body_test_params();
+    params.addresses[0].signature = "Jane at Example".to_owned();
+    let mut work = params.addresses[0].clone();
+    work.id = "work-address".into();
+    work.email = "jane@work.example".to_owned();
+    work.signature = "Jane, Head of Engines".to_owned();
+    work.order = 1;
+    params.addresses.push(work);
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let first = account.new_draft().await.expect("a draft");
+    let mut fields = first.fields().await.expect("its fields");
+    fields.subject = "Engines".to_owned();
+    fields.body.blocks.splice(0..1, Document::from_text("Dear Charles,").blocks);
+    let (moved, body) = account.new_draft_with("jane@work.example", &fields).await.expect("moved");
+    assert_eq!(body.to_text(), "Dear Charles,\n\n\nJane, Head of Engines");
+    assert_eq!(moved.sender().await.expect("its sender"), "jane@work.example");
+    assert_eq!(moved.fields().await.expect("its fields").subject, "Engines");
+    first.discard().await.expect("discarded").done(WAIT).await.expect("done");
+}

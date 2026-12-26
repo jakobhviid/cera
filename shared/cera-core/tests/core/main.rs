@@ -8,6 +8,7 @@ mod actions;
 mod bodies;
 mod calendar;
 mod contacts;
+mod drafts;
 mod mail;
 mod pickers;
 mod places;

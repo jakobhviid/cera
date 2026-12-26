@@ -5,7 +5,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mail_action_queue::observers::ActionAwaiter;
 use mail_action_queue::action::Action;
 use mail_action_queue::queue::{ActionError, BroadcastMessage};
 use mail_common::actions::draft::UndoSend;
@@ -210,7 +209,7 @@ impl OpenAccount {
         let user = self.context().user_context();
         // Listening before the poll is queued, so its end cannot be missed; nor the session's, after which the SDK
         // cancels the poll without a word.
-        let mut finished = ActionAwaiter::new(user.queue());
+        let mut finished = crate::actions::Finished::new(self.context());
         let mut signed_out = crate::core::SignedOut::of(self.context().core_context());
         let poll = user.force_event_loop_poll().await.map_err(sdk)?;
         let outcome = tokio::select! {
@@ -302,7 +301,7 @@ impl OpenAccount {
     pub async fn undo_send(&self, id: u64, wait: Duration) -> Result<(), MailError> {
         let queue = self.context().action_queue();
         // Listening before the undo is queued, so its end cannot be missed.
-        let mut finished = ActionAwaiter::new(queue);
+        let mut finished = crate::actions::Finished::new(self.context());
         let queued = Draft::action_undo_send(queue, LocalMessageId::from(id)).await.map_err(|error| undo_failed(&error))?;
         let outcome = tokio::time::timeout(wait, finished.wait(queued.id)).await.map_err(|_| MailError::Timeout(wait))?;
         match outcome.map_err(sdk)? {

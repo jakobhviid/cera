@@ -47,6 +47,19 @@ impl OpenAccount {
     /// One thread's messages, oldest first, fetched from Proton when the SDK has not got them all. Seen from All
     /// Mail, so the account's own replies are in it.
     pub async fn thread(&self, id: u64) -> Result<Vec<MessageRow>, MailError> {
+        let mut messages: Vec<MessageRow> = self.thread_messages(id).await?.into_iter().map(row).collect();
+        messages.sort_by_key(|message| message.time);
+        Ok(messages)
+    }
+
+    /// The draft in the thread `id`, the newest if it holds several: what opens in the composer from a row of Drafts,
+    /// since in Proton's conversation mode a draft's thread holds the messages it answers too.
+    pub async fn draft_in(&self, id: u64) -> Result<Option<u64>, MailError> {
+        let drafts = self.thread_messages(id).await?.into_iter().filter(mail_common::models::Message::is_draft);
+        Ok(drafts.max_by_key(|message| message.time.as_u64()).and_then(|message| message.local_id).map(|id| id.as_u64()))
+    }
+
+    async fn thread_messages(&self, id: u64) -> Result<Vec<mail_common::models::Message>, MailError> {
         let context = self.context();
         let label = self.label(LabelId::all_mail()).await?;
         let opened = ContextualConversation::open_conversation_and_messages(
@@ -62,9 +75,7 @@ impl OpenAccount {
         .await
         .map_err(sdk)?
         .ok_or_else(|| MailError::Sdk(format!("no thread {id}")))?;
-        let mut messages: Vec<MessageRow> = opened.messages.into_iter().map(row).collect();
-        messages.sort_by_key(|message| message.time);
-        Ok(messages)
+        Ok(opened.messages)
     }
 
     /// Replies to the sender of one message, `body` plain text (a paragraph per line), above the quoted original the SDK puts in, and waits until Proton has

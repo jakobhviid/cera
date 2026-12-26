@@ -1,13 +1,15 @@
 //! The composer's document (ARCHITECTURE.md, "Mail"): what the person writes, as a small model the platforms edit
 //! natively (`GtkTextView` with tags, `NSTextView`), converted to and from HTML here, once.
 //!
-//! The model holds exactly what Cera writes: paragraphs and lists of text that is bold, italic, underlined or a
-//! link, line breaks and inline pictures. Anything else in a draft is kept as a block of HTML, as it was parsed,
+//! The model holds exactly what Cera writes: paragraphs and lists of text that is bold, italic, underlined, struck
+//! through or a link, line breaks, inline pictures, and the person's own quotes around any of them. Anything else in a draft is kept as a block of HTML, as it was parsed,
 //! and written back as it was: the quoted original, the signature, and whatever another client wrote that the
 //! model does not know. A draft is never rewritten into something poorer than it was (PRINCIPLES.md, 1).
 //!
 //! The HTML follows Proton's web composer: a `<div>` per paragraph, `<div><br></div>` for an empty one, the
 //! account's font on each paragraph as an inline style.
+
+pub mod lines;
 
 use kuchikiki::NodeRef;
 use kuchikiki::traits::TendrilSink;
@@ -21,6 +23,8 @@ pub struct Document {
 pub enum Block {
     Paragraph(Paragraph),
     List(List),
+    /// The person's own quote (a quote level), around paragraphs, lists and deeper quotes; never a kept block.
+    Quote(Quote),
     /// HTML the model does not hold, kept as it was and shown as a block that cannot be edited.
     Kept(Kept),
 }
@@ -32,6 +36,20 @@ pub struct Paragraph {
     pub style: Option<String>,
     pub content: Vec<Inline>,
 }
+
+/// A quote the person made, as Proton's web composer makes one (RoosterJS's `toggleBlockQuote`): a `<blockquote>`
+/// with a style of its own. Another client's quote (`type="cite"`, Proton's and Gmail's quoted original) is a kept
+/// block instead, never rewritten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    /// Its look, kept as read; a new one gets [`QUOTE_STYLE`].
+    pub style: Option<String>,
+    /// Paragraphs, lists and deeper quotes.
+    pub blocks: Vec<Block>,
+}
+
+/// The look Cera gives a quote the person makes: a bar at its side, as Proton's web composer draws one.
+pub const QUOTE_STYLE: &str = "border-left: 3px solid rgb(200, 200, 200); padding-left: 10px; margin: 0; color: rgb(102, 102, 102);";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
@@ -67,6 +85,8 @@ pub struct Marks {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// Struck through (`<s>`, as RoosterJS writes it; `<strike>` read too).
+    pub strike: bool,
 }
 
 /// A picture sent with the message, named by its content ID (`cid:`).
@@ -123,23 +143,7 @@ impl Document {
     /// The draft's HTML, as Proton's web composer writes it.
     pub fn to_html(&self) -> String {
         let mut html = String::new();
-        for block in &self.blocks {
-            match block {
-                Block::Paragraph(paragraph) => {
-                    html.push_str("<div");
-                    if let Some(style) = &paragraph.style {
-                        html.push_str(" style=\"");
-                        escape_into(&mut html, style, true);
-                        html.push('"');
-                    }
-                    html.push('>');
-                    write_line_content(&mut html, &paragraph.content);
-                    html.push_str("</div>");
-                }
-                Block::List(list) => write_list(&mut html, list),
-                Block::Kept(kept) => html.push_str(&kept.html),
-            }
-        }
+        write_blocks(&mut html, &self.blocks);
         html
     }
 
@@ -165,25 +169,7 @@ impl Document {
     /// differ, a picture as its description, and a kept block as its text.
     pub fn to_text(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
-        for block in &self.blocks {
-            match block {
-                Block::Paragraph(paragraph) => lines.push(line_text(&paragraph.content)),
-                Block::List(list) => {
-                    let mut numbers = [0_usize; 256];
-                    for item in &list.items {
-                        let depth = usize::from(item.depth);
-                        numbers[depth] += 1;
-                        numbers[depth + 1..].fill(0);
-                        let marker = if list.ordered { format!("{}.", numbers[depth]) } else { "-".to_owned() };
-                        lines.push(format!("{}{marker} {}", "  ".repeat(depth), line_text(&item.content)));
-                    }
-                }
-                Block::Kept(kept) => {
-                    let text = kuchikiki::parse_html().one(kept.html.as_str()).text_contents();
-                    lines.extend(text.trim_matches('\n').lines().map(str::to_owned));
-                }
-            }
-        }
+        text_lines(&self.blocks, &mut lines);
         lines.join("\n")
     }
 
@@ -191,32 +177,201 @@ impl Document {
     /// dropped, as reading it back from HTML gives it.
     #[must_use]
     pub fn normalized(&self) -> Self {
-        let blocks = self
-            .blocks
-            .iter()
-            .filter(|block| !matches!(block, Block::List(list) if list.items.is_empty()))
-            .map(|block| match block {
-                Block::Paragraph(paragraph) => {
-                    Block::Paragraph(Paragraph { style: paragraph.style.clone(), content: normalize(&paragraph.content) })
+        Self { blocks: normalized_blocks(&self.blocks) }
+    }
+
+    /// Whether the person wrote nothing in it: no text but spaces and no picture outside kept blocks (the signature,
+    /// a quoted original).
+    pub fn is_blank(&self) -> bool {
+        blocks_blank(&self.blocks)
+    }
+
+    /// The same document with its signature replaced by `other`'s, where its own was (or at its end when it had
+    /// none): what a draft moved to another account's address says.
+    #[must_use]
+    pub fn with_signature_of(&self, other: &Document) -> Self {
+        let is_signature = |block: &Block| matches!(block, Block::Kept(kept) if kept.kind == KeptKind::Signature);
+        let signature: Vec<Block> = other.blocks.iter().filter(|block| is_signature(block)).cloned().collect();
+        let mut blocks = Vec::new();
+        let mut placed = false;
+        for block in &self.blocks {
+            if is_signature(block) {
+                if !placed {
+                    blocks.extend(signature.iter().cloned());
+                    placed = true;
                 }
-                Block::List(list) => {
-                    let mut depth_before: Option<u8> = None;
-                    let items = list
-                        .items
-                        .iter()
-                        .map(|item| {
-                            let depth = depth_before.map_or(0, |before| item.depth.min(before.saturating_add(1)));
-                            depth_before = Some(depth);
-                            Item { depth, content: normalize(&item.content) }
-                        })
-                        .collect();
-                    Block::List(List { ordered: list.ordered, items })
-                }
-                Block::Kept(kept) => Block::Kept(kept.clone()),
-            })
-            .collect();
+            } else {
+                blocks.push(block.clone());
+            }
+        }
+        if !placed {
+            blocks.extend(signature);
+        }
         Self { blocks }
     }
+}
+
+impl Kept {
+    /// Its text, as a composer shows a block it cannot edit: the lines a browser would show, roughly.
+    pub fn text(&self) -> String {
+        let mut lines = Vec::new();
+        kept_lines(self, &mut lines);
+        lines.join("\n")
+    }
+}
+
+fn kept_lines(kept: &Kept, lines: &mut Vec<String>) {
+    // Each `<br>` and block's end a line, as a browser shows it, rather than the source's own newlines.
+    let document = kuchikiki::parse_html().one(kept.html.as_str());
+    let mut text = String::new();
+    kept_text(&document, &mut text);
+    let text = text.trim_matches('\n');
+    if text.is_empty() {
+        return;
+    }
+    lines.extend(text.split('\n').map(|line| line.trim_end().to_owned()));
+}
+
+fn kept_text(node: &NodeRef, text: &mut String) {
+    if let Some(words) = node.as_text() {
+        let words = words.borrow();
+        let mut after_space = text.ends_with([' ', '\n']) || text.is_empty();
+        for character in words.chars() {
+            if is_collapsible(character) {
+                if !after_space {
+                    text.push(' ');
+                    after_space = true;
+                }
+            } else {
+                text.push(if character == '\u{a0}' { ' ' } else { character });
+                after_space = false;
+            }
+        }
+        return;
+    }
+    let name = name_of(node);
+    if matches!(name.as_deref(), Some("style" | "script" | "head" | "title")) {
+        return;
+    }
+    if name.as_deref() == Some("br") {
+        text.push('\n');
+        return;
+    }
+    let block = name.as_deref().is_some_and(|name| !is_inline_name(name));
+    if block && !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for child in node.children() {
+        kept_text(&child, text);
+    }
+    if block && !text.ends_with('\n') {
+        text.push('\n');
+    }
+}
+
+fn blocks_blank(blocks: &[Block]) -> bool {
+    let line_blank = |content: &[Inline]| {
+        content.iter().all(|inline| match inline {
+            Inline::Text(text) => text.text.trim().is_empty(),
+            Inline::Break => true,
+            Inline::Picture(_) => false,
+        })
+    };
+    blocks.iter().all(|block| match block {
+        Block::Paragraph(paragraph) => line_blank(&paragraph.content),
+        Block::List(list) => list.items.iter().all(|item| line_blank(&item.content)),
+        Block::Quote(quote) => blocks_blank(&quote.blocks),
+        Block::Kept(_) => true,
+    })
+}
+
+fn write_blocks(html: &mut String, blocks: &[Block]) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(paragraph) => {
+                html.push_str("<div");
+                if let Some(style) = &paragraph.style {
+                    html.push_str(" style=\"");
+                    escape_into(html, style, true);
+                    html.push('"');
+                }
+                html.push('>');
+                write_line_content(html, &paragraph.content);
+                html.push_str("</div>");
+            }
+            Block::List(list) => write_list(html, list),
+            Block::Quote(quote) => {
+                html.push_str("<blockquote");
+                if let Some(style) = &quote.style {
+                    html.push_str(" style=\"");
+                    escape_into(html, style, true);
+                    html.push('"');
+                }
+                html.push('>');
+                write_blocks(html, &quote.blocks);
+                html.push_str("</blockquote>");
+            }
+            Block::Kept(kept) => html.push_str(&kept.html),
+        }
+    }
+}
+
+fn text_lines(blocks: &[Block], lines: &mut Vec<String>) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(paragraph) => lines.push(line_text(&paragraph.content)),
+            Block::List(list) => {
+                let mut numbers = [0_usize; 256];
+                for item in &list.items {
+                    let depth = usize::from(item.depth);
+                    numbers[depth] += 1;
+                    numbers[depth + 1..].fill(0);
+                    let marker = if list.ordered { format!("{}.", numbers[depth]) } else { "-".to_owned() };
+                    lines.push(format!("{}{marker} {}", "  ".repeat(depth), line_text(&item.content)));
+                }
+            }
+            Block::Quote(quote) => {
+                let mut inner = Vec::new();
+                text_lines(&quote.blocks, &mut inner);
+                // A line of its own per line within, each after the quote's mark.
+                for line in inner.iter().flat_map(|line| line.split('\n')) {
+                    lines.push(if line.is_empty() { ">".to_owned() } else { format!("> {line}") });
+                }
+            }
+            Block::Kept(kept) => {
+                let text = kuchikiki::parse_html().one(kept.html.as_str()).text_contents();
+                lines.extend(text.trim_matches('\n').lines().map(str::to_owned));
+            }
+        }
+    }
+}
+
+fn normalized_blocks(blocks: &[Block]) -> Vec<Block> {
+    blocks
+        .iter()
+        .filter(|block| !matches!(block, Block::List(list) if list.items.is_empty()))
+        .filter(|block| !matches!(block, Block::Quote(quote) if quote.blocks.is_empty()))
+        .map(|block| match block {
+            Block::Paragraph(paragraph) => {
+                Block::Paragraph(Paragraph { style: paragraph.style.clone(), content: normalize(&paragraph.content) })
+            }
+            Block::List(list) => {
+                let mut depth_before: Option<u8> = None;
+                let items = list
+                    .items
+                    .iter()
+                    .map(|item| {
+                        let depth = depth_before.map_or(0, |before| item.depth.min(before.saturating_add(1)));
+                        depth_before = Some(depth);
+                        Item { depth, content: normalize(&item.content) }
+                    })
+                    .collect();
+                Block::List(List { ordered: list.ordered, items })
+            }
+            Block::Quote(quote) => Block::Quote(Quote { style: quote.style.clone(), blocks: normalized_blocks(&quote.blocks) }),
+            Block::Kept(kept) => Block::Kept(kept.clone()),
+        })
+        .collect()
 }
 
 fn other(html: &str) -> Block {
@@ -327,9 +482,24 @@ fn read_block(node: &NodeRef) -> Block {
     let read = match name_of(node).as_deref() {
         Some("div") => read_paragraph(node),
         Some(name @ ("ul" | "ol")) => read_list(node, name == "ol"),
+        Some("blockquote") => read_quote(node),
         _ => None,
     };
     read.unwrap_or_else(|| other(&node.to_string()))
+}
+
+/// A quote the person made: a `<blockquote>` with at most a style, holding only what the model holds; else it is
+/// kept whole, so no part of it is rewritten.
+fn read_quote(node: &NodeRef) -> Option<Block> {
+    if !attributes_within(node, &["style"]) {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    read_blocks(node, &mut blocks);
+    if blocks.iter().any(|block| matches!(block, Block::Kept(_))) {
+        return None;
+    }
+    Some(Block::Quote(Quote { style: attribute(node, "style"), blocks }))
 }
 
 fn read_paragraph(node: &NodeRef) -> Option<Block> {
@@ -429,6 +599,7 @@ fn read_inline(node: &NodeRef, marks: Marks, link: Option<&str>, content: &mut V
         "b" | "strong" if !has_attributes(node) => marks.bold = true,
         "i" | "em" if !has_attributes(node) => marks.italic = true,
         "u" if !has_attributes(node) => marks.underline = true,
+        "s" | "strike" if !has_attributes(node) => marks.strike = true,
         "a" if link.is_none() && attributes_within(node, &["href", "target", "rel"]) => {
             let Some(href) = attribute(node, "href") else { return false };
             if !LINK_SCHEMES.iter().any(|scheme| href.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme))) {
@@ -587,6 +758,7 @@ fn write_line_content(html: &mut String, content: &[Inline]) {
                     (text.marks.bold, "<b>", "</b>"),
                     (text.marks.italic, "<i>", "</i>"),
                     (text.marks.underline, "<u>", "</u>"),
+                    (text.marks.strike, "<s>", "</s>"),
                 ] {
                     if on {
                         html.push_str(open);
@@ -686,7 +858,7 @@ mod tests {
     }
 
     fn styled(text: &str, bold: bool, italic: bool, underline: bool) -> Inline {
-        Inline::Text(Text { text: text.into(), marks: Marks { bold, italic, underline }, link: None })
+        Inline::Text(Text { text: text.into(), marks: Marks { bold, italic, underline, strike: false }, link: None })
     }
 
     fn paragraph(content: Vec<Inline>) -> Block {
@@ -869,8 +1041,12 @@ mod tests {
                             text.push(' ');
                         }
                     }
-                    let marks =
-                        Marks { bold: random.below(2) == 0, italic: random.below(3) == 0, underline: random.below(4) == 0 };
+                    let marks = Marks {
+                        bold: random.below(2) == 0,
+                        italic: random.below(3) == 0,
+                        underline: random.below(4) == 0,
+                        strike: random.below(5) == 0,
+                    };
                     let link = (random.below(4) == 0).then(|| format!("https://e.x/{}", random.below(3)));
                     Inline::Text(Text { text, marks, link })
                 }
@@ -886,7 +1062,7 @@ mod tests {
         for _ in 0..2_000 {
             let mut blocks = Vec::new();
             for _ in 0..random.below(5) {
-                blocks.push(match random.below(4) {
+                blocks.push(match random.below(5) {
                     0 => {
                         let ordered = random.below(2) == 0;
                         let mut items = Vec::new();
@@ -897,6 +1073,10 @@ mod tests {
                         Block::List(List { ordered, items })
                     }
                     1 => Block::Kept(Kept { kind: KeptKind::Quote, html: "<div class=\"protonmail_quote\">q</div>".into() }),
+                    2 => Block::Quote(Quote {
+                        style: Some(QUOTE_STYLE.into()),
+                        blocks: vec![Block::Paragraph(Paragraph { style: None, content: random_content(&mut random) })],
+                    }),
                     _ => Block::Paragraph(Paragraph { style: Some(FONT.into()), content: random_content(&mut random) }),
                 });
             }
@@ -904,5 +1084,61 @@ mod tests {
             let html = document.to_html();
             assert_eq!(Document::from_html(&html), document, "{html}");
         }
+    }
+
+    #[test]
+    fn strikethrough_reads_and_writes_as_roosterjs_does() {
+        let document = Document::from_html("<div><s>gone</s> and <strike>old</strike></div>");
+        let struck = |words: &str| Inline::Text(Text { text: words.into(), marks: Marks { strike: true, ..Marks::default() }, link: None });
+        assert_eq!(document.blocks, [bare(vec![struck("gone"), text(" and "), struck("old")])]);
+        assert_eq!(document.to_html(), "<div><s>gone</s> and <s>old</s></div>");
+    }
+
+    #[test]
+    fn the_persons_quote_is_read_and_another_clients_is_kept() {
+        let mine = Document::from_html("<blockquote style=\"border-left: 3px solid red\"><div>said</div><ul><li>x</li></ul></blockquote>");
+        let [Block::Quote(quote)] = mine.blocks.as_slice() else { panic!("{:?}", mine.blocks) };
+        assert_eq!(quote.style.as_deref(), Some("border-left: 3px solid red"));
+        assert_eq!(quote.blocks.len(), 2);
+        assert_eq!(Document::from_html(&mine.to_html()), mine);
+        assert_eq!(mine.to_text(), "> said\n> - x");
+        // Anything in it the model cannot hold keeps the whole quote as it was.
+        let foreign = "<blockquote><table><tr><td>x</td></tr></table></blockquote>";
+        assert!(matches!(Document::from_html(foreign).blocks.as_slice(), [Block::Kept(kept)] if kept.kind == KeptKind::Other));
+        let classed = "<blockquote class=\"x\"><div>y</div></blockquote>";
+        assert!(matches!(Document::from_html(classed).blocks.as_slice(), [Block::Kept(_)]));
+    }
+
+    #[test]
+    fn blank_is_nothing_written_outside_kept_blocks() {
+        let new = Document::from_html("<br><br><br><div class=\"protonmail_signature_block\">Jane</div>");
+        assert!(new.is_blank());
+        let typed = Document::from_html("<div> x </div><div class=\"protonmail_signature_block\">Jane</div>");
+        assert!(!typed.is_blank());
+        let pictured = Document { blocks: vec![bare(vec![Inline::Picture(Picture { cid: "c".into(), alt: None })])] };
+        assert!(!pictured.is_blank());
+        let quoted = Document { blocks: vec![Block::Quote(Quote { style: None, blocks: vec![bare(vec![text("q")])] })] };
+        assert!(!quoted.is_blank());
+    }
+
+    #[test]
+    fn a_signature_is_swapped_where_it_was() {
+        let signature = |name: &str| Block::Kept(Kept { kind: KeptKind::Signature, html: format!("<div class=\"protonmail_signature_block\">{name}</div>") });
+        let written = Document { blocks: vec![bare(vec![text("Hi")]), signature("Jane"), bare(vec![text("after")])] };
+        let other = Document { blocks: vec![bare(vec![]), signature("John")] };
+        let swapped = written.with_signature_of(&other);
+        assert_eq!(swapped.blocks, [bare(vec![text("Hi")]), signature("John"), bare(vec![text("after")])]);
+        let none = Document { blocks: vec![bare(vec![text("Hi")])] };
+        assert_eq!(none.with_signature_of(&other).blocks, [bare(vec![text("Hi")]), signature("John")]);
+        assert_eq!(swapped.with_signature_of(&Document::default()).blocks, [bare(vec![text("Hi")]), bare(vec![text("after")])]);
+    }
+
+    #[test]
+    fn a_kept_block_shows_as_its_lines() {
+        let quote = Kept {
+            kind: KeptKind::Quote,
+            html: "<div class=\"protonmail_quote\">\n  On Monday, Anna wrote:<br><blockquote>Hello\n there<div>Second</div></blockquote></div>".into(),
+        };
+        assert_eq!(quote.text(), "On Monday, Anna wrote:\nHello there\nSecond");
     }
 }

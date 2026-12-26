@@ -2,6 +2,7 @@
 //! once, so the lists change before Proton answers, and sends it to Proton from its queue, trying again while offline.
 
 use std::error::Error;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mail_action_queue::action::{Action, ActionId};
@@ -11,6 +12,7 @@ use mail_common::actions::Undo;
 use mail_common::actions::conversations as threads;
 use mail_common::actions::messages::{Delete, LabelAs, Move, Read, Unread};
 use mail_common::datatypes::{LocalConversationId, LocalMessageId};
+use mail_common::MailUserContext;
 use mail_common::models::{Conversation, Message};
 use mail_core_common::datatypes::{LabelType, LocalLabelId};
 use mail_core_common::models::Label;
@@ -45,9 +47,45 @@ where
     classify(action_error::<T>(error))
 }
 
+/// Listens for the end of an action queued after it was made.
+///
+/// The SDK's queue tells of an action it put back to wait for the network (`ActionRequeueReason::NetworkFailed`)
+/// with the same `Success` it gives one Proton took (`QueueExecutor::execute_one`), so the SDK's `ActionAwaiter`
+/// takes an action waiting to be online for one done: a draft saved offline said "Saved", a move offline said
+/// Proton had it. A success here is one whose action has left the queue (ARCHITECTURE.md, "Using the SDK").
+pub(crate) struct Finished {
+    awaiter: ActionAwaiter,
+    context: Weak<MailUserContext>,
+}
+
+impl Finished {
+    /// Listening on `context`'s queue from now, before the action is queued, so its end cannot be missed.
+    pub(crate) fn new(context: &Arc<MailUserContext>) -> Self {
+        Self { awaiter: ActionAwaiter::new(context.action_queue()), context: Arc::downgrade(context) }
+    }
+
+    /// The action's end: Proton took it (it left the queue), refused it, or it was cancelled or deleted.
+    pub(crate) async fn wait(
+        &mut self,
+        id: ActionId,
+    ) -> Result<BroadcastMessage, tokio::sync::broadcast::error::RecvError> {
+        loop {
+            let message = self.awaiter.wait(id).await?;
+            if let BroadcastMessage::Success(..) = message
+                && let Some(context) = self.context.upgrade()
+                && context.action_queue().contains(id).await.unwrap_or(false)
+            {
+                // Put back to wait for the network: not done.
+                continue;
+            }
+            return Ok(message);
+        }
+    }
+}
+
 /// A change made in the store and on its way to Proton.
 pub struct Pending {
-    finished: ActionAwaiter,
+    finished: Finished,
     id: Option<ActionId>,
     failed: Failed,
     undo: Option<Undo>,
@@ -58,8 +96,28 @@ pub struct TakeBack(Undo);
 
 impl Pending {
     /// A change queued as `id`, its end heard by `finished` (made before it was queued).
-    pub(crate) fn new(finished: ActionAwaiter, id: ActionId, failed: Failed) -> Self {
+    pub(crate) fn new(finished: Finished, id: ActionId, failed: Failed) -> Self {
         Self { finished, id: Some(id), failed, undo: None }
+    }
+
+    /// A change that needed nothing done: done already.
+    pub(crate) fn none(finished: Finished, failed: Failed) -> Self {
+        Self { finished, id: None, failed, undo: None }
+    }
+
+    /// Waits up to `wait` for Proton's answer: none when it has not come, and it can be waited for again (a window
+    /// saying a save is still on its way, or waiting to be online).
+    pub async fn settled(&mut self, wait: Duration) -> Option<Result<(), MailError>> {
+        let Some(id) = self.id else {
+            return Some(Ok(()));
+        };
+        let outcome = tokio::time::timeout(wait, self.finished.wait(id)).await.ok()?;
+        Some(match outcome.map_err(sdk) {
+            Ok(BroadcastMessage::Error(error, _)) => Err((self.failed)(error.as_ref().as_ref())),
+            Ok(BroadcastMessage::Cancelled(_)) => Err(MailError::Sdk("the change was cancelled".into())),
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        })
     }
 
     /// What takes the change back, for a move or a change of labels; taken once.
@@ -87,7 +145,7 @@ impl OpenAccount {
     pub async fn act(&self, act: Act, ids: &[u64]) -> Result<Pending, MailError> {
         let queue = self.context().action_queue();
         // Listening before the action is queued, so its end cannot be missed.
-        let finished = ActionAwaiter::new(queue);
+        let finished = Finished::new(self.context());
         let ids: Vec<LocalMessageId> = ids.iter().map(|&id| LocalMessageId::from(id)).collect();
         let mut undo = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
@@ -135,7 +193,7 @@ impl OpenAccount {
     /// Proton's answer.
     pub async fn act_on_threads(&self, act: Act, shown_in: u64, ids: &[u64]) -> Result<Pending, MailError> {
         let queue = self.context().action_queue();
-        let finished = ActionAwaiter::new(queue);
+        let finished = Finished::new(self.context());
         let ids: Vec<LocalConversationId> = ids.iter().map(|&id| LocalConversationId::from(id)).collect();
         let mut undo = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
@@ -223,7 +281,7 @@ impl OpenAccount {
         remove: &[u64],
     ) -> Result<Pending, MailError> {
         let queue = self.context().action_queue();
-        let finished = ActionAwaiter::new(queue);
+        let finished = Finished::new(self.context());
         let failed: Failed = if conversations { failed::<threads::LabelAs> } else { failed::<LabelAs> };
         if ids.is_empty() || (add.is_empty() && remove.is_empty()) {
             return Ok(Pending { finished, id: None, failed, undo: None });

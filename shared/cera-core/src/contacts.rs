@@ -2,7 +2,6 @@
 //! Proton's events keep current; one contact's card decrypted with the user's keys (its cards fetched once, then
 //! kept); deleting through the SDK's queue.
 
-use mail_action_queue::observers::ActionAwaiter;
 use mail_core_common::actions::contacts::Delete;
 use mail_core_common::datatypes::{ContactItemType, LocalContactId};
 use mail_core_common::datatypes::contact_details::{ContactField, InspectableContactDetails};
@@ -213,7 +212,7 @@ impl OpenAccount {
     pub async fn delete_contacts(&self, ids: &[u64]) -> Result<Pending, MailError> {
         // The mail queue, as Proton's apps queue it (`delete_contact`).
         let queue = self.context().action_queue();
-        let finished = ActionAwaiter::new(queue);
+        let finished = crate::actions::Finished::new(self.context());
         let ids = ids.iter().map(|&id| LocalContactId::from(id)).collect();
         let queued = action_delete_contacts(queue, ids).await.map_err(|error| failed::<Delete>(&error))?;
         Ok(Pending::new(finished, queued.id, failed::<Delete>))
