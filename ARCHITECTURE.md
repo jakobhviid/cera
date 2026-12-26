@@ -370,7 +370,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   whole, as the web calendar reads its cache.
 - **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each
   calendar's own events (`calendar/v1/{id}/modelevents/{event id}`), so `cera-calendar` does the same: the calendars
-  shown at the base interval, the others less often, all slower in the background (PRINCIPLES.md, 12 and 13). With a
+  shown at the base interval (never sooner than Proton's `EventLoopInterval` flag, which the web app's calendar
+  loops follow too; `PollPlan::follow`), the others less often, all slower in the background (PRINCIPLES.md, 12 and
+  13). With a
   handful of calendars per account that is a handful of requests per tick.
 - **Behind an interface of its own:** Proton has a full calendar core in Rust that its mirror leaves out (about 30
   crates). If it is ever published, `cera-calendar` can be replaced by it without the apps noticing.

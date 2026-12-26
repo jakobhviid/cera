@@ -12,6 +12,7 @@ use sqlite_watcher::watcher::TableObserver;
 use super::store;
 use crate::core::{EVENT_INTERVAL, OpenAccount};
 use crate::mail::{MailError, sdk};
+use crate::pace::Pace;
 
 /// How often a calendar no window in use shows is asked for its changes: kept current for its reminders, more slowly.
 pub const KEPT_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -22,6 +23,8 @@ pub struct PollPlan {
     shown: HashSet<String>,
     in_use: bool,
     asked: HashMap<String, Instant>,
+    /// Proton's pace for its web app's event loops, the calendar's too (`cera_core::pace`).
+    pace: Option<Pace>,
 }
 
 impl PollPlan {
@@ -31,8 +34,18 @@ impl PollPlan {
         self.in_use = in_use;
     }
 
+    /// Follows the pace Proton asks for (`Core::proton_pace`, `OpenAccount::proton_pace`): a shown calendar is asked
+    /// no sooner than its foreground interval. The others' five minutes is past the longest it can set.
+    pub fn follow(&mut self, pace: Option<Pace>) {
+        self.pace = pace;
+    }
+
     fn interval(&self, calendar: &str) -> Duration {
-        if self.in_use && self.shown.contains(calendar) { EVENT_INTERVAL } else { KEPT_INTERVAL }
+        if self.in_use && self.shown.contains(calendar) {
+            self.pace.map_or(EVENT_INTERVAL, |pace| pace.foreground.max(EVENT_INTERVAL))
+        } else {
+            KEPT_INTERVAL
+        }
     }
 
     fn due_in(&self, calendar: &str, now: Instant) -> Duration {
@@ -138,5 +151,18 @@ mod tests {
         assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
         plan.show(names(&["work"]), true);
         assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "back in use, back to the mail loop's pace");
+    }
+
+    #[test]
+    fn a_shown_calendar_is_asked_no_sooner_than_proton_asks() {
+        let calendars = names(&["work"]);
+        let mut plan = PollPlan::default();
+        plan.show(names(&["work"]), true);
+        let minute = Duration::from_secs(60);
+        plan.follow(Some(Pace { foreground: minute, background: 2 * minute }));
+        let start = Instant::now();
+        plan.asked("work", start);
+        assert!(plan.due(&calendars, start + EVENT_INTERVAL).is_empty());
+        assert_eq!(plan.wait(&calendars, start), minute);
     }
 }
