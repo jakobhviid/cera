@@ -111,7 +111,7 @@ wait on a check, and 88 are the same on both. No gaps.
 | Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
-| Smart Mailboxes: Proton's own views only, no saved searches of Cera's | Designed | Designed | |
+| Smart Mailboxes: saved searches kept on this computer, run as Proton's search | Designed | Designed | |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Designed | Designed | |

@@ -460,8 +460,8 @@ test (maintainer, 2026-12-26), two questions:
 
 Yes to both, and Cera may do it; otherwise the feature is Proton's or is not offered.
 
-- **Cera's to keep:** views (Favorites, the window's place, column widths, sorting and filters, Go To's learned
-  ranking), what can be built again (the search index, caches, the dock badge), help that acts at once with its
+- **Cera's to keep:** views (Favorites, Smart Mailboxes as saved searches, the window's place, column widths, sorting
+  and filters, Go To's learned ranking), what can be built again (the search index, caches, the dock badge), help that acts at once with its
   result in Proton (Go To's commands, moving many messages, quick entry, inserting text into a draft), and carrying
   content between stores that each keep it (import, export, the mirror, sync). Cera keeps no copy of anything Proton
   keeps beyond the SDK's own stores (PRINCIPLES.md, 4).

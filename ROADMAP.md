@@ -458,7 +458,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Mac's way where GNOME has none; every feature on both. Reconciled the same day (DESIGN.md, docs/parity.md).
   Settled by the maintainer then: no single-letter keys; Go To is Vox Nubis's palette with commands on the selection,
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
-  Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes only as Proton's own views (no feature that needs Cera running; view state such as Favorites is
-  fine), an
+  Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes as saved searches kept on the computer (ARCHITECTURE.md, "What Cera may keep itself"), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
 - Whether to tell Proton about Cera before the first release.
