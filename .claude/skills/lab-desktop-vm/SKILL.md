@@ -1,0 +1,54 @@
+---
+name: lab-desktop-vm
+description: Use to run and look at Cera's GNOME app on a real desktop (its windows, signing in through Proton's page, the keyring) or to take screenshots. One Fedora 44 VM with a headless GNOME 50 session on the Erebus Incus host (lab/gnome-vm/), adapted from Vox Nubis's skill of the same name; covers bringing it up, putting a build in, signing the lab accounts in, driving the window and looking at it.
+---
+
+# Cera's GNOME VM
+
+Erebus is the maintainer's Incus host. Read `../erebus/AGENTS.md` and its `docs/traps.md` before the first call, use
+its `bin/incus` wrapper only (the scripts do), and check access with
+`../erebus/bin/incus info </dev/null | grep auth:` (it prints `auth: trusted`). The scripts are bash: never source
+`lib/erebus.sh` from zsh.
+
+What you get: `ind-cera-gnome-1` in project `lab`, Fedora 44 with GNOME Shell 50, the portals, GNOME Keyring, GTK 4,
+libadwaita and WebKitGTK 6, the user `tester` with linger. 2 vCPU and 4 GiB: Erebus is shared (Vox Nubis's VMs hold
+most of its memory), so keep to this one VM and stop it when a long break comes (`incus stop`).
+
+## The loop
+
+```sh
+lab/gnome-vm/up.sh                 # restore the fresh snapshot (seconds), or build it (about 90 s) the first time
+lab/gnome-vm/session.sh            # the headless shell, the portals, the keyring unlocked
+toolbox run -c cera cargo build -p cera     # with the linker environment (AGENTS.md)
+lab/gnome-vm/deploy.sh             # the build, stripped, at /opt/cera/cera
+lab/gnome-vm/run-in-session.sh -d /opt/cera/cera
+lab/gnome-vm/shot.sh ~/scratch/cera-vm/shot.png      # then look at it with the Read tool
+lab/gnome-vm/input.sh click 640 571                  # synthetic input (exp/input.sh: click, type, key, combo, scroll)
+lab/gnome-vm/down.sh               # deletes the VM, when it is stale
+```
+
+Look after each action, again about 40 s later (the event loop's interval), then do the reverse action so the lab
+accounts end as they began.
+
+## Signing in
+
+There is no browser in the VM: up.sh makes a handler that writes every address the session opens to
+`~tester/opened-uris`. Click Sign In…, read the address
+(`run-in-session.sh sh -c 'tail -1 ~/opened-uris'`), and open it in the Paseo browser, where the lab accounts have
+web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The window then shows the account.
+
+## Traps
+
+- **A restore signs the VM out:** the fresh snapshot has an empty keyring and no stores, so after `up.sh` the app
+  needs a new sign-in, and the VM's previous session stays at Proton (it ends after 60 days unused). Keep the VM
+  signed in between checks: the everyday loop is `session.sh` (if the shell is not up), `deploy.sh` and a restart of
+  the app; `up.sh` only for a clean check.
+- **The first synthetic click can be dropped:** look before assuming it landed, and click again.
+- **The keyring is unlocked by hand** in session.sh (no login unlocks it); its password is the VM's own throwaway.
+- **`input.sh` runs as root in the VM** and reaches the session itself: use `lab/gnome-vm/input.sh`, not
+  `run-in-session.sh /opt/exp/input.sh`.
+- **The app is single-instance:** a second start activates the first. `deploy.sh` stops the running one first.
+- **Adwaita has no inbox icon** (nor several other mail icons): a name it lacks shows a broken picture. Check with
+  `run-in-session.sh find /usr/share/icons/Adwaita -name '*name*'`.
+- **Never Sign Out of a lab account from a host that shares its session:** the VM's session is its own, so signing
+  out there ends only it.

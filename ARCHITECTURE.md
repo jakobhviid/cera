@@ -533,7 +533,10 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   **Not chosen: Proton's fake server** (`go-proton-api`, Go). Checked: muon signs in to it over SRP only after two
   fixes to it, and past sign-in it has no forks, no v6 events, no conversations and no calendar, and its responses do
   not parse as the SDK's types. Making it fit would be a second Proton backend to keep in step.
-- **The windows** on Erebus's GNOME VM and the Mac, as Vox Nubis does: a screenshot after each action.
+- **The windows** on Erebus's GNOME VM and the Mac, as Vox Nubis does: a screenshot after each action, again after
+  the event loop's interval, then the reverse action. Cera has one VM of its own (`ind-cera-gnome-1`, 2 vCPU and 4
+  GiB, `lab/gnome-vm/` adapted from Vox Nubis's, its expiry sweep limited to Cera's instances); the lab accounts sign
+  in there through Proton's page opened in a browser that has their web sessions, so no password reaches the VM.
 - **No CI service.** Builds and checks run on the maintainer's machines, which are faster; releases are built there
   and uploaded to GitHub releases (below).
 

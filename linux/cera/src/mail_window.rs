@@ -88,7 +88,7 @@ impl MailWindow {
         let places = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).build();
         places.add_css_class("navigation-sidebar");
         let inbox = gtk::Box::builder().spacing(12).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).build();
-        inbox.append(&gtk::Image::from_icon_name("mail-inbox-symbolic"));
+        inbox.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
         inbox.append(&gtk::Label::builder().label("Inbox").xalign(0.0).hexpand(true).build());
         places.append(&inbox);
         places.select_row(places.row_at_index(0).as_ref());

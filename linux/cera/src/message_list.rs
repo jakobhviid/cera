@@ -42,7 +42,7 @@ impl MessageList {
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
-        let empty = adw::StatusPage::builder().icon_name("mail-inbox-symbolic").title("No Messages").build();
+        let empty = adw::StatusPage::builder().icon_name("mail-unread-symbolic").title("No Messages").build();
         let widget = gtk::Stack::new();
         widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
         widget.add_named(&scrolled, Some("list"));

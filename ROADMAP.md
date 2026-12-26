@@ -345,13 +345,15 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (`dev.hviid.Cera`, `app.mail` and `app.quit`; the Mail window as a split view with the inbox, every open account's
   merged and fed by the core's feed, the account's name on each row with two accounts or more; signing in through
   Proton's page with the code shown, and Sign In Again named for accounts Proton signed out). Builds and lints; the
-  list's following of the feed unit-tested. Not yet run: it needs a desktop with a Secret Service, which Kairos has
-  not, so first on Erebus's GNOME VM (as Vox Nubis's `lab-desktop-vm`), signing in the lab accounts there through
-  the page.
+  list's following of the feed unit-tested. Run the same day on Cera's GNOME VM on Erebus (`lab/gnome-vm/`, the
+  `lab-desktop-vm` skill): lab account A signed in through Proton's page (the address opened in the Paseo browser,
+  where its web session is), its inbox shown from Proton, a message marked read from `cera-dev` on Kairos shown read
+  within 40 s and back as unread after, and the account opened from the keyring again after a restart.
 - Left for the Mail window: the places of each account in the sidebar, a message read (WebKitGTK 6, sandboxed), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
-  the desktop entry and metainfo, and the MCP server with Interface.
+  the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
+  Inbox shows `mail-unread-symbolic` for now; the app has no icon of its own yet), and the MCP server with Interface.
 
 ## M3: the Mac
 
