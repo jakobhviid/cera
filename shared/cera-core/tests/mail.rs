@@ -831,6 +831,30 @@ async fn a_notification_follows_mail_in_and_read() {
     .expect("withdrawn");
     assert_eq!(withdrawn, [Change::Withdraw { id: *id }]);
     read.done(WAIT).await.expect("Proton has it");
+    // The next run takes up after it.
+    assert_eq!(account.kept_watch([inbox.id].into()).await.expect("kept").since, 1_700_000_201);
+}
+
+/// A first run takes up from now, not from every unread message there is; a muted thread stays muted next time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_run_takes_up_from_now_and_a_mute_is_kept() {
+    let fake = three_in_the_inbox().await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let thread = 42;
+    let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("a clock").as_secs();
+    let watch = account.kept_watch([1].into()).await.expect("kept");
+    assert!(watch.since >= began, "{} < {began}", watch.since);
+    assert!(watch.muted_threads.is_empty());
+
+    let mut notifier = account.notifier(watch).await.expect("a notifier");
+    assert_eq!(notifier.next().await.expect("a look"), [], "nothing from before");
+    notifier.mute(thread, true).await.expect("muted");
+    let again = account.kept_watch([1].into()).await.expect("kept");
+    assert_eq!(again.muted_threads, [thread].into());
+    assert!(again.since >= began);
+    notifier.mute(thread, false).await.expect("heard again");
+    assert!(account.kept_watch([1].into()).await.expect("kept").muted_threads.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

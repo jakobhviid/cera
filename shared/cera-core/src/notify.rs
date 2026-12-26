@@ -14,7 +14,7 @@ use mail_core_common::datatypes::LocalLabelId;
 use mail_common::models::Message;
 use mail_stash::orm::Model as _;
 use mail_stash::rusqlite::ToSql;
-use mail_stash::stash::WatcherHandle;
+use mail_stash::stash::{StashError, Tether, WatcherHandle};
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
@@ -151,7 +151,7 @@ impl Notifications {
         changes
     }
 
-    /// The newest time notified of, to keep as the next run's [`Watch::since`].
+    /// The newest time decided on (notified of, or seen and passed over), from which the next run takes up.
     pub fn newest(&self, arrivals: &[Arrival]) -> Option<u64> {
         arrivals.iter().filter(|arrival| self.decided.contains(&arrival.id)).map(|arrival| arrival.time).max()
     }
@@ -164,12 +164,91 @@ impl OpenAccount {
         arrivals(self.context(), watch).await
     }
 
+    /// What the account's notifications followed when Cera last ran, for `places`: mail from after the newest it
+    /// notified of then (or from now, the first time, so a first run does not bring up every unread message), and
+    /// the threads the person muted.
+    pub async fn kept_watch(&self, places: BTreeSet<u64>) -> Result<Watch, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let since = kept_since(&mut tether).await?;
+        let since = match since {
+            Some(since) => since,
+            None => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                keep_since(&mut tether, now).await?;
+                now
+            }
+        };
+        Ok(Watch { places, muted_threads: muted_threads(&mut tether).await?, focused_thread: None, since })
+    }
+
     /// The account's notifications kept up to date: each change to the store (mail coming in through Proton's
-    /// events, read or moved here or elsewhere) is looked at again, with no request to Proton of its own.
+    /// events, read or moved here or elsewhere) is looked at again, with no request to Proton of its own. Where
+    /// it has got to is kept for the next run ([`OpenAccount::kept_watch`]).
     pub async fn notifier(&self, watch: Watch) -> Result<Notifier, MailError> {
         let store = Message::watch(self.context().user_stash()).await.map_err(sdk)?;
-        Ok(Notifier { context: Arc::clone(self.context()), watch, shown: Notifications::default(), store, look: true })
+        let kept_since = watch.since;
+        Ok(Notifier { context: Arc::clone(self.context()), watch, shown: Notifications::default(), store, look: true, kept_since })
     }
+}
+
+// What the notifications keep between runs lives in the account's own store, so it is encrypted with the mail,
+// goes when the account is removed, and goes with the local IDs it names when the SDK starts the store over.
+
+/// Makes Cera's tables in the account's store, if they are not there yet.
+async fn kept_tables(tether: &mut Tether) -> Result<(), MailError> {
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("CREATE TABLE IF NOT EXISTS cera_notify_since (id INTEGER PRIMARY KEY CHECK (id = 0), since INTEGER NOT NULL)", vec![])
+                .await?;
+            tx.execute("CREATE TABLE IF NOT EXISTS cera_muted_threads (local_conversation_id INTEGER PRIMARY KEY)", vec![])
+                .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+async fn kept_since(tether: &mut Tether) -> Result<Option<u64>, MailError> {
+    kept_tables(tether).await?;
+    tether.query_value_opt::<u64>("SELECT since AS value FROM cera_notify_since WHERE id = 0", vec![]).await.map_err(sdk)
+}
+
+/// Keeps `since`, never going back from what is kept.
+async fn keep_since(tether: &mut Tether, since: u64) -> Result<(), MailError> {
+    kept_tables(tether).await?;
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("INSERT INTO cera_notify_since (id, since) VALUES (0, ?) \
+                 ON CONFLICT (id) DO UPDATE SET since = MAX(since, excluded.since)", vec![Box::new(since)]).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+async fn muted_threads(tether: &mut Tether) -> Result<BTreeSet<u64>, MailError> {
+    kept_tables(tether).await?;
+    let muted: Vec<u64> = tether
+        .query_values("SELECT local_conversation_id AS value FROM cera_muted_threads", vec![])
+        .await
+        .map_err(sdk)?;
+    Ok(muted.into_iter().collect())
+}
+
+async fn keep_muted(tether: &mut Tether, thread: u64, muted: bool) -> Result<(), MailError> {
+    kept_tables(tether).await?;
+    let query = if muted {
+        "INSERT OR IGNORE INTO cera_muted_threads (local_conversation_id) VALUES (?)"
+    } else {
+        "DELETE FROM cera_muted_threads WHERE local_conversation_id = ?"
+    };
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute(query, vec![Box::new(thread)]).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
 }
 
 /// One account's notifications, following its store: [`Notifier::next`] says what to post and withdraw.
@@ -181,6 +260,8 @@ pub struct Notifier {
     store: WatcherHandle,
     /// The store or the watch changed since the last look.
     look: bool,
+    /// Where the next run takes up, as kept.
+    kept_since: u64,
 }
 
 impl Notifier {
@@ -194,7 +275,23 @@ impl Notifier {
         while self.store.receiver.try_recv().is_ok() {}
         self.look = false;
         let now = arrivals(&self.context, &self.watch).await?;
-        Ok(self.shown.update(&now, &self.watch))
+        let changes = self.shown.update(&now, &self.watch);
+        // The next run takes up after the newest decided on, not at it, so that one is not posted again.
+        if let Some(newest) = self.shown.newest(&now)
+            && newest + 1 > self.kept_since
+        {
+            keep_since(&mut self.context.user_stash().connection(), newest + 1).await?;
+            self.kept_since = newest + 1;
+        }
+        Ok(changes)
+    }
+
+    /// Mutes a thread, or hears from it again: kept for the next run too.
+    pub async fn mute(&mut self, thread: u64, muted: bool) -> Result<(), MailError> {
+        keep_muted(&mut self.context.user_stash().connection(), thread, muted).await?;
+        let changed = if muted { self.watch.muted_threads.insert(thread) } else { self.watch.muted_threads.remove(&thread) };
+        self.look |= changed;
+        Ok(())
     }
 
     /// The thread open and focused in front of the person changed: its notifications go at the next look.

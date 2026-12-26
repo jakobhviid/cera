@@ -152,7 +152,10 @@ there. Losing the key loses only what Proton has again: the stores it opened no 
 them and the accounts sign in again (`cera_core::stores`, which also encrypts a plain store from an older build in
 place). Linux builds SQLCipher on the system's libcrypto, which the distribution updates; the Mac on CommonCrypto.
 Opened attachments are decrypted files (the platform opens them), kept only while Cera runs: cleared when the core
-opens and when it closes. App-only settings stay plain.
+opens and when it closes. App-only settings stay plain. What the notifications keep between runs (where they take up,
+the muted threads) is in two tables of Cera's own (`cera_notify_since`, `cera_muted_threads`) in the account's store,
+so it is encrypted with the mail, goes with the account, and goes with the SDK's local IDs it names when the SDK
+starts the store over (it drops every table).
 
 **Signing out** revokes the session at Proton and deletes everything the account had: its SDK cache, its entry in
 `account.db`, `cera-calendar`'s store, its notifications.
