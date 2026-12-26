@@ -32,15 +32,25 @@ impl IcsRead<Property> for ExDate {
             DtValueType::Date => Some(ExDate::Dates(r.value()?)),
 
             DtValueType::DateTime => {
-                let dates: Vec<DateTime<_>> = r.value()?;
+                // Exchange mixes bare dates into a date-time list (for an all-day series, whose days alone count);
+                // each is kept, read at the day's start, rather than lost with an error.
+                let entries: Vec<ListedDateTime> = r.value()?;
+
+                if !entries.is_empty() && entries.iter().all(|entry| entry.time.is_none()) {
+                    return Some(ExDate::Dates(entries.into_iter().map(|entry| entry.date).collect()));
+                }
+
+                if entries.iter().any(|entry| entry.time.is_none()) {
+                    r.warn(None, "a date-time EXDATE list holds bare dates; read at the day's start");
+                }
 
                 let form = if let Some(tzid) = tzid {
                     AnyForm::Tz(tzid)
-                } else if let Some(date) = dates.first() {
+                } else if let Some(entry) = entries.iter().find(|entry| entry.time.is_some()) {
                     // N.B. we could validate that all dates have the same form,
                     //      as mixing local times with UTC times is forbidden,
                     //      but let's not go crazy
-                    match date.form {
+                    match entry.form {
                         UtcOrLocalForm::Local => AnyForm::Local,
                         UtcOrLocalForm::Utc => AnyForm::Utc,
                     }
@@ -48,11 +58,36 @@ impl IcsRead<Property> for ExDate {
                     return None;
                 };
 
-                let dates = dates.into_iter().map(|dt| (dt.date, dt.time)).collect();
+                let dates = entries
+                    .into_iter()
+                    .map(|entry| (entry.date, entry.time.unwrap_or_else(|| Time::new_unchecked(0, 0, 0))))
+                    .collect();
 
                 Some(ExDate::DateTimes(form, dates))
             }
         }
+    }
+}
+
+/// One entry of a date-time EXDATE list, which may be a bare date.
+struct ListedDateTime {
+    date: Date,
+    time: Option<Time>,
+    form: UtcOrLocalForm,
+}
+
+impl IcsRead<Value> for ListedDateTime {
+    fn read(r: &mut IcsReader) -> Option<Self> {
+        let date = r.value()?;
+
+        if r.try_eat('T').is_none() {
+            return Some(Self { date, time: None, form: UtcOrLocalForm::Local });
+        }
+
+        let time = r.value()?;
+        let form = if r.try_eat('Z').is_some() { UtcOrLocalForm::Utc } else { UtcOrLocalForm::Local };
+
+        Some(Self { date, time: Some(time), form })
     }
 }
 

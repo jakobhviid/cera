@@ -95,8 +95,13 @@ impl Recurrence {
         let first_moment = moment_of(&start, floating.as_ref())?;
         let mut excluded = HashSet::new();
         for exdate in &event.exdates {
-            for moment in exdate_moments(exdate, floating.as_ref())? {
-                excluded.insert(moment);
+            // An all-day series takes each EXDATE's day as written, a date-time's too (Exchange writes those), as the
+            // web calendar links them to the start (`getLinkedDateTimeProperty`).
+            match (&start, exdate) {
+                (DateOrDt::Date(_), ExDate::DateTimes(_, times)) => {
+                    excluded.extend(times.iter().map(|(date, _)| Moment::Day((*date).into())));
+                }
+                _ => excluded.extend(exdate_moments(exdate, floating.as_ref())?),
             }
         }
         Ok(Self { start, rule, length, rule_zone, floating, first_moment, excluded })
@@ -792,6 +797,22 @@ RRULE:FREQ=DAILY;COUNT=6",
         );
         assert!(six.is_first(first[0].moment));
         assert!(!six.is_first(first[1].moment));
+    }
+
+    /// Exchange's EXDATE for an all-day series: date-times in its zone, with bare dates among them (the SDK's
+    /// `multiple-exdates` case). Each names the day it is on.
+    #[test]
+    fn an_all_day_series_excludes_the_days_of_date_times() {
+        let fridays = series(
+            "
+DTSTART;VALUE=DATE:20201204
+DTEND;VALUE=DATE:20201205
+RRULE:FREQ=WEEKLY;UNTIL=20210201T000000Z;BYDAY=FR
+EXDATE;TZID=Europe/Zurich:20201225T143000,20210101,20210115T143000",
+        );
+        let found = fridays.between(&utc(2020, 12, 1, 0, 0), &utc(2021, 2, 1, 0, 0)).unwrap();
+        let days: Vec<String> = found.iter().map(|occurrence| format!("{:?}", occurrence.moment)).collect();
+        assert_eq!(days, ["Day(2020-12-04)", "Day(2020-12-11)", "Day(2020-12-18)", "Day(2021-01-08)", "Day(2021-01-22)", "Day(2021-01-29)"]);
     }
 
     #[test]

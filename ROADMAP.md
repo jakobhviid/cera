@@ -370,8 +370,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   none). Left: that `Occurrence` keeps the trigger on the clock across a change to summer time, which can be seen
   only in the days before one (the next, 28 March 2027); Cera takes the occurrence's start from `EventOccurrence`
   and works it out (`cera_calendar::alarms`) only without one.
-- An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
-  entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
 - A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.
 - Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
   answers' shape is assumed from the web app, which reads none of it.
