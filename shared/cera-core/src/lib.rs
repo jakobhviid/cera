@@ -20,6 +20,7 @@ pub mod contacts;
 pub mod drafts;
 pub mod core;
 pub mod identity;
+pub mod invitations;
 pub mod keyring;
 pub mod mail;
 pub mod notify;

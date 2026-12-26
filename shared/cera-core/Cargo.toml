@@ -11,6 +11,7 @@ publish.workspace = true
 cera-calendar = { workspace = true }
 jiff = { workspace = true }
 mail-calendar-api-v1 = { workspace = true }
+mail-calendar-common = { workspace = true }
 mail-crypto-calendar = { workspace = true }
 mail-crypto-inbox = { workspace = true }
 mail-ical = { workspace = true }

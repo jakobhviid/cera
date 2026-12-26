@@ -1,0 +1,337 @@
+//! An invitation to an event, or a reminder of one, in a message, read and answered through the SDK's RSVP support
+//! as Proton's apps do (ARCHITECTURE.md, "Calendar"): the invitation is found from the message's headers or its
+//! `invite.ics`, its event looked up in the person's calendars, and an answer written into that event and mailed to
+//! the organizer.
+
+use jiff::Zoned;
+use jiff::civil::Date;
+use mail_calendar_api_v1::CalendarAttendeeStatus;
+use mail_calendar_common::{self as cal, RsvpFetchApiError};
+use mail_common::RsvpEvent;
+use mail_common::datatypes::LocalMessageId;
+use mail_common::models::Message;
+use mail_ical::Role;
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+
+/// An invitation or a reminder found in a message, with what a window shows of it. Answer it with
+/// [`OpenAccount::answer_invitation`].
+#[derive(Clone, Debug)]
+pub struct Invitation {
+    pub title: Option<String>,
+    pub location: Option<String>,
+    pub description: Option<String>,
+    /// How the event repeats, in Proton's English words ("Every Monday"), when it does.
+    pub repeats: Option<String>,
+    pub when: When,
+    pub organizer: Person,
+    pub attendees: Vec<Attendee>,
+    /// Which of [`Self::attendees`] the person is, when invited.
+    pub you: Option<usize>,
+    /// The person's calendar the event is in, when it is in one.
+    pub calendar: Option<InvitationCalendar>,
+    pub state: InvitationState,
+    event: Option<RsvpEvent>,
+}
+
+/// When an invited event happens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum When {
+    /// All day, from the first day to the last, both included.
+    Days { first: Date, last: Date },
+    Timed { start: Zoned, end: Zoned },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Person {
+    pub name: Option<String>,
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attendee {
+    pub person: Person,
+    pub answer: Option<Answer>,
+    /// Whether the organizer marked the attendee as required rather than optional.
+    pub required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitationCalendar {
+    pub id: String,
+    pub name: String,
+    /// As a CSS colour, `#aabbcc`.
+    pub colour: String,
+}
+
+/// An attendee's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    Maybe,
+    No,
+}
+
+/// Where an event stands against now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Coming,
+    Happening,
+    Over,
+}
+
+/// What a window can do with what it found: offer the answers, say why not, or just show a reminder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvitationState {
+    Answerable { progress: Progress },
+    Unanswerable(Unanswerable),
+    /// The event was cancelled; `outdated` when a later message changed it again.
+    Cancelled { outdated: bool },
+    Reminder { progress: Progress },
+    ReminderCancelled,
+}
+
+/// Why an invitation cannot be answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unanswerable {
+    /// The person organizes it.
+    Organizer,
+    /// The person was not among those invited (the message was passed on to them).
+    NotInvited,
+    /// A later message changed the event.
+    Outdated,
+    /// The event is not in the person's calendars: Proton adds an invitation from another Proton address to the
+    /// calendar by itself, when the person's setting lets it, and the SDK answers only an event that is there.
+    NotInCalendar,
+    /// The address it was sent to is disabled, or cannot send.
+    AddressCannotSend,
+    /// Proton could not be reached.
+    Offline,
+}
+
+fn answer(status: CalendarAttendeeStatus) -> Option<Answer> {
+    match status {
+        CalendarAttendeeStatus::Unanswered => None,
+        CalendarAttendeeStatus::Maybe => Some(Answer::Maybe),
+        CalendarAttendeeStatus::No => Some(Answer::No),
+        CalendarAttendeeStatus::Yes => Some(Answer::Yes),
+    }
+}
+
+impl From<Answer> for cal::RsvpAnswer {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Yes => Self::Yes,
+            Answer::Maybe => Self::Maybe,
+            Answer::No => Self::No,
+        }
+    }
+}
+
+fn progress(progress: cal::RsvpProgress) -> Option<Progress> {
+    match progress {
+        cal::RsvpProgress::Pending => Some(Progress::Coming),
+        cal::RsvpProgress::Ongoing => Some(Progress::Happening),
+        cal::RsvpProgress::Ended => Some(Progress::Over),
+        cal::RsvpProgress::Cancelled => None,
+    }
+}
+
+/// The state as the SDK's own bindings work it out for Proton's apps; `can_send` is whether the address the
+/// invitation came to can send the answer.
+fn state(event: &cal::RsvpEvent, can_send: bool) -> InvitationState {
+    use InvitationState as S;
+    let going = progress(event.progress);
+    if !can_send {
+        return S::Unanswerable(Unanswerable::AddressCannotSend);
+    }
+    let not_attendee = match event.relation {
+        cal::RsvpRelation::Organizer => Some(Unanswerable::Organizer),
+        cal::RsvpRelation::PartyCrasher => Some(Unanswerable::NotInvited),
+        cal::RsvpRelation::Attendee { .. } => None,
+    };
+    if let Some(why) = not_attendee {
+        return match event.intent {
+            cal::RsvpIntent::Invite => S::Unanswerable(why),
+            cal::RsvpIntent::Reminder => going.map_or(S::ReminderCancelled, |progress| S::Reminder { progress }),
+        };
+    }
+    match (event.intent, event.recency, going) {
+        (cal::RsvpIntent::Invite, cal::RsvpRecency::Fresh, Some(progress)) => S::Answerable { progress },
+        (cal::RsvpIntent::Invite, cal::RsvpRecency::Outdated, Some(_)) => S::Unanswerable(Unanswerable::Outdated),
+        (cal::RsvpIntent::Invite, cal::RsvpRecency::Unknown(error), Some(_)) => S::Unanswerable(match error {
+            RsvpFetchApiError::EventMissing => Unanswerable::NotInCalendar,
+            RsvpFetchApiError::NetworkFailure => Unanswerable::Offline,
+        }),
+        (cal::RsvpIntent::Invite, recency, None) => S::Cancelled { outdated: recency == cal::RsvpRecency::Outdated },
+        (cal::RsvpIntent::Reminder, _, Some(progress)) => S::Reminder { progress },
+        (cal::RsvpIntent::Reminder, _, None) => S::ReminderCancelled,
+    }
+}
+
+impl From<RsvpEvent> for Invitation {
+    fn from(event: RsvpEvent) -> Self {
+        let mut invitation = Self::seen(&event, event.is_address_correct());
+        invitation.event = Some(event);
+        invitation
+    }
+}
+
+impl Invitation {
+    fn seen(event: &cal::RsvpEvent, can_send: bool) -> Self {
+        let when = match &event.occurrence {
+            cal::RsvpOccurrence::Date { starts_at, ends_at } => When::Days { first: *starts_at, last: *ends_at },
+            cal::RsvpOccurrence::DateTime { starts_at, ends_at } => {
+                When::Timed { start: starts_at.clone(), end: ends_at.clone() }
+            }
+        };
+        let you = match event.relation {
+            cal::RsvpRelation::Attendee { attendee_idx } => Some(attendee_idx),
+            _ => None,
+        };
+        Self {
+            title: event.summary.clone(),
+            location: event.location.clone(),
+            description: event.description.clone(),
+            repeats: event.recurrence.as_ref().map(ToString::to_string),
+            when,
+            organizer: Person { name: event.organizer.name.clone(), email: event.organizer.display_email.clone() },
+            attendees: event
+                .attendees
+                .iter()
+                .map(|attendee| Attendee {
+                    person: Person { name: attendee.name.clone(), email: attendee.email.clone() },
+                    answer: attendee.status.and_then(answer),
+                    required: attendee.role == Role::ReqParticipant,
+                })
+                .collect(),
+            you,
+            calendar: event.calendar.as_ref().map(|calendar| InvitationCalendar {
+                id: calendar.id.to_string(),
+                name: calendar.name.clone(),
+                colour: calendar.color.get().to_owned(),
+            }),
+            state: state(event, can_send),
+            event: None,
+        }
+    }
+
+    /// The person's own answer so far.
+    pub fn your_answer(&self) -> Option<Answer> {
+        self.you.and_then(|you| self.attendees.get(you)).and_then(|attendee| attendee.answer)
+    }
+}
+
+impl OpenAccount {
+    /// The invitation or reminder in message `id`, if it holds one. This reads the message's headers, or fetches its
+    /// `invite.ics` and then the event from Proton, so a window asks for it once, when the message is opened.
+    pub async fn invitation(&self, id: u64) -> Result<Option<Invitation>, MailError> {
+        let context = self.context();
+        let (_, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+        let Some(found) = body.identify_rsvp(context).await.map_err(sdk)? else {
+            return Ok(None);
+        };
+        let mut tether = context.user_stash().connection();
+        let event = found.fetch(context, &mut tether).await.map_err(sdk)?;
+        Ok(event.map(Invitation::from))
+    }
+
+    /// Answers an invitation: the person's answer goes into the event in their calendar and, as Proton's apps send
+    /// it, by mail to the organizer. The invitation is brought up to date with the answer.
+    pub async fn answer_invitation(&self, invitation: &mut Invitation, answer: Answer) -> Result<(), MailError> {
+        let context = self.context();
+        let mut tether = context.user_stash().connection();
+        let keys = context.user_stash().connection();
+        let Some(mut event) = invitation.event.clone() else {
+            return Err(MailError::Sdk("the invitation was not read from a message".to_owned()));
+        };
+        event.answer(context, &mut tether, &keys, answer.into()).await.map_err(sdk)?;
+        *invitation = Invitation::from(event);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invited(relation: cal::RsvpRelation, recency: cal::RsvpRecency, progress: cal::RsvpProgress) -> cal::RsvpEvent {
+        let attendee = |email: &str, status, role| cal::RsvpAttendee {
+            id: None,
+            token: None,
+            name: None,
+            email: email.to_owned(),
+            status: Some(status),
+            role,
+        };
+        cal::RsvpEvent {
+            summary: Some("Planning".to_owned()),
+            location: None,
+            description: None,
+            recurrence: None,
+            occurrence: cal::RsvpOccurrence::Date {
+                starts_at: jiff::civil::date(2027, 1, 4),
+                ends_at: jiff::civil::date(2027, 1, 5),
+            },
+            organizer: cal::RsvpOrganizer {
+                name: Some("John".to_owned()),
+                reply_email: "john@example.org".to_owned(),
+                display_email: "john@example.org".to_owned(),
+            },
+            attendees: vec![
+                attendee("ann@example.org", CalendarAttendeeStatus::Yes, Role::OptParticipant),
+                attendee("jane@example.org", CalendarAttendeeStatus::Unanswered, Role::ReqParticipant),
+            ],
+            relation,
+            calendar: None,
+            progress,
+            recency,
+            intent: cal::RsvpIntent::Invite,
+            raw: None,
+            children: Vec::new(),
+        }
+    }
+
+    const YOU: cal::RsvpRelation = cal::RsvpRelation::Attendee { attendee_idx: 1 };
+
+    #[test]
+    fn an_invitation_says_what_can_be_done_with_it() {
+        let fresh = Invitation::seen(&invited(YOU, cal::RsvpRecency::Fresh, cal::RsvpProgress::Pending), true);
+        assert_eq!(fresh.state, InvitationState::Answerable { progress: Progress::Coming });
+        assert_eq!(fresh.you, Some(1));
+        assert_eq!(fresh.your_answer(), None);
+        assert!(fresh.attendees[1].required && !fresh.attendees[0].required);
+        assert_eq!(fresh.attendees[0].answer, Some(Answer::Yes));
+        assert_eq!(fresh.when, When::Days { first: jiff::civil::date(2027, 1, 4), last: jiff::civil::date(2027, 1, 5) });
+
+        let state = |relation, recency, progress, can_send| Invitation::seen(&invited(relation, recency, progress), can_send).state;
+        use cal::{RsvpProgress as P, RsvpRecency as R, RsvpRelation as Rel};
+        assert_eq!(state(YOU, R::Fresh, P::Pending, false), InvitationState::Unanswerable(Unanswerable::AddressCannotSend));
+        assert_eq!(state(Rel::Organizer, R::Fresh, P::Pending, true), InvitationState::Unanswerable(Unanswerable::Organizer));
+        assert_eq!(state(Rel::PartyCrasher, R::Fresh, P::Pending, true), InvitationState::Unanswerable(Unanswerable::NotInvited));
+        assert_eq!(state(YOU, R::Outdated, P::Ongoing, true), InvitationState::Unanswerable(Unanswerable::Outdated));
+        assert_eq!(
+            state(YOU, R::Unknown(RsvpFetchApiError::EventMissing), P::Pending, true),
+            InvitationState::Unanswerable(Unanswerable::NotInCalendar)
+        );
+        assert_eq!(
+            state(YOU, R::Unknown(RsvpFetchApiError::NetworkFailure), P::Pending, true),
+            InvitationState::Unanswerable(Unanswerable::Offline)
+        );
+        assert_eq!(state(YOU, R::Fresh, P::Cancelled, true), InvitationState::Cancelled { outdated: false });
+        assert_eq!(state(YOU, R::Outdated, P::Cancelled, true), InvitationState::Cancelled { outdated: true });
+        assert_eq!(state(YOU, R::Fresh, P::Ended, true), InvitationState::Answerable { progress: Progress::Over });
+    }
+
+    #[test]
+    fn a_reminder_is_only_shown() {
+        let reminder = |progress| {
+            let mut event = invited(cal::RsvpRelation::Organizer, cal::RsvpRecency::Fresh, progress);
+            event.intent = cal::RsvpIntent::Reminder;
+            Invitation::seen(&event, true).state
+        };
+        assert_eq!(reminder(cal::RsvpProgress::Ongoing), InvitationState::Reminder { progress: Progress::Happening });
+        assert_eq!(reminder(cal::RsvpProgress::Cancelled), InvitationState::ReminderCancelled);
+    }
+}

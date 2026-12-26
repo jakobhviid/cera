@@ -186,6 +186,15 @@ attachments are cleared when the core opens and closes.
   dropped, since Proton's log does not delete a deleted event's alarms): tested against the fake, and for lab account
   A with `cera-dev reminders` (an event with a 15-minute reminder made, its alarm brought by the poll with its
   title, then deleted and its alarm dropped). Left: each platform's posting at the time (M2, M3).
+  Invitations read and answered the same day (`cera_core::invitations`, through the SDK's RSVP support as Proton's
+  apps use it: an invitation or an event reminder found in a message from its headers or its `invite.ics`, its
+  event looked up in the person's calendars; the window's state worked out as the SDK's bindings do, from answerable
+  to cancelled, outdated, not in a calendar or a reminder only; an answer written into the event and mailed to the
+  organizer): the states unit-tested; for lab account A, Proton's reminder mail of an event with an email reminder
+  read with `cera-dev invitation` (its title, times, calendar, a reminder of an event to come; the message's body
+  and pictures as opening it fetches, then the calendar's bootstrap and the event). To check: answering a real
+  invitation (`cera-dev answer-invitation`), which needs lab B to invite lab A from Proton's web calendar until
+  Cera sends invitations itself. Left: events with attendees (sending invitations, Cera's own).
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting

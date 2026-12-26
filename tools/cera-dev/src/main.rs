@@ -81,6 +81,10 @@ usage:
   cera-dev change-occurrence <account> <calendar> <event> <start> this|following|all <title> [<start> <end>]
                                 retitles (and moves) one occurrence, or it and the following
                                 ones, or the series from it; prints the ID of the event that says it
+  cera-dev invitation <account> <message>
+                                the invitation or event reminder a message holds, if any
+  cera-dev answer-invitation <account> <message> yes|maybe|no
+                                answers the invitation in a message (mails the organizer)
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
@@ -236,6 +240,23 @@ fn main() -> ExitCode {
             Ok(id) => run(open_message(account, id, args.len() == 4)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
+        ["invitation", account, id] => match id.parse() {
+            Ok(id) => run(invitation(account, id, None)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["answer-invitation", account, id, answer] => {
+            use cera_core::invitations::Answer;
+            let answer = match answer {
+                "yes" => Answer::Yes,
+                "maybe" => Answer::Maybe,
+                "no" => Answer::No,
+                _ => return fail(format!("not yes, maybe or no: {answer}")),
+            };
+            match id.parse() {
+                Ok(id) => run(invitation(account, id, Some(answer))),
+                Err(_) => fail(format!("not a message ID: {id}")),
+            }
+        }
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
         ["undo", account, id] => match id.parse() {
             Ok(id) => run(undo(account, id)),
@@ -510,6 +531,34 @@ async fn open_message(which: &str, id: u64, remote: bool) -> Result<(), String> 
     println!("Quote left out: {}; tracking parameters removed: {}", opened.quote_hidden, opened.trackers_removed);
     println!();
     println!("{}", opened.html);
+    Ok(())
+}
+
+async fn invitation(which: &str, id: u64, answer: Option<cera_core::invitations::Answer>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let Some(mut invitation) = account.invitation(id).await.map_err(|error| error.to_string())? else {
+        println!("No invitation in message {id}.");
+        return Ok(());
+    };
+    if let Some(answer) = answer {
+        account.answer_invitation(&mut invitation, answer).await.map_err(|error| error.to_string())?;
+        println!("Answered {answer:?}.");
+    }
+    println!("{}", invitation.title.as_deref().unwrap_or("(no title)"));
+    println!("When: {:?}", invitation.when);
+    if let Some(repeats) = &invitation.repeats {
+        println!("Repeats: {repeats}");
+    }
+    println!("Organizer: {}", invitation.organizer.email);
+    for (n, attendee) in invitation.attendees.iter().enumerate() {
+        let you = if invitation.you == Some(n) { " (you)" } else { "" };
+        println!("  {}{you}: {:?}", attendee.person.email, attendee.answer);
+    }
+    if let Some(calendar) = &invitation.calendar {
+        println!("Calendar: {}", calendar.name);
+    }
+    println!("State: {:?}", invitation.state);
     Ok(())
 }
 

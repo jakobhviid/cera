@@ -387,8 +387,12 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   encrypted with the event's session key, the calendar's status signed), each a calendar of its own, signed with the
   member's address key; the session key goes to Proton once, encrypted to the calendar's key, and a change reuses
   it. Zones are named by TZID alone, as the web calendar writes them (`cera_core::calendar::edit`).
-- **Invitations:** sent and answered as encrypted mail through the SDK's sending, the attendee's answer applied to the
-  event.
+- **Invitations:** an invitation or an event reminder in a message is read through the SDK's RSVP support
+  (`cera_core::invitations`): found from the message's headers (Proton's reminder mails) or its `invite.ics`, its
+  event looked up in the person's calendars, and answered as the SDK answers it, written into the event and mailed
+  to the organizer. The SDK answers only an event already in a calendar, which Proton puts there for an invitation
+  between Proton addresses when the person's setting lets it. Sending invitations (events with attendees) is Cera's
+  own, through the SDK's sending.
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
   changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
   the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the
