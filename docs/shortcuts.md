@@ -129,6 +129,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | unverified |
 | Preview attachment | Space on the card | Space, ⌘Y | Quick Look | unverified |
 | Load Remote Content | none (the notice's Load, Go To) | none | Geary's Ctrl+I is the HIG's Italic | unverified |
+| Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | unverified |
 | Print | Ctrl+P | ⌘P | both HIGs | verified |
 
 ### Composer
@@ -169,6 +170,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
 | Save the form; cancel | Ctrl+S or Ctrl+Return; Escape | saves as made; Return or Escape closes | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return; Calendar.app | Mac verified |
 | Duplicate | Ctrl+D | ⌘D | Finder's ⌘D, Calendar.app's Edit menu | unverified |
+| Copy, Paste an event (at the focused slot) | Ctrl+C, Ctrl+V | ⌘C, ⌘V | Calendar.app's; `docs/design/drag-and-drop.md` | unverified |
+| New event on the focused empty slot; lengthen it first | Return; Shift+Up, Shift+Down | Return; ⇧↑, ⇧↓ | new; the keyboard's drag across empty time | unverified |
 | Delete Event… | Delete | ⌫ | the Delete idea | unverified |
 | Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces | Mac verified |
 | Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | Mac verified |

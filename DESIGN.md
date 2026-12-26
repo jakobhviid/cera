@@ -145,8 +145,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
 - **Context menus:** Mark All as Read, New Subfolder…, Rename…, Colour, Delete…; Empty Spam… and Empty Trash… on
   those. New Folder… and New Label… at their section's header.
-- **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; a closed folder
-  opens after a second's hover.
+- **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; on Starred it
+  is starred; on Archive, Spam or Trash it goes there; on Snoozed or another account's place it is refused, with the
+  reason shown while dragging. Folders nest and reorder by drag (at Proton), Favorites reorder by drag (here). A
+  closed folder opens after a second's hover (the system's delay on the Mac).
 - **Smart Mailboxes:** not planned; far down the list (maintainer, 2026-12-26). Allowed by the rules, should they
   ever come: saved searches kept on this computer as Favorites are, run as Proton's search each time, holding no
   mail (ARCHITECTURE.md, "What Cera may keep itself").
@@ -322,8 +324,10 @@ dragging mail in.
   (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
 
 **Making and changing events.**
-- Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ or
-  Alt to copy; keys move a selected event by 15 minutes or a day (Calendar.app's ⌃⌥-arrows; GNOME's keys
+- Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or
+  Ctrl (GNOME) to copy (Alt is Mutter's Ask and moves windows on some desktops); dragging to the grid's edge, ‹ ›,
+  the view control or a mini-month day springs there; a repeating event with invitees asks both questions in one
+  alert; Copy and Paste of events, and Return on an empty slot to make one; keys move a selected event by 15 minutes or a day (Calendar.app's ⌃⌥-arrows; GNOME's keys
   **unverified** as free, see the shortcuts table). Each change goes through the core at once.
 - **New Event** opens a one-line field: "Lunch with Anna Friday 12:30 at Café Noir", parsed by the core into title,
   time, place and invitees, the result shown live before Return; Add Details… for the full form. English and Danish
@@ -333,7 +337,7 @@ dragging mail in.
   save as one leaves them. Its menu: Edit…, Duplicate, Delete.
 - **The full form,** for long edits and many invitees: title and place; Add Proton Meet Link (or Proton's automatic
   link, as its setting says); All Day, Starts, Ends, a time zone per end where the event has one or the person asks;
-  Repeat with Custom…; Calendar (moving between accounts is not offered, as Proton cannot); Reminders (notification or
+  Repeat with Custom…; Calendar (moving between accounts is not offered, as Proton cannot; a copy is, for events without invitees); Reminders (notification or
   email, "10 minutes before"); Invitees (each with avatar, answer, Proton or outside, remove; Email Attendees… at the
   foot); Notes.
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each).
@@ -424,11 +428,18 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 6. **Calendar into a message:** Insert ▸ Free Times… in the composer opens a small week; the person marks free slots
    and the text is inserted ("Tuesday 14:00 to 15:00 (Copenhagen)"). No server needed. Insert ▸ Booking Link where
    the account has a booking page.
-7. **Drag and drop,** each also a menu item: a message onto the grid makes an event at that time, titled by the
-   subject (New Event from Message…); a contact onto a composer's field adds a recipient, onto the grid makes an event
-   with them invited, onto New Message or the dock icon starts a message; an event onto a composer inserts its
-   details and attaches its `.ics`; files onto the dock icon start a message with them; a message out is an `.eml`,
-   an event an `.ics`, a card a `.vcf`; `.ics`, `.vcf` and `.asc` files in are imported where dropped.
+7. **Drag and drop,** each with a menu item or key (`docs/design/drag-and-drop.md` has every drag): messages onto
+   folders move, onto labels add, onto another account are refused until Proton's import exists, then copied, never
+   moved; a message onto the grid makes an event at that time, titled by the subject (it mails no one; ⌘Z undoes);
+   a contact onto the grid opens a new event with them invited, sent only on Add; a contact onto a composer's field
+   or New Message addresses it; an event onto a composer inserts its details and attaches its `.ics`; a message onto
+   a composer is attached as `.eml`; an attendee or sender onto Contacts adds them; cards and events onto another
+   account are copied; files onto the Dock icon (or Plasma's task) start a message; a message out is an `.eml`, an
+   attachment its file, an event an `.ics`, cards a `.vcf`; `.ics`, `.vcf`, `.asc` (and `.eml` once Proton's import
+   is there) are imported in their own window. Copy is ⌥ or Ctrl, move ⌘ or Shift; what a drop cannot do is said in
+   words while dragging. Internal drags carry only IDs, so nothing is decrypted to move it; a file for another app
+   is written only when that app asks (a file promise on the Mac, the runtime folder in memory on GNOME). Expiring
+   messages do not drag out, and Save as File… asks first. No drop mails anyone without asking.
 8. **Go To (⌘K, Ctrl+K)** from any window, Vox Nubis's palette: places and labels, people, calendars, dates ("next
    tuesday" opens Calendar there), events by title, messages by subject, settings, and the commands that act on what
    is selected ("Go To and the keyboard"). Matching and ranking are the core's, so both find the same things.
@@ -442,6 +453,7 @@ too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.
 ## The tray and the menu bar item
 
 A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
+Neither the tray nor the menu bar item is a drop target: neither protocol has drops.
 - **Icon:** Cera's symbolic mark in the bar's colour; a dot for unread mail that notifies; a sign-in badge while an
   account must sign in again; faded while Proton cannot be reached.
 - **Menu, top to bottom:** the next event ("Design review, 14:00 to 15:00, in 12 min") with Join as its own item,

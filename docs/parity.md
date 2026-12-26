@@ -31,12 +31,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 150 | 144 |
-| Not built | 2 | 9 |
-| N/A | 7 | 13 |
+| Designed | 166 | 159 |
+| Not built | 3 | 10 |
+| N/A | 8 | 15 |
 
-Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 68 **on purpose**, 1
-waits on a check, 1 Proton cannot give (previews), and 87 are the same on both. No gaps.
+Of the 184 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 77 **on purpose**, 2
+wait on a check, 1 Proton cannot give (previews), and 95 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -223,3 +223,28 @@ waits on a check, 1 Proton cannot give (previews), and 87 are the same on both. 
 | Share a card | Designed | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac |
 | Person popover from any name, Add to Contacts | Designed | Designed | |
 | Drag a contact to a composer, the grid or New Message | Designed | Designed | |
+
+## Drag and drop
+
+Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
+
+| Feature | GNOME | Mac | Why they differ |
+|---|---|---|---|
+| Copy and move modifiers on drops | Designed | Designed | on purpose: Ctrl copies, Shift moves (Files, Mutter, KWin); ⌥ copies, ⌘ moves (Apple) |
+| A drop's other meaning asked in a menu | Designed | N/A | on purpose: Mutter's Alt or middle-button Ask; the Mac has none, so the context menu and Go To serve |
+| Refusal reason shown while dragging | Designed | Designed | on purpose: in GNOME's drag icon (GTK draws no refusal cursor); the not-allowed badge and the passing line on the Mac |
+| Spring-loading of folders, the sidebar, Calendar's views and periods | Designed | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
+| Drag images with a count | Designed | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
+| Message onto another account: refused, a copy once import exists | Designed | Designed | |
+| Cards and events onto another account: copied, never moved | Designed | Designed | |
+| Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
+| Recipient tokens dragged between fields | Designed | Designed | |
+| Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
+| Calendar spring-loading over the views, ‹ ›, mini month, edges | Designed | Designed | |
+| Calendar copy-drag | Designed | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac |
+| `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
+| Drag out written only when asked; staging | Designed | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac |
+| Expiring messages kept from drag out | Designed | Designed | |
+| Files dropped on the app's icon | Designed | Designed | on purpose: on Plasma's task and docks that pass files; GNOME's dash takes no file drops; the Dock does |
+| Tray and menu bar item as drop targets | N/A | N/A | neither protocol has drops |
+| Drops announced to screen readers | Designed | Designed | on purpose: `gtk_accessible_announce`; the Mac's announcement notification |
