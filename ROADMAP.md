@@ -363,6 +363,26 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
   Inbox shows `mail-unread-symbolic` for now; the app has no icon of its own yet), and the MCP server with Interface.
 
+- KDE Plasma as Vox Nubis has it (ARCHITECTURE.md, Linux): the tray icons in Plasma's colours, the icons Breeze
+  lacks carried, notifications and their buttons on Plasma's server, a KRunner runner beside the search provider,
+  Plasma's clock format; checked on a Plasma VM, Vox Nubis's `lab/kde-vm/` and `lab-kde-vm` skill adapted as the
+  GNOME VM was.
+- Import and export with the basics: contacts as vCard, events as ICS, through the file chooser (ARCHITECTURE.md,
+  "The system's calendars and contacts"), on both apps.
+
+## After the basics
+
+In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2026-12-26):
+
+1. **Booking pages** (important): Proton Calendar's pages where others book a time, with Proton Meet links. The SDK
+   has nothing for them, so the API and its encryption are ported from Proton's WebClients (GPL-3.0, compatible);
+   first, find in WebClients how the web calendar makes, shares and answers them, and record it in
+   `third_party/upstream.toml`.
+2. **The system's calendar, opt-in:** the mirror into EDS (GNOME's top bar), Akonadi (Plasma's clock) and EventKit,
+   off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
+3. **Syncing contacts and calendars with the system's own:** the same mirror for address books, one-way from Proton
+   first; two-way designed before it is built.
+
 ## M3: the Mac
 
 `cera-bridge`, the menu bar app and its three windows, notifications and reminders, signed and notarized with Sparkle.

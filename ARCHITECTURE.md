@@ -445,6 +445,37 @@ person wrote, reads the contact fresh (one request, on saving), and keeps Proton
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
 
+## The system's calendars and contacts
+
+Cera's data stays in Cera's encrypted stores. Three ways out, each the person's choice (maintainer, 2026-12-26):
+
+- **Import and export, with the basics.** Contacts as vCard, events as iCalendar (ICS), from and to files the
+  person picks. In the core (`cera-contacts` writes and reads the cards; the calendar's iCal through the SDK's
+  `mail-ical`), so both apps do the same: an export writes the decrypted card or event, an import creates them as the
+  window would, one at a time and paced (PRINCIPLES.md, 13), naming those it skipped and why.
+- **The system's calendar, opt-in, after the basics.** A setting, off by default, that mirrors chosen calendars into
+  the system's calendar store so the desktop shows them: Evolution Data Server on Linux (GNOME's top bar clock reads
+  it), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin), and EventKit on the
+  Mac. The setting says plainly that it copies decrypted events out of Cera's encrypted store.
+- **Syncing contacts and calendars with the system's own, later.** The same mirror for address books
+  (EDS and Akonadi, the Mac's Contacts framework), first one-way from Proton, two-way only once that is designed.
+
+Prepared now so that later work needs no change of design:
+
+- **One mirror in the core, a store adapter per platform**, as the keyring is: the core walks a calendar's or address
+  book's changes (the same store and event loop the windows read) and calls a trait with `put(id, ics_or_vcard)`,
+  `remove(id)` and `clear()`; `cera-linux` implements it over EDS (and Akonadi on Plasma), `cera-bridge` over
+  EventKit and Contacts. The core keeps which system item is which in its own encrypted store, and each item carries
+  Cera's mark (its source, and an `X-CERA-ID`), so turning the mirror off, or signing the account out, takes away
+  exactly what Cera wrote and nothing else.
+- **Per account, per calendar or address book, off by default.** An account signed out by Proton loses its copies
+  with its mail, as the SDK wipes it (Signing in).
+- **Stable IDs and standard formats:** the mirror and the export write the same vCard and ICS, keyed by Proton's IDs
+  (an event's UID and occurrence, a contact's UID), so an export, a mirror and a later two-way sync agree.
+- **Flatpak impact:** the mirror needs D-Bus names the sandbox does not give by default (EDS's
+  `org.gnome.evolution.dataserver.*`, Akonadi's), asked for only by the Flatpak that ships the mirror; import and
+  export go through the file chooser portal and need nothing more.
+
 ## How state reaches the windows
 
 Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, and the windows draw what it says.**
@@ -500,6 +531,13 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events
   (subjects and names, never bodies). It answers from the running app only: a search must not start Cera and its
   network, so its D-Bus service is not activatable on its own.
+- **On KDE Plasma** the same GTK app runs, as Vox Nubis's does (its ARCHITECTURE.md, "On KDE Plasma"): no Plasma
+  interface of its own, and what differs is handled and checked on a Plasma VM. The tray's symbolic icons carry KDE's
+  `current-color-scheme` stylesheet, so Plasma draws them in its panel's colours; the Adwaita icons Breeze lacks are
+  carried by the app under names of its own; notifications go to Plasma's server (the portal in the Flatpak), checked
+  for their buttons there; the search provider has a KRunner runner beside it (`org.kde.krunner1`) answering from the
+  same code; the clock format follows Plasma's setting. The system calendar's mirror reaches Plasma's clock through
+  Akonadi ("The system's calendars and contacts").
 - Packaging as Vox Nubis's: a release tarball with a launcher that checks the system's floor, the Homebrew casks in
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
   deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its
