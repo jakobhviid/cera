@@ -8,6 +8,7 @@ use mail_api_shared::ApiServiceError;
 use mail_common::MailContextError;
 use mail_core_common::actions::event_poll::ActionEventLoopError;
 use mail_core_common::event_loop::event_provider::CoreEventProviderError;
+use mail_muon::StatusErr;
 
 /// Why Proton could not do what was asked.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,6 +62,9 @@ impl Problem {
             if let Some(api) = error.downcast_ref::<ApiServiceError>() {
                 return Self::from_api(api);
             }
+            if let Some(StatusErr(status, response)) = error.downcast_ref::<StatusErr>() {
+                return Some(Self::from_status(status.as_u16(), response.body()));
+            }
             match error.downcast_ref::<EventLoopError>() {
                 // Proton's events from a product whose error type the SDK keeps private: whether the network
                 // failed is all it says.
@@ -68,6 +72,27 @@ impl Problem {
                 _ => None,
             }
         })
+    }
+
+    /// The problem in an answer to a request Cera made itself (`muon`'s `ok()`): the status, and Proton's code and
+    /// words in the body, as the SDK reads them for its own requests.
+    fn from_status(status: u16, body: &[u8]) -> Self {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Answer {
+            code: Option<u32>,
+            error: Option<String>,
+        }
+        let answer = serde_json::from_slice::<Answer>(body).ok();
+        let (code, message) = answer.map(|answer| (answer.code, answer.error)).unwrap_or_default();
+        match (status, code) {
+            // `muon` refreshed the session after a first 401 and asked again: a second one with Proton's code is
+            // Proton refusing this request (the session reaches everything else), not the session ending.
+            (401, None) => Self::SignedOut,
+            (429, _) => Self::SlowDown,
+            (500..=599, _) => Self::Unavailable,
+            _ => Self::Refused { code: code.unwrap_or(u32::from(status)), message: message.unwrap_or_default() },
+        }
     }
 
     fn from_api(error: &ApiServiceError) -> Option<Self> {
@@ -117,6 +142,18 @@ mod tests {
     fn the_sdks_own_error_gives_up_the_answer_inside() {
         let error = MailContextError::Api(ApiServiceError::Unauthorized("401".into(), None));
         assert_eq!(Problem::of(&error), Some(Problem::SignedOut));
+    }
+
+    #[test]
+    fn an_answer_to_cera_s_own_request_gives_protons_words() {
+        let refused = Problem::from_status(403, br#"{"Code":2011,"Error":"Upgrade to use contact groups"}"#);
+        assert_eq!(refused, Problem::Refused { code: 2011, message: "Upgrade to use contact groups".to_owned() });
+        assert_eq!(Problem::from_status(400, b"not JSON"), Problem::Refused { code: 400, message: String::new() });
+        assert_eq!(Problem::from_status(401, b""), Problem::SignedOut);
+        let scoped = Problem::from_status(401, br#"{"Code":9101,"Error":"Not allowed"}"#);
+        assert_eq!(scoped, Problem::Refused { code: 9101, message: "Not allowed".to_owned() });
+        assert_eq!(Problem::from_status(429, b""), Problem::SlowDown);
+        assert_eq!(Problem::from_status(503, b""), Problem::Unavailable);
     }
 
     #[test]

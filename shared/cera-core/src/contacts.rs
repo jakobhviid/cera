@@ -16,8 +16,10 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
 mod edit;
+mod groups;
 mod vcard;
 pub use edit::ContactFields;
+pub use groups::{AddressGroups, ContactGroupRow};
 
 /// One contact in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -82,6 +82,13 @@ usage:
                                 birthday, if given), keeping the rest
   cera-dev delete-contact <account> <id>
                                 deletes a contact
+  cera-dev groups <account>     the account's contact groups, and how many addresses each holds
+  cera-dev create-group <account> <name> <colour>
+                                makes a contact group in one of Proton's colours (#RRGGBB)
+  cera-dev group <account> <contact> <group> in|out
+                                puts a contact's addresses in a group, or takes them out
+  cera-dev delete-group <account> <group>
+                                deletes a contact group; its addresses stay
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
@@ -175,6 +182,13 @@ fn main() -> ExitCode {
             Ok(id) => run(save_contact(account, Some(id), name, emails)),
             Err(_) => fail(format!("not a contact ID: {id}")),
         },
+        ["groups", account] => run(groups(account)),
+        ["create-group", account, name, colour] => run(create_group(account, name, colour)),
+        ["group", account, contact, group, way @ ("in" | "out")] => match contact.parse() {
+            Ok(contact) => run(set_group(account, contact, group, way.eq_ignore_ascii_case("in"))),
+            Err(_) => fail(format!("not a contact ID: {contact}")),
+        },
+        ["delete-group", account, group] => run(delete_group(account, group)),
         ["delete-contact", account, id] => match id.parse() {
             Ok(id) => run(delete_contact(account, id)),
             Err(_) => fail(format!("not a contact ID: {id}")),
@@ -841,6 +855,43 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
         }
     }
     Ok(())
+}
+
+async fn groups(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for group in account.contact_groups().await.map_err(|error| error.to_string())? {
+        println!("{}  {}  {}  ({} addresses)", group.id, group.color, group.name, group.members);
+    }
+    Ok(())
+}
+
+async fn create_group(which: &str, name: &str, colour: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    if !account.can_edit_contact_groups().await.map_err(|error| error.to_string())? {
+        return Err("contact groups need a paid Mail plan".into());
+    }
+    println!("{}", account.create_contact_group(name, colour).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn set_group(which: &str, contact: u64, group: &str, member: bool) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let addresses: Vec<String> =
+        account.contact_addresses(contact).await.map_err(|error| error.to_string())?.into_iter().map(|address| address.email).collect();
+    account.set_contact_group(contact, group, &addresses, member).await.map_err(|error| error.to_string())?;
+    for address in account.contact_addresses(contact).await.map_err(|error| error.to_string())? {
+        println!("{}  {}", address.email, address.groups.join(", "));
+    }
+    Ok(())
+}
+
+async fn delete_group(which: &str, group: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.delete_contact_group(group).await.map_err(|error| error.to_string())
 }
 
 async fn delete_contact(which: &str, id: u64) -> Result<(), String> {

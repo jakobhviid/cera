@@ -186,3 +186,83 @@ async fn a_contact_is_made_and_changed() {
     assert!(signed.contains("UID:cera-"), "the UID kept: {signed}");
     assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
 }
+
+/// Contact groups: listed from the store with their members, made, filled and emptied by address, and deleted, as
+/// the web app does, each change in the store at once and asked of Proton once.
+#[tokio::test(flavor = "multi_thread")]
+async fn contact_groups_are_made_filled_and_deleted() {
+    use mail_core_api::services::proton::{Label, LabelId, LabelType};
+    let mut params = message_body_test_params();
+    params.labels.insert(
+        LabelType::ContactGroup,
+        vec![Label {
+            id: LabelId::from("g-friends"),
+            name: "Friends".to_owned(),
+            color: "#8080FF".to_owned(),
+            label_type: LabelType::ContactGroup,
+            ..Label::test_default()
+        }],
+    );
+    let contact = |id: &str, name: &str| {
+        json!({ "ID": id, "Name": name, "UID": format!("proton-web-{id}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] })
+    };
+    let email = |id: &str, contact: &str, address: &str, labels: &[&str]| {
+        json!({
+            "ID": id, "ContactID": contact, "Email": address, "CanonicalEmail": address, "Name": "", "Type": [],
+            "Defaults": 1, "IsProton": 0, "LabelIDs": labels, "LastUsedTime": 0, "Order": 1,
+        })
+    };
+    params.contacts = serde_json::from_value(json!([contact("c-bob", "Bob"), contact("c-alice", "Alice")])).expect("contacts");
+    params.emails = serde_json::from_value(json!([
+        email("e-bob", "c-bob", "bob@example.com", &["g-friends"]),
+        email("e-alice", "c-alice", "alice@example.com", &[]),
+    ]))
+    .expect("emails");
+    // A paid Mail plan, as contact groups need.
+    let mut user = params.user_info.clone().expect("a user");
+    user.subscribed = 1;
+    params.user_info = Some(user);
+    let fake = FakeProton::with(params).await;
+    let work = json!({ "ID": "g-work", "Name": "Work", "Path": "Work", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 2, "Sticky": 0, "Notify": 0 });
+    let batch = |id: &str| json!({ "Code": 1001, "Responses": [{ "ID": id, "Response": { "Code": 1000 } }] });
+    let mocks = [
+        ("POST", "/api/core/v4/labels".to_owned(), json!({ "Code": 1000, "Label": work })),
+        ("PUT", "/api/contacts/v4/contacts/emails/label".to_owned(), batch("e-alice")),
+        ("PUT", "/api/contacts/v4/contacts/emails/unlabel".to_owned(), batch("e-bob")),
+        ("DELETE", "/api/core/v4/labels/g-work".to_owned(), json!({ "Code": 1000 })),
+    ];
+    for (verb, at, answer) in mocks {
+        Mock::given(method(verb)).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(answer)).expect(1).mount(fake.server()).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    async fn groups(account: &cera_core::core::OpenAccount) -> Vec<(String, usize)> {
+        let groups = account.contact_groups().await.expect("the groups");
+        groups.into_iter().map(|group| (group.name, group.members)).collect()
+    }
+    assert!(account.can_edit_contact_groups().await.expect("the plan"));
+    assert_eq!(groups(&account).await, [("Friends".to_owned(), 1)]);
+    let contacts = account.contacts().await.expect("contacts");
+    let id = |name: &str| contacts.iter().find(|row| row.name == name).expect("the contact").id;
+    let (alice, bob) = (id("Alice"), id("Bob"));
+
+    let created = account.create_contact_group("Work ", "#DB60D6").await.expect("made");
+    assert_eq!(created, "g-work");
+    let asked: Value = fake.requests("POST", "/core/v4/labels").await[0].body_json().expect("JSON");
+    assert_eq!(asked, json!({ "Name": "Work", "Color": "#DB60D6", "Type": 2 }));
+    assert_eq!(groups(&account).await, [("Friends".to_owned(), 1), ("Work".to_owned(), 0)]);
+
+    let addresses = ["Alice@Example.com".to_owned()];
+    account.set_contact_group(alice, "g-work", &addresses, true).await.expect("in");
+    account.set_contact_group(alice, "g-work", &addresses, true).await.expect("in already: nothing asked");
+    let asked: Value = fake.requests("PUT", "/contacts/v4/contacts/emails/label").await[0].body_json().expect("JSON");
+    assert_eq!(asked, json!({ "LabelID": "g-work", "ContactEmailIDs": ["e-alice"] }));
+    let alice_groups = account.contact_addresses(alice).await.expect("Alice's addresses");
+    assert_eq!(alice_groups[0].groups, ["g-work"]);
+
+    account.set_contact_group(bob, "g-friends", &["bob@example.com".to_owned()], false).await.expect("out");
+    assert!(account.contact_addresses(bob).await.expect("Bob's addresses")[0].groups.is_empty());
+    assert_eq!(groups(&account).await, [("Friends".to_owned(), 0), ("Work".to_owned(), 1)]);
+
+    account.delete_contact_group("g-work").await.expect("deleted");
+    assert_eq!(groups(&account).await, [("Friends".to_owned(), 0)]);
+}

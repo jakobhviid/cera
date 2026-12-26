@@ -169,8 +169,13 @@ attachments are cleared when the core opens and closes.
   create-contact`, `update-contact`, `delete-contact`. Postal addresses and birthdays in the fields too, the same
   day (`PostalAddress`, `Birthday`: an address left as it was keeps its type and post box; a birthday written
   `yyyyMMdd` as the web app writes it, `--MMdd` without a year, words as text; the SDK reads addresses sorted):
-  tested, and made, changed and deleted for lab account A. Left: pictures in the window's fields, contact groups,
-  and Proton's web app showing a contact Cera made (To check).
+  tested, and made, changed and deleted for lab account A. Contact groups the same day (`contact_groups`,
+  `contact_addresses`, `create_contact_group`, `edit_contact_group`, `delete_contact_group`, `set_contact_group`:
+  a label of type 2 on a contact's addresses, as the web app keeps them, each change one request and kept in the
+  store at once; `can_edit_contact_groups` says whether the plan allows them, as the web app's `hasPaidMail`):
+  tested against the fake; Proton refuses them for lab account A's free plan (2027, "Cannot edit contact groups"),
+  so not tried live (To check). Left: pictures in the window's fields, and Proton's web app showing a contact Cera
+  made (To check).
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only
@@ -179,7 +184,10 @@ attachments are cleared when the core opens and closes.
   failures typed too (2026-12-26): `MailError::Send(SendFailure)` (no recipients, an address that is not one or does
   not exist at Proton, too large, attachments, the sending address disabled, sent already, gone, schedule, expiry,
   password, else Proton's words), and no connection as `Problem::Offline`; tested (an address Proton says is
-  missing, a refusal). Left: the windows' words for each; the core retries nothing itself, as `muon` already does.
+  missing, a refusal). The requests Cera builds itself carry Proton's code and words too (2026-12-26: a refusal
+  read from `muon`'s status error, where they were a bare "403 Forbidden"; a 401 with Proton's code after `muon`'s
+  refresh is a refusal, not a sign-out). Left: the windows' words for each; the core retries nothing itself, as
+  `muon` already does.
 - **Bodies ready before they are opened:** the SDK already does it: each page a scroller syncs from Proton queues a
   prefetch of every listed message's body (`mail_scroller`, `PrefetchJob`, at the lowest priority). A body opened while
   its prefetch is on its way is fetched once (2026-12-26, `third_party/patches/0010`, tested).
@@ -270,6 +278,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
 - A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.
+- Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
+  answers' shape is assumed from the web app, which reads none of it.
 - An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,

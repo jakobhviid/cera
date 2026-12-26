@@ -572,6 +572,8 @@ dependencies = [
  "mail-api-shared",
  "mail-calendar-api-v1",
  "mail-common",
+ "mail-contacts-api",
+ "mail-contacts-common",
  "mail-core-api",
  "mail-core-common",
  "mail-crypto-calendar",
