@@ -363,8 +363,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
   `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`), and the alarm changes
   in a calendar's change log seen (an alarm comes a moment after its event, as a `CalendarAlarms` create; none is
-  deleted with its event). Left: that `Occurrence` keeps the trigger on the clock across a change to summer time; Cera
-  takes the occurrence's start from `EventOccurrence` and works it out (`cera_calendar::alarms`) only without one.
+  deleted with its event). Proton gives an alarm only for an event's next occurrence near at hand (seen 2026-12-26
+  with `cera-dev alarms`: a monthly series gave its next occurrence's alarm alone, an event three months ahead
+  none). Left: that `Occurrence` keeps the trigger on the clock across a change to summer time, which can be seen
+  only in the days before one (the next, 28 March 2027); Cera takes the occurrence's start from `EventOccurrence`
+  and works it out (`cera_calendar::alarms`) only without one.
 - An EXDATE list mixing dates into date-times (Exchange writes them; the SDK's `multiple-exdates` case) loses those
   entries in the SDK's parser: whether Proton's server normalises such imports, or Cera needs another patch.
 - A contact Cera made, in Proton's web app (lab account A): that it shows, and edits without losing what Cera wrote.

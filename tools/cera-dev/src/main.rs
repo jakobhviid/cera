@@ -92,6 +92,8 @@ usage:
                                 the invitation or event reminder a message holds, if any
   cera-dev answer-invitation <account> <message> yes|maybe|no
                                 answers the invitation in a message (mails the organizer)
+  cera-dev alarms <account> <calendar> <from> <to>
+                                Proton's alarms of a calendar in a range, as it gives them
   cera-dev apply-reply <account> <message>
                                 puts an attendee's answer by mail into the event you organize
   cera-dev senders <account>    the addresses a new draft can go from, its own first
@@ -225,6 +227,7 @@ fn main() -> ExitCode {
         ["contract", account, "record", "writes"] => run(contract(account, true, true)),
         ["contacts", account] => run(contacts(account)),
         ["poll", account] => run(poll(account)),
+        ["alarms", account, calendar, from, to] => run(alarms(account, calendar, from, to)),
         ["reminders", account] => run(reminders(account, "24")),
         ["reminders", account, hours] => run(reminders(account, hours)),
         ["remote-picture", account, url] => run(remote_picture(account, url, false)),
@@ -554,6 +557,22 @@ async fn open_message(which: &str, id: u64, remote: bool) -> Result<(), String> 
     println!("Quote left out: {}; tracking parameters removed: {}", opened.quote_hidden, opened.trackers_removed);
     println!();
     println!("{}", opened.html);
+    Ok(())
+}
+
+async fn alarms(which: &str, calendar: &str, from: &str, to: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let (from, to) = (zoned(from)?.timestamp().as_second(), zoned(to)?.timestamp().as_second());
+    let answer = account.alarms_in(calendar, from, to).await.map_err(|error| error.to_string())?;
+    for alarm in answer["Alarms"].as_array().into_iter().flatten() {
+        let at = |key: &str| {
+            alarm[key].as_i64().and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()).map(|at| {
+                at.to_zoned(jiff::tz::TimeZone::get("Europe/Copenhagen").unwrap_or(jiff::tz::TimeZone::UTC)).to_string()
+            })
+        };
+        println!("fires {:?}  for {:?}  ({})", at("Occurrence"), at("EventOccurrence"), alarm["Trigger"]);
+    }
     Ok(())
 }
 

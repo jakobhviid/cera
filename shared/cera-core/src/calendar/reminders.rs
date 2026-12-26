@@ -114,6 +114,16 @@ impl OpenAccount {
         Ok(found)
     }
 
+    /// Proton's alarms of `calendar` from `from` to `to` (seconds), its first page as Proton gives it, for checks
+    /// against the lab accounts (`cera-dev alarms`).
+    pub async fn alarms_in(&self, calendar: &str, from: i64, to: i64) -> Result<Value, MailError> {
+        let (start, end, size) = (from.to_string(), to.to_string(), PAGE_SIZE.to_string());
+        let query = [("Start", start.as_str()), ("End", end.as_str()), ("PageSize", size.as_str())];
+        let request = crate::api::get(&format!("/calendar/v1/{calendar}/alarms"), &query).map_err(sdk)?;
+        let response = mail_muon::http::HttpReqExt::send_with(request, self.context().session()).await.map_err(sdk)?;
+        response.ok().map_err(sdk)?.into_body_json().map_err(sdk)
+    }
+
     /// Fetches `calendar`'s alarms of the next two days unless the kept span still reaches two minutes ahead. The
     /// change log is followed from before the fetch, so nothing between the two is missed.
     async fn keep_alarm_window(&self, tether: &mut Tether, calendar: &str, now: Timestamp) -> Result<(), MailError> {
