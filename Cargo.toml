@@ -88,6 +88,12 @@ uuid = "1"
 [patch.proton]
 mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon" }
 
+# Dependencies (most of all Proton's SDK) keep line tables alone in a debug build: backtraces still name the file and
+# line, and test binaries shrink by more than half (about 700 MB each before, 90% of it debug information). Cera's own
+# crates keep full debug information.
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
 # Recurrence walks the SDK's rule iterator and jiff thousands of times in a test; unoptimized they are ~20x slower.
 [profile.dev.package.mail-ical]
 opt-level = 3

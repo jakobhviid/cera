@@ -571,6 +571,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **Build size and speed:** cera-core's twelve integration-test binaries (`shared/cera-core/tests/*.rs`), each linking
+  the whole SDK, could be one test crate with a module per file: less disk and much faster linking (Vox Nubis's
+  suggestion, 2026-12-26). Dependencies already keep line tables alone in debug builds (Cargo.toml), which halved
+  each test binary.
+
 - Proton's rate limits for the event loop with several accounts.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
 - The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
