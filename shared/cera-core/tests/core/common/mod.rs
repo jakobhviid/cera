@@ -3,7 +3,7 @@
 //! does, and completing the fork with the key passphrase encrypted as the page encrypts it (version 3: AES-GCM with
 //! "fork").
 //!
-//! Each test file uses part of this module, so the rest is dead code to it.
+//! Each test module uses part of this module, and some of it serves none of them now.
 #![allow(dead_code)]
 
 use std::sync::Arc;

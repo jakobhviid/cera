@@ -2,7 +2,7 @@
 //! the test plays the person and Proton's sign-in page, reading the page's address as the page does and completing
 //! the fork with the key passphrase encrypted as the page encrypts it (version 3: AES-GCM with "fork").
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use cera_core::core::{Core, Paths, Server};
 use cera_core::keyring::InMemory;
 use cera_core::sign_in::{SignInError, SignedIn};
-use common::{USER_CODE, fork_completed, fork_completed_as, mock_fork, open_core, page_encrypts, page_reads};
+use crate::common::{USER_CODE, fork_completed, fork_completed_as, mock_fork, open_core, page_encrypts, page_reads};
 use mail_core_common::test_utils::account::{TEST_USER_ID, testdata_user_secret};
 use mail_core_common::test_utils::users::{DEFAULT_USER, DEFAULT_USER_SETTINGS};
 use mail_core_common::test_utils::utils::mock_auth_endpoints;

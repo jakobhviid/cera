@@ -118,7 +118,7 @@ attachments are cleared when the core opens and closes.
    session revoked on the web, the running window noticed at its next poll and named her, Sign In Again through
    Proton's page brought her inbox back (fetched again, since the SDK wipes a revoked account's mail), and her
    session list then held the new session, `cera-dev`'s and the web's, `cera-dev`'s still working.
-2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
+2. **Mail's checks without Proton, what is left** (`cera-core/tests/core/mail.rs` covers the inbox's order and count, a
    body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
    unanswered send, an event's new message, a refused poll, and since 2026-12-25 a send with undo-send's delay, which
    Proton holds so the send returns at once, a body in MIME with attachments, and events in pages, all applied by one
@@ -575,11 +575,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Cera restarting as the new version after an upgrade; the Mac's disk image, Sparkle and its feed with the Mac app.
 
 ## To check
-
-- **Build size and speed:** cera-core's twelve integration-test binaries (`shared/cera-core/tests/*.rs`), each linking
-  the whole SDK, could be one test crate with a module per file: less disk and much faster linking (Vox Nubis's
-  suggestion, 2026-12-26). Dependencies already keep line tables alone in debug builds (Cargo.toml), which halved
-  each test binary.
 
 - Proton's rate limits for the event loop with several accounts.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.

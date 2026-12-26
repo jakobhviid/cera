@@ -1,0 +1,16 @@
+//! The core's end-to-end tests against a fake Proton, one module per part, built as one test binary: each binary
+//! links the whole SDK, so one of them links once and takes a tenth of the disk eleven did.
+
+mod common;
+
+mod accounts;
+mod actions;
+mod bodies;
+mod calendar;
+mod contacts;
+mod mail;
+mod places;
+mod senders;
+mod settings;
+mod sign_in;
+mod views;

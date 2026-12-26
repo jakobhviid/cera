@@ -1,13 +1,12 @@
 //! The kept accounts (`cera_core::core`) against a fake Proton: signing one out, and Proton signing one out.
 
-mod common;
 
 use std::time::Duration;
 
 use cera_core::core::CoreError;
 use cera_core::mail::MailError;
 use cera_core::problem::Problem;
-use common::FakeProton;
+use crate::common::FakeProton;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};

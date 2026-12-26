@@ -1,6 +1,5 @@
 //! What the person does to messages (`cera_core::actions`) against a fake Proton.
 
-mod common;
 
 use std::time::Duration;
 
@@ -9,7 +8,7 @@ use cera_core::core::OpenAccount;
 use cera_core::mail::MailError;
 use cera_core::places::Kind;
 use cera_core::problem::Problem;
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_api::services::proton::common::ConversationId;
 use mail_api::services::proton::response_data::{
     Conversation, ConversationCount, ConversationLabel, MessageCount, MessageMetadata,

@@ -3,13 +3,12 @@
 //! of Proton's answers and expect each request a set number of times, so every test also fails on a request Cera
 //! makes more often than it should.
 
-mod common;
 
 use std::time::Duration;
 
 use cera_core::mail::{MailError, SendFailure};
 use cera_core::problem::Problem;
-use common::{FakeProton, mock_event, quiet_event};
+use crate::common::{FakeProton, mock_event, quiet_event};
 use mail_api::services::proton::common::{ConversationId, MessageId};
 use mail_api::services::proton::prelude::{MailEventV6, RunningTasks};
 use mail_api::services::proton::response_data::{

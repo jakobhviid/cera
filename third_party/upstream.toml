@@ -126,7 +126,7 @@ paths = [
 ]
 
 [[uses]]
-cera = "shared/cera-core/tests/common/mod.rs"
+cera = "shared/cera-core/tests/core/common/mod.rs"
 source = "webclients"
 how = "follows"
 # The fork payload's versions, which the fake's payloads and patch 0003 follow.

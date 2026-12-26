@@ -1,13 +1,12 @@
 //! An account's places (`cera_core::places`) against a fake Proton: the sidebar's folders and labels with their
 //! counts, and the messages in one.
 
-mod common;
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use cera_core::places::{Kind, Place};
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_api::services::proton::response_data::MessageCount;
 use mail_common::test_utils::init::Params;
 use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};

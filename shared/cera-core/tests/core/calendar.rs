@@ -1,10 +1,10 @@
 //! Writing to a calendar against a fake Proton (`cera_core::calendar::edit`): what Cera sends is read back through
 //! the same decryption Cera reads Proton's events with, which is the SDK's.
 
-mod common;
+use crate::common;
 
 use cera_core::calendar::{EventFields, When};
-use common::FakeProton;
+use crate::common::FakeProton;
 use jiff::Zoned;
 use mail_calendar_api_v1::{
     CalendarBootstrap, CalendarKey, CalendarKeyFlags, CalendarMember, CalendarMemberPassphrase, CalendarPassphrase,

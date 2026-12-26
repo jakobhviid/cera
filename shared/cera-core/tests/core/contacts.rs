@@ -1,10 +1,9 @@
 //! An account's contacts against a fake Proton (`cera_core::contacts`).
 
-mod common;
 
 use std::time::Duration;
 
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_common::test_utils::message_body::message_body_test_params;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};

@@ -1,13 +1,12 @@
 //! Sender pictures (`cera_core::senders`) against a fake Proton: which picture a row gets, what Proton is asked for
 //! it, and what is kept so it is not asked again.
 
-mod common;
 
 use std::time::Duration;
 
 use cera_core::mail::MessageRow;
 use cera_core::senders::Source;
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_api::services::proton::common::{ConversationId, MessageId};
 use mail_api::services::proton::response_data::{MessageCount, MessageFlags, MessageMetadata, MessageRecipient, MessageSender};
 use mail_common::datatypes::SystemLabelId as _;

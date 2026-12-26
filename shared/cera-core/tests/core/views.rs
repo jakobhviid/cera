@@ -1,7 +1,6 @@
 //! Lists kept open (`cera_core::views::live`) against a fake Proton: a place's rows, then their changes as the store
 //! moves, and the merged list over two accounts.
 
-mod common;
 
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use cera_core::core::OpenAccount;
 use cera_core::mail::MessageRow;
 use cera_core::places::Kind;
 use cera_core::views::live::{MergedView, PlaceView};
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_api::services::proton::common::{ConversationId, MessageId};
 use mail_api::services::proton::response_data::{
     Conversation, ConversationCount, ConversationLabel, MessageCount, MessageMetadata, MessageRecipient, MessageSender,

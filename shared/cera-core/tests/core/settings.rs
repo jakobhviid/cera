@@ -1,8 +1,7 @@
 //! An account's settings at Proton (`cera_core::settings`) against a fake Proton.
 
-mod common;
 
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_core_common::test_utils::users::DEFAULT_USER_SETTINGS;
 use serde_json::json;
 use wiremock::matchers::{body_json, method, path};

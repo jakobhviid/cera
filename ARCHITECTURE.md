@@ -91,7 +91,7 @@ it pulls the fork, before the key passphrase is decrypted and checked, so a payl
 that does not unlock the keys would leave an account behind. `SignIn::wait` removes the accounts the failed sign-in
 made, which also ends the forked session at Proton (`DELETE /auth/v4`); an account kept before it is left alone.
 
-The flow is checked end to end against a mock of Proton (`cera-core/tests/sign_in.rs`, with `tests/common`): the real core and SDK on one
+The flow is checked end to end against a mock of Proton (`cera-core/tests/core/sign_in.rs`, with `common`): the real core and SDK on one
 side, the test playing Proton's page on the other, reading the address as the page does and encrypting the passphrase
 as it does (version 3). Every request carries Cera's identity, `linux-mail-cera@<version>` on Linux.
 
@@ -687,9 +687,10 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   `EnvId::new_custom_url`; a custom address has no certificate pins, so nothing is turned off for it. The fork sign-in
   is mocked the same way, the test playing Proton's page with payloads from `tools/fork-vectors/`. Shapes the SDK's
   fixtures lack are recorded from the lab accounts' contract runs and replayed. The core's end-to-end tests
-  (`cera-core/tests/`) sign an account in to that fake and open it as the app does; the SDK's test context
+  (`cera-core/tests/core/`) sign an account in to that fake and open it as the app does; the SDK's test context
   (`MailTestContext`) holds the mock server, and its helpers expect each request a set number of times, so a test
-  also fails when Cera asks Proton more often than it should.
+  also fails when Cera asks Proton more often than it should. They are one test binary with a module per part
+  (`main.rs`), never a file per binary: each binary links the whole SDK, about 400 MB in a debug build.
   **Not chosen: Proton's fake server** (`go-proton-api`, Go). Checked: muon signs in to it over SRP only after two
   fixes to it, and past sign-in it has no forks, no v6 events, no conversations and no calendar, and its responses do
   not parse as the SDK's types. Making it fit would be a second Proton backend to keep in step.

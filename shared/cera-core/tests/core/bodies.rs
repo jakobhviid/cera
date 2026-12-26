@@ -1,10 +1,9 @@
 //! A message opened for reading (`cera_core::bodies`) against a fake Proton: its body cleaned by the SDK's HTML
 //! transformer, with the notices a window shows above it.
 
-mod common;
 
 use cera_core::bodies::{Notice, Showing};
-use common::FakeProton;
+use crate::common::FakeProton;
 use mail_api::services::proton::response_data::{MailSettings as ApiMailSettings, Message as ApiMessage, MessageCount};
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::message_body::{
