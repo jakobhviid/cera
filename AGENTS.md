@@ -51,12 +51,14 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [PRINCIPLES.md](PRINCIPLES.md) | The invariants. Changed only after discussing it with the maintainer |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The model and every design decision with its reason |
 | [ROADMAP.md](ROADMAP.md) | Only what is left: to build, to check, to decide. Finished work leaves it |
+| [docs/parity.md](docs/parity.md) | Every user-facing feature on GNOME and the Mac, and why they differ. A change to one updates its row in the same commit |
+| `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes) |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `mac-test-vm` |
 
 The procedures are skills in `.claude/skills/`; agents that do not load skills read the `SKILL.md` directly.
 
-The rest of Vox Nubis's docs (SPEC.md, DESIGN.md, WORKFLOWS.md, SECURITY.md, CREDITS.md, docs/parity.md) are added
+The rest of Vox Nubis's docs (SPEC.md, DESIGN.md, WORKFLOWS.md, SECURITY.md, CREDITS.md) are added
 when first needed, on Vox Nubis's pattern. Decisions live in ARCHITECTURE.md; open questions in ROADMAP.md.
 
 ## Development environment
