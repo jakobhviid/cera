@@ -2,4 +2,5 @@
 //! stable keys and fingerprints, and the changes from one snapshot to the next.
 
 pub mod diff;
+pub mod live;
 pub mod merged;

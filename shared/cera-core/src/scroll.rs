@@ -42,7 +42,7 @@ pub(crate) async fn first_rows<T: MailScrollerItem>(
 }
 
 /// Applies one of the scroller's list changes to the rows held.
-fn apply<T>(rows: &mut Vec<T>, update: ScrollerListUpdate<T>) {
+pub(crate) fn apply<T>(rows: &mut Vec<T>, update: ScrollerListUpdate<T>) {
     match update {
         ScrollerListUpdate::None { .. } => {}
         ScrollerListUpdate::Append { items, .. } => rows.extend(items),
