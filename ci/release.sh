@@ -252,9 +252,15 @@ PY
   if ! gh release view "$tag" --repo "$repository" >/dev/null 2>&1; then
     gh release create "$tag" "${files[@]}" --repo "$repository" --draft --title "$title" --notes-file "$body" --verify-tag
   fi
-  local uploaded
-  uploaded=$(gh api "repos/$repository/releases/tags/$tag" --jq '.assets[] | "\(.name) \(.digest)"' 2>/dev/null ||
-    gh release view "$tag" --repo "$repository" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
+  # The release's files as GitHub holds them, from the list of releases, which shows a draft (the tag's own address
+  # does not); a digest can take a moment to appear after an upload.
+  local uploaded="" tries
+  for tries in 1 2 3 4 5 6; do
+    uploaded=$(gh api "repos/$repository/releases" --jq ".[] | select(.tag_name == \"$tag\") | .assets[] |
+      \"\(.name) \(.digest)\"" 2>/dev/null || true)
+    ! grep -q ' null$' <<<"$uploaded" && [ -n "$uploaded" ] && break
+    sleep 5
+  done
   python3 -I - "$out/manifest.json" "$uploaded" <<'PY'
 import json, sys
 files = json.load(open(sys.argv[1]))["files"]
