@@ -662,6 +662,7 @@ dependencies = [
  "mail-core-common",
  "mail-crypto-calendar",
  "mail-crypto-inbox",
+ "mail-event-service",
  "mail-ical",
  "mail-issue-reporter-service",
  "mail-log-service",

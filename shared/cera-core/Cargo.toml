@@ -32,6 +32,7 @@ mail-api-session = { workspace = true }
 mail-muon = { workspace = true }
 mail-issue-reporter-service = { workspace = true }
 mail-log-service = { workspace = true }
+mail-event-service = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 regex = { workspace = true }
 thiserror = { workspace = true }

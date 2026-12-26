@@ -30,7 +30,10 @@ use crate::problem::Problem;
 pub struct MessageRow {
     /// The SDK's local ID, for [`OpenAccount::read`].
     pub id: u64,
+    /// The sender's address.
     pub from: String,
+    /// The sender's name as the message gives it; empty when it gives none, and a window shows the address.
+    pub from_name: String,
     pub subject: String,
     /// Seconds since the Unix epoch.
     pub time: u64,
@@ -186,16 +189,22 @@ where
 
 impl OpenAccount {
     /// Asks Proton for the account's changes once and applies them, as the event loop does on its interval: for a
-    /// short run (`cera-dev`) that would end before the loop's first poll. An error when the poll failed.
+    /// short run (`cera-dev`) that would end before the loop's first poll. An error when the poll failed, and
+    /// [`Problem::SignedOut`] when Proton ended the session meanwhile.
     ///
     /// Not the SDK's `force_event_loop_poll_and_wait`: that drops the poll's outcome, so a failed poll looked like a
     /// success, and waits 1.5 s at least (ARCHITECTURE.md, "Using the SDK").
     pub async fn catch_up(&self, wait: Duration) -> Result<(), MailError> {
         let user = self.context().user_context();
-        // Listening before the poll is queued, so its end cannot be missed.
+        // Listening before the poll is queued, so its end cannot be missed; nor the session's, after which the SDK
+        // cancels the poll without a word.
         let mut finished = ActionAwaiter::new(user.queue());
+        let mut signed_out = crate::core::SignedOut::of(self.context().core_context());
         let poll = user.force_event_loop_poll().await.map_err(sdk)?;
-        let outcome = tokio::time::timeout(wait, finished.wait(poll)).await.map_err(|_| MailError::Timeout(wait))?;
+        let outcome = tokio::select! {
+            outcome = tokio::time::timeout(wait, finished.wait(poll)) => outcome.map_err(|_| MailError::Timeout(wait))?,
+            () = signed_out.until(&self.user_id) => return Err(MailError::Proton(Problem::SignedOut)),
+        };
         match outcome.map_err(sdk)? {
             BroadcastMessage::Error(error, _) => match classify(action_error::<EventPoll>(error.as_ref().as_ref())) {
                 MailError::Sdk(text) => Err(MailError::Sdk(format!("the poll for events failed: {text}"))),
@@ -339,6 +348,7 @@ pub(crate) fn row(message: Message) -> MessageRow {
     MessageRow {
         id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
         from: message.sender.address.as_clear_text_str().to_owned(),
+        from_name: message.sender.name.as_clear_text_str().trim().to_owned(),
         subject: message.subject,
         time: message.time.as_u64(),
         unread: message.unread,

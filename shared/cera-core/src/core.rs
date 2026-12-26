@@ -9,7 +9,9 @@ use std::time::Duration;
 use mail_common::{MailContext, MailUserContext, NewMailUserContextOptions};
 use mail_api_session::session::EnvIdExt;
 use mail_core_api::session::EnvId;
-use mail_core_common::Origin;
+use mail_core_common::app_events::UserSessionDeletedEvent;
+use mail_core_common::{Context, Origin};
+use mail_event_service::EventStream;
 use mail_core_common::datatypes::ApiConfig;
 use mail_core_common::db::account::SessionEncryptionKey;
 use mail_core_common::event_loop::EventPollMode;
@@ -97,6 +99,36 @@ impl OpenAccount {
             remove_named(&folder, &user_id);
         }
         Ok(())
+    }
+}
+
+/// The accounts signed out while Cera runs ([`Core::signed_out`]): the SDK's own stream of ended sessions, which it
+/// publishes once it has stopped the account's work. Dropping it stops listening.
+pub struct SignedOut(Option<EventStream<UserSessionDeletedEvent>>);
+
+impl SignedOut {
+    pub(crate) fn of(core: &Context) -> Self {
+        let stream = core.session_observer_service().subscribe_to_session_deleted(core.event_service());
+        if stream.is_none() {
+            tracing::error!("the SDK does not tell ended sessions; a signed-out account shows only once Cera starts again");
+        }
+        Self(stream)
+    }
+
+    /// The next account signed out, by its user ID; never, once the core is gone.
+    pub async fn next(&mut self) -> String {
+        if let Some(stream) = &mut self.0
+            && let Ok(ended) = stream.next().await
+        {
+            return ended.user_id.to_string();
+        }
+        self.0 = None;
+        std::future::pending().await
+    }
+
+    /// Returns once the account `user_id` is signed out.
+    pub(crate) async fn until(&mut self, user_id: &str) {
+        while self.next().await != user_id {}
     }
 }
 
@@ -235,6 +267,17 @@ impl Core {
 
     pub fn poll_interval(&self) -> Option<Duration> {
         self.config().automatic_interval()
+    }
+
+    /// The accounts whose session ends while Cera runs, by their user IDs, as each ends: Proton signed it out (from
+    /// another device, a password change), or Cera did ([`OpenAccount::sign_out`]). Signing in again to an account
+    /// replaces its session and is not here (`third_party/patches/0007`). The SDK has stopped the account's work and
+    /// taken its mail off the disk by then, as Proton's own apps do; the account stays listed, for Sign In Again.
+    ///
+    /// A window drops its [`OpenAccount`] for one and shows that it must sign in again (ROADMAP.md, M2). Each call
+    /// gives its own stream.
+    pub fn signed_out(&self) -> SignedOut {
+        SignedOut::of(self.mail.core_context())
     }
 
     pub(crate) fn mail(&self) -> &Arc<MailContext> {

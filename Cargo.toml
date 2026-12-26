@@ -48,6 +48,7 @@ core-event-loop = { path = "third_party/proton-sdk/project/core/rust/core-event-
 mail-api-shared = { path = "third_party/proton-sdk/project/mail/rust/api/mail-api-shared" }
 mail-issue-reporter-service = { path = "third_party/proton-sdk/project/mail/rust/shared/issue-reporter-service" }
 mail-log-service = { path = "third_party/proton-sdk/project/mail/rust/shared/log-service" }
+mail-event-service = { path = "third_party/proton-sdk/project/mail/rust/shared/event-service" }
 mail-ical = { path = "third_party/proton-sdk/project/mail/rust/shared/ical" }
 mail-vcard = { path = "third_party/proton-sdk/project/mail/rust/shared/vcard" }
 mail-contacts-common = { path = "third_party/proton-sdk/project/mail/rust/contacts/contacts-common" }
