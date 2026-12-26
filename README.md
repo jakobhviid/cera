@@ -11,9 +11,9 @@ Mac with SwiftUI, on one core in Rust.**
 
 ## Status
 
-Not started: this repository is the working area while the design settles. [ARCHITECTURE.md](ARCHITECTURE.md) holds
-what is decided, and [ROADMAP.md](ROADMAP.md) what is open, starting with whether Proton's own Rust SDK builds from
-public sources.
+In development and not ready for use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
+and contacts with several accounts. The GNOME app has begun (its Mail window), and the Mac app follows.
+[ARCHITECTURE.md](ARCHITECTURE.md) holds what is decided, and [ROADMAP.md](ROADMAP.md) what is left.
 
 ## Why
 
@@ -25,6 +25,14 @@ for Nextcloud Talk.
 ## License
 
 [AGPL-3.0](LICENSE), to match Proton's Rust SDK and web clients, which Cera builds on.
+
+### For Proton
+
+Proton AG is welcome to take anything from Cera into its own apps. To the extent I hold the copyright in Cera, I,
+Jakob Hviid, grant Proton AG and its affiliates a perpetual, irrevocable, worldwide, royalty-free licence to use,
+copy, modify, distribute and sublicense it, under any terms, closed-source ones included, with no need to ask, credit
+me or share back. This is in addition to the AGPL, which applies to everyone else. Contributions to Cera are accepted
+only under the same grant to Proton.
 
 ## AI disclosure
 
