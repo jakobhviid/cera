@@ -9,3 +9,9 @@ __pycache__/
 /mac/Config/Local.xcconfig
 /mac/*.xcodeproj/
 /.lab-accounts/
+# Never committed, should they appear: other env files, Claude Code's local settings, signing material.
+.env
+.env.*
+.claude/settings.local.json
+*.p12
+*.mobileprovision
