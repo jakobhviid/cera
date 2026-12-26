@@ -1,0 +1,16 @@
+[package]
+name = "cera"
+description = "Cera for Proton on GNOME: Mail, Calendar and Contacts windows over cera-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+adw = { workspace = true }
+async-channel = { workspace = true }
+cera-core = { workspace = true }
+cera-linux = { workspace = true }
+gtk = { workspace = true }
+tokio = { workspace = true }

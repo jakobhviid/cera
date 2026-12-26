@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev", "tools/upstream"]
+members = ["shared/cera-core", "shared/cera-calendar", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
 # Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
 exclude = ["third_party/proton-sdk"]
 
@@ -28,6 +28,12 @@ kuchikiki = "=0.8.2"
 # Reads third_party/upstream.toml; parsing only, as the lock already has it.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 cera-calendar = { path = "shared/cera-calendar" }
+cera-linux = { path = "linux/cera-linux" }
+# GNOME (ARCHITECTURE.md, "Linux"), as Vox Nubis's: GTK 4.18 and libadwaita 1.8 at least.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+async-channel = "2"
+oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 serde = { version = "1", features = ["derive"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }

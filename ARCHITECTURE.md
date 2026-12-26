@@ -473,17 +473,29 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 
 ## Linux
 
+The GNOME app is two crates, as Vox Nubis's: `linux/cera-linux`, what the app needs from Linux without GTK (the
+keyring, the XDG folders), and `linux/cera`, the app (the binary `cera`). Its UI is built in Rust code, as Vox
+Nubis's frame is; the core works on a tokio runtime and GTK awaits the results on its main loop (`tasks::run`). A
+build of one's own (debug) runs as `dev.hviid.Cera.Dev`, with folders (`cera-dev-build`) and keyring items of its
+own, so it never opens an installed Cera's stores or `cera-dev`'s.
+
 - GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
   the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the `.desktop` file's actions,
   the tray and the search provider call.
 - Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
   pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
   and served through the same scheme, so the web view itself never reaches the network.
-- The keyring through `oo7` (Secret Service, or the portal inside a Flatpak).
+- The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
+  and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
+  stays in `cera-dev`, out of every app's reach.
+- The lists are fed by the core's feeds (`cera_core::views::feed`): the window is woken once when something changed,
+  takes the changes by place, and applies them to a `gio::ListStore`, so a list changes only what changed.
 - The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events
   (subjects and names, never bodies). It answers from the running app only: a search must not start Cera and its
   network, so its D-Bus service is not activatable on its own.
-- Packaging as Vox Nubis's: the Homebrew tap, rpm and deb, a Flatpak kept possible (every design change states its
+- Packaging as Vox Nubis's: a release tarball with a launcher that checks the system's floor, the Homebrew casks in
+  the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
+  deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its
   Flatpak impact).
 
 ## The Mac
@@ -528,7 +540,7 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 ## Releases
 
 Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
-locally: `ci/release.sh` builds the Linux tarball, rpm and deb in the toolbox, `ci/mac.sh` builds, signs and
+locally: `ci/release.sh` builds the Linux tarball and the Flatpak in the toolbox, `ci/mac.sh` builds, signs and
 notarizes the Mac's disk image on the Mac, and both upload to the tag's GitHub release with `gh`, then move the
 Homebrew casks. Nothing runs on GitHub's runners.
 

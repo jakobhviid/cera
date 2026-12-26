@@ -1,0 +1,14 @@
+//! Cera for Proton on GNOME (ARCHITECTURE.md, "Linux"): one app, its windows opened by action.
+
+mod application;
+mod mail_window;
+mod message_list;
+mod model;
+mod sign_in;
+mod tasks;
+
+use gtk::glib;
+
+fn main() -> glib::ExitCode {
+    application::run()
+}
