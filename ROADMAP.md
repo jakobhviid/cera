@@ -98,8 +98,10 @@ attachments are cleared when the core opens and closes.
   day (`DraftFields::cc`, `bcc`; tested). A draft held open (`OpenDraft`, from `new_draft` or
   `open_draft`), as a composer window holds it, so saving, attaching and listing ask Proton nothing past the one
   fetch when it opens; files attached and taken off from the SDK's queue (`attach`, `files`, `detach`; tested: the
-  upload reaches Proton and the file shows uploaded). Left: a new draft's signature as the window's starting point,
-  inline pictures.
+  upload reaches Proton and the file shows uploaded). A new draft begins with the address's signature (the
+  SDK writes it, and Proton's footer where the plan has it; tested through `OpenDraft::fields`). Left: inline
+  pictures, and changing the From address with its signature (the SDK swaps the signature by a marked block, which
+  the composer's document does not keep yet).
   Bodies cleaned, the core's part done (2026-12-26): `OpenAccount::open(id, Showing)` (`cera_core::bodies`) gives
   the body through the SDK's HTML transformer (scripts and tracking parameters out, remote content and embedded
   pictures as the person's mail settings say unless the window asks, the quote left out until asked for, as

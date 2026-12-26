@@ -925,3 +925,15 @@ async fn a_file_attached_to_a_draft_reaches_proton() {
     assert_eq!(files[0].name, "note.txt");
     assert_eq!(files[0].state, cera_core::drafts::FileState::Uploaded);
 }
+
+/// A new draft begins with the address's signature, as the web app's does, below room to write.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_draft_begins_with_the_signature() {
+    let mut params = message_body_test_params();
+    params.addresses[0].signature = "<b>Jane</b> at Example".to_owned();
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+    let draft = account.new_draft().await.expect("a draft");
+    let body = draft.fields().await.expect("its fields").body.to_text();
+    assert_eq!(body, "\n\n\nJane at Example");
+}
