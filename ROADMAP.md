@@ -159,7 +159,10 @@ the same tools.
   holds costs nothing, as scrolling a list does. Proposed numbers, per account: bursts of 30 clicks, 20 a minute
   after that (about 1,200 an hour), and a day's ceiling of about three hours of that pace, so an agent cannot keep it
   up every hour. Proton's own limits (`429`, `Retry-After`) always come first. To calibrate in M1: the requests each
-  click makes, measured in the lab with the web app and with Cera.
+  click makes, measured in the lab with the web app and with Cera. The gate done (2026-12-26):
+  `cera_core::agents::Gate` with those numbers as `Budget::default()`, per account, a refusal saying when to try
+  again and spending nothing, a call larger than a burst refused outright; unit-tested on a given clock (an hour of
+  trying every second gets about 1,200 clicks). Left: each tool's cost in clicks, from the calibration.
 - To decide: which accounts an agent sees (recommended: chosen per account, all off at first); whether calendar and
   contacts come with mail's first tools (recommended: each with its window).
 

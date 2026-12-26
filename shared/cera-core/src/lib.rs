@@ -10,6 +10,7 @@ sponsored by Proton AG. \"Proton\", \"Proton Mail\" and \"Proton Calendar\" are 
 this software works with, and remain the marks of their owner.";
 
 pub mod actions;
+pub mod agents;
 pub mod api;
 pub mod bodies;
 pub mod calendar;
