@@ -55,7 +55,11 @@ attachments are cleared when the core opens and closes.
 1. **Signing in again to an account already kept** (Sign In Again) against Proton. Against the fake server it is
    done (2026-12-25): a failed attempt leaves each account as it was, and a sign-in to a signed-in account gives
    `SignInError::AlreadySignedIn` and keeps its session (patch 0007, `SignIn::put_back`; ARCHITECTURE.md, "Using the
-   SDK"). Left: the same against Proton with a lab account, and Sign In Again for an account Proton signed out.
+   SDK"). Against Proton the same for lab account A (2026-12-26: Proton's page in a browser where Jane was signed
+   in on the web, Jane chosen and confirmed; Cera answered that the account is signed in already, both accounts
+   opened from their kept sessions afterwards, and Jane's session list showed Cera's kept session alone, the new
+   one ended). Left: Sign In Again for an account Proton signed out (revoking Cera's session on the web first,
+   which needs the maintainer's go-ahead).
 2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
    body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
    unanswered send, an event's new message, a refused poll, and since 2026-12-25 a send with undo-send's delay, which
