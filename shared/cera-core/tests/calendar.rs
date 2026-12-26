@@ -278,6 +278,7 @@ async fn the_mocks_fit_protons_recorded_answers() {
     let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
     fits("calendar-events", json!({ "Code": 1000, "Events": [event], "More": 0 }));
     fits("calendar-event", json!({ "Code": 1000, "Event": event }));
+    fits("calendar-events-by-uid", json!({ "Code": 1000, "Events": [event] }));
 }
 
 /// An event moved to another calendar is made there from the same event, its key sealed to that calendar's key so
@@ -354,7 +355,7 @@ async fn stored(fake: &FakeProton, event: &Value) {
 async fn chained(fake: &FakeProton, events: &[&Value]) {
     Mock::given(method("GET"))
         .and(path("/api/calendar/v1/events"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": events, "More": 0 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": events })))
         .up_to_n_times(1)
         .with_priority(1)
         .mount(fake.server())

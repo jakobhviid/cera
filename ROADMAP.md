@@ -11,7 +11,7 @@ Left:
   against the lab accounts and compare the answers' shapes with the mocks', so a change at Proton's servers shows
   before a person meets it. The reads Cera builds itself done (2026-12-26, `cera_core::contract`, `cera-dev
   contract <account> [record]`): settings, calendars, a calendar's bootstrap, events, one event, its change log and
-  alarms, eight reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
+  alarms, and a series' chain by its UID, nine reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
   with the one recorded in `shared/cera-core/tests/contract/`; the calendar tests check their mocks fit the
   recorded shapes. Recorded from lab account A, and clean on a second run. Left: the SDK's own requests (sign-in,
   mail; Proton's SDK carries those, and its updates through `cera-upstream`), and Cera's writes (an event's sync, a

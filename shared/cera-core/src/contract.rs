@@ -155,7 +155,7 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (eight reads at most, as one look at a calendar makes) and gives
+    /// Makes each request Cera builds itself once (nine reads at most, as one look at a calendar makes) and gives
     /// each answer's shape and whether Cera read it. For lab accounts only (AGENTS.md).
     pub async fn contract(&self) -> Result<Vec<Probe>, MailError> {
         let mut probes = Vec::new();
@@ -191,6 +191,13 @@ impl OpenAccount {
             let one = self.calendar_get(&format!("/calendar/v1/{calendar}/events/{event}")).await?;
             let read = reads::<CalendarEvent>(&one["Event"]);
             probes.push(probe("calendar-event", "GET calendar/v1/{id}/events/{event}", &one, read));
+            // A series' chain, as changing one occurrence asks for it (`calendar::edit`, `chain`).
+            if let Some(uid) = one["Event"]["UID"].as_str() {
+                let query = [("UID", uid), ("PageSize", "100"), ("Page", "0")];
+                let chain = self.answer("/calendar/v1/events", &query).await?;
+                let read = chain["Events"].is_array().not_then("no Events");
+                probes.push(probe("calendar-events-by-uid", "GET calendar/v1/events?UID=", &chain, read));
+            }
         }
 
         let latest = self.calendar_get(&format!("/calendar/v1/{calendar}/modelevents/latest")).await?;
