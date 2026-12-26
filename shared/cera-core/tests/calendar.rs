@@ -480,6 +480,50 @@ async fn one_occurrence_is_changed_and_deleted() {
     assert!(asked[0].url.query().is_some_and(|query| query.contains("UID=")), "{:?}", asked[0].url);
 }
 
+/// A whole series changed in its words only: its single edits take the new words too, keeping their own title, as the
+/// web calendar's "smart rules" carry them; a change that leaves a single edit as it was does not send it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_series_change_is_carried_into_its_single_edits() {
+    use cera_core::calendar::Occurrences;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let series = weekly(&fake, &account).await;
+    let mut second = account.occurrence(CALENDAR, "ev1", moment(1)).await.expect("the second occurrence");
+    second.title = "Lab weekly, with guests".to_owned();
+    account.update_occurrences(CALENDAR, "ev1", moment(1), Occurrences::This, &second).await.expect("changed");
+    let changed = sent(&fake, 1).await;
+    let key = changed["Events"][0]["Event"]["SharedKeyPacket"].clone();
+    let mut edited = kept_event(&changed["Events"][0]["Event"], &key);
+    edited["ID"] = json!("ev2");
+    edited["RecurrenceID"] = json!(week(1).timestamp().as_second());
+
+    // New words for the series: the single edit gets them, with its own title, before the series.
+    chained(&fake, &[&series, &edited]).await;
+    let worded = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), description: "Bring cake".to_owned(), ..fields("Lab weekly", 10, 11) };
+    account.update_event(CALENDAR, "ev1", &worded).await.expect("changed");
+    let carried = sent(&fake, 2).await;
+    let ids: Vec<&Value> = carried["Events"].as_array().expect("changes").iter().map(|item| &item["ID"]).collect();
+    assert_eq!(ids, [&json!("ev2"), &json!("ev1")]);
+    let mut kept_edit = kept_event(&carried["Events"][0]["Event"], &key);
+    kept_edit["ID"] = json!("ev2");
+    kept_edit["RecurrenceID"] = json!(week(1).timestamp().as_second());
+    stored(&fake, &kept_edit).await;
+    let read = account.event(CALENDAR, "ev2").await.expect("read back");
+    assert_eq!((read.title.as_str(), read.description.as_str()), ("Lab weekly, with guests", "Bring cake"));
+    assert!(signed(&carried["Events"][0]["Event"]).contains("RECURRENCE-ID"), "still the occurrence's change");
+
+    // A new title the single edit already has: it stays as it was, and only the series goes.
+    let mut renamed_series = kept_event(&carried["Events"][1]["Event"], &series["SharedKeyPacket"]);
+    renamed_series["ID"] = json!("ev1");
+    stored(&fake, &renamed_series).await;
+    chained(&fake, &[&renamed_series, &kept_edit]).await;
+    let same = EventFields { title: "Lab weekly, with guests".to_owned(), ..worded };
+    account.update_event(CALENDAR, "ev1", &same).await.expect("changed");
+    let alone = sent(&fake, 3).await;
+    let ids: Vec<&Value> = alone["Events"].as_array().expect("changes").iter().map(|item| &item["ID"]).collect();
+    assert_eq!(ids, [&json!("ev1")]);
+}
+
 fn jiff_moment_off_the_rule() -> cera_calendar::recurrence::Moment {
     cera_calendar::recurrence::Moment::At(week(2).checked_add(jiff::Span::new().hours(1)).expect("a time").timestamp())
 }

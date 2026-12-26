@@ -232,11 +232,68 @@ impl OpenAccount {
             event.rrule = None;
         }
         let moved = versioned(&previous, &mut event)?;
-        let mut items = if moved { self.lost_edits(calendar_id, &previous, &opened.raw, chain).await? } else { Vec::new() };
+        let notifications = reminders_json(fields.reminders.as_ref());
+        let mut items = if moved {
+            self.lost_edits(calendar_id, &previous, &opened.raw, chain).await?
+        } else {
+            let change = Carried { previous: &previous, event: &event, notifications: &notifications, raw: &opened.raw };
+            self.carried_edits(calendar_id, bootstrap, pgp, keys, change, chain).await?
+        };
         // The event's session key stays, so the key packet Proton keeps still opens the new parts.
-        items.push(update_item(pgp, keys, opened, &event, reminders_json(fields.reminders.as_ref()))?);
+        items.push(update_item(pgp, keys, opened, &event, notifications)?);
         self.sync_all(calendar_id, bootstrap, items).await?;
         Ok(())
+    }
+
+    /// The changes that carry a whole series' new words or reminders into its single edits, when its times and rule
+    /// stay, as the web calendar's "smart rules" do (`getUpdateSingleEditMergeVevent`): each field the series changed
+    /// is written into each single edit, which keeps the rest of its own; one it leaves as it was is not sent.
+    async fn carried_edits<P: PGPProviderSync>(
+        &self,
+        calendar_id: &str,
+        bootstrap: &CalendarBootstrap,
+        pgp: &P,
+        keys: &Keys<P>,
+        change: Carried<'_>,
+        chain: Option<&[Linked]>,
+    ) -> Result<Vec<Value>, MailError> {
+        let Carried { previous, event, notifications, raw } = change;
+        if previous.rrule.is_none() || previous.recurrence_id.is_some() {
+            return Ok(Vec::new());
+        }
+        let title = previous.summary != event.summary;
+        let place = previous.location != event.location;
+        let words = previous.description != event.description;
+        let reminders = raw.get("Notifications").unwrap_or(&Value::Null) != notifications;
+        if !(title || place || words || reminders) {
+            return Ok(Vec::new());
+        }
+        let series_id = raw["ID"].as_str().unwrap_or_default();
+        let asked = match chain {
+            Some(_) => Vec::new(),
+            None => self.chain(calendar_id, &uid_text(previous)).await?,
+        };
+        let mut items = Vec::new();
+        for edit in chain.unwrap_or(&asked).iter().filter(|edit| edit.id != series_id && edit.recurrence_id) {
+            let opened = self.open_event(pgp, keys, bootstrap, edit.raw.clone(), "carrying a series' change").await?;
+            let mut carried = opened.vevent.clone();
+            if title {
+                carried.summary.clone_from(&event.summary);
+            }
+            if place {
+                carried.location.clone_from(&event.location);
+            }
+            if words {
+                carried.description.clone_from(&event.description);
+            }
+            let own = edit.raw.get("Notifications").cloned().unwrap_or(Value::Null);
+            let carried_notifications = if reminders { notifications.clone() } else { own.clone() };
+            if carried == opened.vevent && carried_notifications == own {
+                continue;
+            }
+            items.push(update_item(pgp, keys, opened, &carried, carried_notifications)?);
+        }
+        Ok(items)
     }
 
     /// The deletes of a series' single edits once its time or rule changed (none for an event that does not repeat):
@@ -407,6 +464,15 @@ impl OpenAccount {
         }
         Ok(found)
     }
+}
+
+/// A series' change to carry into its single edits: the series before and after, its new reminders as Proton takes
+/// them, and the series as stored.
+struct Carried<'a> {
+    previous: &'a ical::VEvent,
+    event: &'a ical::VEvent,
+    notifications: &'a Value,
+    raw: &'a Value,
 }
 
 /// An event of a chain, as Proton lists it.

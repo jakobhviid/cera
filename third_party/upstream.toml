@@ -193,3 +193,13 @@ paths = [
     "packages/calendar-settings/hooks/useGetCalendarActions.ts",
     "packages/shared/lib/colors.ts",
 ]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/edit.rs"
+source = "webclients"
+how = "ported"
+# A whole series' change carried into its single edits when its times and rule stay ("smart rules").
+paths = [
+    "applications/calendar/src/app/containers/calendar/eventActions/getSaveEventActionsHelpers.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/getRecurringSaveType.ts",
+]

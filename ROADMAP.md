@@ -172,9 +172,10 @@ attachments are cleared when the core opens and closes.
   (`poll_calendar`: a deleted event forgotten, a changed one fetched again by itself when read, Proton's refresh
   starting the calendar over); Cera's own changes kept from Proton's answer. Tested against the fake, and for lab
   account A with `cera-dev week` and `poll` (a first look 5 requests, a second none; an event made shows with no
-  fetch; the poll after Cera's own change fetches nothing again; a delete gone at once). Left: events with attendees
-  (through invitations), the web calendar's "smart" carrying of a whole-series change into its single edits that
-  only changed words (Cera keeps them as they are), changes shown before Proton answers and queued while offline.
+  fetch; the poll after Cera's own change fetches nothing again; a delete gone at once). A whole series
+  changed in its words or reminders with its times and rule kept carries them into its single edits, which keep the
+  rest of their own; one left as it was is not sent (the web calendar's "smart rules", `getUpdateSingleEditMergeVevent`;
+  tested against the fake). Left: changes shown before Proton answers and queued while offline.
   The poll's cadence and a watch on the store the same day
   (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
   loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its
