@@ -129,8 +129,12 @@ the disk, and it leaves the list (`OpenAccount::sign_out`, the SDK's `delete_acc
 out stays listed (decided 2026-12-25: what the person ends should leave nothing behind).
 
 **A session Proton ends** (a password or key change elsewhere, a revoked session) leaves the account in Cera, marked
-signed out, with Sign In Again, which runs the browser flow for that account and keeps its cache when the same user
-comes back. A sign-in that fails leaves each account as it was: a new one removed, a signed-out one still signed out,
+signed out, with Sign In Again, which runs the browser flow for that account. The SDK stops the account's work and
+takes its mail off the disk as soon as it learns of it (its next request refused, the refresh too), as Proton's own
+apps do, so the mail is fetched again after Sign In Again; Cera keeps that, since a session ended from elsewhere may
+be a lost device. `Core::signed_out` tells the windows as it happens, so a running window shows Sign In Again at once
+(a banner over the other accounts' mail, or the sign-in page when no account is left), and `OpenAccount::catch_up`
+answers `Problem::SignedOut` rather than waiting out its time. A sign-in that fails leaves each account as it was: a new one removed, a signed-out one still signed out,
 a signed-in one with its own session. Signing in on Proton's page to an account that is signed in already changes
 nothing; the window shows that account (`SignInError::AlreadySignedIn`).
 
@@ -488,6 +492,9 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
   stays in `cera-dev`, out of every app's reach.
+- The window follows the core's accounts: an account Proton signs out while Cera runs closes at once
+  (`Model::listen` over `Core::signed_out`), and the Mail window shows it again with a banner naming it, or the
+  sign-in page when it was the last. Accounts are named by Proton's display name, the address when there is none.
 - The lists are fed by the core's feeds (`cera_core::views::feed`): the window is woken once when something changed,
   takes the changes by place, and applies them to a `gio::ListStore`, so a list changes only what changed.
 - The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events

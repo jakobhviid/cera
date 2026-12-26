@@ -26,7 +26,7 @@ pub fn page(window: &MailWindow, model: Rc<Model>, closed: &[(Account, String)])
     let description = match closed {
         [] => "Cera opens Proton’s sign-in page in your browser. Your password stays with Proton.".to_owned(),
         accounts => {
-            let names: Vec<&str> = accounts.iter().map(|(account, _)| account.name.as_str()).collect();
+            let names: Vec<String> = accounts.iter().map(|(account, _)| crate::model::shown_name(account)).collect();
             format!("{} needs to sign in again. Cera opens Proton’s sign-in page in your browser.", names.join(", "))
         }
     };

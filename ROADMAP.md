@@ -58,8 +58,10 @@ attachments are cleared when the core opens and closes.
    SDK"). Against Proton the same for lab account A (2026-12-26: Proton's page in a browser where Jane was signed
    in on the web, Jane chosen and confirmed; Cera answered that the account is signed in already, both accounts
    opened from their kept sessions afterwards, and Jane's session list showed Cera's kept session alone, the new
-   one ended). Left: Sign In Again for an account Proton signed out (revoking Cera's session on the web first,
-   which needs the maintainer's go-ahead).
+   one ended). Done for an account Proton signed out too (2026-12-26, in the GNOME app on Cera's VM): Jane's VM
+   session revoked on the web, the running window noticed at its next poll and named her, Sign In Again through
+   Proton's page brought her inbox back (fetched again, since the SDK wipes a revoked account's mail), and her
+   session list then held the new session, `cera-dev`'s and the web's, `cera-dev`'s still working.
 2. **Mail's checks without Proton, what is left** (`cera-core/tests/mail.rs` covers the inbox's order and count, a
    body decrypted and kept, an undecryptable body, sends in the clear and encrypted to a Proton key, a refused and an
    unanswered send, an event's new message, a refused poll, and since 2026-12-25 a send with undo-send's delay, which
@@ -348,8 +350,14 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   list's following of the feed unit-tested. Run the same day on Cera's GNOME VM on Erebus (`lab/gnome-vm/`, the
   `lab-desktop-vm` skill): lab account A signed in through Proton's page (the address opened in the Paseo browser,
   where its web session is), its inbox shown from Proton, a message marked read from `cera-dev` on Kairos shown read
-  within 40 s and back as unread after, and the account opened from the keyring again after a restart.
-- Left for the Mail window: the places of each account in the sidebar, a message read (WebKitGTK 6, sandboxed), the
+  within 40 s and back as unread after, and the account opened from the keyring again after a restart. Then, the
+  same day: an account Proton signs out while the window runs closes at once (`Core::signed_out`, tested against the
+  fake; in the VM, Jane's session revoked on the web gave a banner "Jane Doe must sign in again" over John's mail
+  within a poll, and its Sign In… brought her back); accounts named by display name; senders by name, the address
+  for the pointer; a main menu with Add Account…, its sign-in page with a way back (lab account B added in the VM,
+  the merged inbox labelled by account).
+- Left for the Mail window: the places of each account in the sidebar, the accounts in the main menu (and signing
+  one out), a message read (WebKitGTK 6, sandboxed), the
   composer, actions on rows, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
   open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the

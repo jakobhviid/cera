@@ -30,7 +30,7 @@ impl MessageList {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         // The account's name beside each row only when there is more than one (ARCHITECTURE.md, "Accounts").
         let names: Rc<Vec<Option<String>>> = Rc::new(if accounts.len() > 1 {
-            accounts.iter().map(|(account, _)| Some(account.display_name.clone().unwrap_or_else(|| account.name.clone()))).collect()
+            accounts.iter().map(|(account, _)| Some(crate::model::shown_name(account))).collect()
         } else {
             vec![None; accounts.len()]
         });
@@ -177,7 +177,11 @@ fn factory(names: Rc<Vec<Option<String>>>) -> gtk::SignalListItemFactory {
         let Some(parts) = RowParts::of(&child) else { return };
         let feed = object.borrow::<FeedRow>();
         let row = &feed.row;
-        parts.from.set_label(if row.from.is_empty() { "(No Sender)" } else { &row.from });
+        // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
+        // message names no one.
+        let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
+        parts.from.set_label(from.unwrap_or("(No Sender)"));
+        parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
         parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
         parts.time.set_label(&when(row.time));
         for label in [&parts.from, &parts.subject] {
@@ -252,7 +256,7 @@ mod tests {
     use super::*;
 
     fn row(id: u64, subject: &str) -> FeedRow {
-        FeedRow { account: 0, row: MessageRow { id, from: "A".into(), subject: subject.into(), time: id, unread: false } }
+        FeedRow { account: 0, row: MessageRow { id, from: "a@example.org".into(), from_name: "A".into(), subject: subject.into(), time: id, unread: false } }
     }
 
     fn subjects(store: &gio::ListStore) -> Vec<String> {

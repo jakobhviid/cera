@@ -6,9 +6,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cera_core::core::{Account, Core, OpenAccount, Server};
+use cera_core::core::{Account, Core, OpenAccount, Server, SignedOut};
+use gtk::glib;
 
 use crate::tasks;
+
+/// The name a window shows for an account: the display name Proton has for it, else its address.
+pub fn shown_name(account: &Account) -> String {
+    account.display_name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| account.name.clone())
+}
 
 /// A kept account, opened or not.
 pub struct Kept {
@@ -22,6 +28,8 @@ pub struct Kept {
 pub struct Model {
     pub core: Arc<Core>,
     accounts: RefCell<Vec<Kept>>,
+    /// Called when an account closes while Cera runs, for the windows to show it.
+    changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Model {
@@ -33,16 +41,57 @@ impl Model {
                 let keyring = Arc::new(cera_linux::keyring::SecretService);
                 let core = Core::open(&paths, keyring, Server::Proton).await.map_err(|error| error.to_string())?;
                 let core = Arc::new(core);
+                // Listening before the accounts open, so no sign-out between is missed.
+                let signed_out = core.signed_out();
                 let mut kept = Vec::new();
                 for account in core.accounts().await.map_err(|error| error.to_string())? {
                     kept.push(open_one(&core, account, false).await);
                 }
-                Ok::<_, String>((core, kept))
+                Ok::<_, String>((core, kept, signed_out))
             },
             move |opened| {
-                then(opened.map(|(core, kept)| Rc::new(Self { core, accounts: RefCell::new(kept) })));
+                then(opened.map(|(core, kept, signed_out)| {
+                    let model = Rc::new(Self { core, accounts: RefCell::new(kept), changed: RefCell::default() });
+                    model.listen(signed_out);
+                    model
+                }));
             },
         );
+    }
+
+    /// What to call when an account closes while Cera runs; replaces the one before.
+    pub fn on_change(&self, changed: impl Fn() + 'static) {
+        self.changed.replace(Some(Box::new(changed)));
+    }
+
+    /// Follows the accounts Proton signs out while Cera runs (revoked from another device, the password changed),
+    /// closing each, so the windows ask to sign in again at once rather than at the next start.
+    fn listen(self: &Rc<Self>, mut signed_out: SignedOut) {
+        let (sender, receiver) = async_channel::unbounded();
+        tasks::runtime().spawn(async move {
+            while sender.send(signed_out.next().await).await.is_ok() {}
+        });
+        let model = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(user_id) = receiver.recv().await {
+                let Some(model) = model.upgrade() else { break };
+                model.closed(&user_id);
+            }
+        });
+    }
+
+    fn closed(&self, user_id: &str) {
+        let mut closed = false;
+        for kept in self.accounts.borrow_mut().iter_mut() {
+            if kept.account.user_id == user_id && kept.open.is_some() {
+                kept.open = None;
+                kept.problem = Some("Proton signed the account out".to_owned());
+                closed = true;
+            }
+        }
+        if closed && let Some(changed) = &*self.changed.borrow() {
+            changed();
+        }
     }
 
     /// The accounts opened, in the order the core keeps them.
