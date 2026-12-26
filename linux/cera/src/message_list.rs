@@ -233,6 +233,11 @@ impl MessageList {
         &self.widget
     }
 
+    /// Calls `activated` when a row is activated: Return, or a double click.
+    pub fn on_activated(&self, activated: impl Fn() + 'static) {
+        self.view.connect_activate(move |_, _| activated());
+    }
+
     /// The keyboard's focus in the list, as after Go To opened its mailbox.
     pub fn focus(&self) {
         self.view.grab_focus();

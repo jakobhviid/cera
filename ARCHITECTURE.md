@@ -279,6 +279,7 @@ yet.
 | `action_label_as` (the SDK's Label As) takes off every label it is not told to keep: a label left out of its lists is removed from every row, so a picker that did not show a label (one only some accounts of a merged selection have) would strip it | `OpenAccount::label_as` names the labels to add and to take off, and passes every other label of the account as one to keep, so nothing else changes (tested: a label on one row of two stays) |
 | `available_label_as_actions` refuses an empty list of rows rather than answering that no row has a label | `OpenAccount::label_checks` answers an empty list itself, with no call (tested) |
 | A folder or label just made has no counts in the SDK's store until Proton's event telling of it arrives (the SDK makes them from that event), and moving or labelling mail into it before then fails in the store ("Failed to apply destination label") | `OpenAccount::made` waits until Proton has the place, then, if its counts are missing, catches up once (one poll, which the event loop would make a little later anyway); New Folder and New Label go through it (tested: the move fails before, works after, one poll) |
+| *Open:* a draft deleted moments after its first save showed again in Drafts until the next poll (seen once on the VM, 2026-12-26): the discard leaves the store, then Proton's event of the draft made brings it back, and its deletion's event takes it away | Not guarded: the poll a moment later puts it right, and catching up at once would be a request the event loop makes anyway. Worth a test on the fake before guarding |
 | *Open:* the SDK labels, unlabels and moves conversations one per request (`split_request(ids, 1, …)`; messages go 150 at a time), so twenty conversations moved or labelled are twenty requests, though the endpoint takes a list | Not changed: how the SDK asks is Proton's, and a patch should know why it asks one at a time. Seen on the fake (`tests/core/pickers.rs`); worth asking Proton |
 
 ### What Cera adds in Rust
@@ -633,6 +634,17 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
   pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
   and served through the same scheme, so the web view itself never reaches the network.
+- **The composer** (`linux/cera/src/composer/`): an `AdwWindow` per draft, holding the core's `OpenDraft` and saving
+  it a second and a half after the last change and on closing. The body is a `GtkTextView` over
+  `cera_core::composer::lines`: the marks as tags over ranges, each line's kind and quote level in a table beside the
+  text (GTK keeps a paragraph's look in its characters' tags, and an empty last line has none), the list markers and
+  quote bars drawn on a layer over the text's margin, kept blocks as their text under a tag that cannot be edited and
+  given back whole. Spelling is libspelling's, which needs GtkSourceView's buffer: both are found with `dlopen` when
+  the first composer opens, as Vox Nubis does, so the tarball runs where the system lacks them, with GTK's own text
+  view. GTK's undo puts text back without its tags, so the body keeps the marks of the text deleted lately and gives
+  them back to text put back where it was; GTK's text views take Ctrl+Shift+Delete (delete to the line's end), so
+  Delete Draft's key is caught before them. **Flatpak impact:** none for the window; the Flatpak carries libspelling
+  beside the GNOME runtime's GtkSourceView, as Vox Nubis's does.
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
   stays in `cera-dev`, out of every app's reach.

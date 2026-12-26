@@ -1,0 +1,1115 @@
+//! The composer's body (DESIGN.md, "The composer"): the core's document (`cera_core::composer`) in a `GtkTextView`,
+//! libspelling's GtkSourceView where the system has it, both ways.
+//!
+//! The text holds the marks as tags over ranges (bold, italic, underline, strikethrough, a tag per link); each line's
+//! kind and quote level are in the line table beside it (`table.rs`), and its margin follows as a tag. The markers of
+//! lists and the bars of quotes are drawn over the text's left margin, so the text holds only what the person wrote.
+//! A kept block (the signature, a quoted original, anything the model does not hold) is its text under a tag that
+//! cannot be edited, with a bar when it is a quote; reading the text back gives the kept block as it came, so it is
+//! never rewritten. A line break within a paragraph is U+2028 (Shift+Return), which Pango breaks at.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use adw::prelude::*;
+use cera_core::composer::lines::{Line, LineKind};
+use cera_core::composer::{Document, Inline, Kept, KeptKind, Marks, Picture, Text};
+use gtk::{gdk, glib, graphene};
+
+use super::spelling;
+use super::table::{Kind, Shape, Table};
+
+/// The text's margin from the view's edges, and the steps a quote and a list item take in.
+const MARGIN: i32 = 12;
+const QUOTE_STEP: i32 = 16;
+const ITEM_STEP: i32 = 26;
+/// The deepest quote and list.
+const DEEPEST: u8 = 8;
+/// A line break within a paragraph, and the character an embedded picture is.
+const LINE_BREAK: char = '\u{2028}';
+const OBJECT: char = '\u{fffc}';
+
+/// A mark the format keys turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+}
+
+impl Mark {
+    pub const ALL: [Mark; 4] = [Mark::Bold, Mark::Italic, Mark::Underline, Mark::Strike];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Mark::Bold => "bold",
+            Mark::Italic => "italic",
+            Mark::Underline => "underline",
+            Mark::Strike => "strike",
+        }
+    }
+
+    fn of(self, marks: &Marks) -> bool {
+        match self {
+            Mark::Bold => marks.bold,
+            Mark::Italic => marks.italic,
+            Mark::Underline => marks.underline,
+            Mark::Strike => marks.strike,
+        }
+    }
+
+    fn set(self, marks: &mut Marks, on: bool) {
+        match self {
+            Mark::Bold => marks.bold = on,
+            Mark::Italic => marks.italic = on,
+            Mark::Underline => marks.underline = on,
+            Mark::Strike => marks.strike = on,
+        }
+    }
+}
+
+/// Text deleted, with its marks and links: where it was, what it said, and each tag's ranges within it.
+struct Deleted {
+    offset: i32,
+    text: String,
+    tags: Vec<(i32, i32, gtk::TextTag)>,
+}
+
+/// How many deletions are kept for undo.
+const DELETIONS_KEPT: usize = 50;
+
+/// What the format bar shows for the caret or the selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Formats {
+    pub marks: Marks,
+    /// The line's list, numbered or not; none for a paragraph.
+    pub list: Option<bool>,
+    pub quote: u8,
+    pub link: Option<String>,
+}
+
+/// What is told of the format bar's states.
+type Told = Rc<dyn Fn(&Formats)>;
+
+struct Inner {
+    view: gtk::TextView,
+    buffer: gtk::TextBuffer,
+    widget: gtk::Overlay,
+    margins: Margins,
+    table: RefCell<Table>,
+    kept: RefCell<Vec<Kept>>,
+    pictures: RefCell<Vec<Picture>>,
+    /// Each link tag's address, by its number ("link-3").
+    links: RefCell<Vec<String>>,
+    /// Lines whose margin is to be set again.
+    dirty: RefCell<Vec<usize>>,
+    /// The marks of the text deleted lately, newest last: GTK's undo puts text back without its tags, so text put
+    /// back where it was deleted takes them again.
+    deleted: RefCell<Vec<Deleted>>,
+    indents: RefCell<HashMap<i32, gtk::TextTag>>,
+    /// Text going in from here, not from the person.
+    loading: Cell<bool>,
+    /// The marks for what is typed next at `typing_at`, set by a format key with nothing selected.
+    typing: Cell<Option<Marks>>,
+    typing_at: Cell<i32>,
+    refresh_queued: Cell<bool>,
+    changed: RefCell<Option<Rc<dyn Fn()>>>,
+    formats: RefCell<Option<Told>>,
+    _spelling: Option<spelling::Spelling>,
+}
+
+/// The body; cloning it shares it.
+#[derive(Clone)]
+pub struct Body(Rc<Inner>);
+
+impl Body {
+    pub fn new() -> Self {
+        let view = spelling::message_view(MARGIN);
+        view.add_css_class("cera-composer-body");
+        view.update_property(&[gtk::accessible::Property::Label("Message")]);
+        let buffer = view.buffer();
+        let table = buffer.tag_table();
+        for (name, setup) in [
+            ("bold", (|tag: &gtk::TextTag| tag.set_weight(700)) as fn(&gtk::TextTag)),
+            ("italic", |tag| tag.set_style(gtk::pango::Style::Italic)),
+            ("underline", |tag| tag.set_underline(gtk::pango::Underline::Single)),
+            ("strike", |tag| tag.set_strikethrough(true)),
+            ("kept", |tag| tag.set_editable(false)),
+            ("kept-dim", |_| {}),
+        ] {
+            let tag = gtk::TextTag::new(Some(name));
+            setup(&tag);
+            table.add(&tag);
+        }
+        if table.lookup(spelling::UNCHECKED_TAG).is_none() {
+            table.add(&gtk::TextTag::new(Some(spelling::UNCHECKED_TAG)));
+        }
+        let spelling = spelling::Spelling::attach(&view);
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&view)
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        let margins: Margins = glib::Object::new();
+        margins.set_can_target(false);
+        let widget = gtk::Overlay::builder().child(&scrolled).build();
+        widget.add_overlay(&margins);
+        let inner = Rc::new(Inner {
+            view,
+            buffer,
+            widget,
+            margins,
+            table: RefCell::default(),
+            kept: RefCell::default(),
+            pictures: RefCell::default(),
+            links: RefCell::default(),
+            dirty: RefCell::default(),
+            deleted: RefCell::default(),
+            indents: RefCell::default(),
+            loading: Cell::new(false),
+            typing: Cell::new(None),
+            typing_at: Cell::new(-1),
+            refresh_queued: Cell::new(false),
+            changed: RefCell::default(),
+            formats: RefCell::default(),
+            _spelling: spelling,
+        });
+        let body = Body(inner);
+        body.follow();
+        body.follow_style();
+        body.add_keys();
+        body
+    }
+
+    pub fn widget(&self) -> &gtk::Widget {
+        self.0.widget.upcast_ref()
+    }
+
+    pub fn view(&self) -> &gtk::TextView {
+        &self.0.view
+    }
+
+    /// Calls `changed` after each change the person makes.
+    pub fn connect_changed(&self, changed: impl Fn() + 'static) {
+        self.0.changed.replace(Some(Rc::new(changed)));
+    }
+
+    /// Calls `formats` when what the format bar shows may have changed: the caret moved, a mark turned.
+    pub fn connect_formats(&self, formats: impl Fn(&Formats) + 'static) {
+        self.0.formats.replace(Some(Rc::new(formats)));
+    }
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.0)
+    }
+
+    fn from(weak: &Weak<Inner>) -> Option<Self> {
+        weak.upgrade().map(Body)
+    }
+
+    // --- The document in and out.
+
+    /// Shows `document`, `pictures` the inline pictures by content ID; the caret at the start. Not undoable, and not a
+    /// change the person made.
+    pub fn load(&self, document: &Document, pictures: &HashMap<String, gdk::Texture>) {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        inner.loading.set(true);
+        buffer.begin_irreversible_action();
+        buffer.set_text("");
+        inner.kept.borrow_mut().clear();
+        inner.pictures.borrow_mut().clear();
+        inner.links.borrow_mut().clear();
+        let mut shapes: Vec<Shape> = Vec::new();
+        let lines = document.lines();
+        let mut before_kept = false;
+        for (at, line) in lines.iter().enumerate() {
+            let is_kept = matches!(line.kind, LineKind::Kept(_));
+            if at > 0 {
+                let mut end = buffer.end_iter();
+                if is_kept || before_kept {
+                    // The break before a kept block and after it belong to it: nothing goes in at either edge.
+                    self.insert_tagged(&mut end, "\n", &["kept"]);
+                } else {
+                    buffer.insert(&mut end, "\n");
+                }
+            }
+            before_kept = is_kept;
+            match &line.kind {
+                LineKind::Kept(kept) => {
+                    let index = inner.kept.borrow().len();
+                    inner.kept.borrow_mut().push(kept.clone());
+                    let text = kept.text();
+                    let mut end = buffer.end_iter();
+                    let mut tags = vec!["kept", spelling::UNCHECKED_TAG];
+                    if kept.kind != KeptKind::Signature {
+                        tags.push("kept-dim");
+                    }
+                    self.insert_tagged(&mut end, &text, &tags);
+                    let rows = text.matches('\n').count() + 1;
+                    shapes.extend(std::iter::repeat_n(Shape { kind: Kind::Kept(index), quote: 0 }, rows));
+                }
+                LineKind::Paragraph { style } => {
+                    self.insert_content(&line.content, pictures);
+                    shapes.push(Shape { kind: Kind::Paragraph(style.clone()), quote: line.quote });
+                }
+                LineKind::Item { ordered, depth } => {
+                    self.insert_content(&line.content, pictures);
+                    shapes.push(Shape { kind: Kind::Item { ordered: *ordered, depth: *depth }, quote: line.quote });
+                }
+            }
+        }
+        buffer.end_irreversible_action();
+        let count = shapes.len().max(1);
+        *inner.table.borrow_mut() = Table::new(shapes);
+        inner.table.borrow_mut().fit(buffer.line_count().max(1) as usize);
+        inner.dirty.replace((0..count).collect());
+        inner.loading.set(false);
+        buffer.place_cursor(&buffer.start_iter());
+        self.refresh();
+    }
+
+    fn insert_tagged(&self, iter: &mut gtk::TextIter, text: &str, tags: &[&str]) {
+        let table = self.0.buffer.tag_table();
+        let tags: Vec<gtk::TextTag> = tags.iter().filter_map(|name| table.lookup(name)).collect();
+        let refs: Vec<&gtk::TextTag> = tags.iter().collect();
+        self.0.buffer.insert_with_tags(iter, text, &refs);
+    }
+
+    fn insert_content(&self, content: &[Inline], pictures: &HashMap<String, gdk::Texture>) {
+        let buffer = &self.0.buffer;
+        for inline in content {
+            let mut end = buffer.end_iter();
+            match inline {
+                Inline::Text(text) => {
+                    let mut tags: Vec<String> =
+                        Mark::ALL.iter().filter(|mark| mark.of(&text.marks)).map(|mark| mark.tag().to_owned()).collect();
+                    if let Some(link) = &text.link {
+                        tags.push(self.link_tag(link).name().map(|name| name.to_string()).unwrap_or_default());
+                    }
+                    let names: Vec<&str> = tags.iter().map(String::as_str).collect();
+                    self.insert_tagged(&mut end, &text.text, &names);
+                }
+                Inline::Break => buffer.insert(&mut end, &LINE_BREAK.to_string()),
+                Inline::Picture(picture) => {
+                    let index = self.0.pictures.borrow().len();
+                    self.0.pictures.borrow_mut().push(picture.clone());
+                    let start = end.offset();
+                    match pictures.get(&picture.cid) {
+                        Some(texture) => buffer.insert_paintable(&mut end, texture),
+                        None => buffer.insert_paintable(&mut end, &placeholder(&self.0.view)),
+                    }
+                    let tag = self.tag(&format!("picture-{index}"), |_| {});
+                    buffer.apply_tag(&tag, &buffer.iter_at_offset(start), &buffer.iter_at_offset(start + 1));
+                }
+            }
+        }
+    }
+
+    /// The document shown, as the person has made it.
+    pub fn document(&self) -> Document {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        let table = inner.table.borrow();
+        let kept = inner.kept.borrow();
+        let kept_tag = buffer.tag_table().lookup("kept");
+        let mut lines: Vec<Line> = Vec::new();
+        let mut last_kept: Option<usize> = None;
+        for number in 0..buffer.line_count() {
+            let shape = table.get(number as usize);
+            let Some(start) = buffer.iter_at_line(number) else { continue };
+            let mut end = start;
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            match shape.kind {
+                Kind::Kept(index) => {
+                    if last_kept != Some(index)
+                        && let Some(block) = kept.get(index)
+                    {
+                        lines.push(Line { kind: LineKind::Kept(block.clone()), quote: 0, content: Vec::new() });
+                    }
+                    last_kept = Some(index);
+                    // Text that got onto a kept block's line (at the very start or end of the body) is a paragraph.
+                    let typed = self.runs(&start, &end, kept_tag.as_ref());
+                    if !typed.is_empty() {
+                        lines.push(Line { kind: LineKind::PARAGRAPH, quote: 0, content: typed });
+                    }
+                }
+                Kind::Paragraph(style) => {
+                    last_kept = None;
+                    let content = self.runs(&start, &end, None);
+                    lines.push(Line { kind: LineKind::Paragraph { style }, quote: shape.quote, content });
+                }
+                Kind::Item { ordered, depth } => {
+                    last_kept = None;
+                    let content = self.runs(&start, &end, None);
+                    lines.push(Line { kind: LineKind::Item { ordered, depth }, quote: shape.quote, content });
+                }
+            }
+        }
+        Document::from_lines(&lines)
+    }
+
+    /// The runs from `start` to `end`, leaving out what is under `skip`.
+    fn runs(&self, start: &gtk::TextIter, end: &gtk::TextIter, skip: Option<&gtk::TextTag>) -> Vec<Inline> {
+        let mut content: Vec<Inline> = Vec::new();
+        let mut iter = *start;
+        while iter < *end {
+            let character = iter.char();
+            if skip.is_some_and(|tag| iter.has_tag(tag)) {
+                iter.forward_char();
+                continue;
+            }
+            match character {
+                LINE_BREAK => content.push(Inline::Break),
+                OBJECT => {
+                    if let Some(picture) = self.picture_at(&iter) {
+                        content.push(Inline::Picture(picture));
+                    }
+                }
+                character => {
+                    let (marks, link) = self.marks_at(&iter);
+                    match content.last_mut() {
+                        Some(Inline::Text(run)) if run.marks == marks && run.link == link => run.text.push(character),
+                        _ => content.push(Inline::Text(Text { text: character.to_string(), marks, link })),
+                    }
+                }
+            }
+            iter.forward_char();
+        }
+        content
+    }
+
+    fn picture_at(&self, iter: &gtk::TextIter) -> Option<Picture> {
+        let pictures = self.0.pictures.borrow();
+        iter.tags().iter().find_map(|tag| {
+            let name = tag.name()?;
+            let index: usize = name.strip_prefix("picture-")?.parse().ok()?;
+            pictures.get(index).cloned()
+        })
+    }
+
+    /// The marks and link of the character at `iter`.
+    fn marks_at(&self, iter: &gtk::TextIter) -> (Marks, Option<String>) {
+        let mut marks = Marks::default();
+        let mut link = None;
+        let links = self.0.links.borrow();
+        for tag in iter.tags() {
+            let Some(name) = tag.name() else { continue };
+            for mark in Mark::ALL {
+                if name == mark.tag() {
+                    mark.set(&mut marks, true);
+                }
+            }
+            if let Some(index) = name.strip_prefix("link-").and_then(|index| index.parse::<usize>().ok()) {
+                link = links.get(index).cloned();
+            }
+        }
+        (marks, link)
+    }
+
+    fn tag(&self, name: &str, setup: impl FnOnce(&gtk::TextTag)) -> gtk::TextTag {
+        let table = self.0.buffer.tag_table();
+        table.lookup(name).unwrap_or_else(|| {
+            let tag = gtk::TextTag::new(Some(name));
+            setup(&tag);
+            table.add(&tag);
+            tag
+        })
+    }
+
+    /// The tag for a link to `address`, one per address.
+    fn link_tag(&self, address: &str) -> gtk::TextTag {
+        let known = self.0.links.borrow().iter().position(|known| known == address);
+        let index = known.unwrap_or_else(|| {
+            self.0.links.borrow_mut().push(address.to_owned());
+            self.0.links.borrow().len() - 1
+        });
+        let accent = adw::StyleManager::default().accent_color_rgba();
+        self.tag(&format!("link-{index}"), |tag| {
+            tag.set_foreground_rgba(Some(&accent));
+            tag.set_underline(gtk::pango::Underline::Single);
+        })
+    }
+
+    fn link_tags(&self) -> Vec<gtk::TextTag> {
+        let table = self.0.buffer.tag_table();
+        (0..self.0.links.borrow().len()).filter_map(|index| table.lookup(&format!("link-{index}"))).collect()
+    }
+
+    // --- Following the person's edits.
+
+    fn follow(&self) {
+        let buffer = &self.0.buffer;
+        let weak = self.weak();
+        buffer.connect_local("insert-text", true, move |values| {
+            let body = Body::from(&weak)?;
+            let location = values.get(1)?.get::<gtk::TextIter>().ok()?;
+            let text = values.get(2)?.get::<String>().ok()?;
+            body.inserted(&location, &text);
+            None
+        });
+        let weak = self.weak();
+        buffer.connect_delete_range(move |_, start, end| {
+            if let Some(body) = Body::from(&weak)
+                && !body.0.loading.get()
+            {
+                let (first, last) = (start.line() as usize, end.line() as usize);
+                body.keep_deleted(start, end);
+                body.0.table.borrow_mut().deleted(first, last);
+                body.0.dirty.borrow_mut().push(first);
+                body.queue_refresh(true);
+            }
+        });
+        let weak = self.weak();
+        buffer.connect_mark_set(move |buffer, _, mark| {
+            let Some(body) = Body::from(&weak) else { return };
+            if *mark == buffer.get_insert() || *mark == buffer.selection_bound() {
+                if buffer.iter_at_mark(&buffer.get_insert()).offset() != body.0.typing_at.get() {
+                    body.0.typing.set(None);
+                }
+                body.tell_formats();
+            }
+        });
+        // The markers and bars follow the text as it scrolls and lays out again.
+        let weak = self.weak();
+        if let Some(adjustment) = self.0.view.vadjustment() {
+            adjustment.connect_value_changed(move |_| {
+                if let Some(body) = Body::from(&weak) {
+                    body.0.margins.queue_draw();
+                }
+            });
+        }
+        let weak = self.weak();
+        self.0.margins.imp().draw.replace(Some(Box::new(move |widget, snapshot| {
+            if let Some(body) = Body::from(&weak) {
+                body.draw_margins(widget, snapshot);
+            }
+        })));
+    }
+
+    /// Kept blocks dim in the window's own foreground, light or dark.
+    fn follow_style(&self) {
+        let weak = self.weak();
+        let paint = move || {
+            let Some(body) = Body::from(&weak) else { return };
+            let colour = body.0.view.color();
+            let dim = gdk::RGBA::new(colour.red(), colour.green(), colour.blue(), 0.6);
+            if let Some(tag) = body.0.buffer.tag_table().lookup("kept-dim") {
+                tag.set_foreground_rgba(Some(&dim));
+            }
+            body.0.margins.queue_draw();
+        };
+        paint();
+        let manager = adw::StyleManager::default();
+        let again = paint.clone();
+        manager.connect_dark_notify(move |_| again());
+        self.0.view.connect_realize(move |_| paint());
+    }
+
+    /// Keeps the marks and links of the text from `start` to `end`, about to be deleted.
+    fn keep_deleted(&self, start: &gtk::TextIter, end: &gtk::TextIter) {
+        let buffer = &self.0.buffer;
+        let mut tags: Vec<gtk::TextTag> = Mark::ALL.iter().filter_map(|mark| buffer.tag_table().lookup(mark.tag())).collect();
+        tags.extend(self.link_tags());
+        let offset = start.offset();
+        let mut ranges = Vec::new();
+        for tag in tags {
+            let mut iter = *start;
+            while iter < *end {
+                if iter.has_tag(&tag) {
+                    let from = iter.offset();
+                    if !iter.forward_to_tag_toggle(Some(&tag)) || iter > *end {
+                        iter = *end;
+                    }
+                    ranges.push((from - offset, iter.offset() - offset, tag.clone()));
+                } else if !iter.forward_to_tag_toggle(Some(&tag)) {
+                    break;
+                }
+            }
+        }
+        let mut deleted = self.0.deleted.borrow_mut();
+        deleted.push(Deleted { offset, text: buffer.text(start, end, true).to_string(), tags: ranges });
+        let over = deleted.len().saturating_sub(DELETIONS_KEPT);
+        deleted.drain(..over);
+    }
+
+    fn inserted(&self, location: &gtk::TextIter, text: &str) {
+        let inner = &self.0;
+        if inner.loading.get() {
+            return;
+        }
+        let buffer = &inner.buffer;
+        let end_offset = location.offset();
+        let start_offset = end_offset - text.chars().count() as i32;
+        let start = buffer.iter_at_offset(start_offset);
+        let line = start.line() as usize;
+        let breaks = text.matches('\n').count();
+        inner.table.borrow_mut().inserted(line, breaks);
+        inner.dirty.borrow_mut().extend(line..=line + breaks);
+        // What is typed takes the marks of what it follows on its line, or those a format key chose for it; never a
+        // kept block's tags, a picture's or a link's unless it is typed within the link.
+        let marks = inner.typing.get().unwrap_or_else(|| self.marks_before(start_offset));
+        let link_tags = self.link_tags();
+        let within_link = {
+            let before = (start_offset > 0).then(|| buffer.iter_at_offset(start_offset - 1));
+            let after = buffer.iter_at_offset(end_offset);
+            link_tags.iter().find(|tag| before.as_ref().is_some_and(|before| before.has_tag(*tag)) && after.has_tag(*tag)).cloned()
+        };
+        let range = || (buffer.iter_at_offset(start_offset), buffer.iter_at_offset(end_offset));
+        let table = buffer.tag_table();
+        let mut remove: Vec<gtk::TextTag> = ["kept", "kept-dim", spelling::UNCHECKED_TAG]
+            .iter()
+            .chain(Mark::ALL.iter().map(|mark| mark.tag()).collect::<Vec<_>>().iter())
+            .filter_map(|name| table.lookup(name))
+            .collect();
+        remove.extend(link_tags.iter().cloned());
+        for tag in &remove {
+            let (start, end) = range();
+            buffer.remove_tag(tag, &start, &end);
+        }
+        for mark in Mark::ALL.iter().filter(|mark| mark.of(&marks)) {
+            let (start, end) = range();
+            buffer.apply_tag_by_name(mark.tag(), &start, &end);
+        }
+        if let Some(tag) = within_link {
+            let (start, end) = range();
+            buffer.apply_tag(&tag, &start, &end);
+        }
+        // Text put back where it was deleted (Undo) takes its marks and links again.
+        let restored = {
+            let mut deleted = inner.deleted.borrow_mut();
+            let found = deleted.iter().rposition(|gone| gone.offset == start_offset && gone.text == text);
+            found.map(|at| deleted.remove(at))
+        };
+        if let Some(restored) = restored {
+            for tag in Mark::ALL.iter().filter_map(|mark| table.lookup(mark.tag())).chain(link_tags.iter().cloned()) {
+                let (start, end) = range();
+                buffer.remove_tag(&tag, &start, &end);
+            }
+            for (from, to, tag) in restored.tags {
+                buffer.apply_tag(&tag, &buffer.iter_at_offset(start_offset + from), &buffer.iter_at_offset(start_offset + to));
+            }
+        }
+        inner.typing_at.set(end_offset);
+        self.queue_refresh(true);
+    }
+
+    /// The marks of the character before `offset` on its line; none at a line's start.
+    fn marks_before(&self, offset: i32) -> Marks {
+        if offset == 0 {
+            return Marks::default();
+        }
+        let before = self.0.buffer.iter_at_offset(offset - 1);
+        if before.ends_line() || before.char() == LINE_BREAK {
+            return Marks::default();
+        }
+        self.marks_at(&before).0
+    }
+
+    /// Sets the margins of the lines changed, redraws the markers, and tells of the change, once per burst.
+    fn queue_refresh(&self, changed: bool) {
+        if changed && let Some(tell) = self.0.changed.borrow().clone() {
+            tell();
+        }
+        if self.0.refresh_queued.replace(true) {
+            return;
+        }
+        let weak = self.weak();
+        glib::idle_add_local_once(move || {
+            if let Some(body) = Body::from(&weak) {
+                body.0.refresh_queued.set(false);
+                body.refresh();
+            }
+        });
+    }
+
+    fn refresh(&self) {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        let count = buffer.line_count().max(1) as usize;
+        inner.table.borrow_mut().fit(count);
+        let mut dirty = inner.dirty.take();
+        dirty.sort_unstable();
+        dirty.dedup();
+        for line in dirty.into_iter().filter(|line| *line < count) {
+            let shape = inner.table.borrow().get(line);
+            let indent = indent_of(&shape, &inner.kept.borrow());
+            let Some(start) = buffer.iter_at_line(line as i32) else { continue };
+            let mut end = start;
+            end.forward_line();
+            for tag in inner.indents.borrow().values() {
+                buffer.remove_tag(tag, &start, &end);
+            }
+            let tag = self.indent_tag(indent);
+            let (start, end) = (buffer.iter_at_line(line as i32).unwrap_or(start), {
+                let mut end = buffer.iter_at_line(line as i32).unwrap_or(start);
+                end.forward_line();
+                end
+            });
+            buffer.apply_tag(&tag, &start, &end);
+        }
+        inner.margins.queue_draw();
+        self.tell_formats();
+    }
+
+    fn indent_tag(&self, indent: i32) -> gtk::TextTag {
+        if let Some(tag) = self.0.indents.borrow().get(&indent) {
+            return tag.clone();
+        }
+        let tag = self.tag(&format!("indent-{indent}"), |tag| tag.set_left_margin(indent));
+        self.0.indents.borrow_mut().insert(indent, tag.clone());
+        tag
+    }
+
+    // --- Drawing the markers and bars.
+
+    fn draw_margins(&self, widget: &gtk::Widget, snapshot: &gtk::Snapshot) {
+        let inner = &self.0;
+        let view = &inner.view;
+        let buffer = &inner.buffer;
+        let table = inner.table.borrow();
+        let kept = inner.kept.borrow();
+        let markers = table.markers();
+        let colour = view.color();
+        let bar = gdk::RGBA::new(colour.red(), colour.green(), colour.blue(), 0.3);
+        let visible = view.visible_rect();
+        let top = view.iter_at_location(visible.x(), visible.y()).map_or(0, |iter| iter.line());
+        let bottom = view.iter_at_location(visible.x(), visible.y() + visible.height()).map_or(buffer.line_count(), |iter| iter.line() + 1);
+        for number in top.max(0)..bottom.min(buffer.line_count()) {
+            let Some(iter) = buffer.iter_at_line(number) else { continue };
+            let (y, height) = view.line_yrange(&iter);
+            let (_, window_y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, y);
+            let Some(point) = view.compute_point(widget, &graphene::Point::new(0.0, window_y as f32)) else { continue };
+            let (x0, y0) = (point.x(), point.y());
+            let shape = table.get(number as usize);
+            let bars = match shape.kind {
+                Kind::Kept(index) => u8::from(kept.get(index).is_some_and(|block| block.kind == KeptKind::Quote)),
+                _ => shape.quote,
+            };
+            for level in 0..bars {
+                let x = x0 + (MARGIN + i32::from(level) * QUOTE_STEP + 2) as f32;
+                snapshot.append_color(&bar, &graphene::Rect::new(x, y0, 3.0, height as f32));
+            }
+            if let Some(Some(marker)) = markers.get(number as usize) {
+                let layout = view.create_pango_layout(Some(marker));
+                let (width, _) = layout.pixel_size();
+                let indent = indent_of(&shape, &kept);
+                let x = x0 + (indent - 6 - width) as f32;
+                snapshot.save();
+                snapshot.translate(&graphene::Point::new(x, y0));
+                snapshot.append_layout(&layout, &colour);
+                snapshot.restore();
+            }
+        }
+    }
+
+    // --- Formatting.
+
+    /// The lines from the selection's first to its last, or the caret's.
+    fn selected_lines(&self) -> std::ops::RangeInclusive<usize> {
+        let buffer = &self.0.buffer;
+        let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+            let caret = buffer.iter_at_mark(&buffer.get_insert());
+            (caret, caret)
+        });
+        let mut last = end.line();
+        // A selection ending at a line's start does not take that line.
+        if end.starts_line() && end.line() > start.line() {
+            last -= 1;
+        }
+        start.line() as usize..=last as usize
+    }
+
+    /// What the format bar shows now.
+    pub fn formats(&self) -> Formats {
+        let buffer = &self.0.buffer;
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let marks = match buffer.selection_bounds() {
+            Some((start, end)) => {
+                let mut marks = Marks::default();
+                for mark in Mark::ALL {
+                    mark.set(&mut marks, self.all_have(mark, &start, &end));
+                }
+                marks
+            }
+            None => self.0.typing.get().unwrap_or_else(|| self.marks_before(caret.offset())),
+        };
+        let shape = self.0.table.borrow().get(caret.line() as usize);
+        let list = match shape.kind {
+            Kind::Item { ordered, .. } => Some(ordered),
+            _ => None,
+        };
+        Formats { marks, list, quote: shape.quote, link: self.link_around(&caret).map(|(_, _, address)| address) }
+    }
+
+    fn tell_formats(&self) {
+        if let Some(tell) = self.0.formats.borrow().clone() {
+            tell(&self.formats());
+        }
+    }
+
+    fn all_have(&self, mark: Mark, start: &gtk::TextIter, end: &gtk::TextIter) -> bool {
+        let Some(tag) = self.0.buffer.tag_table().lookup(mark.tag()) else { return false };
+        let mut iter = *start;
+        let mut any = false;
+        while iter < *end {
+            let character = iter.char();
+            if character != '\n' && character != LINE_BREAK {
+                if !iter.has_tag(&tag) {
+                    return false;
+                }
+                any = true;
+            }
+            iter.forward_char();
+        }
+        any
+    }
+
+    /// Bold, Italic, Underline or Strikethrough: over the selection, off where all of it has it, else on; with
+    /// nothing selected, for what is typed next.
+    pub fn toggle(&self, mark: Mark) {
+        let buffer = &self.0.buffer;
+        match buffer.selection_bounds() {
+            Some((start, end)) => {
+                let on = !self.all_have(mark, &start, &end);
+                buffer.begin_user_action();
+                self.each_editable(&start, &end, |start, end| {
+                    if on {
+                        buffer.apply_tag_by_name(mark.tag(), start, end);
+                    } else {
+                        buffer.remove_tag_by_name(mark.tag(), start, end);
+                    }
+                });
+                buffer.end_user_action();
+                self.queue_refresh(true);
+            }
+            None => {
+                let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
+                let mut marks = self.0.typing.get().unwrap_or_else(|| self.marks_before(caret));
+                let was = mark.of(&marks);
+                mark.set(&mut marks, !was);
+                self.0.typing.set(Some(marks));
+                self.0.typing_at.set(caret);
+                self.tell_formats();
+            }
+        }
+    }
+
+    /// Runs `apply` over each part of `start` to `end` that can be edited (not a kept block).
+    fn each_editable(&self, start: &gtk::TextIter, end: &gtk::TextIter, mut apply: impl FnMut(&gtk::TextIter, &gtk::TextIter)) {
+        let Some(kept) = self.0.buffer.tag_table().lookup("kept") else {
+            apply(start, end);
+            return;
+        };
+        let mut from = *start;
+        while from < *end {
+            if from.has_tag(&kept) {
+                if !from.forward_to_tag_toggle(Some(&kept)) {
+                    break;
+                }
+                continue;
+            }
+            let mut to = from;
+            if !to.forward_to_tag_toggle(Some(&kept)) || to > *end {
+                to = *end;
+            }
+            apply(&from, &to);
+            from = to;
+        }
+    }
+
+    /// Takes every mark and link off the selection; with nothing selected, off what is typed next.
+    pub fn remove_formatting(&self) {
+        let buffer = &self.0.buffer;
+        let Some((start, end)) = buffer.selection_bounds() else {
+            self.0.typing.set(Some(Marks::default()));
+            self.0.typing_at.set(buffer.iter_at_mark(&buffer.get_insert()).offset());
+            self.tell_formats();
+            return;
+        };
+        let mut tags: Vec<gtk::TextTag> =
+            Mark::ALL.iter().filter_map(|mark| buffer.tag_table().lookup(mark.tag())).collect();
+        tags.extend(self.link_tags());
+        buffer.begin_user_action();
+        self.each_editable(&start, &end, |start, end| {
+            for tag in &tags {
+                buffer.remove_tag(tag, start, end);
+            }
+        });
+        buffer.end_user_action();
+        self.queue_refresh(true);
+    }
+
+    /// Changes the shape of each selected line that can be edited.
+    fn reshape(&self, change: impl Fn(&Shape) -> Shape) {
+        let lines = self.selected_lines();
+        {
+            let mut table = self.0.table.borrow_mut();
+            for line in lines.clone() {
+                let shape = table.get(line);
+                if !shape.is_kept() {
+                    table.set(line, change(&shape));
+                }
+            }
+        }
+        self.0.dirty.borrow_mut().extend(lines);
+        self.queue_refresh(true);
+    }
+
+    /// The selected lines as a list, numbered or not; as paragraphs when all of them are that list already.
+    pub fn toggle_list(&self, ordered: bool) {
+        let lines = self.selected_lines();
+        let table = self.0.table.borrow().clone();
+        let all = lines
+            .clone()
+            .filter(|line| !table.get(*line).is_kept())
+            .all(|line| matches!(table.get(line).kind, Kind::Item { ordered: same, .. } if same == ordered));
+        self.reshape(|shape| {
+            let kind = match shape.kind {
+                _ if all => Kind::Paragraph(None),
+                Kind::Item { depth, .. } => Kind::Item { ordered, depth },
+                _ => Kind::Item { ordered, depth: 0 },
+            };
+            Shape { kind, quote: shape.quote }
+        });
+    }
+
+    /// The selected lines quoted one level more, or less.
+    pub fn quote(&self, more: bool) {
+        self.reshape(|shape| Shape {
+            kind: shape.kind.clone(),
+            quote: if more { (shape.quote + 1).min(DEEPEST) } else { shape.quote.saturating_sub(1) },
+        });
+    }
+
+    /// The selected items one level deeper, or out; false when no selected line is an item.
+    fn indent_items(&self, deeper: bool) -> bool {
+        let lines = self.selected_lines();
+        let table = self.0.table.borrow().clone();
+        if !lines.clone().any(|line| matches!(table.get(line).kind, Kind::Item { .. })) {
+            return false;
+        }
+        let first = *lines.start();
+        // Never deeper than one past the item before.
+        let limit = first.checked_sub(1).map_or(0, |before| match table.get(before).kind {
+            Kind::Item { depth, .. } => depth + 1,
+            _ => 0,
+        });
+        self.reshape(|shape| match shape.kind {
+            Kind::Item { ordered, depth } if deeper => {
+                Shape { kind: Kind::Item { ordered, depth: (depth + 1).min(limit.max(depth)).min(DEEPEST) }, quote: shape.quote }
+            }
+            Kind::Item { ordered, depth } if depth > 0 => Shape { kind: Kind::Item { ordered, depth: depth - 1 }, quote: shape.quote },
+            Kind::Item { .. } => Shape { kind: Kind::Paragraph(None), quote: shape.quote },
+            _ => shape.clone(),
+        });
+        true
+    }
+
+    /// The link around `iter`: where it starts and ends, and its address.
+    fn link_around(&self, iter: &gtk::TextIter) -> Option<(i32, i32, String)> {
+        let links = self.0.links.borrow().clone();
+        let before = (iter.offset() > 0).then(|| self.0.buffer.iter_at_offset(iter.offset() - 1));
+        for (index, address) in links.iter().enumerate() {
+            let Some(tag) = self.0.buffer.tag_table().lookup(&format!("link-{index}")) else { continue };
+            let at = if iter.has_tag(&tag) { Some(*iter) } else { before.filter(|before| before.has_tag(&tag)) };
+            let Some(mut start) = at else { continue };
+            let mut end = start;
+            if !start.starts_tag(Some(&tag)) {
+                start.backward_to_tag_toggle(Some(&tag));
+            }
+            end.forward_to_tag_toggle(Some(&tag));
+            return Some((start.offset(), end.offset(), address.clone()));
+        }
+        None
+    }
+
+    /// What Link… starts from: the selected text, or the link at the caret with its text; and whether there is text
+    /// to link (a selection or a link) or the dialog asks for it.
+    pub fn link_start(&self) -> (Option<String>, Option<String>) {
+        let buffer = &self.0.buffer;
+        if let Some((start, end)) = buffer.selection_bounds() {
+            let address = self.link_around(&start).filter(|(from, to, _)| *from <= start.offset() && *to >= end.offset());
+            return (Some(buffer.text(&start, &end, false).to_string()), address.map(|(_, _, address)| address));
+        }
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        match self.link_around(&caret) {
+            Some((from, to, address)) => {
+                let text = buffer.text(&buffer.iter_at_offset(from), &buffer.iter_at_offset(to), false).to_string();
+                (Some(text), Some(address))
+            }
+            None => (None, None),
+        }
+    }
+
+    /// Links the selection (or the link at the caret) to `address`, or, with neither, puts `text` in linked; none
+    /// takes the link off.
+    pub fn set_link(&self, address: Option<&str>, text: &str) {
+        let buffer = &self.0.buffer;
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let range = buffer
+            .selection_bounds()
+            .map(|(start, end)| (start.offset(), end.offset()))
+            .or_else(|| self.link_around(&caret).map(|(from, to, _)| (from, to)));
+        buffer.begin_user_action();
+        let (from, to) = match range {
+            Some(range) => range,
+            None => {
+                let Some(address) = address else {
+                    buffer.end_user_action();
+                    return;
+                };
+                let words = if text.trim().is_empty() { address } else { text };
+                let start = caret.offset();
+                let mut at = caret;
+                buffer.insert_interactive(&mut at, words, true);
+                (start, start + words.chars().count() as i32)
+            }
+        };
+        let links = self.link_tags();
+        let (start, end) = (buffer.iter_at_offset(from), buffer.iter_at_offset(to));
+        self.each_editable(&start, &end, |start, end| {
+            for tag in &links {
+                buffer.remove_tag(tag, start, end);
+            }
+        });
+        if let Some(address) = address {
+            let tag = self.link_tag(address);
+            let (start, end) = (buffer.iter_at_offset(from), buffer.iter_at_offset(to));
+            self.each_editable(&start, &end, |start, end| buffer.apply_tag(&tag, start, end));
+        }
+        buffer.end_user_action();
+        self.queue_refresh(true);
+    }
+
+    // --- Keys within the text.
+
+    fn add_keys(&self) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.weak();
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let Some(body) = Body::from(&weak) else { return glib::Propagation::Proceed };
+            let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
+            let stop = match key {
+                gdk::Key::Return | gdk::Key::KP_Enter if modifiers == gdk::ModifierType::SHIFT_MASK => {
+                    body.0.buffer.insert_interactive_at_cursor(&LINE_BREAK.to_string(), true);
+                    true
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter if modifiers.is_empty() => body.leave_empty_item(),
+                gdk::Key::BackSpace if modifiers.is_empty() => body.outdent_at_start(),
+                gdk::Key::Tab if modifiers.is_empty() => body.indent_items(true),
+                gdk::Key::ISO_Left_Tab | gdk::Key::Tab if modifiers == gdk::ModifierType::SHIFT_MASK => body.indent_items(false),
+                _ => false,
+            };
+            if stop { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+        });
+        self.0.view.add_controller(keys);
+    }
+
+    /// Return on an empty item ends the list there, as every editor does.
+    fn leave_empty_item(&self) -> bool {
+        let buffer = &self.0.buffer;
+        if buffer.has_selection() {
+            return false;
+        }
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        let line = caret.line() as usize;
+        let shape = self.0.table.borrow().get(line);
+        let empty = caret.starts_line() && caret.ends_line();
+        match shape.kind {
+            Kind::Item { .. } if empty => {
+                self.0.table.borrow_mut().set(line, Shape { kind: Kind::Paragraph(None), quote: shape.quote });
+                self.0.dirty.borrow_mut().push(line);
+                self.queue_refresh(true);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// BackSpace at the start of an item or a quoted line takes it out a step before it joins the line above.
+    fn outdent_at_start(&self) -> bool {
+        let buffer = &self.0.buffer;
+        if buffer.has_selection() {
+            return false;
+        }
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        if !caret.starts_line() {
+            return false;
+        }
+        let line = caret.line() as usize;
+        let shape = self.0.table.borrow().get(line);
+        let new = match shape.kind {
+            Kind::Item { ordered, depth } if depth > 0 => Shape { kind: Kind::Item { ordered, depth: depth - 1 }, quote: shape.quote },
+            Kind::Item { .. } => Shape { kind: Kind::Paragraph(None), quote: shape.quote },
+            Kind::Paragraph(_) if shape.quote > 0 => Shape { kind: shape.kind.clone(), quote: shape.quote - 1 },
+            _ => return false,
+        };
+        self.0.table.borrow_mut().set(line, new);
+        self.0.dirty.borrow_mut().push(line);
+        self.queue_refresh(true);
+        true
+    }
+}
+
+/// A line's left margin: the quote's and the list's steps.
+fn indent_of(shape: &Shape, kept: &[Kept]) -> i32 {
+    match shape.kind {
+        Kind::Kept(index) if kept.get(index).is_some_and(|block| block.kind == KeptKind::Quote) => MARGIN + QUOTE_STEP,
+        Kind::Kept(_) => MARGIN,
+        Kind::Item { depth, .. } => MARGIN + i32::from(shape.quote) * QUOTE_STEP + (i32::from(depth) + 1) * ITEM_STEP,
+        Kind::Paragraph(_) => MARGIN + i32::from(shape.quote) * QUOTE_STEP,
+    }
+}
+
+/// What a picture shows until it is loaded, or when it cannot be.
+fn placeholder(view: &gtk::TextView) -> gtk::IconPaintable {
+    let theme = gtk::IconTheme::for_display(&view.display());
+    theme.lookup_icon("image-x-generic-symbolic", &[], 48, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())
+}
+
+/// The markers' and bars' layer over the text's margin.
+mod margins {
+    use std::cell::RefCell;
+
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    /// Draws what the body asks.
+    pub type Draw = Box<dyn Fn(&gtk::Widget, &gtk::Snapshot)>;
+
+    #[derive(Default)]
+    pub struct Imp {
+        pub draw: RefCell<Option<Draw>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Imp {
+        const NAME: &'static str = "CeraComposerMargins";
+        type Type = super::Margins;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Imp {}
+
+    impl WidgetImpl for Imp {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if let Some(draw) = &*self.draw.borrow() {
+                let widget: gtk::Widget = self.obj().clone().upcast();
+                draw(&widget, snapshot);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Margins(ObjectSubclass<margins::Imp>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+use gtk::subclass::prelude::ObjectSubclassIsExt as _;

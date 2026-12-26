@@ -422,6 +422,18 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **On GNOME:** an `AdwWindow`; Send and Schedule Send as an `AdwSplitButton`; Password, Expiration and "Aa" in a
   footer action bar with the draft's state; Undo in a toast; "Draft saved" toast on close with Undo to reopen.
   Folded to one pane, a pushed page. libspelling for spelling.
+- **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
+  header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
+  subject, else "New Message", with ", <account>" when two or more are open. Choosing another account's address in
+  From moves the draft there: a new draft with what is written, the old one thrown away. "Nothing written" is
+  nothing, or only what the message began with (the signature, Proton's "Sent from Proton Mail"); such a message is
+  never saved and goes on closing. A row of Drafts shows the draft with Open Draft in the reading pane; Open Draft,
+  Return or a double click opens it in the composer. Send shows, dimmed, until sending is built. In the body:
+  Shift+Return breaks a line within a paragraph; Tab and Shift+Tab nest a list item and take it out; Return on an
+  empty item ends the list; BackSpace at the start of an item or a quoted line takes it out a step; a link takes
+  `http`, `https` or `mailto` (an address with "@" becomes `mailto:`, anything else `https://`). Kept parts show as
+  their text, dimmed, a quote with its bar; the signature undimmed; none can be edited. Spelling where the system has
+  libspelling.
 - **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
   the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,
   substitutions, Dictation, Services and Writing Tools (maintainer, 2026-12-26), which run only when asked.

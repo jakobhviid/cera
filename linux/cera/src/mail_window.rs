@@ -10,6 +10,7 @@ use adw::prelude::*;
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
+use crate::composer::Composer;
 use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
 use crate::goto::{GoTo, Picked, Sources};
@@ -26,6 +27,9 @@ use cera_core::views::shape::{Shape, Sort};
 
 /// The open accounts the mail shows, in the core's order: a sidebar row's account is its place here.
 type Opened = Vec<(Account, Arc<OpenAccount>)>;
+
+/// A row of Drafts: its account's place among the open accounts, the account, and the row.
+type DraftRow = (usize, Arc<OpenAccount>, cera_core::mail::MessageRow);
 
 /// The pane beside the sidebar, where a place's list goes, under the search field and with the filter's button.
 #[derive(Clone)]
@@ -98,6 +102,9 @@ pub struct MailWindow {
     places: Rc<RefCell<Vec<Places>>>,
     /// The contacts of every open account, as Go To finds them: name and address.
     people: Rc<RefCell<Vec<(String, String)>>>,
+    /// The draft selected in Drafts, which Open Draft (Return, a double click, the pane's button) opens in the
+    /// composer: its account's place among the open accounts, the account, and its row.
+    draft: Rc<RefCell<Option<DraftRow>>>,
 }
 
 impl MailWindow {
@@ -142,6 +149,7 @@ impl MailWindow {
             pickers: Pickers::new(),
             places: Rc::default(),
             people: Rc::default(),
+            draft: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -152,7 +160,20 @@ impl MailWindow {
         let about = gio::ActionEntry::builder("about")
             .activate(|window: &adw::ApplicationWindow, _, _| about(window))
             .build();
-        this.window.add_action_entries([add_account, about]);
+        let new_message = gio::ActionEntry::builder("new-message")
+            .activate({
+                let this = this.clone();
+                move |_: &adw::ApplicationWindow, _, _| this.new_message()
+            })
+            .build();
+        this.window.add_action_entries([add_account, about, new_message]);
+        let open_draft = gio::SimpleAction::new("open-draft", None);
+        open_draft.set_enabled(false);
+        {
+            let this = this.clone();
+            open_draft.connect_activate(move |_, _| this.open_draft());
+        }
+        this.window.add_action(&open_draft);
         this.add_triage();
         this.add_finding();
         this.add_keys(app);
@@ -490,6 +511,12 @@ impl MailWindow {
             let (typed, text) = (typed.clone(), text.to_owned());
             glib::idle_add_local_once(move || typed.go_to(&text));
         });
+        let activated = self.clone();
+        list.on_activated(move || {
+            if activated.kind() == Some(Kind::Drafts) {
+                activated.open_draft();
+            }
+        });
         content.toolbar.set_content(Some(list.widget()));
         self.list.replace(Some(list));
         self.clear_reading();
@@ -549,6 +576,11 @@ impl MailWindow {
         self.triage_follows(rows);
         match rows {
             [] => self.clear_reading(),
+            [one] if self.kind() == Some(Kind::Drafts) => {
+                if let Some((account, open, _, _)) = accounts.get(one.account) {
+                    self.show_draft(*account, Arc::clone(open), one.row.clone());
+                }
+            }
             [one] => {
                 if let Some((account, open, place, name)) = accounts.get(one.account) {
                     let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone() };
@@ -562,6 +594,10 @@ impl MailWindow {
     /// The triage commands as the rows selected allow: enabled with a selection, the menu's words turned around.
     fn triage_follows(&self, rows: &[FeedRow]) {
         let some = !rows.is_empty();
+        if rows.len() != 1 || self.kind() != Some(Kind::Drafts) {
+            self.draft.replace(None);
+            self.enable("open-draft", false);
+        }
         for name in ["archive", "trash", "spam", "read", "star", "move-to", "label-as"] {
             self.enable(name, some);
         }
@@ -603,6 +639,68 @@ impl MailWindow {
         reading.page.set_title(&title);
         let page = adw::StatusPage::builder().icon_name("mail-read-symbolic").title(&title).build();
         reading.toolbar.set_content(Some(&page));
+    }
+
+    /// A draft selected in Drafts: the pane offers to open it in the composer, where it is written (DESIGN.md, "The
+    /// composer"), rather than reading it here.
+    fn show_draft(&self, account: usize, open: Arc<OpenAccount>, row: cera_core::mail::MessageRow) {
+        let Some(reading) = self.reading.borrow().clone() else { return };
+        self.showing.replace(None);
+        self.conversation.replace(None);
+        let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
+        reading.title.set_title(&subject);
+        reading.page.set_title(&subject);
+        let button = gtk::Button::builder().label("Open Draft").action_name("win.open-draft").halign(gtk::Align::Center).build();
+        button.add_css_class("pill");
+        button.add_css_class("suggested-action");
+        let to = if row.to.is_empty() { "No recipients yet".to_owned() } else { format!("To {}", row.to) };
+        let page = adw::StatusPage::builder().icon_name("document-edit-symbolic").title(&subject).description(&to).child(&button).build();
+        reading.toolbar.set_content(Some(&page));
+        self.draft.replace(Some((account, open, row)));
+        self.enable("open-draft", true);
+        if let Some(split) = &*self.split.borrow() {
+            split.set_show_content(true);
+        }
+    }
+
+    /// Opens the draft selected in Drafts in the composer: in Proton's conversation mode the row is the draft's
+    /// conversation, which may hold the messages it answers too, so the draft itself is found in it first.
+    fn open_draft(&self) {
+        let Some((account, open, row)) = self.draft.borrow().clone() else { return };
+        if !row.conversation {
+            Composer::open_draft(self, account, row.id);
+            return;
+        }
+        let window = self.clone();
+        tasks::run(async move { open.draft_in(row.id).await }, move |found| match found {
+            Ok(Some(id)) => Composer::open_draft(&window, account, id),
+            Ok(None) => window.toast("This conversation holds no draft"),
+            Err(problem) => window.toast(&format!("The draft could not open: {problem}")),
+        });
+    }
+
+    /// New Message: from the account whose mailbox shows, or the first account when they are merged.
+    fn new_message(&self) {
+        if self.opened.borrow().is_empty() {
+            return;
+        }
+        let account = self.selected.borrow().as_ref().and_then(|selected| match selected.places.as_slice() {
+            [(account, _)] => Some(*account),
+            _ => None,
+        });
+        Composer::new_message(self, account.unwrap_or(0));
+    }
+
+    /// The open accounts the mail shows, in the core's order.
+    pub fn opened(&self) -> Vec<(Account, Arc<OpenAccount>)> {
+        self.opened.borrow().clone()
+    }
+
+    /// A toast with a button that runs `pressed`.
+    pub fn toast_with(&self, text: &str, button: &str, pressed: impl Fn() + 'static) {
+        let toast = adw::Toast::builder().title(text).button_label(button).priority(adw::ToastPriority::High).build();
+        toast.connect_button_clicked(move |_| pressed());
+        self.toasts.add_toast(toast);
     }
 
     pub fn present(&self) {
@@ -895,7 +993,12 @@ impl MailWindow {
 
     fn set_split(&self, places: &Sidebar, banner: Option<adw::Banner>) {
         let menu = gio::Menu::new();
-        menu.append(Some("Add Account…"), Some("win.add-account"));
+        let writing = gio::Menu::new();
+        writing.append(Some("New Message"), Some("win.new-message"));
+        menu.append_section(None, &writing);
+        let accounts = gio::Menu::new();
+        accounts.append(Some("Add Account…"), Some("win.add-account"));
+        menu.append_section(None, &accounts);
         let about = gio::Menu::new();
         about.append(Some("About Cera"), Some("win.about"));
         menu.append_section(None, &about);
@@ -918,6 +1021,12 @@ impl MailWindow {
         // The places, when they overlay.
         let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Mailboxes").build();
         content_header.pack_start(&show_places);
+        let compose = gtk::Button::builder()
+            .icon_name("mail-message-new-symbolic")
+            .tooltip_text("New Message (Ctrl+N)")
+            .action_name("win.new-message")
+            .build();
+        content_header.pack_start(&compose);
         let filter = gtk::MenuButton::builder()
             .icon_name("view-sort-descending-symbolic")
             .menu_model(&self.filter_menu())

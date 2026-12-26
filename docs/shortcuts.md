@@ -64,7 +64,7 @@ means no key on purpose.
 | Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer | GNOME verified (VM, 2026-12-26) |
 | Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's | Mac verified |
-| New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified |
+| New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | unverified |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified |
@@ -138,18 +138,20 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 |---|---|---|---|---|
 | Send | Ctrl+Return | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified |
 | Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | verified |
-| Show Cc | Ctrl+Alt+C | none: Cc always shown, as Mail | Mail has no Cc key; ⌥⌘C is the HIG's Copy Style | unverified |
-| Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | Mac verified |
-| Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified |
-| Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | unverified |
-| Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | Mac verified |
-| Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts | unverified |
+| Show Cc | Ctrl+Alt+C | none: Cc always shown, as Mail | Mail has no Cc key; ⌥⌘C is the HIG's Copy Style | GNOME verified (VM, 2026-12-26) |
+| Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
+| Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26) |
+| Line break within a paragraph | Shift+Return | ⇧Return | both platforms' text views | GNOME verified (VM, 2026-12-26) |
+| List item deeper, out | Tab, Shift+Tab (in an item; elsewhere Tab moves on) | Tab, ⇧Tab | TextEdit, Pages, Proton's web composer | GNOME verified (VM, 2026-12-26) |
+| Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | GNOME verified (VM, 2026-12-26) |
+| Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
+| Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts | GNOME verified (VM, 2026-12-26) |
 | Paste as quotation; without formatting | none; Ctrl+Shift+V | ⇧⌘V; ⌥⇧⌘V | Mail; GNOME HIG | verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's | Mac verified |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified |
-| Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete | unverified |
-| Close (the draft is kept) | Ctrl+W, Escape | ⌘W | Geary; HIG | verified |
+| Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
+| Close (the draft is kept) | Ctrl+W, Escape | ⌘W | Geary; HIG | verified (GNOME on the VM, 2026-12-26) |
 | Leave an inline reply | Escape | Escape | the focus goes to the conversation, draft kept | unverified |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |
 

@@ -11,7 +11,7 @@ its `bin/incus` wrapper only (the scripts do), and check access with
 `lib/erebus.sh` from zsh.
 
 What you get: `ind-cera-gnome-1` in project `lab`, Fedora 44 with GNOME Shell 50, the portals, GNOME Keyring, GTK 4,
-libadwaita and WebKitGTK 6, the user `tester` with linger. 2 vCPU and 4 GiB: Erebus is shared (Vox Nubis's VMs hold
+libadwaita, WebKitGTK 6 and libspelling (the composer's spelling), the user `tester` with linger. 2 vCPU and 4 GiB: Erebus is shared (Vox Nubis's VMs hold
 most of its memory), so keep to this one VM and stop it when a long break comes (`incus stop`).
 
 ## The loop

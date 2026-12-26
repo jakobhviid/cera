@@ -178,6 +178,12 @@ pub const COMMANDS: &[Definition] = &[
     command("sort-subject", "Sort by Subject", |context| !context.searching),
     command("sort-size", "Sort by Size", |context| !context.searching),
     command("sort-unread", "Sort Unread First", |context| !context.searching),
+    Definition {
+        aliases: "compose, write, mail, email",
+        linux: &["<Control>n"],
+        mac: Some("⌘N"),
+        ..command("new-message", "New Message", always)
+    },
     Definition { aliases: "sign in, login", ..command("add-account", "Add Account…", always) },
     command("about", "About Cera", always),
 ];

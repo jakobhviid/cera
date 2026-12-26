@@ -55,6 +55,18 @@ impl DraftFields {
     }
 }
 
+impl DraftFields {
+    /// Whether `other` says the same, the bodies compared as the model reads them (runs merged), so a body read back
+    /// from a composer's view matches the one it was shown from.
+    pub fn says_the_same(&self, other: &DraftFields) -> bool {
+        self.to == other.to
+            && self.cc == other.cc
+            && self.bcc == other.bcc
+            && self.subject == other.subject
+            && self.body.normalized() == other.body.normalized()
+    }
+}
+
 /// The subject the SDK gives a draft saved without one (`compose::DEFAULT_SUBJECT`), written into the draft itself.
 const NO_SUBJECT: &str = "(No Subject)";
 
@@ -277,7 +289,7 @@ impl OpenDraft {
     /// nothing is queued and Proton is asked nothing.
     pub async fn save(&self, fields: &DraftFields) -> Result<Pending, MailError> {
         let finished = crate::actions::Finished::new(&self.context);
-        if self.saved.lock().expect("not poisoned").as_ref() == Some(fields) {
+        if self.saved.lock().expect("not poisoned").as_ref().is_some_and(|saved| saved.says_the_same(fields)) {
             return Ok(Pending::none(finished, failed::<Save>));
         }
         write(&self.draft, fields).await?;
@@ -311,7 +323,7 @@ impl OpenDraft {
     }
 
     /// Throws it away: here and at Proton when Proton has it; one never saved leaves the store with no request.
-    pub async fn discard(self) -> Result<Pending, MailError> {
+    pub async fn discard(&self) -> Result<Pending, MailError> {
         let finished = crate::actions::Finished::new(&self.context);
         let queued = self.draft.discard().await.map_err(sdk)?;
         Ok(Pending::new(finished, queued.id, failed::<Discard>))

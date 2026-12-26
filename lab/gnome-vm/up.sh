@@ -41,10 +41,11 @@ vm sh -c 'grep -q "root=UUID=" /etc/kernel/cmdline && ! grep -rq loop0p2 /etc/ke
 
 #   gnome-shell, mesa-dri-drivers   the session, with llvmpipe (no GPU in the VM)
 #   gtk4, libadwaita, webkitgtk6.0  what Cera links (the VM runs a build, never builds)
+#   libspelling (GtkSourceView 5)   the composer's spelling, which Cera finds when the system has it
 #   adwaita-*-fonts                 so text renders in screenshots
 #   gnome-keyring                   the Secret Service, where Cera keeps its key
 #   xdg-desktop-portal(-gnome)      the portals: opening the browser, notifications, the file chooser
-PKGS=(gnome-shell mesa-dri-drivers gtk4 libadwaita webkitgtk6.0 adwaita-sans-fonts adwaita-mono-fonts gnome-keyring
+PKGS=(gnome-shell mesa-dri-drivers gtk4 libadwaita webkitgtk6.0 libspelling adwaita-sans-fonts adwaita-mono-fonts gnome-keyring
       xdg-desktop-portal xdg-desktop-portal-gnome glib2 dbus-tools xdg-user-dirs strace)
 step "dnf install (${#PKGS[@]} packages + deps)"
 vm sh -c 'dnf -y install "$@" >/var/log/gnome-vm-dnf.log 2>&1 || { tail -20 /var/log/gnome-vm-dnf.log; exit 1; }' _ "${PKGS[@]}" \

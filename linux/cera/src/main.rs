@@ -3,6 +3,7 @@
 mod application;
 mod body_view;
 mod clock;
+mod composer;
 mod conversation;
 mod finding;
 mod goto;

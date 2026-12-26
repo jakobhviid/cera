@@ -11,9 +11,12 @@ window's first four steps (below, M2): the sidebar with merged places, the list 
 sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
 newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
-and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store).
+and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
+the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
+spelling, drafts saved as one types).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, the composer and packaging beyond the Linux tarball are not built.
+Mac app, the Calendar and Contacts windows, sending and replying from the composer and packaging beyond the Linux
+tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
 and 202612261752, with the icon), each a pre-release with its tarball, and `jakobhviid/tap/cera@beta` on the newest.
@@ -21,9 +24,11 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-1. **The composer** (step 5): a new message in its own window, the inline reply at the top of the conversation,
-   recipients as tokens with Proton's encryption state, drafts saved as one types, Send through the action queue with
-   Undo Send (DESIGN.md, "The composer"; the core has `drafts`, `composer` and `send` already).
+1. **The rest of the composer** (step 5; the window and its drafts are built, below): (b) recipients as tokens
+   completed from Contacts, with Proton's encryption state, behind the plain fields' seam
+   (`linux/cera/src/composer/recipients.rs`); (c) Send through the action queue with Undo Send and Schedule Send,
+   and the inline reply at the top of the conversation (Reply, Reply All, Forward); then attachments (DESIGN.md,
+   "The composer"; the core has `drafts`, `composer` and `send` already).
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -426,6 +431,28 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (2) a message read; (3) triage: actions, keys, undo, the next selection; (4) the search field and Go To, with the
   core's command list and the copy of `quickpick` (ARCHITECTURE.md, "Commands, Go To and typed times"); (5) the
   composer. Typed times in English and Danish come with Snooze's Custom… and the Calendar window.
+- Step 5's first part built the same day (`linux/cera/src/composer/`): New Message (Ctrl+N, the list's header bar,
+  the main menu, Go To) in an `AdwWindow` of its own, several at once, titled by the subject or "New Message" and
+  the account with two or more; From over every address of every open account, grouped by account (a draft moved
+  to another account's address is a new draft there, the old one thrown away), To with Cc and Bcc revealed, Subject;
+  the body as the core's document in libspelling's GtkSourceView (GTK's text view where the system lacks it), the
+  marks as tags and each line's kind in a table beside the text, list markers and quote bars drawn over its margin,
+  kept blocks shown as their text and never rewritten; the format bar behind "Aa" and its keys; drafts saved a
+  second and a half after typing stops and on closing, the state dim in the footer ("Saved", "Saving…", "Not saved:
+  offline"); "Draft saved" with Undo on closing, a new message with nothing written thrown away, Delete Draft asking
+  only for a draft Proton has; a row of Drafts offering Open Draft (Return, a double click), the draft found in its
+  conversation. Checked on the VM with Jane and John: each mark by key and bar, lists nested with Tab, a quote, a
+  link, spelling, the draft at Proton read back with `cera-dev`, reopened from Drafts with its formatting, moved from
+  Jane's address to John's, the toast's Undo, Delete Draft, an empty message closed and gone, Ctrl+Alt+C and
+  Ctrl+Alt+B, Escape; the drafts made were deleted.
+- Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
+  has one address); "Not saved: offline" seen only in the core's test; the composer folded to a pushed page in a
+  narrow Mail window; a draft's inline pictures shown, but not put in or taken out (with attachments); Plain Text and
+  Rich Text (Ctrl+Shift+T) and Paste without formatting; the spelling language kept (with the Settings window);
+  the list markers read by the screen reader (they are drawn, not text); Undo of a formatting change (GTK's undo
+  keeps text only; text deleted and put back by Undo takes its marks again); Proton's extras (Password, Expiration,
+  Request Read Receipt, Attach Public Key); a draft whose conversation holds sent mail, opened from Drafts, seen on
+  the lab.
 - Step 1 built the same day: the sidebar (`linux/cera/src/sidebar.rs`, a `GtkListView` over a tree) with the system
   places merged across accounts, each opening to a row per account, then a section per account with its folders
   (nested) and labels, counts kept live by the core's `OpenAccount::watch_places`, the merge in the core
