@@ -115,8 +115,10 @@ attachments are cleared when the core opens and closes.
   elsewhere, moved away or gone; more than four at once from an account make one summary, which shrinks as its mail
   is read), unit-tested, and `OpenAccount::arrivals` reads them from the store with no request (tested against the
   fake). Decided: a message read and marked unread again is not news; the next run starts from the newest notified
-  (`Notifications::newest`). Left: the loop on the store's changes, keeping `since` and muted threads, each
-  platform's posting and buttons, and the background interval.
+  (`Notifications::newest`). The loop on the store's changes too: `OpenAccount::notifier` follows the SDK's
+  message watcher, one look per burst of changes, `focus` and `set_watch` for the windows (tested: mail in through
+  an event is posted, read here is withdrawn). Left: keeping `since` and muted threads across runs, each platform's
+  posting and buttons, and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
   and `set_usage_diagnostics` (the web app's `PUT core/v4/settings/telemetry`, its answer kept, so the SDK's

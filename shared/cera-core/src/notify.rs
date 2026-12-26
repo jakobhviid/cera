@@ -7,11 +7,14 @@
 //! once from one account (a laptop waking, a mailing list's digest) make one summary rather than a stack.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use mail_common::MailUserContext;
 use mail_core_common::datatypes::LocalLabelId;
 use mail_common::models::Message;
 use mail_stash::orm::Model as _;
 use mail_stash::rusqlite::ToSql;
+use mail_stash::stash::WatcherHandle;
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
@@ -158,29 +161,87 @@ impl OpenAccount {
     /// The messages in `watch`'s places from its `since` on, as the store has them: no request to Proton. Called
     /// again on each change to the store, its result goes to [`Notifications::update`].
     pub async fn arrivals(&self, watch: &Watch) -> Result<Vec<Arrival>, MailError> {
-        let tether = self.context().user_stash().connection();
-        let mut found: BTreeMap<u64, Arrival> = BTreeMap::new();
-        for &place in &watch.places {
-            // As the SDK's `Message::in_label`, from `since` on.
-            let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
-                         WHERE message_labels.local_label_id = ? AND messages.deleted = 0 AND messages.time >= ?";
-            let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(place)), Box::new(watch.since)];
-            for message in Message::find(query, params, &tether).await.map_err(sdk)? {
-                let Some(id) = message.local_id else { continue };
-                let arrival = found.entry(id.as_u64()).or_insert_with(|| Arrival {
-                    id: id.as_u64(),
-                    thread: message.local_conversation_id.map(|thread| thread.as_u64()).unwrap_or_default(),
-                    time: message.time.as_u64(),
-                    unread: message.unread,
-                    places: Vec::new(),
-                    from: message.sender.address.as_clear_text_str().to_owned(),
-                    subject: message.subject.clone(),
-                });
-                arrival.places.push(place);
-            }
-        }
-        Ok(found.into_values().collect())
+        arrivals(self.context(), watch).await
     }
+
+    /// The account's notifications kept up to date: each change to the store (mail coming in through Proton's
+    /// events, read or moved here or elsewhere) is looked at again, with no request to Proton of its own.
+    pub async fn notifier(&self, watch: Watch) -> Result<Notifier, MailError> {
+        let store = Message::watch(self.context().user_stash()).await.map_err(sdk)?;
+        Ok(Notifier { context: Arc::clone(self.context()), watch, shown: Notifications::default(), store, look: true })
+    }
+}
+
+/// One account's notifications, following its store: [`Notifier::next`] says what to post and withdraw.
+pub struct Notifier {
+    context: Arc<MailUserContext>,
+    watch: Watch,
+    shown: Notifications,
+    /// Rings on each change to the messages and their places; dropped with the notifier.
+    store: WatcherHandle,
+    /// The store or the watch changed since the last look.
+    look: bool,
+}
+
+impl Notifier {
+    /// Waits for the store to change (at once the first time, or after the watch changed), then gives what changes
+    /// for the platform, often nothing. Changes that come in a burst (a laptop waking to many events) make one look.
+    pub async fn next(&mut self) -> Result<Vec<Change>, MailError> {
+        if !self.look {
+            // The watcher lives as long as the store; it does not hang up while the notifier holds it.
+            let _ = self.store.receiver.recv_async().await;
+        }
+        while self.store.receiver.try_recv().is_ok() {}
+        self.look = false;
+        let now = arrivals(&self.context, &self.watch).await?;
+        Ok(self.shown.update(&now, &self.watch))
+    }
+
+    /// The thread open and focused in front of the person changed: its notifications go at the next look.
+    pub fn focus(&mut self, thread: Option<u64>) {
+        if self.watch.focused_thread != thread {
+            self.watch.focused_thread = thread;
+            self.look = true;
+        }
+    }
+
+    /// The places followed or the threads muted changed.
+    pub fn set_watch(&mut self, watch: Watch) {
+        if self.watch != watch {
+            self.watch = watch;
+            self.look = true;
+        }
+    }
+
+    pub fn watch(&self) -> &Watch {
+        &self.watch
+    }
+}
+
+/// See [`OpenAccount::arrivals`].
+async fn arrivals(context: &MailUserContext, watch: &Watch) -> Result<Vec<Arrival>, MailError> {
+    let tether = context.user_stash().connection();
+    let mut found: BTreeMap<u64, Arrival> = BTreeMap::new();
+    for &place in &watch.places {
+        // As the SDK's `Message::in_label`, from `since` on.
+        let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                     WHERE message_labels.local_label_id = ? AND messages.deleted = 0 AND messages.time >= ?";
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(place)), Box::new(watch.since)];
+        for message in Message::find(query, params, &tether).await.map_err(sdk)? {
+            let Some(id) = message.local_id else { continue };
+            let arrival = found.entry(id.as_u64()).or_insert_with(|| Arrival {
+                id: id.as_u64(),
+                thread: message.local_conversation_id.map(|thread| thread.as_u64()).unwrap_or_default(),
+                time: message.time.as_u64(),
+                unread: message.unread,
+                places: Vec::new(),
+                from: message.sender.address.as_clear_text_str().to_owned(),
+                subject: message.subject.clone(),
+            });
+            arrival.places.push(place);
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 #[cfg(test)]

@@ -776,6 +776,63 @@ async fn new_unread_mail_in_the_inbox_is_notified_from_the_store() {
     assert_eq!(changes, [expected]);
 }
 
+/// The notifier follows the store: mail that comes in through Proton's events is posted, and reading it here
+/// withdraws it, with nothing asked of Proton for the notifications themselves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notification_follows_mail_in_and_read() {
+    use cera_core::actions::Act;
+    use cera_core::notify::{Change, Watch};
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    let old = inbox_message("m-old", "Old", "a@example.com", 1_700_000_100, true);
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![old]).await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let places = account.places().await.expect("places");
+    let inbox = places.system.iter().find(|place| place.kind == cera_core::places::Kind::Inbox).expect("an inbox");
+    let watch = Watch { places: [inbox.id].into(), since: 1_700_000_150, ..Watch::default() };
+    let mut notifier = account.notifier(watch).await.expect("a notifier");
+    assert_eq!(notifier.next().await.expect("a look"), [], "old mail is not news");
+
+    let first = inbox_message("m-first", "First", "b@example.com", 1_700_000_200, true);
+    mock_event(fake.server(), "mail", "0", created("1", &first, false)).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    mock_event(fake.server(), "core", "0", quiet_event("1")).await;
+    mock_event(fake.server(), "contacts", "0", quiet_event("1")).await;
+    fetched_by_id(&fake, &first).await;
+    counters_answer(&fake, inbox_of(2, 2)).await;
+    account.catch_up(WAIT).await.expect("caught up");
+
+    let posted = tokio::time::timeout(WAIT, async {
+        loop {
+            let changes = notifier.next().await.expect("a look");
+            if !changes.is_empty() {
+                return changes;
+            }
+        }
+    })
+    .await
+    .expect("a notification");
+    let [Change::Post { id, from, subject }] = posted.as_slice() else { panic!("{posted:?}") };
+    assert_eq!((from.as_str(), subject.as_str()), ("b@example.com", "First"));
+
+    fake.proton.mock_put_messages_read(vec![first.id.clone()], vec![]).await;
+    let read = account.act(Act::Read, &[*id]).await.expect("read");
+    let withdrawn = tokio::time::timeout(WAIT, async {
+        loop {
+            let changes = notifier.next().await.expect("a look");
+            if !changes.is_empty() {
+                return changes;
+            }
+        }
+    })
+    .await
+    .expect("withdrawn");
+    assert_eq!(withdrawn, [Change::Withdraw { id: *id }]);
+    read.done(WAIT).await.expect("Proton has it");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_draft_keeps_its_copies_apart() {
     let fake = FakeProton::new().await;
