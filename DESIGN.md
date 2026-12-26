@@ -239,8 +239,8 @@ Settings." Filters as tokens: From, To, Subject, Label, Folder, Has Attachment, 
 or the current place. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
 conversation at the message. Go To's message mode (⇧⌘K, Ctrl+Shift+K) is the same search from any window, as Vox
 Nubis's.
-- **On GNOME:** GNOME's pattern: a search button and a `GtkSearchBar` that slides in (Ctrl+F, or typing in the
-  list); the tokens as a filter menu beside the entry.
+- **On GNOME:** GNOME's pattern: a search button and a `GtkSearchBar` that slides in (the button or Ctrl+Alt+F; a
+  letter typed in the list opens Go To, as Vox Nubis's); the tokens as a filter menu beside the entry.
 - **On the Mac:** Mail's permanent toolbar field with suggested tokens and Mail's scope bar.
 
 ## The composer
@@ -505,7 +505,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Message order · Preview lines (when available) · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages · Single-key shortcuts (Proton's) |
+| Reading | Conversation mode (Proton's) · Message order · Preview lines (when available) · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Confirm Links (Proton's) · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
@@ -614,86 +614,24 @@ leaves. Label As… (⌃⌘L, Ctrl+B) the same with a check per label, several a
 
 ## Keyboard shortcuts
 
-GNOME: GNOME's standard keys first, then Geary's and GNOME Calendar's and GNOME Contacts', then Apple's with Ctrl for
-⌘. Mac: Apple's apps' keys where they have the act, then new ones checked against the system's. Keys follow the
-window: ⌘N or Ctrl+N is New Message in Mail, New Event in Calendar, New Contact in Contacts. No single-letter keys
-(maintainer, 2026-12-26: Go To and modifier keys instead). Listed in the shortcuts dialog
-(GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). "✓" marks a Mac key read on Apple's macOS 27
-guide pages (2026-12-26); the rest of the Mac column is **unverified** until read in the apps' menus on the VM.
+The full table, with each key's source, status and the clashes it was checked against, is `docs/shortcuts.md`
+(adopted 2026-12-26). The scheme in short:
 
-| Command | GNOME | Mac |
-|---|---|---|
-| **Everywhere** | | |
-| Go To | Ctrl+K | ⌘K (Add Link while a text view has focus) |
-| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3; ⌘0 Mail ✓ |
-| Settings or Preferences | Ctrl+, | ⌘, ✓ |
-| Keyboard shortcuts | Ctrl+? | Help menu |
-| Close window | Ctrl+W | ⌘W |
-| Quit | Ctrl+Q | ⌘Q |
-| Undo, Redo | Ctrl+Z, Ctrl+Shift+Z | ⌘Z ✓ (Undo Send), ⇧⌘Z |
-| Sidebar | F9 | ⌃⌘S ✓ (Contacts also ⌘1 ✓) |
-| Person pane or inspector | Ctrl+Alt+I (unverified free) | ⌥⌘I (Mail's own ⌥⌘I appends messages, not taken) |
-| **Mail** | | |
-| New message | Ctrl+N | ⌘N ✓ |
-| New viewer window | Ctrl+Shift+N | ⌥⌘N ✓ |
-| Get new mail | F5 | ⇧⌘N ✓ |
-| Reply, Reply All, Forward | Ctrl+R, Ctrl+Shift+R, Ctrl+L | ⌘R ✓, ⇧⌘R ✓, ⇧⌘F ✓ |
-| Archive | Ctrl+E | ⌃⌘A ✓ |
-| Move to… (searchable) | Ctrl+Shift+M | ⇧⌘M (the maintainer's habit; Mail's ⌃⌘M moves to the predicted mailbox, kept) |
-| Label As… | Ctrl+B (outside the composer) | ⌃⌘L (Mail's Apply Rules; Cera has none) |
-| Mark as Read or Unread | Ctrl+U | ⇧⌘U ✓ |
-| Star | Ctrl+D | ⇧⌘L (Mail's Flag) |
-| Move to Spam | Ctrl+J | ⇧⌘J ✓ |
-| Empty Spam | menu | ⌥⌘J ✓ (Erase Junk) |
-| Trash; delete forever | Delete; Shift+Delete (asks) | ⌘⌫; menu (asks) |
-| Load remote content | Ctrl+I | menu |
-| Search mail (Go To's message mode) | Ctrl+Shift+K, Ctrl+F | ⇧⌘K, ⌥⌘F |
-| Find in message; next, previous | Ctrl+Shift+F; Ctrl+G, Ctrl+Shift+G | ⌘F; ⌘G, ⇧⌘G |
-| List filter on or off | menu | ⌘L ✓ |
-| Favorite place 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 |
-| Move to favorite 1 to 9 | Move to… lists them first | ⌃⌘1 to ⌃⌘9 |
-| Next, previous message | Alt+Down, Alt+Up (Geary's Ctrl+comma is Preferences) | ↓, ↑ |
-| Page the message | Space, Shift+Space | Space, ⇧Space |
-| Open in window | Enter | Return |
-| Areas: sidebar, list, message, composer | Alt+1 to Alt+4 | Tab, ⇧Tab (the system's) |
-| Show headers; original | menu | ⇧⌘H; ⌥⌘U |
-| Text bigger, smaller, normal | Ctrl+plus, Ctrl+minus, Ctrl+0 | ⌘+, ⌘−, ⌥⌘0 |
-| **Composer** | | |
-| Send | Ctrl+Return | ⇧⌘D ✓, ⌘Return |
-| Attach | Ctrl+T, Ctrl+O | ⇧⌘A ✓ |
-| Show Cc; Bcc | Ctrl+Shift+C; Ctrl+Shift+B | ⌥⌘C; ⌥⌘B ✓ |
-| Bold, Italic, Underline, Strikethrough | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X | ⌘B, ⌘I, ⌘U, ⇧⌘X |
-| Link… | Ctrl+L | ⌘K |
-| Quote level less, more | Ctrl+[, Ctrl+] | ⌘[, ⌘] (Format menu) |
-| Plain text | menu | ⇧⌘T ✓ |
-| Pop out a reply | Ctrl+D | menu |
-| Delete draft | Ctrl+Shift+Delete | ⌘⌫ |
-| **Calendar** | | |
-| New event | Ctrl+N | ⌘N ✓ |
-| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 ✓ |
-| Agenda (narrow only) | automatic | none |
-| Today | Ctrl+T, Home | ⌘T ✓ |
-| Go to date | Ctrl+Shift+T | ⇧⌘T ✓ |
-| Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ ✓ |
-| Edit event; Get Info | Enter (popover), Ctrl+E (form) | ⌘E ✓; ⌘I ✓ |
-| Duplicate | menu | ⌘D |
-| Move event earlier, later | Shift+Alt+arrows (unverified free) | ⌃⌥ arrows ✓ |
-| Join meeting | Ctrl+J | ⌘J |
-| Refresh | F5, Ctrl+R | ⌘R ✓ |
-| New calendar subscription | menu | ⌥⌘S ✓ |
-| Toggle selected calendar; only this one | Space; Ctrl+click | Space ✓; ⌥⌘-click ✓ |
-| Zoom hours | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− ✓ |
-| Search | Ctrl+F | ⌘F ✓ |
-| Save the form | Ctrl+S | changes save as made |
-| **Contacts** | | |
-| New contact | Ctrl+N | ⌘N ✓ |
-| New group | Ctrl+Shift+N | ⇧⌘N ✓ (Contacts.app: New List) |
-| Edit; finish | Edit button; Ctrl+Return | ⌘L ✓; ⌘S ✓ |
-| Next, previous card | Down, Up in the list | ⌘], ⌘[ ✓ |
-| Merge selected | menu | ⇧⌘L ✓ |
-| New message to the contact | Ctrl+Shift+M | menu |
-| Import | menu | ⌘O ✓ |
-| Delete | Ctrl+Delete | ⌘⌫ |
+- **No single-letter keys** (maintainer, 2026-12-26); Go To (⌘K, Ctrl+K) names every command and shows its key.
+- **One letter, one idea, both platforms:** ⌘X is Ctrl+X, ⇧⌘X is Ctrl+Shift+X, ⌥⌘X is Ctrl+Alt+X, unless a
+  platform's own key or a clash says otherwise, and the table says which.
+- **⌘ is the act, ⇧⌘ its variant, picker or container** (Reply and Reply All, Go To and message mode, New Event and
+  New Calendar). **⌃⌘ is Mail's "put this message somewhere"** on the Mac (Archive ⌃⌘A, Label As ⌃⌘L, Snooze ⌃⌘H,
+  Move to Favorite ⌃⌘1 to 9); GNOME takes Geary's key or a free Ctrl letter (Ctrl+E, Ctrl+B, Ctrl+H). **⌥⌘
+  (Ctrl+Alt) is windows, panes and the rarer sibling.**
+- **Triage:** Move to… ⇧⌘M, Ctrl+Shift+M (the maintainer's); Archive, Label As, Snooze, Mark as Read, Star, Spam,
+  Trash each on one key; next and previous message from anywhere on Alt+Down, Alt+Up and ⌃⌘↓, ⌃⌘↑; next unread
+  with Shift on GNOME, ⌥⌘↓, ⌥⌘↑ on the Mac; ⌘Z undoes.
+- **Areas** as Vox Nubis's: Alt+1 to Alt+4 on GNOME, ⌃1 to ⌃4 on the Mac (sidebar, list or grid, item, reply).
+- **Keys follow the window:** ⌘N is New Message, New Event or New Contact; ⌘1 is a Favorite in Mail and Day in
+  Calendar, as Apple's apps split them. **Text first:** in the composer its editing keys win (⌘K adds a link), and
+  Escape gives the window's keys back.
+- Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus).
 
 ## States
 

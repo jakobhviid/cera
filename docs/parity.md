@@ -23,7 +23,7 @@ commit, and before each release the list is read against both apps.
 Cera follows Apple's own apps (Mail, Calendar, Contacts) where they lead and the Mac's conventions always; on GNOME
 it is native to GNOME, and where GNOME has no answer it takes the Mac's (maintainer, 2026-12-26). The GNOME column
 covers KDE Plasma too, where the same GTK app runs; rows for Plasma alone say so. Rows marked Designed were added
-from DESIGN.md on 2026-12-26. Keys are in DESIGN.md's table and not repeated here: Ctrl on GNOME, ⌘ on the Mac, each
+from DESIGN.md on 2026-12-26. Keys are in `docs/shortcuts.md` and not repeated here: Ctrl on GNOME, ⌘ on the Mac, each
 platform's own apps' keys (on purpose).
 
 ## Summary
