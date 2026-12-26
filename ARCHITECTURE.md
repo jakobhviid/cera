@@ -401,6 +401,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   cancellation first. The mails go through the SDK's direct send (`send_ics`, patch 0012), one lookup of each
   attendee's keys serving the mail and the session key. Proton applies a Proton attendee's answer to the
   organizer's event itself.
+- **Calendars made** as the web calendar makes them (`cera_core::calendar`, `setup`): the calendar for one of the
+  person's addresses, then its key given to Proton apart (a new key locked with a random passphrase, the passphrase
+  signed with the address's key and encrypted to it). A person with none gets their first as the web calendar makes
+  it on its first visit. Deleting one is a password-scoped action at Proton, which Cera cannot take yet.
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
   changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
   the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the

@@ -21,10 +21,12 @@ use crate::mail::{MailError, sdk};
 mod edit;
 mod poll;
 mod reminders;
+mod setup;
 mod store;
 pub use edit::{EventFields, Invitee, Occurrences, Reminder, When};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
+pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +46,9 @@ pub struct EventOccurrence {
     pub location: Option<String>,
     /// Whether the event repeats.
     pub recurring: bool,
+    /// Whether it was cancelled (`STATUS:CANCELLED`): an invitation its organizer called off stays in the invited
+    /// person's calendar, which the web calendar shows struck through until they remove it.
+    pub cancelled: bool,
     pub occurrence: Occurrence,
 }
 
@@ -158,6 +163,7 @@ impl OpenAccount {
                     summary: summary.clone(),
                     location: location.clone(),
                     recurring: vevent.rrule.is_some(),
+                    cancelled: vevent.status == Some(mail_ical::Status::Cancelled),
                     occurrence,
                 });
             }

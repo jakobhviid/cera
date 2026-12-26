@@ -888,3 +888,69 @@ async fn an_event_with_attendees_goes_with_its_invitations() {
     assert_eq!(last["Message"]["ToList"].as_array().expect("to").len(), 2, "the event as Proton still gave it");
     assert!(sent(&fake, 3).await["Events"][0].get("DeletionReason").is_some());
 }
+
+/// A person's first calendar is made as the web calendar makes it: for their address, in one of Proton's colours,
+/// its key given to Proton apart, the zone they are in kept following them. The key opens through the SDK as
+/// Proton gives it back, so an event can be made in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_calendar_is_made_with_a_key_the_sdk_opens() {
+    use base64::Engine as _;
+    use mail_crypto_inbox::proton_crypto::crypto::{ArmorerSync as _, PGPProviderSync as _};
+    const MADE: &str = "cal-new";
+    let fake = calendar().await;
+    Mock::given(method("POST"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendar": { "ID": MADE, "Members": [] } })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/calendar/v1/{MADE}/keys")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Passphrase": { "Flags": 1 } })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    assert_eq!(account.create_first_calendar().await.expect("made"), MADE);
+    let made: Value = fake.requests("POST", "/calendar/v1").await[0].body_json().expect("JSON");
+    assert_eq!(made["Name"], cera_core::calendar::FIRST_CALENDAR_NAME);
+    assert_eq!(made["Display"], 1);
+    assert!(cera_core::calendar::CALENDAR_COLOURS.contains(&made["Color"].as_str().expect("a colour")));
+    assert_eq!(made["AddressID"], message_body_test_addresses()[0].id.to_string());
+    let settings: Value = fake.requests("PUT", "/calendar/v1/user-settings").await[0].body_json().expect("JSON");
+    assert_eq!(settings["AutoDetectPrimaryTimezone"], 1);
+
+    // Proton gives the passphrase back as one message, its key packet and data packet together.
+    let keys: Value = fake.requests("POST", &format!("/calendar/v1/{MADE}/keys")).await[0].body_json().expect("JSON");
+    let packet = |name: &str| base64::prelude::BASE64_STANDARD.decode(keys["Passphrase"][name].as_str().expect("a packet")).expect("base64");
+    let message = [packet("KeyPacket"), packet("DataPacket")].concat();
+    let armored = String::from_utf8(new_pgp_provider().armorer().armor_message(message).expect("armored")).expect("text");
+    let mut made_bootstrap = bootstrap();
+    made_bootstrap.keys[0].private_key = keys["PrivateKey"].as_str().expect("a key").into();
+    made_bootstrap.passphrase.member_passphrases[0].passphrase = armored;
+    made_bootstrap.passphrase.member_passphrases[0].signature = keys["Signature"].as_str().expect("a signature").into();
+    let mut answer = serde_json::to_value(made_bootstrap).expect("JSON");
+    answer["Code"] = json!(1000);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{MADE}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{MADE}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev9" } } }],
+        })))
+        .mount(fake.server())
+        .await;
+    latest(&fake, MADE).await;
+    assert_eq!(account.create_event(MADE, &fields("In the new calendar", 10, 11)).await.expect("made there"), "ev9");
+}

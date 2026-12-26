@@ -180,3 +180,16 @@ source = "sdk"
 how = "follows"
 # The state of an invitation as the SDK's own bindings work it out for Proton's apps.
 paths = ["project/mail/rust/mail/mail-uniffi/src/mail/rsvp.rs", "project/mail/rust/calendar/calendar-common/src/rsvp.rs"]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/setup.rs"
+source = "webclients"
+how = "ported"
+# A calendar made, its key given to Proton.
+paths = [
+    "packages/calendar/crypto/keys/setupCalendarHelper.ts",
+    "packages/calendar/crypto/keys/setupCalendarKeys.ts",
+    "packages/shared/lib/calendar/crypto/keys/calendarKeys.ts",
+    "packages/calendar-settings/hooks/useGetCalendarActions.ts",
+    "packages/shared/lib/colors.ts",
+]

@@ -60,6 +60,9 @@ usage:
   cera-dev reply <account> <message> <body>
                                 reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars
+  cera-dev create-calendar <account> [<name> <colour>]
+                                makes a calendar (#rrggbb), or without a name the account's first
+                                one as Proton's web calendar makes it; prints its ID
   cera-dev week <account> [<from> <days>]
                                 this week's occurrences in every calendar, in the local zone,
                                 or those of <days> days from the day <from>
@@ -178,6 +181,8 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["calendars", account] => run(calendars(account)),
+        ["create-calendar", account] => run(create_calendar(account, None)),
+        ["create-calendar", account, name, colour] => run(create_calendar(account, Some((name, colour)))),
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
@@ -729,8 +734,9 @@ async fn week(which: &str, range: Option<(&str, &str)>) -> Result<(), String> {
             }
         };
         let repeats = if event.recurring { " (repeats)" } else { "" };
+        let cancelled = if event.cancelled { " (cancelled)" } else { "" };
         let place = event.location.map(|place| format!(" at {place}")).unwrap_or_default();
-        println!("{when}  {}{place}{repeats}  [{} {}]", event.summary, event.calendar_id, event.event_id);
+        println!("{when}  {}{place}{repeats}{cancelled}  [{} {}]", event.summary, event.calendar_id, event.event_id);
     }
     Ok(())
 }
@@ -859,6 +865,17 @@ async fn change_occurrence(
     }
     let id = account.update_occurrences(calendar, event, at, which, &fields).await.map_err(|error| error.to_string())?;
     println!("{id}");
+    Ok(())
+}
+
+async fn create_calendar(which: &str, named: Option<(&str, &str)>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let made = match named {
+        Some((name, colour)) => account.create_calendar(name, colour).await,
+        None => account.create_first_calendar().await,
+    };
+    println!("{}", made.map_err(|error| error.to_string())?);
     Ok(())
 }
 

@@ -202,11 +202,22 @@ attachments are cleared when the core opens and closes.
   the event deleted), and live from lab account A to lab account B with `cera-dev create-event`, `update-event`,
   `delete-event` (B got the invitation, the update and the cancellation, and B's `cera-dev invitation` read each
   through the SDK, the last as cancelled; an invited create costs the bootstrap, two syncs, one canonical lookup, one
-  key lookup per attendee, the zones and the send). To check: answering it, and the web calendar showing the event
-  with its attendees, both waiting for a calendar for lab account B, which Proton makes when its web calendar is
-  first opened (or Cera makes calendars: left). Left: one occurrence of a series with attendees (refused, as the web
+  key lookup per attendee, the zones and the send). Answered the same day, once lab account B had a calendar (below):
+  Proton put A's invitation in B's calendar by itself, B answered yes with `cera-dev answer-invitation`, and A's
+  event read B's yes back; deleted by A, B's copy stayed marked cancelled (`EventOccurrence::cancelled`, as the web
+  calendar strikes it through) until B removed it. To check: the web calendar showing the event with its attendees.
+  Left: removing an invitation not yet declined should decline it first, as the web calendar does; one occurrence of a series with attendees (refused, as the web
   calendar changes such a series as a whole), an outside attendee's answer by mail (`REPLY`, applied by the
   organizer's client), moving an event with attendees (refused, as the web calendar refuses it).
+  Calendars made the same day (`create_calendar`, `create_first_calendar`, as the web calendar: the calendar for the
+  person's first address, then its key given to Proton apart, a new key locked with a random passphrase signed with
+  the address's key and encrypted to it in a data and a key packet; a person's first named "My calendar" in one of
+  Proton's colours, their zone kept as their calendar's): tested against the fake (the key opens through the SDK as
+  Proton gives it back, and an event is made in it), and live: lab account B's first calendar, and a second one for
+  lab account A ("Cera move check", kept for moving events), with `cera-dev create-calendar`. Moving an event
+  between calendars tried live with it (made in one, moved, read back in the other). Left: a window making the first
+  calendar when `calendars` finds none (M2, M3); deleting a calendar, which Proton refuses without the password
+  (9101, a password-scoped action) and Cera never holds the password, so it waits for a way to unlock that scope.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting
@@ -338,8 +349,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
   answers' shape is assumed from the web app, which reads none of it.
 - An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
-- Moving an event between calendars against Proton (`cera-dev move-event`): lab account A needs a second calendar,
-  made in Proton's web calendar.
 - A series Cera split or changed in one occurrence, in Proton's web calendar: that the single edit and the split
   series show and edit there as the web calendar's own.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
