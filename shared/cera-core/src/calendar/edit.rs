@@ -42,6 +42,50 @@ pub struct EventFields {
     pub location: String,
     pub description: String,
     pub when: When,
+    /// How it repeats, as an RRULE's value (`FREQ=WEEKLY;BYDAY=MO`), or not at all.
+    pub repeat: Option<String>,
+    /// Its own reminders, or `None` for the calendar's defaults.
+    pub reminders: Option<Vec<Reminder>>,
+}
+
+/// One reminder of an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    /// Minutes before the start (negative for after it). An all-day event starts at midnight, so 15 hours before is
+    /// 9:00 the day before.
+    pub minutes_before: i64,
+    /// By email rather than on the person's devices.
+    pub by_email: bool,
+}
+
+impl Reminder {
+    /// Proton's form (`{Type, Trigger}`), the trigger as the web calendar writes it.
+    fn json(self) -> Value {
+        let minutes = self.minutes_before.unsigned_abs();
+        let sign = if self.minutes_before >= 0 { "-" } else { "" };
+        let trigger = if minutes == 0 {
+            "PT0S".to_owned()
+        } else if minutes.is_multiple_of(24 * 60) {
+            format!("{sign}P{}D", minutes / (24 * 60))
+        } else if minutes.is_multiple_of(60) {
+            format!("{sign}PT{}H", minutes / 60)
+        } else {
+            format!("{sign}PT{minutes}M")
+        };
+        json!({ "Type": u8::from(!self.by_email), "Trigger": trigger })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let trigger: jiff::Span = value["Trigger"].as_str()?.parse().ok()?;
+        let relative = jiff::SpanRelativeTo::days_are_24_hours();
+        #[allow(clippy::cast_possible_truncation, reason = "a reminder is minutes to weeks away")]
+        let minutes = trigger.total((jiff::Unit::Minute, relative)).ok()?.round() as i64;
+        Some(Self { minutes_before: -minutes, by_email: value["Type"].as_u64()? == 0 })
+    }
+}
+
+fn reminders_json(reminders: Option<&Vec<Reminder>>) -> Value {
+    reminders.map_or(Value::Null, |reminders| reminders.iter().map(|reminder| reminder.json()).collect())
 }
 
 /// The web calendar's `CALENDAR_CARD_TYPE`.
@@ -70,7 +114,7 @@ impl OpenAccount {
         let mut body = parts;
         body["Permissions"] = json!(PERMISSIONS);
         body["IsPersonalSingleEdit"] = json!(false);
-        body["Notifications"] = Value::Null;
+        body["Notifications"] = reminders_json(fields.reminders.as_ref());
         body["Color"] = Value::Null;
         body["VideoConferencingData"] = Value::Null;
         body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
@@ -84,7 +128,28 @@ impl OpenAccount {
             .ok_or_else(|| MailError::Sdk("Proton made the event but did not say its ID".to_owned()))
     }
 
-    /// Changes the event `event_id` to say `fields`. Its repetition, its notifications and its colour stay.
+    /// What the event `event_id` says, for a window to change: one fetch of the event.
+    pub async fn event(&self, calendar_id: &str, event_id: &str) -> Result<EventFields, MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
+        let raw = raw.get("Event").cloned().unwrap_or(Value::Null);
+        let event: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+        let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
+        let text = |text: Option<&ical::Text>| text.map(|text| text.as_str().to_owned()).unwrap_or_default();
+        let reminders = raw.get("Notifications").and_then(Value::as_array).map(|all| all.iter().filter_map(Reminder::from_json).collect());
+        Ok(EventFields {
+            title: text(vevent.summary.as_ref().map(|summary| &summary.value)),
+            location: text(vevent.location.as_ref().map(|location| &location.value)),
+            description: text(vevent.description.as_ref().map(|description| &description.value)),
+            when: when(&vevent)?,
+            repeat: vevent.rrule.clone().map(rule_text),
+            reminders,
+        })
+    }
+
+    /// Changes the event `event_id` to say `fields`. Its colour stays, and its exceptions while its rule does.
     pub async fn update_event(&self, calendar_id: &str, event_id: &str, fields: &EventFields) -> Result<(), MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
@@ -108,7 +173,11 @@ impl OpenAccount {
         written(&mut event, fields)?;
         // As the web calendar (`withVeventSequence`, `dtstamp.ts`): a new time is a new version of the event, and
         // any change to what it says is stamped anew.
-        let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend;
+        let moved = event.dtstart != previous.dtstart || event.dtend != previous.dtend || event.rrule != previous.rrule;
+        if event.rrule != previous.rrule {
+            // The exceptions name occurrences of the old rule.
+            event.exdates.clear();
+        }
         let old_sequence = previous.sequence.as_ref().map_or(0, |sequence| sequence.value);
         event.sequence = Some(ical::Sequence::from(if moved { old_sequence + 1 } else { old_sequence }));
         if event != previous {
@@ -121,7 +190,7 @@ impl OpenAccount {
         body["IsOrganizer"] = json!(1);
         body["IsBreakingChange"] = json!(0);
         body["IsPersonalSingleEdit"] = json!(raw.get("IsPersonalSingleEdit").and_then(Value::as_bool).unwrap_or(false));
-        body["Notifications"] = raw.get("Notifications").cloned().unwrap_or(Value::Null);
+        body["Notifications"] = reminders_json(fields.reminders.as_ref());
         body["Color"] = raw.get("Color").cloned().unwrap_or(Value::Null);
         body["VideoConferencingData"] = Value::Null;
         self.sync(calendar_id, &bootstrap, json!({ "ID": event_id, "Event": body })).await?;
@@ -200,7 +269,59 @@ fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailErr
     event.dtstart = Some(ical::DtStart::from(start));
     event.dtend = end.map(ical::DtEnd::from);
     event.duration = None;
+    event.rrule = fields.repeat.as_deref().map(rule).transpose()?;
     Ok(())
+}
+
+/// An RRULE from its value, read as Proton's iCal crate reads one.
+fn rule(value: &str) -> Result<ical::RRule, MailError> {
+    let refused = || MailError::Proton(Problem::Refused { code: 0, message: format!("{value} is not a rule for repeating") });
+    if value.contains(['\r', '\n', ':']) {
+        return Err(refused());
+    }
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:{}\r\nBEGIN:VEVENT\r\nUID:r\r\nDTSTAMP:20260101T000000Z\r\n\
+         DTSTART:20260101T000000Z\r\nRRULE:{value}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        prodid()
+    );
+    let parsed = ical::VCalendar::from_bytes(ics.as_bytes()).map_err(|_| refused())?;
+    parsed.cal.events.into_iter().next().and_then(|event| event.rrule).ok_or_else(refused)
+}
+
+/// An RRULE's value, as Proton's iCal crate writes it.
+fn rule_text(rrule: ical::RRule) -> String {
+    ics(ical::VEvent { rrule: Some(rrule), ..ical::VEvent::default() })
+        .lines()
+        .find_map(|line| line.trim_end_matches('\r').strip_prefix("RRULE:").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// When `event` is, from its DTSTART and DTEND (or its length, or none).
+fn when(event: &ical::VEvent) -> Result<When, MailError> {
+    let start = event.dtstart.as_ref().map(|start| start.value.clone()).ok_or_else(|| MailError::Sdk("the event has no start".to_owned()))?;
+    let end = event.dtend.as_ref().map(|end| end.value.clone());
+    match start {
+        ical::DateOrDt::Date(first) => {
+            let first = Date::from(first);
+            let last = match end {
+                Some(ical::DateOrDt::Date(end)) => Date::from(end).yesterday().map_err(sdk)?.max(first),
+                _ => first,
+            };
+            Ok(When::AllDay { first, last })
+        }
+        start @ ical::DateOrDt::DateTime(_) => {
+            // A floating time (no zone) is read as UTC; Proton's apps write none.
+            let start = Zoned::try_from(start).map_err(sdk)?;
+            let end = match end {
+                Some(end @ ical::DateOrDt::DateTime(_)) => Zoned::try_from(end).map_err(sdk)?,
+                _ => match &event.duration {
+                    Some(duration) => start.checked_add(cera_calendar::recurrence::span_of(duration)).map_err(sdk)?,
+                    None => start.clone(),
+                },
+            };
+            Ok(When::Timed { start, end })
+        }
+    }
 }
 
 /// A new event's UID, as the web calendar makes one (`packages/calendar/helper.ts`): 21 random bytes.

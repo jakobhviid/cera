@@ -103,7 +103,7 @@ fn kept(sent: &Value, key_packet: &Value) -> Value {
         "SharedEvents": authored(&event["SharedEventContent"]),
         "CalendarEvents": authored(&event["CalendarEventContent"]),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
-        "AttendeesEvents": [], "Attendees": [], "Notifications": null, "Color": null, "IsProtonProtonInvite": 0,
+        "AttendeesEvents": [], "Attendees": [], "Notifications": event["Notifications"], "Color": null, "IsProtonProtonInvite": 0,
     })
 }
 
@@ -128,6 +128,8 @@ fn fields(title: &str, start: i8, end: i8) -> EventFields {
         location: "The lab".to_owned(),
         description: String::new(),
         when: When::Timed { start: at(start), end: at(end) },
+        repeat: None,
+        reminders: None,
     }
 }
 
@@ -211,4 +213,38 @@ async fn an_all_day_event_is_written_in_dates() {
     assert!(three.contains("DTSTART;VALUE=DATE:20261228\r\n") && three.contains("DTEND;VALUE=DATE:20261231\r\n"), "{three}");
     let one = signed(&sent(&fake, 1).await);
     assert!(one.contains("DTSTART;VALUE=DATE:20261228\r\n") && !one.contains("DTEND"), "{one}");
+}
+
+/// An event that repeats, with reminders of its own: the rule signed with the times, the reminders as Proton takes
+/// them, and the event read back for a window as it was written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeating_event_with_reminders_reads_back_as_written() {
+    use cera_core::calendar::Reminder;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let weekly = EventFields {
+        repeat: Some("FREQ=WEEKLY;BYDAY=MO".to_owned()),
+        reminders: Some(vec![
+            Reminder { minutes_before: 15, by_email: false },
+            Reminder { minutes_before: 24 * 60, by_email: true },
+        ]),
+        description: "Bring the numbers".to_owned(),
+        ..fields("Lab weekly", 10, 11)
+    };
+    account.create_event(CALENDAR, &weekly).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event = &created["Events"][0]["Event"];
+    assert_eq!(event["Notifications"], json!([{ "Type": 1, "Trigger": "-PT15M" }, { "Type": 0, "Trigger": "-P1D" }]));
+    let clear = event["SharedEventContent"][0]["Data"].as_str().expect("the signed part");
+    assert!(clear.contains("RRULE:FREQ=WEEKLY;BYDAY=MO\r\n"), "{clear}");
+
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": kept(&created, &event["SharedKeyPacket"]) })))
+        .mount(fake.server())
+        .await;
+    assert_eq!(account.event(CALENDAR, "ev1").await.expect("read back"), weekly);
+
+    let refused = EventFields { repeat: Some("FREQ=SOMETIMES".to_owned()), ..weekly };
+    assert!(account.create_event(CALENDAR, &refused).await.is_err(), "a rule that is not one");
 }

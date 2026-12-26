@@ -59,9 +59,12 @@ usage:
                                 reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars
   cera-dev week <account>       this week's occurrences in every calendar, in the local zone
-  cera-dev create-event <account> <calendar> <title> <start> <end>
+  cera-dev create-event <account> <calendar> <title> <start> <end> [rule] [reminders]
                                 makes an event: 2026-12-28T10:00[Europe/Copenhagen] (or in the
-                                local zone without one), or 2026-12-28 for all day
+                                local zone without one), or 2026-12-28 for all day; a rule as
+                                FREQ=WEEKLY (or -), reminders as minutes before, @ for by email: 15,1440@
+  cera-dev event <account> <calendar> <event>
+                                what an event says
   cera-dev update-event <account> <calendar> <event> <title> <start> <end>
                                 changes an event the same way
   cera-dev delete-event <account> <calendar> <event>
@@ -138,9 +141,18 @@ fn main() -> ExitCode {
         },
         ["calendars", account] => run(calendars(account)),
         ["week", account] => run(week(account)),
-        ["create-event", account, calendar, title, start, end] => run(create_event(account, calendar, None, title, start, end)),
+        ["create-event", account, calendar, title, start, end] => {
+            run(create_event(account, calendar, None, title, start, end, None, None))
+        }
+        ["create-event", account, calendar, title, start, end, rule] => {
+            run(create_event(account, calendar, None, title, start, end, Some(rule), None))
+        }
+        ["create-event", account, calendar, title, start, end, rule, reminders] => {
+            run(create_event(account, calendar, None, title, start, end, Some(rule), Some(reminders)))
+        }
+        ["event", account, calendar, event] => run(show_event(account, calendar, event)),
         ["update-event", account, calendar, event, title, start, end] => {
-            run(create_event(account, calendar, Some(event), title, start, end))
+            run(create_event(account, calendar, Some(event), title, start, end, None, None))
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
         ["contacts", account] => run(contacts(account)),
@@ -580,6 +592,7 @@ async fn week(which: &str) -> Result<(), String> {
 }
 
 /// Makes the event, or changes `event`, from the command line's words.
+#[allow(clippy::too_many_arguments, reason = "the command line's words, each its own")]
 async fn create_event(
     which: &str,
     calendar: &str,
@@ -587,6 +600,8 @@ async fn create_event(
     title: &str,
     start: &str,
     end: &str,
+    rule: Option<&str>,
+    reminders: Option<&str>,
 ) -> Result<(), String> {
     use cera_core::calendar::{EventFields, When};
     // A date alone is all day; jiff would read a date out of a date and time as well, so look for the time.
@@ -608,13 +623,36 @@ async fn create_event(
             When::Timed { start: at(start)?, end: at(end)? }
         }
     };
-    let fields = EventFields { title: title.to_owned(), location: String::new(), description: String::new(), when };
+    let fields = EventFields {
+        title: title.to_owned(),
+        location: String::new(),
+        description: String::new(),
+        when,
+        repeat: rule.filter(|rule| *rule != "-").map(str::to_owned),
+        reminders: reminders.map(|all| {
+            all.split(',')
+                .filter_map(|one| {
+                    let by_email = one.ends_with('@');
+                    let minutes_before = one.trim_end_matches('@').parse().ok()?;
+                    Some(cera_core::calendar::Reminder { minutes_before, by_email })
+                })
+                .collect()
+        }),
+    };
     let core = open().await?;
     let account = open_account(&core, which).await?;
     match event {
         None => println!("{}", account.create_event(calendar, &fields).await.map_err(|error| error.to_string())?),
         Some(event) => account.update_event(calendar, event, &fields).await.map_err(|error| error.to_string())?,
     }
+    Ok(())
+}
+
+async fn show_event(which: &str, calendar: &str, event: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let fields = account.event(calendar, event).await.map_err(|error| error.to_string())?;
+    println!("{fields:#?}");
     Ok(())
 }
 

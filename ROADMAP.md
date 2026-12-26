@@ -136,9 +136,12 @@ attachments are cleared when the core opens and closes.
   calendar's status signed), signed with the member's address key; a change keeps the event's session key, its
   repetition, notifications and colour, and moves SEQUENCE on when the time changes. Tested against the fake (read
   back through the SDK's decryption, all-day dates) and for lab account A with `cera-dev create-event`,
-  `update-event`, `delete-event` (timed, then all day, then gone; Proton reads the times as written). Left: events
-  with attendees (through invitations), repetition rules and notifications chosen in the window, moving an event to
-  another calendar, and the queued, at-once form through the store.
+  `update-event`, `delete-event` (timed, then all day, then gone; Proton reads the times as written). An event's
+  fields for an edit window (`OpenAccount::event`), its repetition (an RRULE, read as Proton's iCal crate reads it;
+  a new rule drops the old rule's exceptions) and its own reminders or the calendar's (`Reminder`, sent as the web
+  calendar's `Notifications`), the same day: tested, and a weekly event with two reminders made, read back and
+  deleted for lab account A. Left: events with attendees (through invitations), moving an event to another calendar,
+  changing one occurrence of a series, and the queued, at-once form through the store.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
   contact's card decrypted (`contact`: name, addresses, phones, postal addresses, organizations, notes), deleting

@@ -351,7 +351,8 @@ fn whole_days(duration: &Duration) -> i64 {
     if matches!(duration.sign, Sign::Neg) { -days } else { days }
 }
 
-fn span_of(duration: &Duration) -> Span {
+/// A DURATION as a span of time.
+pub fn span_of(duration: &Duration) -> Span {
     let (weeks, days, hours, minutes, seconds) = match duration.amount {
         DurationAmount::Week(week) => (week.weeks, 0, 0, 0, 0),
         DurationAmount::Date(date) => (0, date.days, date.time.hours, date.time.minutes, date.time.seconds),
