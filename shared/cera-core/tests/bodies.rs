@@ -138,3 +138,19 @@ async fn a_remote_picture_comes_through_protons_proxy() {
     assert_eq!(picture, cera_core::bodies::Picture { data: vec![1, 2, 3], mime: "image/png".to_owned() });
     assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 1);
 }
+
+/// A link whose text names another site comes with its warning; an ordinary one opens at once, as does the message
+/// (nothing makes it suspect).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_misleading_link_comes_with_its_warning() {
+    let html = r#"<p><a href="https://paypa1-login.net/x">paypal.com</a> and <a href="https://example.org/">Read more</a></p>"#;
+    let opened = opening(html, Showing::default()).await;
+    assert!(!opened.suspect);
+    assert_eq!(
+        opened.link_warnings,
+        [(
+            "https://paypa1-login.net/x".to_owned(),
+            cera_core::links::Warning::TextNamesOther { shown: "paypal.com".into(), actual: "paypa1-login.net".into() }
+        )]
+    );
+}

@@ -366,6 +366,34 @@ impl OpenAccount {
         self.picture_for(&message, dark).await.map(Some)
     }
 
+    /// Whether message `id`'s sender passes itself off as another: a domain the person does not know that nearly
+    /// matches one they do, or one with a verified logo (rule 3). A sender with no DMARC record at all is not
+    /// suspect by that alone (many small domains have none); a failed check is Proton's notice.
+    pub(crate) async fn sender_suspect(&self, id: u64) -> bool {
+        let row = MessageRow {
+            id,
+            conversation: false,
+            from: String::new(),
+            from_name: String::new(),
+            to: String::new(),
+            subject: String::new(),
+            time: 0,
+            unread: false,
+            messages: 1,
+            starred: false,
+            attachments: false,
+        };
+        let Ok(Some(message)) = self.message_of(&row).await else { return false };
+        let address = message.sender.address.as_clear_text_str().to_lowercase();
+        let Some(domain) = domain_of(&address) else { return false };
+        let Some(org) = org_domain(&domain) else { return false };
+        if shared(&org) || self.knows(&org, message.time.as_u64()).await {
+            return false;
+        }
+        let targets = self.lookalike_targets().await;
+        lookalike(&domain, targets.iter().map(String::as_str)).is_some()
+    }
+
     async fn message_of(&self, row: &MessageRow) -> Result<Option<Message>, MailError> {
         let tether = self.context().user_stash().connection();
         if !row.conversation {
@@ -532,7 +560,7 @@ impl OpenAccount {
     }
 
     /// The domains a lookalike is held against: the contacts', the known ones and those with a verified logo.
-    async fn lookalike_targets(&self) -> Vec<String> {
+    pub(crate) async fn lookalike_targets(&self) -> Vec<String> {
         let contacts = self.contacts_now().await;
         let known: Vec<String> = self.read_known(|known| {
             known

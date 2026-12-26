@@ -22,6 +22,7 @@ pub mod core;
 pub mod identity;
 pub mod invitations;
 pub mod keyring;
+pub mod links;
 pub mod mail;
 pub mod notify;
 pub mod pace;

@@ -2,7 +2,8 @@
 //! a web view that runs none of the page's scripts and reaches no network. Every load is blocked by a content filter
 //! but the body itself and its pictures, which come through the schemes the SDK writes them with (`cid:` for those
 //! sent inside the message, `proton-https:` for those from the web once allowed), each asked of the core, which
-//! fetches web pictures through Proton's proxy. A link opens in the browser only after the person says so.
+//! fetches web pictures through Proton's proxy. A link opens in the person's browser at once, unless the core gives a
+//! reason not to trust it; then the window asks, saying the reason (`cera_core::links`).
 //!
 //! The view is as tall as its body, so a conversation stacks several in one scrolled column: Cera measures the body
 //! from outside the page (WebKit's `enable-javascript-markup` off keeps the page's own scripts from running, while
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
+use cera_core::links::Warning;
 use gtk::{gio, glib};
 use webkit6::prelude::*;
 
@@ -159,6 +161,14 @@ fn when_filtered(then: impl FnOnce(Result<(), String>) + 'static) {
 #[derive(Clone)]
 pub struct BodyView {
     view: webkit6::WebView,
+    links: Rc<RefCell<Links>>,
+}
+
+/// What the core said of a body's links: those not to open without asking, and whether the message is suspect.
+#[derive(Default)]
+struct Links {
+    warnings: HashMap<String, Warning>,
+    suspect: bool,
 }
 
 impl BodyView {
@@ -196,9 +206,11 @@ impl BodyView {
             settings.set_enable_site_specific_quirks(false);
         }
         view.set_background_color(&gtk::gdk::RGBA::TRANSPARENT);
-        // The body is loaded once; anything else the page would open is a link, which goes to the browser if the
-        // person says so, or nothing.
+        // The body is loaded once; anything else the page would open is a link, which goes to the browser, asking
+        // first only when there is a reason, or nothing.
         let owner = window.as_ref().downgrade();
+        let links: Rc<RefCell<Links>> = Rc::default();
+        let judged = Rc::clone(&links);
         view.connect_decide_policy(move |_, decision, kind| {
             use webkit6::PolicyDecisionType as Kind;
             let Some(navigation) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>() else {
@@ -220,7 +232,7 @@ impl BodyView {
                 && !uri.is_empty()
                 && let Some(owner) = owner.upgrade()
             {
-                confirm_link(&owner, &uri);
+                open_link(&owner, &uri, &judged.borrow());
             }
             true
         });
@@ -238,7 +250,12 @@ impl BodyView {
                 }
             }
         });
-        Self { view }
+        Self { view, links }
+    }
+
+    /// What the core said of the body's links ([`cera_core::bodies::Opened`]), before it is shown.
+    pub fn set_links(&self, warnings: Vec<(String, Warning)>, suspect: bool) {
+        self.links.replace(Links { warnings: warnings.into_iter().collect(), suspect });
     }
 
     /// Puts the body in, once the filter that blocks every other load is in place; `failed` is told if it never is.
@@ -401,22 +418,40 @@ fn fitting_zoom(zoom: f64, content: f64, inner: f64) -> f64 {
     (zoom * inner / content).clamp(LEAST_ZOOM, 1.0)
 }
 
-/// Proton's link confirmation (DESIGN.md, "Links"): the whole address with its domain in bold; Cancel is the default.
-fn confirm_link(owner: &gtk::Widget, uri: &str) {
-    let Ok(parsed) = glib::Uri::parse(uri, glib::UriFlags::NONE) else { return };
-    let host = parsed.host().map(|host| host.to_string()).unwrap_or_default();
+/// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
+/// core's warning for it, an address that hides where it goes, or a suspect message.
+fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
+    let warning = links
+        .warnings
+        .get(&cera_core::links::normal(uri))
+        .cloned()
+        .or_else(|| cera_core::links::judge(uri, None, std::iter::empty::<&str>()))
+        .or_else(|| links.suspect.then_some(Warning::SuspectMessage));
+    let parent = owner.root().and_downcast::<gtk::Window>();
+    match warning {
+        None => gtk::UriLauncher::new(uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
+        Some(warning) => ask_link(owner, uri, &warning),
+    }
+}
+
+/// The question for a link with a reason not to trust it: the reason, then the whole address with its site in
+/// bold; Cancel is the default, opening it the destructive choice.
+fn ask_link(owner: &gtk::Widget, uri: &str, warning: &Warning) {
+    let host = glib::Uri::parse(uri, glib::UriFlags::NONE).ok().and_then(|parsed| parsed.host()).map(|host| host.to_string());
     let escaped = glib::markup_escape_text(uri).to_string();
-    let host_escaped = glib::markup_escape_text(&host).to_string();
-    let body = if host.is_empty() {
-        escaped
-    } else {
-        escaped.replacen(&host_escaped, &format!("<b>{host_escaped}</b>"), 1)
+    let address = match host.filter(|host| !host.is_empty()) {
+        Some(host) => {
+            let host = glib::markup_escape_text(&host).to_string();
+            escaped.replacen(&host, &format!("<b>{host}</b>"), 1)
+        }
+        None => escaped,
     };
-    let dialog = adw::AlertDialog::builder().heading("Open Link?").body(body).body_use_markup(true).build();
-    dialog.add_responses(&[("cancel", "Cancel"), ("copy", "Copy Link"), ("open", "Open Link")]);
+    let body = format!("{}\n\n{address}", glib::markup_escape_text(&warning.words()));
+    let dialog = adw::AlertDialog::builder().heading("Open This Link?").body(body).body_use_markup(true).build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("copy", "Copy Link"), ("open", "Open Anyway")]);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
     let (uri, clipboard) = (uri.to_owned(), owner.clipboard());
     let parent = owner.root().and_downcast::<gtk::Window>();
     dialog.connect_response(None, move |_, response| match response {

@@ -120,7 +120,7 @@ wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. N
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
-| Filter: Unread, Starred, With Attachments, To Me, one account; sort | Designed | Designed | |
+| Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Designed | Designed | |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
 | Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`) |
 | A lookalike sender's warning in the conversation | Built | Designed | not yet: the Mac |
@@ -132,7 +132,7 @@ wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. N
 | Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Designed | Designed | |
-| Conversation oldest first, newest at the foot; Mail's order as a setting | Partly | Designed | not yet: oldest first built on GNOME, opening at the first unread, read ones folded; the setting later, the Mac's in M3 |
+| Conversation newest at the top (Mail's default), oldest first as a setting | Partly | Designed | not yet: newest at the top built on GNOME, read ones folded; the setting with the Settings window; the Mac's in M3 |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Archive, Trash and the menu (Mark as Read or Unread, Star, Spam or Not Spam, Delete Forever… in Trash and Spam) built on GNOME; Reply, Move to, Label As and Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
@@ -141,7 +141,7 @@ wait on a check, 1 Proton cannot give (previews), and 86 are the same on both. N
 | Proton badge; trackers shield with its list | Designed | Designed | |
 | Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: up to three shown on GNOME, Proton's verdict first, with Load and Show; Unsubscribe's button later; not yet seen on live mail (the lab's mail has none) |
 | Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content |
-| Link confirmation: Open Link, Copy Link, Do not ask again for this domain | Partly | Designed | not yet: Open Link and Copy Link built on GNOME, the domain in bold; Proton's setting and Do not ask again later |
+| Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Partly | Designed | not yet: built on GNOME, the reasons the core's; the "Always" setting with the Settings window; the Mac's in M3 |
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
 | Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |

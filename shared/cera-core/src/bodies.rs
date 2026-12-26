@@ -37,6 +37,11 @@ pub struct Opened {
     /// How many tracking parameters were taken out of the body's links.
     pub trackers_removed: usize,
     pub notices: Vec<Notice>,
+    /// The body's links that are not to be opened without asking, normalised (`links::normal`), with why.
+    pub link_warnings: Vec<(String, crate::links::Warning)>,
+    /// The message itself is suspect (Proton's phishing or spam verdict, a failed domain check, a lookalike sender):
+    /// every link in it asks first.
+    pub suspect: bool,
 }
 
 /// What a window says above a body. Times are seconds since the Unix epoch.
@@ -124,12 +129,26 @@ impl OpenAccount {
         };
         let tether = context.user_stash().connection();
         let output = body.transformed(from.as_clear_text_str(), options, context, &tether).await;
+        let notices: Vec<Notice> = output.body_banners.into_iter().map(Notice::from).collect();
+        let flagged = notices
+            .iter()
+            .any(|notice| matches!(notice, Notice::Phishing { .. } | Notice::Spam { .. } | Notice::SenderNotAuthenticated));
+        let suspect = flagged || self.sender_suspect(id).await;
+        let known = self.lookalike_targets().await;
+        let link_warnings = crate::links::links_in(&output.body)
+            .into_iter()
+            .filter_map(|(href, text)| {
+                crate::links::judge(&href, Some(&text), known.iter().map(String::as_str)).map(|warning| (href, warning))
+            })
+            .collect();
         Ok(Opened {
             from: from.as_clear_text_str().to_owned(),
             html: output.body,
             quote_hidden: !showing.quote && output.had_blockquote,
             trackers_removed: output.utm_stripped.len(),
-            notices: output.body_banners.into_iter().map(Notice::from).collect(),
+            notices,
+            link_warnings,
+            suspect,
         })
     }
 }

@@ -427,6 +427,12 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   what is selected after a move (Previous, Back to the List); Escape to clear a selection; context menus on rows;
   Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report Phishing; opening a message marks it read
   with no Undo (as Proton's apps); the Mac.
+- Decided with the maintainer the same day and built: a conversation shows its newest message at the top (the
+  setting for the old order comes with the Settings window); links open in the browser at once, asking only with a
+  reason, which the dialog states (`cera_core::links`, unit-tested; a misleading link's warning tested through
+  `open` on the fake Proton). Designed, not built: the list's filter and Cera's own sorting over the store
+  (DESIGN.md, "The list"), with how far the SDK's sync has come; Settings ▸ Viewing's two switches; the inline
+  reply at the top, with the composer.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

@@ -1,5 +1,5 @@
-//! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages oldest first, the newest and every
-//! unread one open, the read ones folded to their sender and date until clicked; each open message with its head,
+//! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages newest first (oldest first with the
+//! setting off), the newest and every unread one open, the read ones folded to their sender and date until clicked; each open message with its head,
 //! its notices (at most three, Proton's verdict first) and its body. Opening an unread conversation marks it read at
 //! Proton, as Proton's apps do. A message in single-message mode is shown the same way, alone.
 
@@ -17,6 +17,10 @@ use gtk::glib;
 use crate::body_view::BodyView;
 use crate::mail_window::MailWindow;
 use crate::tasks;
+
+/// The newest message at the top (DESIGN.md, "The conversation", Order: Apple Mail's default); the setting that turns
+/// it off comes with the Settings window.
+const NEWEST_FIRST: bool = true;
 
 /// The pane's content; dropping it lets its views go.
 pub struct ConversationView {
@@ -46,7 +50,9 @@ impl ConversationView {
             .margin_end(12)
             .build();
         let clamp = adw::Clamp::builder().maximum_size(900).tightening_threshold(700).child(&column).build();
-        let viewport = gtk::Viewport::builder().child(&clamp).build();
+        // A click into a body gives the web view focus; the view stays where the person put it rather than jumping
+        // to show the focused body.
+        let viewport = gtk::Viewport::builder().child(&clamp).scroll_to_focus(false).build();
         let scrolled = gtk::ScrolledWindow::builder()
             .child(&viewport)
             .vexpand(true)
@@ -76,15 +82,21 @@ impl ConversationView {
         tasks::run(
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
-                Ok(messages) if !messages.is_empty() => {
-                    let last = messages.len() - 1;
-                    let target = messages.iter().position(|message| message.unread).unwrap_or(last);
+                Ok(mut messages) if !messages.is_empty() => {
+                    // Proton gives them oldest first.
+                    if NEWEST_FIRST {
+                        messages.reverse();
+                    }
+                    let newest = if NEWEST_FIRST { 0 } else { messages.len() - 1 };
+                    // Oldest first, the view goes to the first unread (or the newest) at the foot; newest first, the
+                    // unread ones are at the top already, and the view starts there.
+                    let target = (!NEWEST_FIRST).then(|| messages.iter().position(|message| message.unread).unwrap_or(newest));
                     let mut target_card = None;
                     for (at, message) in messages.into_iter().enumerate() {
-                        let open = at == last || message.unread;
+                        let open = at == newest || message.unread;
                         let card = card(&window, &account, message, open, account_name.clone(), &bodies);
                         column.append(&card);
-                        if at == target {
+                        if Some(at) == target {
                             target_card = Some(card);
                         }
                     }
@@ -324,6 +336,7 @@ fn fill(area: &gtk::Box, view: &BodyView, opened: Opened, showing: Showing, relo
         }
         area.append(&row);
     }
+    view.set_links(opened.link_warnings, opened.suspect);
     let frame = crate::body_view::BodyHolder::new();
     frame.set_margin_start(12);
     frame.set_margin_end(12);

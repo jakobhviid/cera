@@ -378,6 +378,13 @@ opened, a week never fetched) pretends to work.
   `sender-icons/` (a month, absences too) and `senders/<hash of the account>/known.json`. A look-up asks Proton at most
   twice at once, and one domain only once at a time. The window keeps what it drew for the process; "no picture" is
   asked again after ten minutes, in case Cera was offline.
+- **Links are judged by the core** (`cera_core::links`): opening a body reads its links and their visible text from
+  the cleaned HTML and gives the window a warning for each one not to open without asking, and whether the
+  message itself is suspect. The window opens every other link in the person's browser on the click.
+- **Sorting other than by date reads the store:** Proton pages a list by date (or size); the SDK's backward sync
+  keeps every message's metadata (All Mail, 200 at a time, `backward_sync_complete` when done), so Cera sorts by
+  sender, subject or unread over the account's whole store, with a query of its own, and says how much has come
+  while the sync runs.
 - **The composer's document is Rust's:** a small model (paragraphs, bold, italic, underline, links, lists, inline
   pictures) for what the person writes, which converts to and from HTML in the core. The platform edits it natively:
   `GtkTextView` with tags on GNOME, `NSTextView` on the Mac. One converter means a message written on either looks

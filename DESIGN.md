@@ -173,8 +173,16 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 - **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account's label for one
   account's place); New Message; the search
-  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
-  active while it hides anything.
+  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account) and **Sort
+  By** (Date, Sender, Subject, Size, Unread First; ascending or descending), shown as active while either differs
+  from Date, newest first, nothing hidden: the button highlighted and the subtitle saying so ("Inbox · Unread"),
+  with Clear. Both remembered per mailbox, as Apple Mail does.
+- **Sorting is Cera's** (maintainer, 2026-12-26): a view, so Cera's to keep ("What Cera may keep itself"). Date
+  follows Proton's pages; every other order is read from the account's mail on this computer, whose metadata the
+  SDK keeps whole (its backward sync of All Mail), so the order is right for the whole mailbox, not for the pages
+  loaded. Until that sync has finished the list says so ("Sorting 1,200 of 3,400 messages, the rest still
+  coming"). Merged places sort across accounts. Subjects sort without "Re:" and "Fwd:"; senders by name, else
+  address; a conversation by its first sender, its subject, its size together, its newest date.
 - **A row:** an avatar (32 points; "Sender pictures" below), sender
   (recipients in Sent and Drafts) with the conversation's count beside it as a pill (a bare number would read as
   an unread count; Proton's and Apple's mail apps draw it so), time at the end in the desktop's clock format (GNOME's
@@ -244,8 +252,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 
 ### The conversation
 
-- **Order:** Proton's, oldest at the top and the newest at the foot; the newest and every unread message open, read
-  ones folded to one line, a long thread's middle folded to "5 more messages". A setting gives Mail's newest-first.
+- **Order:** the newest at the top (maintainer, 2026-12-26; Apple Mail's default, Outlook's too), the view starting
+  there; the newest and every unread message open, read ones folded to one line, a long thread's middle folded to
+  "5 more messages". Settings ▸ Viewing, "Show Newest Message at the Top", on by default; off gives Proton's order,
+  oldest at the top, the view going to the first unread.
   Conversation or single-message mode follows Proton's setting (conversations by default).
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
@@ -268,12 +278,21 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
   folded; zoom with ⌘ or Ctrl and plus, minus, 0; a setting for dark backgrounds in the dark style (Mail's "Use Dark
   Backgrounds for Messages").
-- **Links:** the address shows on hover. With Proton's link confirmation on (the default), a click asks "Open
-  Link?" with the full address and its domain in bold, Cancel the default, Open Link, Copy Link, and "Do not ask
-  again for this domain" (Proton's dialog). A link whose text names another domain says so.
+- **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
+  through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
+  reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
+  paypal.com but goes to paypa1-login.net"); it goes to a lookalike of a site the person knows ("Sender
+  pictures"); its address hides where it goes (a name before `@`, a bare network address, a site name mixing
+  alphabets); it opens another app (`tel:`); or the message is suspect (Proton's phishing or spam verdict, a failed
+  domain check, a lookalike sender). The question: Cancel the default, Copy Link, Open Anyway; the address in
+  full, its site in bold; no "do not ask again", as each is about one link. A sender with no domain check at all
+  is not suspect by that alone. `mailto:` opens Cera's composer. Settings ▸ Viewing, "Ask Before Opening Links":
+  Only When Suspicious (the default) or Always. Proton's own confirmation setting is not followed, being on for
+  everyone who never chose it (`docs/parity.md`).
 - **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
   Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
-- **Reply** opens inline at the conversation's foot, with Pop Out to a window; a setting, "Reply in a New Window",
+- **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
+  Out to a window; a setting, "Reply in a New Window",
   for Mail's habit. A new message always opens in a window.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
   Label As, Snooze, the menu); at most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover
