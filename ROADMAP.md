@@ -90,6 +90,13 @@ attachments are cleared when the core opens and closes.
   ID, as opening a synced draft fetches it from Proton first. Left: the composer's model behind `DraftFields`
   (Proton gives a draft's body back as HTML when the account writes HTML, so the plain body is wrapped: the
   composer's HTML item), Cc and Bcc, attachments.
+  Bodies cleaned, the core's part done (2026-12-26): `OpenAccount::open(id, Showing)` (`cera_core::bodies`) gives
+  the body through the SDK's HTML transformer (scripts and tracking parameters out, remote content and embedded
+  pictures as the person's mail settings say unless the window asks, the quote left out until asked for, as
+  Proton's apps do) with its notices (`Notice`: phishing, spam, expiry, remote content hidden, the sender not
+  authenticated, and the rest of the SDK's banners); tested against the fake with bodies encrypted to the test
+  account, and opened for lab account A with `cera-dev open`. Left: inline pictures through the custom URL scheme,
+  remote pictures through Proton's image proxy, the theme override for a body hard to read in dark mode.
 - Notifications' decisions and the background interval.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`

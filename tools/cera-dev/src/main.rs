@@ -39,6 +39,8 @@ usage:
   cera-dev act-thread <account> <place> <what> <id>
                                 the same to a thread, as shown in a place
   cera-dev read <account> <id>  a message's body, decrypted
+  cera-dev open <account> <id> [remote]
+                                a message's body cleaned for reading, its notices, and remote content if asked
   cera-dev send <account> <to> <subject> <body>
                                 send a plain message, and wait until Proton has it
   cera-dev undo <account> <id>  take back a message sent moments ago, while Proton holds it
@@ -124,6 +126,10 @@ fn main() -> ExitCode {
         ["calendar-changes", account, calendar, since] => run(calendar_changes(account, calendar, Some(since))),
         ["read", account, id] => match id.parse() {
             Ok(id) => run(read(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["open", account, id] | ["open", account, id, "remote"] => match id.parse() {
+            Ok(id) => run(open_message(account, id, args.len() == 4)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
@@ -383,6 +389,19 @@ async fn read(which: &str, id: u64) -> Result<(), String> {
     println!("Type: {}", message.mime_type);
     println!();
     println!("{}", message.body);
+    Ok(())
+}
+
+async fn open_message(which: &str, id: u64, remote: bool) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let showing = cera_core::bodies::Showing { remote_content: remote.then_some(true), ..Default::default() };
+    let opened = account.open(id, showing).await.map_err(|error| error.to_string())?;
+    println!("From: {}", opened.from);
+    println!("Notices: {:?}", opened.notices);
+    println!("Quote left out: {}; tracking parameters removed: {}", opened.quote_hidden, opened.trackers_removed);
+    println!();
+    println!("{}", opened.html);
     Ok(())
 }
 

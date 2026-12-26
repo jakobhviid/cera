@@ -1,0 +1,106 @@
+//! A message opened for reading: its body cleaned by the SDK's HTML transformer (scripts and trackers removed, remote
+//! content and embedded pictures hidden as the person's mail settings say), with the notices a window shows above it
+//! (ARCHITECTURE.md, "Mail").
+
+use mail_common::datatypes::LocalMessageId;
+use mail_common::datatypes::message_banner::MessageBanner;
+use mail_common::decrypted_message::TransformOpts;
+use mail_common::models::Message;
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+
+/// What to show of a body. `None` follows the person's mail settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Showing {
+    /// The quoted text of earlier messages; hidden, as Proton's apps do, until the person asks for it.
+    pub quote: bool,
+    /// Pictures and other content from the web.
+    pub remote_content: Option<bool>,
+    /// Pictures sent inside the message.
+    pub embedded_images: Option<bool>,
+}
+
+/// A message's body, cleaned, for a web view with JavaScript off and no network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub from: String,
+    /// The cleaned body as HTML (a plain-text body comes as HTML too).
+    pub html: String,
+    /// Whether a quote was left out ([`Showing::quote`]), so the window offers to show it.
+    pub quote_hidden: bool,
+    /// How many tracking parameters were taken out of the body's links.
+    pub trackers_removed: usize,
+    pub notices: Vec<Notice>,
+}
+
+/// What a window says above a body. Times are seconds since the Unix epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    BlockedSender,
+    /// Proton (`auto`) or the person took it for phishing.
+    Phishing { auto: bool },
+    /// Proton (`auto`) or the person took it for spam.
+    Spam { auto: bool },
+    Expires(u64),
+    /// Deleted at that time, being in Spam or Trash.
+    AutoDeleted(u64),
+    /// A newsletter that can be unsubscribed from.
+    Unsubscribe { already: bool },
+    ScheduledSend(u64),
+    Snoozed(u64),
+    EmbeddedImagesHidden,
+    RemoteContentHidden,
+    UnableToDecrypt,
+    /// The sender's domain failed its authentication (SPF, DKIM or DMARC).
+    SenderNotAuthenticated,
+}
+
+impl From<MessageBanner> for Notice {
+    fn from(banner: MessageBanner) -> Self {
+        match banner {
+            MessageBanner::BlockedSender => Self::BlockedSender,
+            MessageBanner::PhishingAttempt { auto } => Self::Phishing { auto },
+            MessageBanner::Spam { auto } => Self::Spam { auto },
+            MessageBanner::Expiry { timestamp } => Self::Expires(timestamp.as_u64()),
+            MessageBanner::AutoDelete { timestamp } => Self::AutoDeleted(timestamp.as_u64()),
+            MessageBanner::UnsubscribeNewsletter { already_unsubscribed } => {
+                Self::Unsubscribe { already: already_unsubscribed }
+            }
+            MessageBanner::ScheduledSend { timestamp } => Self::ScheduledSend(timestamp.as_u64()),
+            MessageBanner::Snoozed { timestamp } => Self::Snoozed(timestamp.as_u64()),
+            MessageBanner::EmbeddedImages => Self::EmbeddedImagesHidden,
+            MessageBanner::RemoteContent => Self::RemoteContentHidden,
+            MessageBanner::UnableToDecrypt => Self::UnableToDecrypt,
+            MessageBanner::DomainAuthFail => Self::SenderNotAuthenticated,
+        }
+    }
+}
+
+impl OpenAccount {
+    /// A message's body, cleaned, with its notices; fetched from Proton when the SDK has not got it yet.
+    pub async fn open(&self, id: u64, showing: Showing) -> Result<Opened, MailError> {
+        let context = self.context();
+        let (from, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+        if let Some(error) = &body.decryption_error {
+            return Err(MailError::Sdk(format!("the body could not be decrypted: {error}")));
+        }
+        let options = TransformOpts {
+            show_block_quote: showing.quote,
+            hide_remote_images: showing.remote_content.map(|show| !show),
+            hide_embedded_images: showing.embedded_images.map(|show| !show),
+            // The web views follow the system's light or dark look themselves (`prefers-color-scheme`).
+            theme: None,
+            highlight_query: None,
+        };
+        let tether = context.user_stash().connection();
+        let output = body.transformed(from.as_clear_text_str(), options, context, &tether).await;
+        Ok(Opened {
+            from: from.as_clear_text_str().to_owned(),
+            html: output.body,
+            quote_hidden: !showing.quote && output.had_blockquote,
+            trackers_removed: output.utm_stripped.len(),
+            notices: output.body_banners.into_iter().map(Notice::from).collect(),
+        })
+    }
+}

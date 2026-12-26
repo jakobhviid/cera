@@ -11,6 +11,7 @@ this software works with, and remain the marks of their owner.";
 
 pub mod actions;
 pub mod api;
+pub mod bodies;
 pub mod calendar;
 pub mod composer;
 pub mod drafts;

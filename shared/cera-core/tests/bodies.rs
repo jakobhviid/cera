@@ -1,0 +1,104 @@
+//! A message opened for reading (`cera_core::bodies`) against a fake Proton: its body cleaned by the SDK's HTML
+//! transformer, with the notices a window shows above it.
+
+mod common;
+
+use cera_core::bodies::{Notice, Showing};
+use common::FakeProton;
+use mail_api::services::proton::response_data::{Message as ApiMessage, MessageCount};
+use mail_common::datatypes::SystemLabelId as _;
+use mail_common::test_utils::message_body::{
+    message_body_test_addresses, message_body_test_message_simple, message_body_test_params,
+    message_body_test_user_info, message_body_test_user_secret,
+};
+use mail_core_api::services::proton::LabelId;
+use mail_crypto_inbox::message::EncryptableDraft;
+use mail_crypto_inbox::proton_crypto::crypto::PGPProviderSync;
+use mail_crypto_inbox::proton_crypto::new_pgp_provider;
+use mail_crypto_inbox::proton_crypto_account::keys::{LocalAddressKey, LocalUserKey, UnlockedAddressKeys};
+
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const PICTURE: &str = "https://pictures.example.com/tracker.png";
+
+struct Html(String);
+
+impl EncryptableDraft for Html {
+    fn plaintext_message_body(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+/// The test account's simple message, its body `html` encrypted to the account's address key (as the SDK's own
+/// privacy tests make theirs).
+fn message_with(html: &str) -> ApiMessage {
+    encrypted_with(&new_pgp_provider(), html)
+}
+
+fn encrypted_with<P: PGPProviderSync>(provider: &P, html: &str) -> ApiMessage {
+    let user = &message_body_test_user_info().keys.0[0];
+    let user_key = LocalUserKey { private_key: user.private_key.clone() }
+        .unlock_and_assign_key_id(provider, user.id.clone(), &message_body_test_user_secret().0)
+        .expect("the user key");
+    let address = &message_body_test_addresses()[0].keys.0[0];
+    let address_key = LocalAddressKey {
+        private_key: address.private_key.clone(),
+        token: address.token.clone(),
+        signature: address.signature.clone(),
+        flags: address.flags.unwrap_or_default(),
+        primary: address.primary,
+    }
+    .unlock_and_assign_key_id(provider, address.id.clone(), &user_key)
+    .expect("the address key");
+    let keys: UnlockedAddressKeys<P> = UnlockedAddressKeys::from(address_key);
+    let primary = keys.primary_for_mail().expect("a primary key");
+    let mut message = message_body_test_message_simple();
+    message.body.body = Html(html.to_owned()).encrypt_draft_body(provider, &primary).expect("encrypted").0;
+    message
+}
+
+/// The one message in the inbox, opened as `showing` says.
+async fn opening(html: &str, showing: Showing) -> cera_core::bodies::Opened {
+    let message = message_with(html);
+    let params = mail_common::test_utils::init::Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.open(inbox[0].id, showing).await.expect("opened")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripts_go_and_the_text_stays() {
+    let opened = opening("<p>Hello there.</p><script>alert('x')</script>", Showing::default()).await;
+    assert!(opened.html.contains("Hello there."), "{}", opened.html);
+    assert!(!opened.html.contains("alert"), "{}", opened.html);
+    assert!(opened.notices.is_empty(), "{:?}", opened.notices);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_content_stays_hidden_until_shown() {
+    let html = format!("<p>Look:</p><img src=\"{PICTURE}\">");
+    let hidden = opening(&html, Showing { remote_content: Some(false), ..Showing::default() }).await;
+    assert!(!hidden.html.contains(&format!("src=\"{PICTURE}\"")), "{}", hidden.html);
+    assert!(hidden.notices.contains(&Notice::RemoteContentHidden), "{:?}", hidden.notices);
+
+    let shown = opening(&html, Showing { remote_content: Some(true), ..Showing::default() }).await;
+    assert!(!shown.notices.contains(&Notice::RemoteContentHidden), "{:?}", shown.notices);
+    assert!(shown.html.contains("tracker.png"), "{}", shown.html);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quote_is_left_out_until_asked_for() {
+    let html = "<p>Thanks!</p><blockquote class=\"protonmail_quote\"><p>Earlier words.</p></blockquote>";
+    let hidden = opening(html, Showing::default()).await;
+    assert!(hidden.quote_hidden);
+    assert!(!hidden.html.contains("Earlier words."), "{}", hidden.html);
+
+    let shown = opening(html, Showing { quote: true, ..Showing::default() }).await;
+    assert!(!shown.quote_hidden);
+    assert!(shown.html.contains("Earlier words."), "{}", shown.html);
+}
