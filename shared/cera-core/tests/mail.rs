@@ -746,3 +746,29 @@ async fn a_body_opened_while_it_is_prefetched_is_fetched_once() {
     let body = format!("/mail/v4/messages/{}", message.metadata.id);
     assert_eq!(fake.requests("GET", &body).await.len(), 1);
 }
+
+/// What deserves a notification, from the store (`cera_core::notify`): new unread mail in the inbox, nothing older
+/// than when watching began, and no request to Proton for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_unread_mail_in_the_inbox_is_notified_from_the_store() {
+    use cera_core::notify::{Change, Notifications, Watch};
+    let fake = three_in_the_inbox().await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let places = account.places().await.expect("places");
+    let inbox = places.system.iter().find(|place| place.kind == cera_core::places::Kind::Inbox).expect("an inbox");
+    let watch = Watch { places: [inbox.id].into(), since: 1_700_000_150, ..Watch::default() };
+
+    // The SDK's prefetch of the bodies may still be on its way; the list is what a query of Proton's would ask for.
+    let asked = fake.requests("GET", "/mail/v4/messages").await.len();
+    let arrivals = account.arrivals(&watch).await.expect("arrivals");
+    assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), asked, "a request to Proton");
+    let mut subjects: Vec<&str> = arrivals.iter().map(|arrival| arrival.subject.as_str()).collect();
+    subjects.sort_unstable();
+    assert_eq!(subjects, ["Middle", "Newest"]);
+
+    let changes = Notifications::default().update(&arrivals, &watch);
+    let newest = arrivals.iter().find(|arrival| arrival.subject == "Newest").expect("the newest");
+    let expected = Change::Post { id: newest.id, from: "c@example.com".to_owned(), subject: "Newest".to_owned() };
+    assert_eq!(changes, [expected]);
+}

@@ -19,6 +19,7 @@ pub mod core;
 pub mod identity;
 pub mod keyring;
 pub mod mail;
+pub mod notify;
 mod scroll;
 pub mod places;
 pub mod problem;

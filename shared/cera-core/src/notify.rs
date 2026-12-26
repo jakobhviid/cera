@@ -1,0 +1,314 @@
+//! What deserves a notification (ARCHITECTURE.md, "Notifications and running in the background"). The core decides,
+//! for every account; the platform posts what it is told to, withdraws what it is told to, and answers the buttons.
+//!
+//! A message is worth one when it arrived after Cera began watching, in the inbox or a place the person chose, is
+//! still unread, is not in a thread the person muted, and is not in the thread open and focused in front of them. A
+//! notification goes again once the message is read elsewhere, moved out of every watched place, or gone. Many at
+//! once from one account (a laptop waking, a mailing list's digest) make one summary rather than a stack.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mail_core_common::datatypes::LocalLabelId;
+use mail_common::models::Message;
+use mail_stash::orm::Model as _;
+use mail_stash::rusqlite::ToSql;
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+
+/// More than this many new messages from one account at once make one summary.
+pub const SUMMARY_FROM: usize = 4;
+
+/// A message in a watched place, as the account's store has it now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// The SDK's local ID.
+    pub id: u64,
+    pub thread: u64,
+    /// Seconds since the Unix epoch.
+    pub time: u64,
+    pub unread: bool,
+    /// The places it is in.
+    pub places: Vec<u64>,
+    pub from: String,
+    pub subject: String,
+}
+
+/// What one account's notifications follow.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watch {
+    /// The inbox and the places the person chose.
+    pub places: BTreeSet<u64>,
+    pub muted_threads: BTreeSet<u64>,
+    /// The thread open and focused in front of the person, if any.
+    pub focused_thread: Option<u64>,
+    /// Messages from before this (seconds since the Unix epoch) are old news: when Cera began watching, or the
+    /// newest it notified of in an earlier run.
+    pub since: u64,
+}
+
+/// Why a message gets no notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quiet {
+    Old,
+    Read,
+    NotWatched,
+    Muted,
+    Focused,
+}
+
+/// Whether `arrival` is worth a notification under `watch`.
+pub fn worth(arrival: &Arrival, watch: &Watch) -> Result<(), Quiet> {
+    if arrival.time < watch.since {
+        Err(Quiet::Old)
+    } else if !arrival.unread {
+        Err(Quiet::Read)
+    } else if !arrival.places.iter().any(|place| watch.places.contains(place)) {
+        Err(Quiet::NotWatched)
+    } else if watch.muted_threads.contains(&arrival.thread) {
+        Err(Quiet::Muted)
+    } else if watch.focused_thread == Some(arrival.thread) {
+        Err(Quiet::Focused)
+    } else {
+        Ok(())
+    }
+}
+
+/// What the platform does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Posts a notification for one message.
+    Post { id: u64, from: String, subject: String },
+    /// Posts one notification for `ids`, newest first, replacing any summary of the account still shown.
+    Summary { ids: Vec<u64> },
+    /// Withdraws the notification for a message (or the summary, once none of its messages is worth one).
+    Withdraw { id: u64 },
+    WithdrawSummary,
+}
+
+/// One account's notifications: what is shown, so each look at the store says only what changed.
+#[derive(Clone, Debug, Default)]
+pub struct Notifications {
+    /// Shown alone, by message.
+    shown: BTreeSet<u64>,
+    /// Shown in the summary.
+    summarized: BTreeSet<u64>,
+    /// Every message already decided on, so a message is posted at most once, even after it is withdrawn.
+    decided: BTreeSet<u64>,
+}
+
+impl Notifications {
+    /// The changes for the account's watched places as the store has them now (`arrivals`, any order). A message
+    /// missing from `arrivals` is gone or moved out of every watched place.
+    pub fn update(&mut self, arrivals: &[Arrival], watch: &Watch) -> Vec<Change> {
+        let now: BTreeMap<u64, &Arrival> = arrivals.iter().map(|arrival| (arrival.id, arrival)).collect();
+        let still = |id: &u64| now.get(id).is_some_and(|arrival| worth(arrival, watch).is_ok());
+        let mut changes = Vec::new();
+
+        let gone: Vec<u64> = self.shown.iter().copied().filter(|id| !still(id)).collect();
+        for id in gone {
+            self.shown.remove(&id);
+            changes.push(Change::Withdraw { id });
+        }
+        let summary_before = self.summarized.len();
+        self.summarized.retain(still);
+        let summary_shrank = self.summarized.len() < summary_before;
+        if summary_shrank && self.summarized.is_empty() {
+            changes.push(Change::WithdrawSummary);
+        }
+
+        let mut new: Vec<&Arrival> = arrivals
+            .iter()
+            .filter(|arrival| !self.decided.contains(&arrival.id) && worth(arrival, watch).is_ok())
+            .collect();
+        // Everything seen now is decided, worth one or not: a message read and then marked unread again is not news.
+        self.decided.extend(arrivals.iter().filter(|arrival| arrival.time >= watch.since).map(|arrival| arrival.id));
+        new.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
+        let into_summary =
+            new.len() + self.shown.len() + self.summarized.len() > SUMMARY_FROM || (!self.summarized.is_empty() && !new.is_empty());
+        if into_summary {
+            // Into the summary, with whatever was shown alone, which the summary replaces.
+            for id in std::mem::take(&mut self.shown) {
+                changes.push(Change::Withdraw { id });
+                self.summarized.insert(id);
+            }
+            self.summarized.extend(new.iter().map(|arrival| arrival.id));
+        }
+        if into_summary || (summary_shrank && !self.summarized.is_empty()) {
+            let mut ids: Vec<u64> = self.summarized.iter().copied().collect();
+            ids.sort_by_key(|id| std::cmp::Reverse(now.get(id).map_or(0, |arrival| arrival.time)));
+            changes.push(Change::Summary { ids });
+        }
+        if !into_summary {
+            for arrival in new {
+                self.shown.insert(arrival.id);
+                changes.push(Change::Post { id: arrival.id, from: arrival.from.clone(), subject: arrival.subject.clone() });
+            }
+        }
+        changes
+    }
+
+    /// The newest time notified of, to keep as the next run's [`Watch::since`].
+    pub fn newest(&self, arrivals: &[Arrival]) -> Option<u64> {
+        arrivals.iter().filter(|arrival| self.decided.contains(&arrival.id)).map(|arrival| arrival.time).max()
+    }
+}
+
+impl OpenAccount {
+    /// The messages in `watch`'s places from its `since` on, as the store has them: no request to Proton. Called
+    /// again on each change to the store, its result goes to [`Notifications::update`].
+    pub async fn arrivals(&self, watch: &Watch) -> Result<Vec<Arrival>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let mut found: BTreeMap<u64, Arrival> = BTreeMap::new();
+        for &place in &watch.places {
+            // As the SDK's `Message::in_label`, from `since` on.
+            let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                         WHERE message_labels.local_label_id = ? AND messages.deleted = 0 AND messages.time >= ?";
+            let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(place)), Box::new(watch.since)];
+            for message in Message::find(query, params, &tether).await.map_err(sdk)? {
+                let Some(id) = message.local_id else { continue };
+                let arrival = found.entry(id.as_u64()).or_insert_with(|| Arrival {
+                    id: id.as_u64(),
+                    thread: message.local_conversation_id.map(|thread| thread.as_u64()).unwrap_or_default(),
+                    time: message.time.as_u64(),
+                    unread: message.unread,
+                    places: Vec::new(),
+                    from: message.sender.address.as_clear_text_str().to_owned(),
+                    subject: message.subject.clone(),
+                });
+                arrival.places.push(place);
+            }
+        }
+        Ok(found.into_values().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INBOX: u64 = 1;
+    const ARCHIVE: u64 = 6;
+
+    fn arrival(id: u64, time: u64) -> Arrival {
+        Arrival {
+            id,
+            thread: id,
+            time,
+            unread: true,
+            places: vec![INBOX],
+            from: format!("sender{id}@example.com"),
+            subject: format!("Message {id}"),
+        }
+    }
+
+    fn watch() -> Watch {
+        Watch { places: BTreeSet::from([INBOX]), since: 100, ..Watch::default() }
+    }
+
+    fn posted(changes: &[Change]) -> Vec<u64> {
+        changes.iter().filter_map(|change| if let Change::Post { id, .. } = change { Some(*id) } else { None }).collect()
+    }
+
+    #[test]
+    fn new_unread_mail_in_the_inbox_is_worth_one() {
+        assert_eq!(worth(&arrival(1, 100), &watch()), Ok(()));
+    }
+
+    #[test]
+    fn each_reason_to_stay_quiet() {
+        let watch = Watch { muted_threads: BTreeSet::from([7]), focused_thread: Some(8), ..watch() };
+        assert_eq!(worth(&arrival(1, 99), &watch), Err(Quiet::Old));
+        assert_eq!(worth(&Arrival { unread: false, ..arrival(1, 100) }, &watch), Err(Quiet::Read));
+        assert_eq!(worth(&Arrival { places: vec![ARCHIVE], ..arrival(1, 100) }, &watch), Err(Quiet::NotWatched));
+        assert_eq!(worth(&Arrival { thread: 7, ..arrival(1, 100) }, &watch), Err(Quiet::Muted));
+        assert_eq!(worth(&Arrival { thread: 8, ..arrival(1, 100) }, &watch), Err(Quiet::Focused));
+    }
+
+    #[test]
+    fn a_chosen_folder_counts_as_the_inbox_does() {
+        let watch = Watch { places: BTreeSet::from([INBOX, 42]), ..watch() };
+        assert_eq!(worth(&Arrival { places: vec![42], ..arrival(1, 100) }, &watch), Ok(()));
+    }
+
+    #[test]
+    fn a_message_is_posted_once_and_withdrawn_when_read_elsewhere() {
+        let mut notifications = Notifications::default();
+        let first = notifications.update(&[arrival(1, 100)], &watch());
+        assert_eq!(posted(&first), [1]);
+        assert_eq!(notifications.update(&[arrival(1, 100)], &watch()), []);
+
+        let read = Arrival { unread: false, ..arrival(1, 100) };
+        assert_eq!(notifications.update(&[read], &watch()), [Change::Withdraw { id: 1 }]);
+        // Marked unread again: not news.
+        assert_eq!(notifications.update(&[arrival(1, 100)], &watch()), []);
+    }
+
+    #[test]
+    fn moved_away_or_gone_withdraws_it() {
+        let mut notifications = Notifications::default();
+        notifications.update(&[arrival(1, 100), arrival(2, 101)], &watch());
+        let changes = notifications.update(&[arrival(2, 101)], &watch());
+        assert_eq!(changes, [Change::Withdraw { id: 1 }]);
+    }
+
+    #[test]
+    fn old_mail_when_watching_begins_is_quiet() {
+        let mut notifications = Notifications::default();
+        let changes = notifications.update(&[arrival(1, 50), arrival(2, 99)], &watch());
+        assert_eq!(changes, []);
+    }
+
+    #[test]
+    fn many_at_once_make_one_summary() {
+        let mut notifications = Notifications::default();
+        let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
+        let changes = notifications.update(&arrivals, &watch());
+        let newest_first: Vec<u64> = (1..=SUMMARY_FROM as u64 + 1).rev().collect();
+        assert_eq!(changes, [Change::Summary { ids: newest_first }]);
+    }
+
+    #[test]
+    fn mail_after_a_summary_joins_it_and_shown_ones_fold_in() {
+        let mut notifications = Notifications::default();
+        let mut arrivals = vec![arrival(1, 101)];
+        assert_eq!(posted(&notifications.update(&arrivals, &watch())), [1]);
+        arrivals.extend((2..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)));
+        let changes = notifications.update(&arrivals, &watch());
+        assert_eq!(changes[0], Change::Withdraw { id: 1 });
+        let Change::Summary { ids } = &changes[1] else { panic!("{changes:?}") };
+        assert_eq!(ids.len(), SUMMARY_FROM + 1);
+
+        arrivals.push(arrival(99, 300));
+        let changes = notifications.update(&arrivals, &watch());
+        let Change::Summary { ids } = &changes[0] else { panic!("{changes:?}") };
+        assert_eq!(ids[0], 99);
+    }
+
+    #[test]
+    fn a_summary_goes_once_all_its_mail_is_read() {
+        let mut notifications = Notifications::default();
+        let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
+        notifications.update(&arrivals, &watch());
+        let read: Vec<Arrival> = arrivals.iter().map(|arrival| Arrival { unread: false, ..arrival.clone() }).collect();
+        assert_eq!(notifications.update(&read, &watch()), [Change::WithdrawSummary]);
+    }
+
+    #[test]
+    fn a_summary_shrinks_as_its_mail_is_read() {
+        let mut notifications = Notifications::default();
+        let mut arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
+        notifications.update(&arrivals, &watch());
+        arrivals[0].unread = false;
+        let left: Vec<u64> = (2..=SUMMARY_FROM as u64 + 1).rev().collect();
+        assert_eq!(notifications.update(&arrivals, &watch()), [Change::Summary { ids: left }]);
+    }
+
+    #[test]
+    fn the_newest_notified_carries_to_the_next_run() {
+        let mut notifications = Notifications::default();
+        let arrivals = [arrival(1, 100), arrival(2, 150), arrival(3, 50)];
+        notifications.update(&arrivals, &watch());
+        assert_eq!(notifications.newest(&arrivals), Some(150));
+    }
+}
