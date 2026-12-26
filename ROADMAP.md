@@ -174,8 +174,11 @@ attachments are cleared when the core opens and closes.
   a label of type 2 on a contact's addresses, as the web app keeps them, each change one request and kept in the
   store at once; `can_edit_contact_groups` says whether the plan allows them, as the web app's `hasPaidMail`):
   tested against the fake; Proton refuses them for lab account A's free plan (2027, "Cannot edit contact groups"),
-  so not tried live (To check). Left: pictures in the window's fields, and Proton's web app showing a contact Cera
-  made (To check).
+  so not tried live (To check). A contact's picture the same day (`ContactPicture`: in the card as a `data:` URI,
+  written as the web app writes it, a JPEG the window has shrunk to 180 pixels a side; a remote one only named,
+  never loaded by a window; the picture left as it was keeps every PHOTO as written): tested, and made, kept
+  through a change and deleted for lab account A. Left: a remote picture shown through Proton's image proxy, and
+  Proton's web app showing a contact Cera made (To check).
 - `cera-dev` covering each, and contract tests against the lab accounts.
 - **Errors the windows can act on:** the core's errors say what happened (offline, signed out, rate limited, refused
   by Proton with its code, worth retrying), not `Sdk(String)`, so each window words them and the core retries only

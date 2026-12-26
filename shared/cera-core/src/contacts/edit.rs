@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::vcard::{self, Property};
-use super::{Birthday, PostalAddress};
+use super::{Birthday, ContactPicture, PostalAddress};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::problem::Problem;
@@ -33,6 +33,7 @@ pub struct ContactFields {
     pub phones: Vec<String>,
     pub addresses: Vec<PostalAddress>,
     pub birthday: Option<Birthday>,
+    pub picture: Option<ContactPicture>,
     pub organizations: Vec<String>,
     pub notes: Vec<String>,
 }
@@ -47,7 +48,7 @@ const SIGNED: [&str; 11] =
     ["PRODID", "FN", "UID", "EMAIL", "KEY", "X-PM-MIMETYPE", "X-PM-ENCRYPT", "X-PM-ENCRYPT-UNTRUSTED", "X-PM-SIGN", "X-PM-SCHEME", "X-PM-TLS"];
 
 /// The properties a contact's fields set; every other property is kept as it was.
-const SHOWN: [&str; 7] = ["FN", "EMAIL", "TEL", "ADR", "BDAY", "ORG", "NOTE"];
+const SHOWN: [&str; 8] = ["FN", "EMAIL", "TEL", "ADR", "BDAY", "PHOTO", "ORG", "NOTE"];
 
 impl OpenAccount {
     /// Creates a contact and gives its ID, once it is in the store.
@@ -215,6 +216,7 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     let old_phones: Vec<Property> = kept.iter().filter(|property| property.name == "TEL").cloned().collect();
     let old_addresses: Vec<Property> = kept.iter().filter(|property| property.name == "ADR").cloned().collect();
     let old_birthday = kept.iter().find(|property| property.name == "BDAY").cloned();
+    let old_pictures: Vec<Property> = kept.iter().filter(|property| property.name == "PHOTO").cloned().collect();
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let new_emails: Vec<&str> = fields.emails.iter().map(|email| email.trim()).filter(|email| !email.is_empty()).collect();
     let gone_groups: Vec<String> = old_emails
@@ -267,6 +269,16 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     if let Some(birthday) = fields.birthday.as_ref().filter(words) {
         let kept = old_birthday.filter(|old| Birthday::read(MaybeDateAndOrTime::from(old.unescaped())).as_ref() == Some(birthday));
         properties.push(kept.unwrap_or_else(|| birthday_property(birthday)));
+    }
+    // The picture shown is the card's first; left as it was, every picture the card has stays as written.
+    if let Some(picture) = &fields.picture {
+        let first = old_pictures.first().and_then(|old| url::Url::parse(&old.value).ok()).and_then(|url| ContactPicture::read(&url));
+        if first.as_ref() == Some(picture) {
+            properties.extend(old_pictures);
+        } else {
+            // A URI, written as it is: escaping its comma would break a `data:` one.
+            properties.push(Property { params: vec!["PREF=1".to_owned()], value: picture.uri(), ..Property::text(None, "PHOTO", "") });
+        }
     }
     for organization in fields.organizations.iter().filter(|text| !text.trim().is_empty()) {
         properties.push(Property::part(None, "ORG", organization.trim()));
@@ -370,6 +382,23 @@ mod tests {
         assert_eq!(birthday(Some(Birthday::Text("circa 1900, spring".to_owned()))), ["FN:Ada", "BDAY;VALUE=text:circa 1900\\, spring"]);
         assert_eq!(birthday(Some(Birthday::Text(" ".to_owned()))), ["FN:Ada"]);
         assert_eq!(birthday(None), ["FN:Ada"]);
+    }
+
+    #[test]
+    fn a_picture_is_written_as_a_uri_and_kept_while_it_stays() {
+        let kept = vcard::parse(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nPHOTO;PREF=1;MEDIATYPE=image/png:data:image/png;base64,iVBO\r\n\
+             PHOTO;PREF=2:https://example.com/ada.jpg\r\nEND:VCARD",
+        );
+        let with = |picture| ContactFields { picture, ..fields(&[]) };
+        let same = ContactPicture::Data { mime: "image/png".to_owned(), data: vec![0x89, 0x50, 0x4E] };
+        assert_eq!(
+            lines(&written(kept.clone(), &with(Some(same)))),
+            ["FN:Ada", "PHOTO;PREF=1;MEDIATYPE=image/png:data:image/png;base64,iVBO", "PHOTO;PREF=2:https://example.com/ada.jpg"]
+        );
+        let new = ContactPicture::Data { mime: "image/jpeg".to_owned(), data: vec![0xFF, 0xD8, 0xFF] };
+        assert_eq!(lines(&written(kept.clone(), &with(Some(new)))), ["FN:Ada", "PHOTO;PREF=1:data:image/jpeg;base64,/9j/"]);
+        assert_eq!(lines(&written(kept, &with(None))), ["FN:Ada"]);
     }
 
     #[test]

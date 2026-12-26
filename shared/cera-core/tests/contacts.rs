@@ -141,6 +141,8 @@ async fn a_contact_is_made_and_changed() {
             country: "United Kingdom".to_owned(),
         }],
         birthday: Some(Birthday::Date { year: Some(1815), month: 12, day: 10 }),
+        // Long enough that its line folds.
+        picture: Some(cera_core::contacts::ContactPicture::Data { mime: "image/jpeg".to_owned(), data: (0..=255).collect() }),
         organizations: vec!["Analytical Engines".to_owned()],
         notes: vec!["Met at the lab; likes numbers, mostly".to_owned()],
     };
@@ -162,8 +164,10 @@ async fn a_contact_is_made_and_changed() {
     assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
     assert_eq!(card.addresses, ada.addresses);
     assert_eq!(card.birthday, ada.birthday);
+    assert_eq!(card.picture, ada.picture, "the picture reads back as written");
     assert!(account.contacts().await.expect("the list").iter().any(|row| row.id == id && row.name == "Ada Lovelace"));
 
+    let ada_picture = ada.picture.clone();
     let mut addresses = ada.addresses.clone();
     addresses.push(PostalAddress { city: "Ockham".to_owned(), ..PostalAddress::default() });
     let changed = ContactFields {
@@ -180,6 +184,7 @@ async fn a_contact_is_made_and_changed() {
     // Proton's SDK reads them sorted.
     assert!(card.addresses.len() == 2 && addresses.iter().all(|address| card.addresses.contains(address)), "{:?}", card.addresses);
     assert_eq!(card.birthday, Some(Birthday::Date { year: None, month: 12, day: 10 }));
+    assert_eq!(card.picture, ada_picture, "the picture stays");
     assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
     let sent = kept.0.lock().expect("kept").clone();
     let signed = sent[0]["Data"].as_str().expect("the signed card");

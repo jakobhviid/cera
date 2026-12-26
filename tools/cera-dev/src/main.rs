@@ -75,7 +75,7 @@ usage:
   cera-dev contacts <account>   the account's contacts
   cera-dev contact <account> <id>
                                 one contact's card
-  cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD ...]
+  cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> ...]
                                 makes a contact
   cera-dev update-contact <account> <id> <name> [the same...]
                                 changes a contact's name and email addresses (and its postal addresses or
@@ -795,6 +795,11 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
         Some(cera_core::contacts::Birthday::Text(text)) => println!("Birthday: {text}"),
         None => {}
     }
+    match &card.picture {
+        Some(cera_core::contacts::ContactPicture::Data { mime, data }) => println!("Picture: {mime}, {} bytes", data.len()),
+        Some(cera_core::contacts::ContactPicture::Remote(url)) => println!("Picture: {url}"),
+        None => {}
+    }
     Ok(())
 }
 
@@ -809,7 +814,14 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
     let mut fields = ContactFields { name: name.to_owned(), ..Default::default() };
     let mut addresses = Vec::new();
     let mut birthday = None;
+    let mut picture = None;
     for &arg in rest {
+        if let Some(path) = arg.strip_prefix("photo:") {
+            // As given: a window shrinks it to 180 pixels a side first, as the web app does.
+            let data = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+            picture = Some(cera_core::contacts::ContactPicture::Data { mime: "image/jpeg".to_owned(), data });
+            continue;
+        }
         if let Some(address) = arg.strip_prefix("adr:") {
             let mut parts = address.split('|').map(str::to_owned);
             let mut part = || parts.next().unwrap_or_default();
@@ -842,6 +854,7 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
         None => {
             fields.addresses = addresses;
             fields.birthday = birthday;
+            fields.picture = picture;
             println!("{}", account.create_contact(&fields).await.map_err(|error| error.to_string())?);
         }
         Some(id) => {
@@ -851,6 +864,7 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
             fields.notes = card.notes;
             fields.addresses = if addresses.is_empty() { card.addresses } else { addresses };
             fields.birthday = birthday.or(card.birthday);
+            fields.picture = picture.or(card.picture);
             account.update_contact(id, &fields).await.map_err(|error| error.to_string())?;
         }
     }

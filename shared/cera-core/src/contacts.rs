@@ -40,8 +40,64 @@ pub struct ContactCard {
     /// In the order Proton's SDK sorts them, by street first.
     pub addresses: Vec<PostalAddress>,
     pub birthday: Option<Birthday>,
+    pub picture: Option<ContactPicture>,
     pub organizations: Vec<String>,
     pub notes: Vec<String>,
+}
+
+/// A contact's picture, as the card holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContactPicture {
+    /// In the card: what the web app writes, a JPEG of at most 180 pixels a side (`CONTACT_IMG_SIZE`). A window
+    /// shrinks a picture the person chooses to that with the platform's own image code before giving it here.
+    Data { mime: String, data: Vec<u8> },
+    /// On the web, as another client may write it. A window never loads it itself: it would tell the site who looks.
+    Remote(String),
+}
+
+impl ContactPicture {
+    /// A picture's URI as the SDK reads it (`data:` or `http(s):`, the only kinds it keeps).
+    pub(crate) fn read(url: &url::Url) -> Option<Self> {
+        use base64::Engine as _;
+        if !url.scheme().eq_ignore_ascii_case("data") {
+            return Some(Self::Remote(url.to_string()));
+        }
+        let (head, payload) = url.path().split_once(',')?;
+        let mime = head.strip_suffix(";base64")?;
+        let payload = percent_decoded(payload);
+        let data = base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()?;
+        Some(Self::Data { mime: if mime.is_empty() { "image/jpeg".to_owned() } else { mime.to_owned() }, data })
+    }
+
+    /// The picture as a card's PHOTO value.
+    pub(crate) fn uri(&self) -> String {
+        use base64::Engine as _;
+        match self {
+            Self::Data { mime, data } => format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data)),
+            Self::Remote(url) => url.clone(),
+        }
+    }
+}
+
+/// `text` with `%XX` escapes decoded, as a URL's path may carry a data URI's payload.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = |byte: u8| (byte as char).to_digit(16);
+        match (bytes[at], bytes.get(at + 1).copied().and_then(hex), bytes.get(at + 2).copied().and_then(hex)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(u8::try_from(high * 16 + low).unwrap_or_default());
+                at += 3;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A postal address, in the parts Proton's contact window shows (vCard ADR, less the post box and the extended
@@ -186,6 +242,7 @@ fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
                 country: address.country.unwrap_or_default(),
             })),
             ContactField::Birthday(birthday) => card.birthday = Birthday::read(birthday),
+            ContactField::Photos(photos) => card.picture = photos.first().and_then(ContactPicture::read),
             ContactField::Organizations(organizations) => card.organizations.extend(organizations),
             ContactField::Notes(notes) => card.notes.extend(notes),
             _ => {}
