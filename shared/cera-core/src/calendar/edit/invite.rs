@@ -46,7 +46,7 @@ pub(super) fn has_attendees(raw: &Value) -> bool {
     raw.get("Attendees").and_then(Value::as_array).is_some_and(|all| !all.is_empty())
 }
 
-fn email_of(address: &ical::CalAddress) -> Option<String> {
+pub(super) fn email_of(address: &ical::CalAddress) -> Option<String> {
     match address {
         ical::CalAddress::Email(email) => Some(email.value().as_str().to_owned()),
         ical::CalAddress::Url(_) => None,
@@ -361,7 +361,7 @@ impl OpenAccount {
     }
 
     /// The person's address the calendar belongs to, which organizes its events and sends their mail.
-    async fn organizer(&self, bootstrap: &CalendarBootstrap) -> Result<Organizer, MailError> {
+    pub(super) async fn organizer(&self, bootstrap: &CalendarBootstrap) -> Result<Organizer, MailError> {
         let id = bootstrap.member().address_id.clone();
         let tether = self.context().user_stash().connection();
         let address = Address::find_by_remote_id(id, &tether)
@@ -481,7 +481,7 @@ impl OpenAccount {
 }
 
 /// The address that organizes.
-struct Organizer {
+pub(super) struct Organizer {
     email: String,
     name: String,
 }
@@ -493,7 +493,7 @@ impl Organizer {
         ical::Organizer::from(ical::EmailAddress::from(self.email.clone())).with_cn(cn)
     }
 
-    fn organizes(&self, event: &ical::VEvent) -> bool {
+    pub(super) fn organizes(&self, event: &ical::VEvent) -> bool {
         event
             .organizer
             .as_ref()

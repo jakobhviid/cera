@@ -8,8 +8,10 @@
 //! from its invitation (`crate::invitations`), not changed here.
 
 mod invite;
+mod reply;
 mod series;
 pub use series::Occurrences;
+pub use reply::{Reply, ReplyState};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;

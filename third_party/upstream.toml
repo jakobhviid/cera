@@ -203,3 +203,13 @@ paths = [
     "applications/calendar/src/app/containers/calendar/eventActions/getSaveEventActionsHelpers.ts",
     "applications/calendar/src/app/containers/calendar/eventActions/getRecurringSaveType.ts",
 ]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/edit/reply.rs"
+source = "webclients"
+how = "ported"
+# An outside attendee's answer by mail, applied by the organizer's client.
+paths = [
+    "applications/mail/src/app/helpers/calendar/inviteApi.ts",
+    "applications/mail/src/app/helpers/calendar/invite.ts",
+]

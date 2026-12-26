@@ -20,6 +20,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 const CALENDAR: &str = "cal1";
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The calendar's bootstrap: a new calendar key, its passphrase for the test account's address.
 fn bootstrap() -> CalendarBootstrap {
@@ -63,7 +64,11 @@ fn bootstrap() -> CalendarBootstrap {
 }
 
 async fn calendar() -> FakeProton {
-    let fake = FakeProton::new().await;
+    calendar_on(FakeProton::new().await).await
+}
+
+/// `fake` with the test calendar: its bootstrap, its change log, and Proton taking a change to it.
+async fn calendar_on(fake: FakeProton) -> FakeProton {
     let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
     answer["Code"] = json!(1000);
     Mock::given(method("GET"))
@@ -793,16 +798,12 @@ async fn reminders_come_from_protons_alarms() {
     assert!(account.reminders(&calendars, now, day).await.expect("after").is_empty(), "deleted");
 }
 
-/// An event with attendees is made as the web calendar makes one: the event alone first, then the invitation mailed
-/// to each (with the event's shared ID and session key), then the attendees added with their tokens, the session key
-/// sealed to the Proton attendee's key alone. Taking one off mails them a cancellation and tells Proton; deleting
-/// the event mails the rest a cancellation first.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_event_with_attendees_goes_with_its_invitations() {
-    use cera_core::calendar::Invitee;
+/// Proton and the attendees' keys as an event with attendees needs them: the change made answered with the event as
+/// Proton keeps it, canonical addresses, zones, the mail sent; a Proton attendee (the SDK's other test user) and
+/// an outside one (`someone@example.com`). Gives the made event's key packet, once it is made.
+async fn invitations(fake: &FakeProton) -> std::sync::Arc<std::sync::Mutex<Value>> {
     use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
     const OUTSIDE: &str = "someone@example.com";
-    let fake = calendar().await;
     let packet = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
     let kept_packet = packet.clone();
     Mock::given(method("PUT"))
@@ -867,6 +868,20 @@ async fn an_event_with_attendees_goes_with_its_invitations() {
         },
     )
     .await;
+    packet
+}
+
+/// An event with attendees is made as the web calendar makes one: the event alone first, then the invitation mailed
+/// to each (with the event's shared ID and session key), then the attendees added with their tokens, the session key
+/// sealed to the Proton attendee's key alone. Taking one off mails them a cancellation and tells Proton; deleting
+/// the event mails the rest a cancellation first.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_with_attendees_goes_with_its_invitations() {
+    use cera_core::calendar::Invitee;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    const OUTSIDE: &str = "someone@example.com";
+    let fake = calendar().await;
+    let packet = invitations(&fake).await;
     let (_core, account) = fake.sign_in().await;
 
     let invited = EventFields {
@@ -938,6 +953,157 @@ async fn an_event_with_attendees_goes_with_its_invitations() {
     let last: Value = mails[2].body_json().expect("JSON");
     assert_eq!(last["Message"]["ToList"].as_array().expect("to").len(), 2, "the event as Proton still gave it");
     assert!(sent(&fake, 3).await["Events"][0].get("DeletionReason").is_some());
+}
+
+/// The `invite.ics` of an attendee's answer by mail, for the next test.
+struct Ics(String);
+
+impl mail_crypto_inbox::attachment::EncryptableAttachment for Ics {
+    fn attachment_data(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+/// `ics` sealed to the test account's address key, as a sender seals an attachment.
+fn sealed_ics<P: mail_crypto_inbox::proton_crypto::crypto::PGPProviderSync>(
+    pgp: &P,
+    ics: &str,
+) -> mail_crypto_inbox::attachment::EncryptedAttachment {
+    use mail_crypto_inbox::attachment::EncryptableAttachment as _;
+    use mail_crypto_inbox::proton_crypto_account::keys::UnlockedAddressKeys;
+    let user = &message_body_test_user_info().keys.0[0];
+    let user_key = LocalUserKey { private_key: user.private_key.clone() }
+        .unlock_and_assign_key_id(pgp, user.id.clone(), &message_body_test_user_secret().0)
+        .expect("the user key");
+    let key = &message_body_test_addresses()[0].keys.0[0];
+    let address_key = LocalAddressKey {
+        private_key: key.private_key.clone(),
+        token: key.token.clone(),
+        signature: key.signature.clone(),
+        flags: key.flags.unwrap_or_default(),
+        primary: key.primary,
+    }
+    .unlock_and_assign_key_id(pgp, key.id.clone(), &user_key)
+    .expect("the address key");
+    let keys: UnlockedAddressKeys<P> = UnlockedAddressKeys::from(address_key);
+    Ics(ics.to_owned()).attachment_encrypt_and_sign(pgp, &keys.primary_for_mail().expect("a primary key")).expect("sealed")
+}
+
+/// The test account's simple message carrying `ics` as its calendar attachment, sealed to the account's address key.
+fn mail_with_ics(ics: &str) -> mail_api::services::proton::response_data::Message {
+    use mail_api::services::proton::prelude::{
+        AttachmentId, AttachmentMetadata, ContentDisposition, Disposition, MessageAttachment, MessageAttachmentHeaders,
+    };
+    use mail_crypto_inbox::attachment::KeyPackets;
+    let sealed = sealed_ics(&new_pgp_provider(), ics);
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.subject = "Accepted: Planning".into();
+    message.metadata.attachments_metadata = vec![AttachmentMetadata {
+        id: AttachmentId::from(ICS_ATTACHMENT),
+        size: 0,
+        name: "invite.ics".into(),
+        mime_type: "text/calendar".into(),
+        disposition: Disposition::Attachment,
+    }];
+    message.body.attachments = vec![MessageAttachment {
+        id: AttachmentId::from(ICS_ATTACHMENT),
+        disposition: Disposition::Attachment,
+        enc_signature: None,
+        headers: MessageAttachmentHeaders {
+            content_disposition: ContentDisposition::One("attachment".into()),
+            content_id: None,
+            content_transfer_encoding: None,
+            image_height: None,
+            image_width: None,
+        },
+        key_packets: KeyPackets::new_from_bytes(&sealed.metadata.key_packets),
+        mime_type: "text/calendar".into(),
+        name: "invite.ics".into(),
+        signature: None,
+        size: 0,
+    }];
+    ICS_DATA.with(|data| *data.borrow_mut() = sealed.data);
+    message
+}
+
+const ICS_ATTACHMENT: &str = "ics-1";
+
+thread_local! {
+    static ICS_DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// An outside attendee's answer by mail to an event the person organizes is put into the event, as the web mail
+/// app does when the organizer opens it: the attendee's answer at Proton, with the time of the answer; read again,
+/// it changes nothing, since the event holds it already.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
+    use cera_core::calendar::{Invitee, ReplyState};
+    use cera_core::invitations::Answer;
+    use mail_common::datatypes::SystemLabelId as _;
+    use mail_core_api::services::proton::LabelId;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    const OUTSIDE: &str = "someone@example.com";
+    let organizer = message_body_test_addresses()[0].email.clone();
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\n\
+         UID:planning@example.com\r\nDTSTAMP:20261227T090000Z\r\nDTSTART:20261228T090000Z\r\n\
+         DTEND:20261228T100000Z\r\nSEQUENCE:0\r\nSUMMARY:Planning\r\nORGANIZER:mailto:{organizer}\r\n\
+         ATTENDEE;CN=Someone;PARTSTAT=ACCEPTED:mailto:{OUTSIDE}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let message = mail_with_ics(&ics);
+    let params = mail_common::test_utils::init::Params {
+        message_count: vec![mail_api::services::proton::response_data::MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
+        ..mail_common::test_utils::message_body::message_body_test_params()
+    };
+    let fake = calendar_on(FakeProton::with(params).await).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    fake.proton.mock_get_attachment_data(ICS_ATTACHMENT.into(), ICS_DATA.with(|data| data.borrow().clone()), 1).await;
+    let packet = invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let invited = EventFields {
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new(OUTSIDE)],
+        ..fields("Planning", 10, 11)
+    };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let stored = kept_event(&sent(&fake, 1).await["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    let outside = stored["Attendees"][1]["ID"].as_str().expect("an attendee ID").to_owned();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [stored] })))
+        .up_to_n_times(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1/attendees/{outside}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let reply = account.apply_reply(inbox[0].id).await.expect("read").expect("an answer");
+    assert_eq!(reply.state, ReplyState::Applied);
+    assert_eq!((reply.title.as_str(), reply.from.email.as_str(), reply.answer), ("Planning", OUTSIDE, Some(Answer::Yes)));
+    let put = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/ev1/attendees/{outside}")).await;
+    assert_eq!(put.len(), 1);
+    let body: Value = put[0].body_json().expect("JSON");
+    assert_eq!((body["Status"].clone(), body["UpdateTime"].clone()), (json!(3), json!(1_798_362_000)));
+
+    // Opened again, Proton holding the answer: nothing to do.
+    let mut answered = stored.clone();
+    answered["Attendees"][1]["Status"] = json!(3);
+    answered["Attendees"][1]["UpdateTime"] = json!(1_798_362_000);
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [answered] })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let again = account.apply_reply(inbox[0].id).await.expect("read").expect("an answer");
+    assert_eq!(again.state, ReplyState::Known);
+    assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/ev1/attendees/{outside}")).await.len(), 1);
 }
 
 /// A person's first calendar is made as the web calendar makes it: for their address, in one of Proton's colours,

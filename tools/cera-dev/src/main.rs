@@ -92,6 +92,8 @@ usage:
                                 the invitation or event reminder a message holds, if any
   cera-dev answer-invitation <account> <message> yes|maybe|no
                                 answers the invitation in a message (mails the organizer)
+  cera-dev apply-reply <account> <message>
+                                puts an attendee's answer by mail into the event you organize
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
@@ -257,6 +259,10 @@ fn main() -> ExitCode {
         },
         ["invitation", account, id] => match id.parse() {
             Ok(id) => run(invitation(account, id, None)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["apply-reply", account, id] => match id.parse() {
+            Ok(id) => run(apply_reply(account, id)),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["answer-invitation", account, id, answer] => {
@@ -546,6 +552,16 @@ async fn open_message(which: &str, id: u64, remote: bool) -> Result<(), String> 
     println!("Quote left out: {}; tracking parameters removed: {}", opened.quote_hidden, opened.trackers_removed);
     println!();
     println!("{}", opened.html);
+    Ok(())
+}
+
+async fn apply_reply(which: &str, id: u64) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    match account.apply_reply(id).await.map_err(|error| error.to_string())? {
+        None => println!("No answer to an event in message {id}."),
+        Some(reply) => println!("{}: {} answered {:?}: {:?}", reply.title, reply.from.email, reply.answer, reply.state),
+    }
     Ok(())
 }
 

@@ -212,9 +212,12 @@ attachments are cleared when the core opens and closes.
   calendar strikes it through) until B removed it. To check: the web calendar showing the event with its attendees.
   Removing an invitation the person had said yes or maybe to declines it first, as the web calendar does (a
   `METHOD:REPLY` to the organizer, then the answer at Proton): tried live (B said yes, then removed it; A got the
-  decline and read B's no). Left: one occurrence of a series with attendees (refused, as the web
-  calendar changes such a series as a whole), an outside attendee's answer by mail (`REPLY`, applied by the
-  organizer's client), moving an event with attendees (refused, as the web calendar refuses it).
+  decline and read B's no). An outside attendee's answer by mail (`METHOD:REPLY`) applied when the organizer opens
+  it, as the web mail app does (`apply_reply`, `cera-dev apply-reply`: the answer on their attendee at Proton with
+  the reply's DTSTAMP; not for a later answer held already, another SEQUENCE, one occurrence, or a Proton account's
+  reply, which Proton applied): tested against the fake. To check: live, which needs a mail account outside Proton
+  to answer from. Left: one occurrence of a series with attendees (refused, as the web
+  calendar changes such a series as a whole), moving an event with attendees (refused, as the web calendar refuses it).
   Calendars made the same day (`create_calendar`, `create_first_calendar`, as the web calendar: the calendar for the
   person's first address, then its key given to Proton apart, a new key locked with a random passphrase signed with
   the address's key and encrypted to it in a data and a key packet; a person's first named "My calendar" in one of

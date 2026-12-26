@@ -400,7 +400,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   to those added and a cancellation to those taken off; a new time asks everyone again; deleting mails a
   cancellation first. The mails go through the SDK's direct send (`send_ics`, patch 0012), one lookup of each
   attendee's keys serving the mail and the session key. Proton applies a Proton attendee's answer to the
-  organizer's event itself.
+  organizer's event itself; an outside attendee's (`METHOD:REPLY`) the organizer's client applies when the mail is
+  opened, as the web mail app does (`apply_reply`, `reply`): the answer put on their attendee at Proton with the
+  reply's DTSTAMP, unless the event holds a later one, the reply is to another version (SEQUENCE) or to one
+  occurrence, or it came from a Proton account.
 - **Calendars made** as the web calendar makes them (`cera_core::calendar`, `setup`): the calendar for one of the
   person's addresses, then its key given to Proton apart (a new key locked with a random passphrase, the passphrase
   signed with the address's key and encrypted to it). A person with none gets their first as the web calendar makes

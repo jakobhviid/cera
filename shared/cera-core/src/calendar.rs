@@ -23,7 +23,7 @@ mod poll;
 mod reminders;
 mod setup;
 mod store;
-pub use edit::{EventFields, Invitee, Occurrences, Reminder, When};
+pub use edit::{EventFields, Invitee, Occurrences, Reminder, Reply, ReplyState, When};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
