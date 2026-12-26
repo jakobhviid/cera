@@ -98,8 +98,10 @@ fn kept(sent: &Value, key_packet: &Value) -> Value {
             card
         }).collect()
     };
+    let signed = event["SharedEventContent"][0]["Data"].as_str().unwrap_or_default();
+    let uid = signed.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim();
     json!({
-        "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null,
+        "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null, "UID": uid, "SharedEventID": "shared-ev1",
         "SharedEvents": authored(&event["SharedEventContent"]),
         "CalendarEvents": authored(&event["CalendarEventContent"]),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
@@ -272,4 +274,64 @@ async fn the_mocks_fit_protons_recorded_answers() {
     let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
     fits("calendar-events", json!({ "Code": 1000, "Events": [event], "More": 0 }));
     fits("calendar-event", json!({ "Code": 1000, "Event": event }));
+}
+
+/// An event moved to another calendar is made there from the same event, its key sealed to that calendar's key so
+/// it reads back there, Proton told where it came from; then deleted from the first as moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_moves_to_another_calendar() {
+    const OTHER: &str = "cal2";
+    let fake = calendar().await;
+    let mut other = serde_json::to_value(bootstrap()).expect("JSON");
+    other["Code"] = json!(1000);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{OTHER}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(other))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{OTHER}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            "Responses": [{ "Index": 0, "Response": { "Code": 1000, "Event": { "ID": "ev2" } } }],
+        })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": first })))
+        .mount(fake.server())
+        .await;
+
+    let moved = account.move_event(CALENDAR, "ev1", OTHER).await.expect("moved");
+    assert_eq!(moved, "ev2");
+    let there: Value = fake.requests("PUT", &format!("/calendar/v1/{OTHER}/events/sync")).await[0].body_json().expect("JSON");
+    let item = &there["Events"][0];
+    assert!(item.get("ID").is_none(), "made anew in the other calendar");
+    assert_eq!(item["Event"]["SourceCalendarID"], CALENDAR);
+    assert!(first["UID"].as_str().is_some_and(|uid| uid.ends_with("@proton.me")), "{first}");
+    assert_eq!(item["Event"]["UID"], first["UID"]);
+    assert_eq!(item["Event"]["SharedEventID"], "shared-ev1");
+    let gone = sent(&fake, 1).await;
+    assert_eq!(gone["Events"][0], json!({ "ID": "ev1", "DeletionReason": 1 }));
+
+    // It reads back in the other calendar, with that calendar's key.
+    let mut second = kept(&there, &item["Event"]["SharedKeyPacket"]);
+    second["ID"] = json!("ev2");
+    second["CalendarID"] = json!(OTHER);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{OTHER}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [second], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    let week = at(0).checked_add(jiff::Span::new().days(7)).expect("a week");
+    let read = account.occurrences(OTHER, &at(0), &week).await.expect("read in the other calendar");
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].summary, "Lab review");
 }

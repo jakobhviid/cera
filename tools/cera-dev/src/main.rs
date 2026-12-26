@@ -71,6 +71,8 @@ usage:
                                 changes an event the same way
   cera-dev delete-event <account> <calendar> <event>
                                 deletes an event
+  cera-dev move-event <account> <calendar> <event> <to calendar>
+                                moves an event to another calendar, and prints its ID there
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts
   cera-dev contact <account> <id>
@@ -169,6 +171,7 @@ fn main() -> ExitCode {
             run(create_event(account, calendar, Some(event), title, start, end, None, None))
         }
         ["delete-event", account, calendar, event] => run(delete_event(account, calendar, event)),
+        ["move-event", account, calendar, event, to] => run(move_event(account, calendar, event, to)),
         ["senders", account] => run(senders(account)),
         ["contract", account] => run(contract(account, false)),
         ["contract", account, "record"] => run(contract(account, true)),
@@ -759,6 +762,13 @@ async fn senders(which: &str) -> Result<(), String> {
             println!("{}  {}", sender.email, sender.name);
         }
     }
+    Ok(())
+}
+
+async fn move_event(which: &str, calendar: &str, event: &str, to: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    println!("{}", account.move_event(calendar, event, to).await.map_err(|error| error.to_string())?);
     Ok(())
 }
 

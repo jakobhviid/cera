@@ -197,6 +197,62 @@ impl OpenAccount {
         Ok(())
     }
 
+    /// Moves the event `event_id` from the calendar `from` to the calendar `to`, as the web calendar does
+    /// (`getSaveSingleEventActions`, `isSwitchCalendar`): made in `to` from the same event (its UID, its session key
+    /// sealed anew to `to`'s key, Proton told where it came from), then deleted from `from` as moved. Gives its ID
+    /// in `to`. An event with attendees is refused, as the web calendar refuses it while inviting.
+    pub async fn move_event(&self, from: &str, event_id: &str, to: &str) -> Result<String, MailError> {
+        if from == to {
+            return Ok(event_id.to_owned());
+        }
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let old_bootstrap = self.bootstrap(from).await?;
+        let old_keys = Keys::unlock(self, &pgp, &old_bootstrap).await?;
+        let raw = self.calendar_get(&format!("/calendar/v1/{from}/events/{event_id}")).await?;
+        let raw = raw.get("Event").cloned().unwrap_or(Value::Null);
+        let old: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+        let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
+            return Err(MailError::Unsupported("moving an event with attendees"));
+        };
+        let previous = old_keys.decrypt(self, &pgp, &old_bootstrap, &old).await?;
+        if !previous.attendees.is_empty() {
+            return Err(MailError::Unsupported("moving an event with attendees"));
+        }
+        let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
+        let session_key =
+            pgp.new_decryptor().with_decryption_key(&old_keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
+
+        let new_bootstrap = self.bootstrap(to).await?;
+        let new_keys = Keys::unlock(self, &pgp, &new_bootstrap).await?;
+        let key_packet =
+            pgp.new_encryptor().with_encryption_key(&new_keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
+        let mut event = previous.clone();
+        // As `withUpdatedDtstamp`: the same version of the event, stamped anew.
+        event.dtstamp = Some(now_stamp()?);
+        let mut body = Sealer::new(&pgp, &new_keys, session_key)?.parts(&event)?;
+        body["Permissions"] = json!(PERMISSIONS);
+        body["IsOrganizer"] = json!(1);
+        body["IsBreakingChange"] = json!(0);
+        body["IsPersonalSingleEdit"] = json!(raw.get("IsPersonalSingleEdit").and_then(Value::as_bool).unwrap_or(false));
+        body["Notifications"] = raw.get("Notifications").cloned().unwrap_or(Value::Null);
+        body["Color"] = raw.get("Color").cloned().unwrap_or(Value::Null);
+        body["VideoConferencingData"] = Value::Null;
+        body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
+        body["SourceCalendarID"] = json!(from);
+        body["UID"] = raw.get("UID").cloned().unwrap_or_else(|| json!(uid_text(&event)));
+        body["SharedEventID"] = raw.get("SharedEventID").cloned().unwrap_or(Value::Null);
+        let answer = self.sync(to, &new_bootstrap, json!({ "Event": body })).await?;
+        let moved = answer
+            .as_ref()
+            .and_then(|answer| answer.event.as_ref())
+            .and_then(|event| event["ID"].as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| MailError::Sdk("Proton moved the event but did not say its ID".to_owned()))?;
+        // `DELETION_REASON.CHANGE_CALENDAR`.
+        self.sync(from, &old_bootstrap, json!({ "ID": event_id, "DeletionReason": 1 })).await?;
+        Ok(moved)
+    }
+
     /// Deletes the event `event_id`, every occurrence of it.
     pub async fn delete_event(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
         let bootstrap = self.bootstrap(calendar_id).await?;
@@ -325,6 +381,10 @@ fn when(event: &ical::VEvent) -> Result<When, MailError> {
 }
 
 /// A new event's UID, as the web calendar makes one (`packages/calendar/helper.ts`): 21 random bytes.
+fn uid_text(event: &ical::VEvent) -> String {
+    event.uid.as_ref().map(|uid| uid.value.as_str().to_owned()).unwrap_or_default()
+}
+
 fn new_uid() -> String {
     let random = generate_secure_random_bytes::<21>();
     format!("{}@proton.me", base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(random))

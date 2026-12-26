@@ -156,7 +156,10 @@ attachments are cleared when the core opens and closes.
   fields for an edit window (`OpenAccount::event`), its repetition (an RRULE, read as Proton's iCal crate reads it;
   a new rule drops the old rule's exceptions) and its own reminders or the calendar's (`Reminder`, sent as the web
   calendar's `Notifications`), the same day: tested, and a weekly event with two reminders made, read back and
-  deleted for lab account A. Left: events with attendees (through invitations), moving an event to another calendar,
+  deleted for lab account A. Moving an event to another calendar the same day (`move_event`, as the web calendar's
+  calendar switch: made in the new calendar from the same event, its session key sealed to that calendar's key and
+  Proton told its source, then deleted from the old one as moved; tested, reading back in the new calendar; lab
+  account A has one calendar, so not tried live: To check). Left: events with attendees (through invitations),
   changing one occurrence of a series, and the queued, at-once form through the store.
 - `cera-contacts`: creating and editing.
   The core's part done (2026-12-26, `cera_core::contacts`): the list from the SDK's store (`contacts`), one
@@ -284,6 +287,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
   answers' shape is assumed from the web app, which reads none of it.
 - An event Cera made, in Proton's web calendar (lab account A): that it shows and edits as one the web calendar made.
+- Moving an event between calendars against Proton (`cera-dev move-event`): lab account A needs a second calendar,
+  made in Proton's web calendar.
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.
