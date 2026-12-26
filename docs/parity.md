@@ -31,11 +31,11 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 150 | 144 |
+| Designed | 151 | 145 |
 | Not built | 2 | 9 |
 | N/A | 6 | 12 |
 
-Of the 165 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 67 **on purpose**, 2
+Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 68 **on purpose**, 2
 wait on a check, and 87 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -62,6 +62,7 @@ wait on a check, and 87 are the same on both. No gaps.
 | Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Designed | Designed | |
 | Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Designed | Designed | |
 | Go To's message mode (search mail from any window) | Designed | Designed | |
+| A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Designed | Designed | on purpose: a `GtkSearchEntry` over the list on GNOME; the toolbar's search field on the Mac |
 | Move to… and Label As… as searchable pickers | Designed | Designed | |
 | The next message selected after a triage action (Next, Previous, Back to the List) | Designed | Designed | |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |

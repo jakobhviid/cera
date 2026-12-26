@@ -159,8 +159,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 ### The list
 
-- **Header:** the place as title, the unread count (or "All Accounts" when merged) under it; New Message; Search; a
-  **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
+- **Header:** the place as title, the unread count (or "All Accounts" when merged) under it; New Message; the search
+  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account; Sort Newest First or Oldest First), shown as
   active while it hides anything.
 - **A row:** sender (recipients in Sent and Drafts), time at the end in the desktop's clock format (GNOME's
   setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac), subject; the account label with two or more
@@ -233,15 +233,28 @@ default, remembered per window.
 
 ### Search
 
-Proton's server search over sender, subject and dates; bodies only with the local encrypted index on (Settings,
-Privacy). Without it the first result row says "Searching subjects and senders. Search message content in
-Settings." Filters as tokens: From, To, Subject, Label, Folder, Has Attachment, Date, Account; scope "All Mailboxes"
-or the current place. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
-conversation at the message. Go To's message mode (⇧⌘K, Ctrl+Shift+K) is the same search from any window, as Vox
-Nubis's.
-- **On GNOME:** GNOME's pattern: a search button and a `GtkSearchBar` that slides in (the button or Ctrl+Alt+F; a
-  letter typed in the list opens Go To, as Vox Nubis's); the tokens as a filter menu beside the entry.
-- **On the Mac:** Mail's permanent toolbar field with suggested tokens and Mail's scope bar.
+**Always in sight** (maintainer, 2026-12-26): every window shows a search field, so nobody has to know a key to find
+search. In Mail it sits over the message list; in Calendar and Contacts in the same place over their list or grid.
+
+- **Typing in it shows Go To's message mode under the field** (Vox Nubis's engine, Mail's habit of suggestions under
+  its field): people, subjects, folders and labels, and the filters as tokens (From, To, Subject, Label, Folder, Has
+  Attachment, Date, Account), local results at once, Proton's below. A suggestion picked goes there.
+- **Return shows all the results in the list,** with the scope "All Mailboxes" or the current place, so they can be
+  triaged as any list is (select all, archive, label). Escape or the field's clear button gives the place back.
+- **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K focuses Mail's field when Mail is in front, and opens Go To's
+  message mode from Calendar and Contacts, as Vox Nubis's does; ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
+  letter typed in a list opens Go To, as Vox Nubis's.
+- Proton's server search over sender, subject and dates; bodies only with the local encrypted index on (Settings,
+  Privacy). Without it the first result row says "Searching subjects and senders. Search message content in
+  Settings." "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the conversation at
+  the message.
+- **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
+  people and filters the list as one types.
+- **On GNOME:** a `GtkSearchEntry` always shown at the top of the list's pane (as GNOME Settings and Files keep
+  theirs in view), placeholder "Search Mail", its key in the tooltip; the suggestions in a popover under it. Not a
+  hidden `GtkSearchBar`: search must be seen. When the window folds to one pane the field stays at the list's top.
+- **On the Mac:** Mail's permanent toolbar search field, with its suggestions and tokens under it and Mail's scope
+  bar over the results; Calendar.app's and Contacts.app's fields in the same place.
 
 ## The composer
 
