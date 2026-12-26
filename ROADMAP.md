@@ -455,5 +455,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`
   apart, a third reconciles them into DESIGN.md and `docs/parity.md`, and the questions of taste come to the
   maintainer. Direction: on the Mac, Apple's Calendar and Contacts mirrored, Mail modern and open; GNOME native, the
-  Mac's way where GNOME has none; every feature on both.
+  Mac's way where GNOME has none; every feature on both. Reconciled the same day (DESIGN.md, docs/parity.md).
+  Settled by the maintainer then: no single-letter keys; Go To is Vox Nubis's palette with commands on the selection,
+  Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Waiting for the
+  maintainer: Writing Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes later, an event's line naming its
+  message, quick entry's languages, the Mac's Dock icon staying, "Groups" over "Lists".
 - Whether to tell Proton about Cera before the first release.

@@ -30,12 +30,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 7 | 0 |
-| Designed | 147 | 141 |
+| Designed | 152 | 146 |
 | Not built | 1 | 8 |
 | N/A | 6 | 12 |
 
-Of the 161 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 66 **on purpose**, 5
-wait on a check or a decision for the maintainer, and 82 are the same on both. No gaps.
+Of the 166 rows, 8 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 66 **on purpose**, 5
+wait on a check or a decision for the maintainer, and 87 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -58,7 +58,12 @@ wait on a check or a decision for the maintainer, and 82 are the same on both. N
 | Windows fold to phone width | Designed | N/A | on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
 | Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
-| Go To across Mail, Calendar and Contacts | Designed | Designed | |
+| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands) | Designed | Designed | |
+| Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Designed | Designed | |
+| Go To's message mode (search mail from any window) | Designed | Designed | |
+| Move to… and Label As… as searchable pickers | Designed | Designed | |
+| The next message selected after a triage action (Next, Previous, Back to the List) | Designed | Designed | |
+| No single-letter keys; every command on a key with a modifier | Designed | Designed | |
 | Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Designed | Designed | |
 | Tray or menu bar icon states: unread, must sign in, offline | Designed | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac |
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |

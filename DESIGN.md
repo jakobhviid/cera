@@ -46,7 +46,10 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
 8. **Accessible because native.** Every row, event and card is one accessible element with its actions; the week
    and month grids, being custom, are made accessible on purpose and work from the keyboard alone. Checked with the
    screen reader heard, not only the tree read.
-9. **Unofficial, always said.** The non-affiliation notice shows on the sign-in page and in About (PRINCIPLES.md, 9).
+9. **Keyboard first** (maintainer, 2026-12-26). Everything can be done from the keyboard, triage above all, as
+   Superhuman and the modern mail apps do it and Proton's web app and Gmail do not: Go To reaches every command by
+   name, and every command has a key with a modifier ("Go To and the keyboard").
+10. **Unofficial, always said.** The non-affiliation notice shows on the sign-in page and in About (PRINCIPLES.md, 9).
 
 ## Words
 
@@ -233,7 +236,8 @@ Proton's server search over sender, subject and dates; bodies only with the loca
 Privacy). Without it the first result row says "Searching subjects and senders. Search message content in
 Settings." Filters as tokens: From, To, Subject, Label, Folder, Has Attachment, Date, Account; scope "All Mailboxes"
 or the current place. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
-conversation at the message.
+conversation at the message. Go To's message mode (⇧⌘K, Ctrl+Shift+K) is the same search from any window, as Vox
+Nubis's.
 - **On GNOME:** GNOME's pattern: a search button and a `GtkSearchBar` that slides in (Ctrl+F, or typing in the
   list); the tokens as a filter menu beside the entry.
 - **On the Mac:** Mail's permanent toolbar field with suggested tokens and Mail's scope bar.
@@ -408,9 +412,9 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    with them invited, onto New Message or the dock icon starts a message; an event onto a composer inserts its
    details and attaches its `.ics`; files onto the dock icon start a message with them; a message out is an `.eml`,
    an event an `.ics`, a card a `.vcf`; `.ics`, `.vcf` and `.asc` files in are imported where dropped.
-8. **Go To (⌘K, Ctrl+K)** from any window: places and labels, people, calendars, dates ("next tuesday" opens
-   Calendar there), events by title, messages by subject, commands and settings. Matching and ranking are the
-   core's (the family's palette), so both find the same things.
+8. **Go To (⌘K, Ctrl+K)** from any window, Vox Nubis's palette: places and labels, people, calendars, dates ("next
+   tuesday" opens Calendar there), events by title, messages by subject, settings, and the commands that act on what
+   is selected ("Go To and the keyboard"). Matching and ranking are the core's, so both find the same things.
 9. **The windows themselves:** ⌥⌘1 to ⌥⌘3 or Ctrl+Alt+1 to Ctrl+Alt+3 for Mail, Calendar, Contacts; the Window menu
    or each main menu's first section; the tray or menu bar item; the dock. A window already open is raised, never
    duplicated.
@@ -569,12 +573,49 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 | Per-contact keys and preferences | Card's Encryption section | Expander rows | Sheet from Card menu |
 | vCard, merging, photos | Contacts import, export, merge, avatar | | |
 
+## Go To and the keyboard
+
+Triage by keyboard is a first aim (maintainer, 2026-12-26). **No single-letter keys:** every command has a key with a
+modifier, and Go To finds each by name.
+
+**Go To is Vox Nubis's palette, taken whole** (Vox Nubis's `docs/palette.md`, settled with the maintainer
+2026-12-23), so the family's apps work alike:
+- ⌘K or Ctrl+K from every window; ⌘K again or Escape closes it and the focus goes back where it was.
+- One flat list, ranked by how well a row matches and how much it is picked; it learns per typed text, on this
+  device only, with Forget in Privacy. A leading `>` shows commands alone; no other prefix.
+- Every row shows its kind (Mailbox, Label, Person, Event, Message, Command, Setting) and its key, dimly, at the end.
+- Danish letters typed plainly (ø as o or oe, å as a or aa). Typing a letter while the list has the focus opens Go
+  To with it, as Vox Nubis's list does.
+- Destructive commands are in, with the usual confirmation. Settings are found by name and open their page with the
+  row highlighted.
+- **Message mode** (⇧⌘K, Ctrl+Shift+K): search mail, local results first, Proton's below ("Search" above).
+- The engine is Vox Nubis's palette engine (a Rust crate with no Vox dependencies), taken into Cera's core.
+
+**Commands act on what is selected** (a message, a conversation, several): Move to "Receipts", Label As "Travel",
+Remove Label, Archive, Move to Trash, Delete Forever…, Move to Spam, Not Spam, Mark as Read or Unread, Star, Snooze
+Until (Tomorrow, Next Week, or typed: "friday 9"), Reply, Reply All, Forward, Block Sender, Add Sender to Contacts,
+Open in New Window. Typing a folder's name offers both "Move to Receipts" and "Go to Receipts", the move first while
+messages are selected. In Calendar the same for the selected event (Accept, Maybe, Decline, Move to Calendar,
+Duplicate, Join); in Contacts for the selected cards (Add to Group, New Message, New Event With).
+
+**Move to… and Label As… are searchable pickers** on the same engine: Move to… (⇧⌘M, Ctrl+Shift+M, the maintainer's
+habit) opens a field over the account's folders, favourites and the most used first; type, Enter moves, Escape
+leaves. Label As… (⌃⌘L, Ctrl+B) the same with a check per label, several at once, Enter applies. Each ends with
+"New Folder “…”" or "New Label “…”" for the text typed.
+
+**The triage flow:**
+- After Archive, Move, Trash or Spam the next message is selected (Settings: Next, Previous, or Back to the List;
+  Next by default), so a run of messages is handled without leaving the keys.
+- ↑ and ↓ move in the list, Shift extends the selection, ⌘A or Ctrl+A selects all; Return opens, Escape goes back.
+- Every triage action is undone with ⌘Z or Ctrl+Z (on GNOME also by the toast's Undo).
+- The keyboard areas (sidebar, list, message, composer) as Vox Nubis's: one key each, the focus always visible.
+
 ## Keyboard shortcuts
 
 GNOME: GNOME's standard keys first, then Geary's and GNOME Calendar's and GNOME Contacts', then Apple's with Ctrl for
 ⌘. Mac: Apple's apps' keys where they have the act, then new ones checked against the system's. Keys follow the
 window: ⌘N or Ctrl+N is New Message in Mail, New Event in Calendar, New Contact in Contacts. No single-letter keys
-unless Proton's keyboard-shortcuts setting is on (a decision for the maintainer). Listed in the shortcuts dialog
+(maintainer, 2026-12-26: Go To and modifier keys instead). Listed in the shortcuts dialog
 (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). "✓" marks a Mac key read on Apple's macOS 27
 guide pages (2026-12-26); the rest of the Mac column is **unverified** until read in the apps' menus on the VM.
 
@@ -596,7 +637,7 @@ guide pages (2026-12-26); the rest of the Mac column is **unverified** until rea
 | Get new mail | F5 | ⇧⌘N ✓ |
 | Reply, Reply All, Forward | Ctrl+R, Ctrl+Shift+R, Ctrl+L | ⌘R ✓, ⇧⌘R ✓, ⇧⌘F ✓ |
 | Archive | Ctrl+E | ⌃⌘A ✓ |
-| Move to… | Ctrl+M | ⌃⌘M ✓ (Mail: to the predicted mailbox) |
+| Move to… (searchable) | Ctrl+Shift+M | ⇧⌘M (the maintainer's habit; Mail's ⌃⌘M moves to the predicted mailbox, kept) |
 | Label As… | Ctrl+B (outside the composer) | ⌃⌘L (Mail's Apply Rules; Cera has none) |
 | Mark as Read or Unread | Ctrl+U | ⇧⌘U ✓ |
 | Star | Ctrl+D | ⇧⌘L (Mail's Flag) |
@@ -604,7 +645,7 @@ guide pages (2026-12-26); the rest of the Mac column is **unverified** until rea
 | Empty Spam | menu | ⌥⌘J ✓ (Erase Junk) |
 | Trash; delete forever | Delete; Shift+Delete (asks) | ⌘⌫; menu (asks) |
 | Load remote content | Ctrl+I | menu |
-| Search mail | Ctrl+F | ⌥⌘F |
+| Search mail (Go To's message mode) | Ctrl+Shift+K, Ctrl+F | ⇧⌘K, ⌥⌘F |
 | Find in message; next, previous | Ctrl+Shift+F; Ctrl+G, Ctrl+Shift+G | ⌘F; ⌘G, ⇧⌘G |
 | List filter on or off | menu | ⌘L ✓ |
 | Favorite place 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 |
