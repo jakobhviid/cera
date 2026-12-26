@@ -158,6 +158,8 @@ cmd_vm() {
   local out tarball
   out=$(build_dir "${1:-latest}")
   tarball=$(find "$out" -maxdepth 1 -name 'cera-*-x86_64.tar.gz' -printf '%p\n' | head -n 1)
+  # The lab's helpers find Erebus beside the repository from the script that sources them, here ci/.
+  EREBUS_DIR=${EREBUS_DIR:-$(cd "$root/.." && pwd)/erebus}
   # shellcheck source=/dev/null
   . lab/gnome-vm/common.sh
   inc file push --project "$P" "$tarball" "$VM/tmp/cera.tar.gz" </dev/null
