@@ -27,6 +27,7 @@ pub fn run() -> glib::ExitCode {
         app.set_accels_for_action("window.close", &["<Control>w"]);
         style();
         icons_from_checkout();
+        crate::icons::install();
         // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
         crate::clock::follow_clock_format(|| {});
     });
@@ -107,6 +108,15 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
 /* Proton's verified mark on a sender's avatar (DESIGN.md, \"Sender pictures\"): the accent's check in a ring of the
    window's colour, so it stands off any picture. */
+/* The composer (DESIGN.md, \"The composer\"). From's address in the text's weight, its words where the fields'
+   words start; Cc and Bcc small and quiet; the format bar's letters the size of its icons; an extra that is on, and
+   the folded menu holding it, in the accent colour; the row saying what the extras mean, quietly tinted. */
+menubutton.cera-from { margin-left: -7px; }
+menubutton.cera-from > button { font-weight: normal; }
+button.cera-quiet { font-weight: normal; min-height: 24px; min-width: 0; padding: 2px 6px; color: alpha(currentColor, 0.6); }
+button.cera-letter label { font-size: 15px; min-width: 16px; }
+.cera-on { color: @accent_color; }
+.cera-extras { background-color: alpha(@accent_bg_color, 0.08); }
 /* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
 .cera-shaped { color: @accent_color; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;

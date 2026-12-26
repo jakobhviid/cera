@@ -7,6 +7,7 @@ mod composer;
 mod conversation;
 mod finding;
 mod goto;
+mod icons;
 mod mail_window;
 mod message_list;
 mod model;

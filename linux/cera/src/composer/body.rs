@@ -886,8 +886,9 @@ impl Body {
         });
     }
 
-    /// The selected items one level deeper, or out; false when no selected line is an item.
-    fn indent_items(&self, deeper: bool) -> bool {
+    /// The selected items one level deeper, or out (Indent and Outdent, Tab and Shift+Tab); false when no selected
+    /// line is an item.
+    pub fn indent_items(&self, deeper: bool) -> bool {
         let lines = self.selected_lines();
         let table = self.0.table.borrow().clone();
         if !lines.clone().any(|line| matches!(table.get(line).kind, Kind::Item { .. })) {
@@ -992,10 +993,21 @@ impl Body {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = self.weak();
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
+        keys.connect_key_pressed(move |_, key, code, modifiers| {
             let Some(body) = Body::from(&weak) else { return glib::Propagation::Proceed };
             let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
+            let list = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
             let stop = match key {
+                // Numbered List and Bulleted List on Ctrl+Shift+7 and Ctrl+Shift+8 (`docs/shortcuts.md`): known by the
+                // key that types the digit, since with Shift held it types another character on every layout.
+                _ if list && digit_key(&body.0.view, code, '7') => {
+                    body.toggle_list(true);
+                    true
+                }
+                _ if list && digit_key(&body.0.view, code, '8') => {
+                    body.toggle_list(false);
+                    true
+                }
                 gdk::Key::Return | gdk::Key::KP_Enter if modifiers == gdk::ModifierType::SHIFT_MASK => {
                     body.0.buffer.insert_interactive_at_cursor(&LINE_BREAK.to_string(), true);
                     true
@@ -1055,6 +1067,11 @@ impl Body {
         self.queue_refresh(true);
         true
     }
+}
+
+/// Whether the key `code` types `digit` at any of its levels: the digit row's key on any layout, the keypad's too.
+fn digit_key(view: &gtk::TextView, code: u32, digit: char) -> bool {
+    view.display().map_keycode(code).is_some_and(|keys| keys.iter().any(|(_, key)| key.to_unicode() == Some(digit)))
 }
 
 /// A line's left margin: the quote's and the list's steps.

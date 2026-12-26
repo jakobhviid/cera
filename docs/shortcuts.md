@@ -142,16 +142,18 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
 | Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26) |
 | Line break within a paragraph | Shift+Return | ⇧Return | both platforms' text views | GNOME verified (VM, 2026-12-26) |
-| List item deeper, out | Tab, Shift+Tab (in an item; elsewhere Tab moves on) | Tab, ⇧Tab | TextEdit, Pages, Proton's web composer | GNOME verified (VM, 2026-12-26) |
+| List item deeper, out (Indent, Outdent) | Tab, Shift+Tab (in an item; elsewhere Tab moves on) | Tab, ⇧Tab | TextEdit, Pages, Proton's web composer; the format bar's Indent and Outdent show them | GNOME verified (VM, 2026-12-26) |
+| Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | GNOME verified (VM, 2026-12-26) |
 | Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | GNOME verified (VM, 2026-12-26) |
 | Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
 | Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts | GNOME verified (VM, 2026-12-26) |
+| Remove Formatting | Ctrl+Shift+Y | ⇧⌘Y | Thunderbird's Remove All Text Styles (`accel, shift` and Y, on both); Gmail's Ctrl+\ needs AltGr on Danish and German layouts, Geary's Ctrl+Space switches input methods | GNOME verified (VM, 2026-12-26) |
 | Paste as quotation; without formatting | none; Ctrl+Shift+V | ⇧⌘V; ⌥⇧⌘V | Mail; GNOME HIG | verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's | Mac verified |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified |
 | Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
-| Close (the draft is kept) | Ctrl+W, Escape | ⌘W | Geary; HIG | verified (GNOME on the VM, 2026-12-26) |
+| Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26) |
 | Leave an inline reply | Escape | Escape | the focus goes to the conversation, draft kept | unverified |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |
 
@@ -244,7 +246,9 @@ Plasma's sources, and Apple's pages; links at the end.
 | Geary's Ctrl+L (Link…) is the HIG's address key and Cera's list filter | Link… on Ctrl+K, as the Mac |
 | Geary's Ctrl+period and Ctrl+comma (next, previous) are GTK's emoji keys (Ctrl+. and Ctrl+;) in text | Alt+Down and Alt+Up, Vox Nubis's |
 | Ctrl+Shift+U is GTK's and IBus's Unicode entry | Not bound (Geary's second Mark Read key left out) |
-| Geary's Ctrl+Space (Remove Formatting) switches input methods on many setups; ⌃Space switches input sources on the Mac | No key; the format bar's menu and Go To |
+| Geary's Ctrl+Space (Remove Formatting) switches input methods on many setups; ⌃Space switches input sources on the Mac | Remove Formatting on Ctrl+Shift+Y and ⇧⌘Y, Thunderbird's other key for it |
+| Gmail's Ctrl+Shift+7 and Ctrl+Shift+8 (lists): with Shift held the key types another character ("&", "/"), which GTK's shortcut triggers do not match, so `<Control><Shift>7` never fires | The composer's body knows them by the key that types the digit at any level, on any layout (the keypad's too) |
+| Gmail's Ctrl+\ (Remove Formatting) needs AltGr on Danish and German layouts | Not bound; Ctrl+Shift+Y |
 | Ctrl+Delete and Ctrl+BackSpace delete a word in text | Card and event deletion is Delete with the list or grid focused; Go To's forget key acts only on a row shown before typing |
 | NSTextView's Emacs keys (⌃A, ⌃E, ⌃K, ⌃H and others) | No ⌃ with a letter on the Mac, only ⌃⌘ |
 | ⌥⌘C is Apple's Copy Style in rich text | No Show Cc key on the Mac; Cc always shows, as in Mail |
@@ -322,6 +326,9 @@ Plasma's sources, and Apple's pages; links at the end.
     next unread on both, as Vox Nubis. Proposed as Vox Nubis's ⌃Tab, changed in the check: ⌃Tab is the system's Show
     Next Tab, and Cera's Mail viewers tab as Mail's do.
 18. **Main menu F10, full screen, print, Find Next** added to Everywhere, from both HIGs.
+19. **Composer:** Numbered and Bulleted List on Ctrl+Shift+7, Ctrl+Shift+8 (Gmail's) and Remove Formatting on
+    Ctrl+Shift+Y (Thunderbird's), from the composer's review (`docs/design/review-composer.md`); Remove Formatting
+    had no key.
 
 ## 6. Open points
 
@@ -356,6 +363,9 @@ Read on 2026-12-26; GNOME's and KDE's from their main branches.
   [Contacts keyboard shortcuts](https://support.apple.com/guide/contacts/adrb3a846770/mac),
   [Mac keyboard shortcuts](https://support.apple.com/en-us/102650),
   [HIG, Keyboards](https://developer.apple.com/design/human-interface-guidelines/keyboards).
+- Mail clients: [Gmail's keyboard shortcuts](https://support.google.com/mail/answer/6594) (the lists, Remove
+  Formatting); Thunderbird's composer keys (`mail/components/compose/content/editorOverlay.inc.xhtml` in
+  comm-central: Remove All Text Styles on accel, Shift and Y, and accel and Space).
 - GNOME: [HIG keyboard shortcuts](https://developer.gnome.org/hig/reference/keyboard.html),
   [GNOME Help, useful shortcuts](https://help.gnome.org/users/gnome-help/stable/shell-keyboard-shortcuts.html),
   [wm keybindings schema](https://gitlab.gnome.org/GNOME/gsettings-desktop-schemas/-/blob/main/schemas/org.gnome.desktop.wm.keybindings.gschema.xml.in),

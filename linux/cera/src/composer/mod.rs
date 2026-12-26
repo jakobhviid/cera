@@ -1,11 +1,13 @@
 //! The composer (DESIGN.md, "The composer"): a new message or a draft in a window of its own (`AdwWindow`), several
 //! at once. From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its
 //! format bar behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its
-//! state dim in the footer. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with Undo
-//! to open it again), and one with nothing written is thrown away. Delete Draft asks only for a draft Proton has.
+//! state in the footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
+//! Open to open it again), and one with nothing written is thrown away. Delete Draft asks only for a draft Proton has.
 //!
-//! Recipients are plain fields for now (`recipients.rs`), and Send is shown but not yet built: tokens with
-//! Proton's encryption state, and Send through the action queue with Undo Send, come next (ROADMAP.md).
+//! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
+//! so the view goes into another container (the inline reply) as it is. Recipients are plain fields for now
+//! (`recipients.rs`), and Send, Attach, Password and Expiration are shown but not yet built: tokens with Proton's
+//! encryption state, and Send through the action queue with Undo Send, come next (ROADMAP.md).
 
 mod body;
 mod recipients;
@@ -34,6 +36,10 @@ use crate::tasks;
 const SAVE_AFTER: Duration = Duration::from_millis(1500);
 /// How long a save is waited for before asking whether the account is offline.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// A field row's height within its margins: every row the same, its label on the first line when the row grows.
+const ROW: i32 = 36;
+/// Below this width the footer folds Password and Expiration into its menu.
+const NARROW: &str = "max-width: 540sp";
 
 /// The account a draft is in, and the draft.
 struct Held {
@@ -50,6 +56,26 @@ enum Saving {
     Saved(Option<u64>),
     Offline,
     Failed(String),
+}
+
+/// Proton's extras on the draft (DESIGN.md, "The composer"): a password, and when the message expires. The core does
+/// not hold them on a draft yet, so a draft has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Extras {
+    password: bool,
+    /// When it expires, as "in 3 days".
+    expires: Option<String>,
+}
+
+/// The footer's buttons for the extras, the menu they fold into, and the row above the body saying what they mean.
+struct ExtrasView {
+    password: gtk::Button,
+    password_label: gtk::Label,
+    expiration: gtk::MenuButton,
+    expiration_label: gtk::Label,
+    menu: gtk::MenuButton,
+    row: gtk::Box,
+    text: gtk::Label,
 }
 
 /// A composer window.
@@ -78,7 +104,12 @@ pub struct Composer {
     subject: gtk::Entry,
     body: Body,
     status: gtk::Label,
+    status_icon: gtk::Image,
     format_toggle: gtk::ToggleButton,
+    extras: ExtrasView,
+    shown_extras: RefCell<Extras>,
+    /// The window is narrow: Password and Expiration are in the footer's menu.
+    narrow: Cell<bool>,
     fields_box: gtk::Box,
     actions: gio::SimpleActionGroup,
     pictures: RefCell<HashMap<String, gdk::Texture>>,
@@ -101,7 +132,7 @@ impl Composer {
     pub fn new_message(mail: &MailWindow, account: usize) {
         let Some(this) = Self::build(mail) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
-        this.status.set_label("Opening…");
+        this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -128,7 +159,7 @@ impl Composer {
         let Some(this) = Self::build(mail) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.draft_id.set(Some(id));
-        this.status.set_label("Opening…");
+        this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -145,7 +176,7 @@ impl Composer {
         );
     }
 
-    /// A draft closed moments ago, open again as it was (the "Draft saved" toast's Undo).
+    /// A draft closed moments ago, open again as it was (the "Draft saved" toast's Open).
     fn reopen(mail: &MailWindow, account: usize, open: Arc<OpenAccount>, draft: Arc<OpenDraft>, began_here: bool, id: Option<u64>) {
         let Some(this) = Self::build(mail) else { return };
         this.draft_id.set(id);
@@ -163,7 +194,8 @@ impl Composer {
         })
     }
 
-    /// The window, empty until a draft is taken up.
+    /// The window, empty until a draft is taken up: a header bar with the title and the close button over the
+    /// composer's view, which holds everything else (the fields, the body, the format bar and the footer).
     fn build(mail: &MailWindow) -> Option<Rc<Self>> {
         let accounts = mail.opened();
         if accounts.is_empty() {
@@ -181,46 +213,39 @@ impl Composer {
         }
         let title = adw::WindowTitle::new("New Message", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
-        // Send is shown where it goes; it comes with the next part of the composer.
-        let send = gtk::Button::builder()
-            .label("Send")
-            .action_name("composer.send")
-            .tooltip_text("Send (Ctrl+Return): not built yet")
-            .build();
-        send.add_css_class("suggested-action");
-        header.pack_end(&send);
-        let menu = gio::Menu::new();
-        menu.append(Some("Delete Draft…"), Some("composer.delete-draft"));
-        let menu_button = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .menu_model(&menu)
-            .tooltip_text("Message Menu")
-            .build();
-        header.pack_end(&menu_button);
 
+        // The fields: the labels left-aligned in one column whose edge is the body's, every value starting at the
+        // same place, every row the same height.
         let labels = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let row = |name: &str, field: &gtk::Widget| {
-            let label = gtk::Label::builder().label(name).xalign(1.0).build();
+            let label = gtk::Label::builder().label(name).xalign(0.0).valign(gtk::Align::Start).height_request(ROW).build();
             label.add_css_class("dimmed");
             labels.add_widget(&label);
+            field.set_valign(gtk::Align::Start);
+            field.set_height_request(ROW);
             let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_top(4).margin_bottom(4).build();
             row.append(&label);
             row.append(field);
             row
         };
         let from_label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let from_button = gtk::MenuButton::builder().child(&from_label).build();
+        let from_button = gtk::MenuButton::builder().child(&from_label).always_show_arrow(true).halign(gtk::Align::Start).build();
         from_button.add_css_class("flat");
+        from_button.add_css_class("cera-from");
         from_button.update_property(&[gtk::accessible::Property::Label("From")]);
         let from_row = row("From", from_button.upcast_ref());
         let to = Recipients::new("To");
         let to_row = row("To", to.widget());
         let cc_button = gtk::Button::builder().label("Cc").action_name("composer.show-cc").tooltip_text("Show Cc (Ctrl+Alt+C)").build();
         let bcc_button = gtk::Button::builder().label("Bcc").action_name("composer.show-bcc").tooltip_text("Show Bcc (Ctrl+Alt+B)").build();
+        let quiet = gtk::Box::builder().valign(gtk::Align::Start).height_request(ROW).build();
         for button in [&cc_button, &bcc_button] {
             button.add_css_class("flat");
-            to_row.append(button);
+            button.add_css_class("cera-quiet");
+            button.set_valign(gtk::Align::Center);
+            quiet.append(button);
         }
+        to_row.append(&quiet);
         let cc = Recipients::new("Cc");
         let cc_row = row("Cc", cc.widget());
         cc_row.set_visible(false);
@@ -247,27 +272,31 @@ impl Composer {
         fields_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         fields_box.set_sensitive(false);
 
+        let (footer, format_toggle, status, status_icon, extras) = footer();
+        let extras_line = gtk::Separator::new(gtk::Orientation::Horizontal);
+        extras.row.bind_property("visible", &extras_line, "visible").sync_create().build();
         let body = Body::new();
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         content.append(&fields_box);
+        content.append(&extras.row);
+        content.append(&extras_line);
         content.append(body.widget());
 
-        let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
-        format_toggle.add_css_class("flat");
-        let status = gtk::Label::builder().build();
-        status.add_css_class("dimmed");
-        let footer = gtk::ActionBar::new();
-        footer.pack_start(&format_toggle);
-        footer.pack_end(&status);
+        // The bottom bar: the format bar, when shown, over the footer, on one surface.
         let format_bar = format_bar();
         let revealer = gtk::Revealer::builder().child(&format_bar).reveal_child(false).build();
         format_toggle.bind_property("active", &revealer, "reveal-child").sync_create().build();
+        let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        bottom.append(&revealer);
+        bottom.append(&footer);
 
+        // The composer's view, which needs nothing of the window around it but its title and its closing.
+        let view = adw::ToolbarView::new();
+        view.set_content(Some(&content));
+        view.add_bottom_bar(&bottom);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&content));
-        toolbar.add_bottom_bar(&revealer);
-        toolbar.add_bottom_bar(&footer);
+        toolbar.set_content(Some(&view));
         window.set_content(Some(&toolbar));
 
         let this = Rc::new(Self {
@@ -290,7 +319,11 @@ impl Composer {
             subject,
             body,
             status,
+            status_icon,
             format_toggle,
+            extras,
+            shown_extras: RefCell::default(),
+            narrow: Cell::new(false),
             fields_box,
             actions: gio::SimpleActionGroup::new(),
             pictures: RefCell::default(),
@@ -302,6 +335,10 @@ impl Composer {
         this.add_actions();
         this.add_keys();
         this.follow_changes();
+        this.fold_when_narrow();
+        // The format bar as the person last left it, in any composer.
+        this.format_toggle.set_active(format_bar_shown());
+        this.format_toggle.connect_clicked(|toggle| remember_format_bar(toggle.is_active()));
         OPEN.with(|open| open.borrow_mut().push(Rc::downgrade(&this)));
         // The window holds the composer while it is open.
         let held = RefCell::new(Some(Rc::clone(&this)));
@@ -315,8 +352,82 @@ impl Composer {
         Some(this)
     }
 
+    /// Below [`NARROW`], Password and Expiration leave the footer for its menu, which shows when either is on.
+    fn fold_when_narrow(self: &Rc<Self>) {
+        let Ok(condition) = adw::BreakpointCondition::parse(NARROW) else { return };
+        let breakpoint = adw::Breakpoint::new(condition);
+        breakpoint.add_setter(&self.extras.password, "visible", Some(&false.to_value()));
+        breakpoint.add_setter(&self.extras.expiration, "visible", Some(&false.to_value()));
+        breakpoint.add_setter(&self.extras.menu, "menu-model", Some(&message_menu(true).to_value()));
+        for narrow in [true, false] {
+            let weak = Rc::downgrade(self);
+            let follow = move |_: &adw::Breakpoint| {
+                if let Some(this) = weak.upgrade() {
+                    this.narrow.set(narrow);
+                    let extras = this.shown_extras.borrow().clone();
+                    this.show_extras(&extras);
+                }
+            };
+            if narrow {
+                breakpoint.connect_apply(follow);
+            } else {
+                breakpoint.connect_unapply(follow);
+            }
+        }
+        self.window.add_breakpoint(breakpoint);
+    }
+
+    /// The draft's state beside Send: dim while all is well ("Saved", "Saving…"), with a warning icon in the error
+    /// colour when something failed, and never wider than the room left, the whole text in its tooltip.
+    fn set_state(&self, text: &str, problem: bool) {
+        self.status.set_label(text);
+        self.status.set_tooltip_text(problem.then_some(text));
+        self.status_icon.set_visible(problem);
+        if problem {
+            self.status.remove_css_class("dimmed");
+            self.status.add_css_class("error");
+        } else {
+            self.status.remove_css_class("error");
+            self.status.add_css_class("dimmed");
+        }
+    }
+
+    /// Proton's extras as the footer and the row above the body show them: each button in the accent colour with
+    /// its words when on ("Password", "Expires in 3 days"), the row saying what the recipient gets, and the folded
+    /// menu marked when the window is narrow.
+    fn show_extras(&self, extras: &Extras) {
+        let view = &self.extras;
+        view.password_label.set_visible(extras.password);
+        let expires = extras.expires.as_deref().map(|when| format!("Expires {when}"));
+        view.expiration_label.set_label(expires.as_deref().unwrap_or_default());
+        view.expiration_label.set_visible(expires.is_some());
+        for (button, on) in [(view.password.upcast_ref::<gtk::Widget>(), extras.password), (view.expiration.upcast_ref(), expires.is_some())] {
+            if on {
+                button.add_css_class("cera-on");
+            } else {
+                button.remove_css_class("cera-on");
+            }
+        }
+        let any = extras.password || expires.is_some();
+        if any && self.narrow.get() {
+            view.menu.add_css_class("cera-on");
+        } else {
+            view.menu.remove_css_class("cera-on");
+        }
+        let said = match (extras.password, &extras.expires) {
+            // Proton keeps password-protected mail for 28 days.
+            (true, None) => Some("Password protected: the recipient opens it with the password, for 28 days.".to_owned()),
+            (true, Some(when)) => Some(format!("Password protected, and expires {when}.")),
+            (false, Some(when)) => Some(format!("Expires {when}, from the recipient's mailbox too.")),
+            (false, None) => None,
+        };
+        view.text.set_label(said.as_deref().unwrap_or_default());
+        view.row.set_visible(said.is_some());
+        self.shown_extras.replace(extras.clone());
+    }
+
     fn cannot_open(&self, problem: &str) {
-        self.status.set_label(&format!("Could not open: {problem}"));
+        self.set_state(&format!("Could not open: {problem}"), true);
         self.closing.set(true);
     }
 
@@ -387,8 +498,9 @@ impl Composer {
             // As read back from the view, so the two compare alike.
             self.initial.replace(Some(self.fields()));
         }
+        self.show_extras(&Extras::default());
         self.fields_box.set_sensitive(true);
-        self.status.set_label(if new { "" } else { "Saved" });
+        self.set_state(if new { "" } else { "Saved" }, false);
         self.loading.set(false);
         self.show_title();
         if fields.to.is_empty() {
@@ -423,18 +535,20 @@ impl Composer {
         self.from_row.set_visible(self.accounts.len() > 1 || several);
     }
 
-    /// The window's title: the subject, or "New Message", naming the account when several are open.
+    /// The title: the subject, or "New Message". The window's title, which the overview and Alt+Tab show, also names
+    /// the account when several are open; the header bar does not, as From says it just below.
     fn show_title(&self) {
         let subject = self.subject.text();
         let subject = subject.trim();
-        let mut title = if subject.is_empty() { "New Message".to_owned() } else { subject.to_owned() };
+        let title = if subject.is_empty() { "New Message".to_owned() } else { subject.to_owned() };
+        self.title.set_title(&title);
+        let mut window_title = title;
         if self.accounts.len() > 1
             && let Some(held) = &*self.held.borrow()
         {
-            title = format!("{title}, {}", label(&self.accounts[held.account].0));
+            window_title = format!("{window_title}, {}", label(&self.accounts[held.account].0));
         }
-        self.title.set_title(&title);
-        self.window.set_title(Some(&title));
+        self.window.set_title(Some(&window_title));
     }
 
     /// Whether nothing is written in a new message: it says nothing, or only what it began with.
@@ -514,7 +628,7 @@ impl Composer {
         }
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
-        self.status.set_label("Saving…");
+        self.set_state("Saving…", false);
         let (tell, told) = async_channel::unbounded::<Saving>();
         tasks::runtime().spawn(async move {
             let mut pending = match draft.save(&fields).await {
@@ -551,17 +665,17 @@ impl Composer {
                 if this.generation.get() != generation {
                     continue;
                 }
-                this.status.set_label(&match saving {
-                    Saving::Saved(_) => "Saved".to_owned(),
-                    Saving::Offline => "Not saved: offline".to_owned(),
-                    Saving::Failed(problem) => format!("Not saved: {problem}"),
-                });
+                match saving {
+                    Saving::Saved(_) => this.set_state("Saved", false),
+                    Saving::Offline => this.set_state("Not saved: offline", true),
+                    Saving::Failed(problem) => this.set_state(&format!("Not saved: {problem}"), true),
+                }
             }
         });
     }
 
-    /// The window closed: the draft saved and kept, with "Draft saved" and Undo in the Mail window; or, with nothing
-    /// written in a new message, thrown away.
+    /// The window closed: the draft saved and kept, with "Draft saved" and Open in the Mail window (closing was not
+    /// destructive, so there is nothing to undo); or, with nothing written in a new message, thrown away.
     fn closed(&self) {
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.remove();
@@ -600,7 +714,7 @@ impl Composer {
         let mail = self.mail.clone();
         let id = self.draft_id.get();
         let again = RefCell::new(Some(held));
-        self.mail.toast_with("Draft saved", "Undo", move || {
+        self.mail.toast_with("Draft saved", "Open", move || {
             if let Some(held) = again.borrow_mut().take() {
                 Composer::reopen(&mail, held.account, held.open, held.draft, held.began_here, id);
             }
@@ -629,15 +743,29 @@ impl Composer {
             this.bcc.grab_focus();
         });
         plain("save", |this| this.save());
-        plain("close", |this| this.window.close());
+        plain("escape", |this| this.escape());
         plain("delete-draft", |this| this.delete_draft());
         plain("link", |this| this.link());
         plain("remove-formatting", |this| this.body.remove_formatting());
         plain("quote-more", |this| this.body.quote(true));
         plain("quote-less", |this| this.body.quote(false));
-        let send = gio::SimpleAction::new("send", None);
-        send.set_enabled(false);
-        self.actions.add_action(&send);
+        plain("indent", |this| {
+            this.body.indent_items(true);
+        });
+        plain("outdent", |this| {
+            this.body.indent_items(false);
+        });
+        // Shown where they go, and built with sending and Proton's extras (ROADMAP.md).
+        for name in ["send", "attach", "password", "remove-extras"] {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            self.actions.add_action(&action);
+        }
+        for name in ["schedule", "expire"] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            action.set_enabled(false);
+            self.actions.add_action(&action);
+        }
         for (name, mark) in [("bold", Mark::Bold), ("italic", Mark::Italic), ("underline", Mark::Underline), ("strikethrough", Mark::Strike)] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let body = self.body.clone();
@@ -676,7 +804,7 @@ impl Composer {
             ("<Control>s", "composer.save"),
             ("<Control><Alt>c", "composer.show-cc"),
             ("<Control><Alt>b", "composer.show-bcc"),
-            ("Escape", "composer.close"),
+            ("Escape", "composer.escape"),
         ] {
             window.add_shortcut(shortcut(keys, action));
         }
@@ -696,6 +824,7 @@ impl Composer {
             ("<Control>k", "composer.link"),
             ("<Control>apostrophe|<Control>bracketleft", "composer.quote-more"),
             ("<Control><Alt>apostrophe|<Control>bracketright", "composer.quote-less"),
+            ("<Control><Shift>y", "composer.remove-formatting"),
         ] {
             body.add_shortcut(shortcut(keys, action));
         }
@@ -715,8 +844,24 @@ impl Composer {
         set("strikethrough", formats.marks.strike);
         set("bulleted-list", formats.list == Some(false));
         set("numbered-list", formats.list == Some(true));
-        if let Some(action) = self.actions.lookup_action("quote-less").and_downcast::<gio::SimpleAction>() {
-            action.set_enabled(formats.quote > 0);
+        let enable = |name: &str, on: bool| {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(on);
+            }
+        };
+        enable("quote-less", formats.quote > 0);
+        enable("indent", formats.list.is_some());
+        enable("outdent", formats.list.is_some());
+    }
+
+    /// Escape: the format bar closes first, and only then the window (a popover, the spelling menu or a dialog takes
+    /// its own Escape before this). Hiding the bar this way is not remembered: the next composer shows it as "Aa" left it.
+    fn escape(&self) {
+        if self.format_toggle.is_visible() && self.format_toggle.is_active() {
+            self.format_toggle.set_active(false);
+            self.body.view().grab_focus();
+        } else {
+            self.window.close();
         }
     }
 
@@ -784,7 +929,7 @@ impl Composer {
         }
         let dialog = adw::AlertDialog::builder()
             .heading("Delete Draft?")
-            .body("It is deleted from Drafts on every device.")
+            .body("The draft will be removed from Drafts on all your devices.")
             .build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("delete", "Delete");
@@ -846,7 +991,7 @@ impl Composer {
                         }
                         this.changed();
                     }
-                    Err(problem) => this.status.set_label(&format!("Not changed: {problem}")),
+                    Err(problem) => this.set_state(&format!("Not changed: {problem}"), true),
                 }
             });
             return;
@@ -882,7 +1027,7 @@ impl Composer {
                             this.changed();
                         }
                     }
-                    Err(problem) => this.status.set_label(&format!("Not moved: {problem}")),
+                    Err(problem) => this.set_state(&format!("Not moved: {problem}"), true),
                 }
             },
         );
@@ -914,41 +1059,208 @@ fn link_address(typed: &str) -> Option<String> {
     typed.contains('.').then(|| format!("https://{typed}"))
 }
 
-/// The format bar (DESIGN.md, "The composer"): Bold, Italic, Underline, Strikethrough, the lists, Link…, Remove
-/// Formatting, and the quote level.
-fn format_bar() -> gtk::Box {
-    let bar = gtk::Box::builder().spacing(4).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).build();
-    let group = |buttons: &[(&str, &str, &str, bool)]| {
-        let linked = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        linked.add_css_class("linked");
-        for (icon, tip, action, toggle) in buttons {
+/// What a format bar button shows: an icon, or a letter in the look it gives (B, I, U, S).
+enum Face {
+    Icon(&'static str),
+    Letter(&'static str),
+}
+
+/// The format bar (DESIGN.md, "The composer"): Bold, Italic, Underline, Strikethrough; the lists, Indent and Outdent;
+/// the quote level; Link…; Remove Formatting. Flat buttons in groups, on the footer's surface; the groups wrap to a
+/// second line when the window is narrow, so the bar never holds the window wider than its least.
+fn format_bar() -> adw::WrapBox {
+    let bar = adw::WrapBox::builder().child_spacing(12).line_spacing(2).margin_start(6).margin_end(6).margin_top(6).build();
+    let group = |buttons: &[(Face, &str, &str, bool)]| {
+        let group = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        for (face, tip, action, toggle) in buttons {
             // The caret stays in the text: a click formats where it is.
-            let button: gtk::Widget = if *toggle {
-                gtk::ToggleButton::builder().icon_name(*icon).tooltip_text(*tip).action_name(*action).focus_on_click(false).build().upcast()
+            let button: gtk::Button = if *toggle {
+                gtk::ToggleButton::builder().action_name(*action).focus_on_click(false).build().upcast()
             } else {
-                gtk::Button::builder().icon_name(*icon).tooltip_text(*tip).action_name(*action).focus_on_click(false).build().upcast()
+                gtk::Button::builder().action_name(*action).focus_on_click(false).build()
             };
-            linked.append(&button);
+            match face {
+                Face::Icon(name) => button.set_icon_name(name),
+                Face::Letter(markup) => {
+                    button.set_child(Some(&gtk::Label::builder().label(*markup).use_markup(true).build()));
+                    button.add_css_class("image-button");
+                    button.add_css_class("cera-letter");
+                }
+            }
+            button.set_tooltip_text(Some(tip));
+            let name = tip.split(" (").next().unwrap_or(tip);
+            button.update_property(&[gtk::accessible::Property::Label(name)]);
+            button.add_css_class("flat");
+            group.append(&button);
         }
-        linked
+        group
     };
     bar.append(&group(&[
-        ("format-text-bold-symbolic", "Bold (Ctrl+B)", "composer.bold", true),
-        ("format-text-italic-symbolic", "Italic (Ctrl+I)", "composer.italic", true),
-        ("format-text-underline-symbolic", "Underline (Ctrl+U)", "composer.underline", true),
-        ("format-text-strikethrough-symbolic", "Strikethrough (Ctrl+Shift+X)", "composer.strikethrough", true),
+        (Face::Letter("<b>B</b>"), "Bold (Ctrl+B)", "composer.bold", true),
+        (Face::Letter("<i>I</i>"), "Italic (Ctrl+I)", "composer.italic", true),
+        (Face::Letter("<u>U</u>"), "Underline (Ctrl+U)", "composer.underline", true),
+        (Face::Letter("<s>S</s>"), "Strikethrough (Ctrl+Shift+X)", "composer.strikethrough", true),
     ]));
     bar.append(&group(&[
-        ("view-list-bullet-symbolic", "Bulleted List", "composer.bulleted-list", true),
-        ("view-list-ordered-symbolic", "Numbered List", "composer.numbered-list", true),
+        (Face::Icon("view-list-bullet-symbolic"), "Bulleted List (Ctrl+Shift+8)", "composer.bulleted-list", true),
+        (Face::Icon("view-list-ordered-symbolic"), "Numbered List (Ctrl+Shift+7)", "composer.numbered-list", true),
+        (Face::Icon("format-indent-more-symbolic"), "Indent (Tab)", "composer.indent", false),
+        (Face::Icon("format-indent-less-symbolic"), "Outdent (Shift+Tab)", "composer.outdent", false),
     ]));
     bar.append(&group(&[
-        ("format-indent-more-symbolic", "Quote More (Ctrl+')", "composer.quote-more", false),
-        ("format-indent-less-symbolic", "Quote Less (Ctrl+Alt+')", "composer.quote-less", false),
+        (Face::Icon("cera-quote-more-symbolic"), "Quote More (Ctrl+')", "composer.quote-more", false),
+        (Face::Icon("cera-quote-less-symbolic"), "Quote Less (Ctrl+Alt+')", "composer.quote-less", false),
     ]));
-    bar.append(&group(&[("insert-link-symbolic", "Link… (Ctrl+K)", "composer.link", false)]));
-    bar.append(&group(&[("edit-clear-all-symbolic", "Remove Formatting", "composer.remove-formatting", false)]));
+    bar.append(&group(&[
+        (Face::Icon("cera-insert-link-symbolic"), "Link… (Ctrl+K)", "composer.link", false),
+        (Face::Icon("cera-format-clear-symbolic"), "Remove Formatting (Ctrl+Shift+Y)", "composer.remove-formatting", false),
+    ]));
     bar
+}
+
+/// The footer's menu: Delete Draft, away from Send; folded in a narrow window, Password and Expiration first.
+fn message_menu(narrow: bool) -> gio::Menu {
+    let menu = gio::Menu::new();
+    if narrow {
+        let extras = gio::Menu::new();
+        extras.append(Some("Password…"), Some("composer.password"));
+        extras.append_submenu(Some("Expiration"), &expiration_menu());
+        menu.append_section(None, &extras);
+    }
+    let draft = gio::Menu::new();
+    let delete = gio::MenuItem::new(Some("Delete Draft…"), Some("composer.delete-draft"));
+    delete.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant()));
+    draft.append_item(&delete);
+    menu.append_section(None, &draft);
+    menu
+}
+
+/// Expiration's choices (DESIGN.md, "The composer").
+fn expiration_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (words, after) in [("1 Hour", "1h"), ("1 Day", "1d"), ("3 Days", "3d"), ("1 Week", "1w"), ("Custom…", "custom")] {
+        let item = gio::MenuItem::new(Some(words), None);
+        item.set_action_and_target_value(Some("composer.expire"), Some(&after.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
+}
+
+/// The footer: at the start "Aa", Attach, Password, Expiration and the menu; at the end the draft's state and Send,
+/// with Schedule Send's choices on its arrow.
+fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView) {
+    let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
+    format_toggle.add_css_class("flat");
+    let attach = gtk::Button::builder()
+        .icon_name("mail-attachment-symbolic")
+        .action_name("composer.attach")
+        .build();
+    attach.add_css_class("flat");
+    let with_words = |icon: &str| {
+        let words = gtk::Label::builder().visible(false).build();
+        let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        face.append(&gtk::Image::from_icon_name(icon));
+        face.append(&words);
+        (face, words)
+    };
+    let (face, password_label) = with_words("channel-secure-symbolic");
+    password_label.set_label("Password");
+    let password = gtk::Button::builder().child(&face).action_name("composer.password").build();
+    password.add_css_class("flat");
+    let (face, expiration_label) = with_words("cera-expiration-symbolic");
+    let expiration = gtk::MenuButton::builder()
+        .child(&face)
+        .menu_model(&expiration_menu())
+        .sensitive(false)
+        .build();
+    expiration.add_css_class("flat");
+    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false)).tooltip_text("Message Menu").build();
+    menu.add_css_class("flat");
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    start.append(&format_toggle);
+    start.append(&explained(&attach, "Attach Files: not built yet"));
+    start.append(&explained(&password, "Password: not built yet"));
+    start.append(&explained(&expiration, "Expiration: not built yet"));
+    start.append(&menu);
+
+    let status_icon = gtk::Image::builder().icon_name("dialog-warning-symbolic").visible(false).build();
+    status_icon.add_css_class("error");
+    let status = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).xalign(1.0).build();
+    status.add_css_class("dimmed");
+    let state = gtk::Box::builder().spacing(6).hexpand(true).halign(gtk::Align::End).build();
+    state.append(&status_icon);
+    state.append(&status);
+    let schedule = gio::Menu::new();
+    for (words, when) in [("Tomorrow at 08:00", "tomorrow"), ("Monday at 08:00", "monday"), ("Custom…", "custom")] {
+        let item = gio::MenuItem::new(Some(words), None);
+        item.set_action_and_target_value(Some("composer.schedule"), Some(&when.to_variant()));
+        schedule.append_item(&item);
+    }
+    let send = adw::SplitButton::builder()
+        .label("Send")
+        .action_name("composer.send")
+        .menu_model(&schedule)
+        .dropdown_tooltip("Schedule Send")
+        // Its arrow too, until sending is built.
+        .sensitive(false)
+        .build();
+    send.add_css_class("suggested-action");
+    let end = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    end.append(&state);
+    end.append(&explained(&send, "Send (Ctrl+Return): sending is not built yet"));
+
+    let footer = gtk::CenterBox::builder().start_widget(&start).end_widget(&end).build();
+    footer.add_css_class("toolbar");
+    let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(6).margin_top(6).margin_bottom(6).visible(false).build();
+    row.add_css_class("cera-extras");
+    let text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
+    row.append(&gtk::Image::from_icon_name("dialog-information-symbolic"));
+    row.append(&text);
+    for (words, action) in [("Change", "composer.password"), ("Remove", "composer.remove-extras")] {
+        let button = gtk::Button::builder().label(words).action_name(action).valign(gtk::Align::Center).build();
+        button.add_css_class("flat");
+        row.append(&button);
+    }
+    let extras = ExtrasView { password, password_label, expiration, expiration_label, menu, row, text };
+    (footer, format_toggle, status, status_icon, extras)
+}
+
+/// `widget` in a box carrying `tip`: GTK shows no tooltip for an insensitive widget, and a button disabled until
+/// something is built or chosen says why on its box. The box hides with the widget.
+fn explained(widget: &impl IsA<gtk::Widget>, tip: &str) -> gtk::Box {
+    let held = gtk::Box::builder().tooltip_text(tip).build();
+    held.append(widget);
+    widget.bind_property("visible", &held, "visible").sync_create().build();
+    held
+}
+
+/// Where the composer keeps what it remembers across composers and runs: whether the format bar shows, a view of
+/// Cera's own ("What Cera may keep itself"), in the data folder.
+fn remembered_path() -> Option<std::path::PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data.join("composer.json"))
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Remembered {
+    format_bar: bool,
+}
+
+/// Whether the format bar shows in a new composer: as "Aa" was last left, hidden at first.
+fn format_bar_shown() -> bool {
+    remembered_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<Remembered>(&bytes).ok())
+        .is_some_and(|remembered| remembered.format_bar)
+}
+
+fn remember_format_bar(shown: bool) {
+    let Some(path) = remembered_path() else { return };
+    if let Ok(bytes) = serde_json::to_vec_pretty(&Remembered { format_bar: shown }) {
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::write(path, bytes);
+    }
 }
 
 #[cfg(test)]

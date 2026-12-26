@@ -396,15 +396,15 @@ A window of its own (Apple Mail, Geary), several at once; a reply inline uses th
 document model in the native text view (`GtkTextView`, `NSTextView`), with the system's spelling.
 - **Fields:** From (every address and alias of every account, grouped by account, the default first; shown always
   when merged, else only with more than one address; "Create Hide-My-Email Address…" at its foot if the SDK offers
-  it, **unverified**), To, Cc and Bcc (revealed by buttons or keys), Subject. The title names the account with two or
-  more ("New Message, Work").
+  it, **unverified**), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
+  with two or more ("New Message, Work"), for the overview; the header shows the subject alone.
 - **Recipients** as tokens completed from Contacts across accounts, groups and recent recipients; each shows
   Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
   with its reason for a key problem, "Password protected" once a password is set. A token's menu: Edit, Copy
   Address, Show Contact, Remove; a click opens the person popover. A pasted list becomes tokens.
 - **Send** with a menu: **Schedule Send** (Tomorrow at 08:00, Monday at 08:00, Custom…). **Attach.** A **format
-  bar** hidden behind "Aa" (Apple Mail's; the keys work without it): Bold, Italic, Underline, Strikethrough, lists,
-  Link…, Remove Formatting, quote level.
+  bar** hidden behind "Aa" (Apple Mail's; the keys work without it): Bold, Italic, Underline, Strikethrough; the
+  lists, Indent and Outdent; the quote level; Link…; Remove Formatting.
 - **Proton's extras, as toggles that show their state:** **Password** (Password, Repeat, Hint, and the 28 days Proton
   gives such mail, stated) and **Expiration** (1 hour, 1 day, 3 days, 1 week, Custom…; the button reads "Expires in
   1 day"). In the composer's menu: **Sign**, **Attach Public Key**, **Request Read Receipt**, and **Insert ▸ Free
@@ -412,31 +412,62 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
   Proton's limit is refused at once with why.
 - **Drafts save as one types.** Closing never asks: the draft is in Drafts, and one with nothing written is
-  discarded. The draft's state shows dim: "Saved", "Saving…", "Not saved: offline". Delete Draft asks only if it was
-  ever saved to Proton.
+  discarded. The draft's state shows dim: "Saved", "Saving…"; a failure ("Not saved: offline") with a warning icon in
+  the error colour, since not asking on close rests on the draft being safe. Delete Draft asks only if it was ever
+  saved to Proton.
 - **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
   shown with a quote bar, never rewritten.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
-- **On GNOME:** an `AdwWindow`; Send and Schedule Send as an `AdwSplitButton`; Password, Expiration and "Aa" in a
-  footer action bar with the draft's state; Undo in a toast; "Draft saved" toast on close with Undo to reopen.
-  Folded to one pane, a pushed page. libspelling for spelling.
+- **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
+  button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
+  layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
+  `AdwSplitButton` with Schedule Send's choices on its arrow (GNOME puts the affirmative action at the end). The format
+  bar, when shown, sits just above it on the same surface: flat buttons in groups (B, I, U, S as letters; the lists,
+  Indent, Outdent; Quote More and Quote Less with a quote glyph; a chain for Link…; a T with a cross for Remove
+  Formatting), wrapping to a second line in a narrow window, so the window always reaches its least width of 360
+  pixels. The fields have one left edge: the labels left-aligned in a column whose edge is the body's, every value
+  starting at the same place, every row the same height (44 pixels) with its label on the first line, so a row grown
+  by tokens keeps it there. From's address is in the text's weight with a chevron; Cc and Bcc are small, quiet and
+  side by side. When Password or Expiration is on, its button shows the accent colour and its words ("Password",
+  "Expires in 3 days"), and a slim row above the body says what the recipient gets, with Change and Remove. Below
+  540 pixels Password and Expiration fold into the "…" menu, which then shows the accent colour while either is on.
+  The draft's state ellipsizes rather than widen the window, its whole text in a tooltip. Undo Send in a toast;
+  "Draft saved" on close with Open (closing was not destructive: there is nothing to undo, and the button reopens the
+  draft). Escape closes an open popover, the spelling menu or a dialog first, then the format bar, and only then the
+  window; hiding the bar with Escape is not remembered. Folded to one pane, a pushed page. libspelling for spelling.
+- **The layout on GNOME follows the independent review** (`docs/design/review-composer.md`; "we follow the
+  recommendations here", maintainer, 2026-12-26). Its open questions, **decided by the coordinator, 2026-12-26, for
+  the maintainer to confirm:** (1) Send at the end of the bottom bar, GNOME's convention, as a split button with
+  Schedule Send; (2) the format bar hidden at first, and shown or hidden as "Aa" was last left in any composer (kept
+  on this computer, a view of Cera's own); (3) Send disabled until there is a valid recipient, its tooltip saying why;
+  (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
+  closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
+  tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Send, Attach,
+  Password and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button
+  shows its tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a
+  draft can carry an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not
+  left empty.
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
-  subject, else "New Message", with ", <account>" when two or more are open. Choosing another account's address in
-  From moves the draft there: a new draft with what is written, the old one thrown away. "Nothing written" is
-  nothing, or only what the message began with (the signature, Proton's "Sent from Proton Mail"); such a message is
-  never saved and goes on closing. A row of Drafts shows the draft with Open Draft in the reading pane; Open Draft,
-  Return or a double click opens it in the composer. Send shows, dimmed, until sending is built. In the body:
-  Shift+Return breaks a line within a paragraph; Tab and Shift+Tab nest a list item and take it out; Return on an
-  empty item ends the list; BackSpace at the start of an item or a quoted line takes it out a step; a link takes
-  `http`, `https` or `mailto` (an address with "@" becomes `mailto:`, anything else `https://`). Kept parts show as
-  their text, dimmed, a quote with its bar; the signature undimmed; none can be edited. Spelling where the system has
-  libspelling.
+  subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another
+  account's address in From moves the draft there: a new draft with what is written, the old one thrown away.
+  "Nothing written" is nothing, or only what the message began with (the signature, Proton's "Sent from Proton
+  Mail"); such a message is never saved and goes on closing. A row of Drafts shows the draft with Open Draft in the
+  reading pane; Open Draft, Return or a double click opens it in the composer. Send shows, dimmed, until sending is
+  built. In the body: Shift+Return breaks a line within a paragraph; Tab and Shift+Tab (and Indent and Outdent) nest
+  a list item and take it out; Ctrl+Shift+7 and Ctrl+Shift+8 make a numbered and a bulleted list, and Ctrl+Shift+Y
+  removes formatting (`docs/shortcuts.md`); Return on an empty item ends the list; BackSpace at the start of an item
+  or a quoted line takes it out a step; a link takes `http`, `https` or `mailto` (an address with "@" becomes
+  `mailto:`, anything else `https://`). Kept parts show as their text, dimmed, a quote with its bar; the signature
+  undimmed; none can be edited. Spelling where the system has libspelling.
 - **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
   the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,
-  substitutions, Dictation, Services and Writing Tools (maintainer, 2026-12-26), which run only when asked.
+  substitutions, Dictation, Services and Writing Tools (maintainer, 2026-12-26), which run only when asked. The
+  review's notes for the Mac (Send leading in the toolbar, labels right-aligned with colons, From perhaps below
+  Subject, the format bar under the toolbar) are weighed when the Mac's composer is built.
 
 ## The Calendar window
 

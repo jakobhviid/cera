@@ -109,7 +109,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Senders by name, the address on hover | Built | Not built | not yet (M3) |
 | Each account's folders (nested) and labels, with live counts | Built | Not built | not yet (M3) |
 | A message read | Designed | Designed | |
-| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar, drafts saved as one types, Delete Draft, a draft opened from Drafts; recipients as tokens, Send and Undo Send, the inline reply, attachments and Proton's extras not yet |
+| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar (flat, wrapping, its choice remembered), drafts saved as one types with a failure shown as one, Delete Draft, a draft opened from Drafts; the layout from the review (`docs/design/review-composer.md`): title and close above, everything about sending in one bottom bar with Send at its end; recipients as tokens, Send and Undo Send, the inline reply, attachments and Proton's extras not yet (Send, Attach, Password and Expiration shown, insensitive). The Mac's layout differs on purpose (Mail's toolbar) |
 | Merged places with a disclosure to each account, shown on hover and focus and while open | Built | Not built | not yet (M3) |
 | Account sections: a heading with the account's avatar that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |

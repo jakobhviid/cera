@@ -439,14 +439,24 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   marks as tags and each line's kind in a table beside the text, list markers and quote bars drawn over its margin,
   kept blocks shown as their text and never rewritten; the format bar behind "Aa" and its keys; drafts saved a
   second and a half after typing stops and on closing, the state dim in the footer ("Saved", "Saving…", "Not saved:
-  offline"); "Draft saved" with Undo on closing, a new message with nothing written thrown away, Delete Draft asking
+  offline"); "Draft saved" with Open on closing, a new message with nothing written thrown away, Delete Draft asking
   only for a draft Proton has; a row of Drafts offering Open Draft (Return, a double click), the draft found in its
   conversation. Checked on the VM with Jane and John: each mark by key and bar, lists nested with Tab, a quote, a
   link, spelling, the draft at Proton read back with `cera-dev`, reopened from Drafts with its formatting, moved from
-  Jane's address to John's, the toast's Undo, Delete Draft, an empty message closed and gone, Ctrl+Alt+C and
+  Jane's address to John's, the toast's Open, Delete Draft, an empty message closed and gone, Ctrl+Alt+C and
   Ctrl+Alt+B, Escape; the drafts made were deleted.
+- The composer's layout from its independent review (`docs/design/review-composer.md`, DESIGN.md, "The composer"),
+  built 2026-12-26: the header bar down to the title and close; one bottom bar with "Aa", Attach, Password,
+  Expiration and the menu at the start and the state and Send (a split button with Schedule Send) at the end; one
+  left edge and one row height for the fields; a flat format bar that wraps, remembered across composers; failures
+  in the error colour with a warning icon; Open on the "Draft saved" toast; Escape's order; keys for the lists and
+  Remove Formatting. Checked on the VM with Jane and John at the default size and at 360 pixels, the bar shown and
+  hidden, From over both accounts, "Not saved: offline" with the network cut, Escape's order, the toast's Open; the
+  draft made was deleted. The coordinator's answers to the review's questions wait for the maintainer to confirm.
+  Password, Expiration and the row above the body are built as the window's parts and wait for the core to hold
+  them on a draft.
 - Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
-  has one address); "Not saved: offline" seen only in the core's test; the composer folded to a pushed page in a
+  has one address); the composer folded to a pushed page in a
   narrow Mail window; a draft's inline pictures shown, but not put in or taken out (with attachments); Plain Text and
   Rich Text (Ctrl+Shift+T) and Paste without formatting; the spelling language kept (with the Settings window);
   the list markers read by the screen reader (they are drawn, not text); Undo of a formatting change (GTK's undo
