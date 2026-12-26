@@ -20,7 +20,7 @@ use crate::mail::{MailError, MessageRow, row, sdk};
 use crate::scroll::apply;
 
 /// A message row's fingerprint: what a list shows of it, so a row whose look changed is changed in place.
-fn fingerprint(row: &MessageRow) -> u64 {
+pub(crate) fn fingerprint(row: &MessageRow) -> u64 {
     let mut hasher = DefaultHasher::new();
     (&row.from, &row.subject, row.time, row.unread).hash(&mut hasher);
     hasher.finish()
@@ -113,6 +113,12 @@ impl PlaceView {
     }
 }
 
+/// One account's update to a merged view, received and not yet applied.
+pub(crate) struct Update {
+    account: usize,
+    update: ScrollerUpdate<Message>,
+}
+
 /// One account of a merged view failed; the others go on, and that account no longer holds the list back.
 #[derive(Debug, thiserror::Error)]
 #[error("account {account}: {error}")]
@@ -174,9 +180,21 @@ impl MergedView {
 
     /// Waits for any account's next update and gives the change it made to the merged rows, which may be none.
     pub async fn next_change(&mut self) -> Result<Changes, AccountFailed> {
-        let Some((account, update)) = self.updates.recv().await else {
-            return Err(AccountFailed { account: 0, error: MailError::Sdk("every account's list closed".into()) });
-        };
+        let update = self.next_update().await?;
+        self.apply(update).await
+    }
+
+    /// Waits for any account's next update; safe to drop while waiting (`tokio::select!`), nothing is lost.
+    pub(crate) async fn next_update(&mut self) -> Result<Update, AccountFailed> {
+        let (account, update) = self.updates.recv().await.ok_or_else(|| AccountFailed {
+            account: 0,
+            error: MailError::Sdk("every account's list closed".into()),
+        })?;
+        Ok(Update { account, update })
+    }
+
+    /// Applies an update [`MergedView::next_update`] gave; not to be dropped halfway.
+    pub(crate) async fn apply(&mut self, Update { account, update }: Update) -> Result<Changes, AccountFailed> {
         let before = self.keyed();
         let place_before = self.places[account].keyed();
         let taken = self.places[account].take(update).await;
@@ -185,6 +203,11 @@ impl MergedView {
         let after = self.keyed();
         taken.map_err(|error| AccountFailed { account, error })?;
         Ok(changes(&before, &after))
+    }
+
+    /// Every account's rows are loaded.
+    pub fn complete(&self) -> bool {
+        self.places.iter().all(PlaceView::complete)
     }
 
     /// Asks the account holding the list back for its next page. Whether one was asked.

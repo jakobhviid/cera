@@ -146,3 +146,89 @@ async fn a_page_that_brings_nothing_stops_the_asking() {
     // The first page, and the SDK's own few tries within the one ask.
     assert!(pages <= 6, "Proton was asked for {pages} pages");
 }
+
+/// A window's list, kept only from what a feed hands it: the changes applied, the rows given.
+#[derive(Default)]
+struct Window {
+    /// Each row's account, ID, subject and whether unread.
+    rows: Vec<(usize, u64, String, bool)>,
+}
+
+impl Window {
+    fn apply(&mut self, taken: cera_core::views::feed::Taken) {
+        let changes = &taken.changes;
+        let mut removed = changes.removed.clone();
+        removed.sort_unstable();
+        for at in removed.into_iter().rev() {
+            self.rows.remove(at);
+        }
+        let given: std::collections::HashMap<usize, (usize, u64, String, bool)> = taken
+            .rows
+            .into_iter()
+            .map(|(at, feed)| (at, (feed.account, feed.row.id, feed.row.subject, feed.row.unread)))
+            .collect();
+        for &at in &changes.inserted {
+            self.rows.insert(at, given[&at].clone());
+        }
+        for &at in &changes.changed {
+            self.rows[at] = given[&at].clone();
+        }
+        assert_eq!(self.rows.len(), taken.count, "the window's list has the feed's length");
+    }
+}
+
+/// A feed wakes the window once per burst of changes and hands it only what changed: a window that applies each
+/// take ends with the merged list, and a read changes its row in place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_hands_a_window_its_changes() {
+    use cera_core::views::feed::Feed;
+    let jane = inbox_with(vec![
+        inbox_message("j-3", "Jane new", 1_700_000_300, true),
+        inbox_message("j-1", "Jane old", 1_700_000_100, false),
+    ])
+    .await;
+    let john = inbox_with(vec![inbox_message("o-2", "John between", 1_700_000_200, false)]).await;
+    jane.proton.mock_put_messages_read(vec![MessageId::from("j-3".to_owned())], vec![]).await;
+    let (_jane_core, jane_account) = jane.sign_in().await;
+    let (_john_core, john_account) = john.sign_in().await;
+    let merged = MergedView::new(vec![inbox_view(&jane_account).await, inbox_view(&john_account).await]);
+    let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let feed = Feed::new(merged, move || {
+        let _ = woken.send(());
+    });
+
+    let mut window = Window::default();
+    tokio::time::timeout(WAIT, async {
+        while window.rows.len() < 3 {
+            wakes.recv().await.expect("woken");
+            let taken = feed.take();
+            assert!(taken.failed.is_empty(), "{:?}", taken.failed);
+            window.apply(taken);
+            feed.more();
+        }
+    })
+    .await
+    .expect("the rows in time");
+    let shown: Vec<(usize, &str)> = window.rows.iter().map(|(account, _, subject, _)| (*account, subject.as_str())).collect();
+    assert_eq!(shown, [(0, "Jane new"), (1, "John between"), (0, "Jane old")]);
+    assert!(window.rows[0].3, "unread at first");
+
+    let pending = jane_account.act(Act::Read, &[window.rows[0].1]).await.expect("read");
+    let taken = tokio::time::timeout(WAIT, async {
+        loop {
+            wakes.recv().await.expect("woken");
+            let taken = feed.take();
+            if !taken.changes.is_empty() {
+                return taken;
+            }
+        }
+    })
+    .await
+    .expect("in time");
+    assert_eq!(taken.changes.changed, [0], "{:?}", taken.changes);
+    assert!(taken.changes.removed.is_empty() && taken.changes.inserted.is_empty());
+    assert_eq!(taken.rows.len(), 1, "only the changed row is handed over");
+    window.apply(taken);
+    assert!(!window.rows[0].3, "read in place");
+    pending.done(WAIT).await.expect("Proton has it");
+}

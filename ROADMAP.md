@@ -71,7 +71,11 @@ attachments are cleared when the core opens and closes.
   Lists kept open (2026-12-26): `OpenAccount::open_place` gives a `PlaceView` (the SDK's scroller kept open, its
   updates as `Changes` by key and fingerprint) and `MergedView` merges several accounts' (`views::merged`), each
   asking for more only when the window does, once at a time; tested against the fake (rows then a read in place,
-  two accounts newest first, a page that brings nothing stops the asking). Left: the bridge's feed of them.
+  two accounts newest first, a page that brings nothing stops the asking). Their feed for a window, the same day
+  (`views::feed::Feed`, for GNOME and the Mac alike: the view kept current on the core's runtime, the window woken
+  once per burst and taking on its own thread what changed since its last take, only the inserted and changed rows
+  handed over; tested with a window that keeps its list from the takes alone). Left: `cera-bridge`'s UniFFI
+  wrapper of it (M3).
   Sign-out done in the core (2026-12-25): `OpenAccount::sign_out`, `cera-dev sign-out`, tested against the fake
   (not run against Proton, as signing a lab account in again costs a real sign-in).
 - Mail: folders and labels, threads, bodies cleaned, the composer's document model and HTML, drafts, sending, search.

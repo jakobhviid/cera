@@ -1,0 +1,154 @@
+//! A list's feed for a window (ARCHITECTURE.md, "How state reaches the windows": "the bridge is a feed of these
+//! views"), the same for GNOME and the Mac: the view is kept current on the core's runtime, the window is woken once
+//! when there is something new, and takes, on its own thread, what changed since its last take. A burst of changes
+//! wakes it once, and a window busy elsewhere takes them together, as Vox Nubis's feeds do.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
+
+use super::diff::{Changes, changes};
+use super::live::{AccountFailed, MergedView, fingerprint};
+use crate::mail::MessageRow;
+
+/// One row of a feed, with its account (its place in the views the feed was made from).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedRow {
+    pub account: usize,
+    pub row: MessageRow,
+}
+
+/// What changed since the last take ([`Feed::take`]).
+#[derive(Debug)]
+pub struct Taken {
+    /// The changes, by place, from the rows last taken to the rows now (everything inserted at the first take).
+    pub changes: Changes,
+    /// The rows inserted and changed, each with its place in the list now, in rising order: the window needs no
+    /// other row's content.
+    pub rows: Vec<(usize, FeedRow)>,
+    /// How many rows the list has now.
+    pub count: usize,
+    /// Every account's rows are loaded: no more to ask for.
+    pub complete: bool,
+    /// Accounts that failed since the last take; the others go on.
+    pub failed: Vec<AccountFailed>,
+}
+
+struct Shared {
+    /// The rows now.
+    latest: Vec<FeedRow>,
+    complete: bool,
+    /// The rows as last taken, by key and fingerprint.
+    taken: Vec<((usize, u64), u64)>,
+    /// The window was woken and has not taken since.
+    woken: bool,
+    failed: Vec<AccountFailed>,
+}
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// A merged view fed to a window. Dropping it closes the view.
+pub struct Feed {
+    shared: Arc<Mutex<Shared>>,
+    asks: mpsc::UnboundedSender<()>,
+    task: AbortHandle,
+}
+
+impl Feed {
+    /// Feeds `view` to a window: `wake` is called, on one of the core's threads, when there is something to take, and
+    /// not again until the window takes. To be made inside the core's runtime.
+    pub fn new(view: MergedView, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        let shared = Arc::new(Mutex::new(Shared {
+            latest: Vec::new(),
+            complete: false,
+            taken: Vec::new(),
+            woken: false,
+            failed: Vec::new(),
+        }));
+        let (asks, asked) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(view, Arc::clone(&shared), Arc::new(wake), asked)).abort_handle();
+        Self { shared, asks, task }
+    }
+
+    /// What changed since the last take.
+    pub fn take(&self) -> Taken {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = keyed(&shared.latest);
+        let found = changes(&shared.taken, &now);
+        let mut places: Vec<usize> = found.inserted.iter().chain(&found.changed).copied().collect();
+        places.sort_unstable();
+        let rows = places.into_iter().map(|at| (at, shared.latest[at].clone())).collect();
+        shared.taken = now;
+        shared.woken = false;
+        Taken {
+            changes: found,
+            rows,
+            count: shared.latest.len(),
+            complete: shared.complete,
+            failed: std::mem::take(&mut shared.failed),
+        }
+    }
+
+    /// Asks for the next page, as a list does while it is not full or the person scrolls to its end. The view asks
+    /// Proton only when it has more and no ask is on its way, so asking often costs nothing.
+    pub fn more(&self) {
+        let _ = self.asks.send(());
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn keyed(rows: &[FeedRow]) -> Vec<((usize, u64), u64)> {
+    rows.iter().map(|feed| ((feed.account, feed.row.id), fingerprint(&feed.row))).collect()
+}
+
+async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut asked: mpsc::UnboundedReceiver<()>) {
+    publish(&view, &shared, &wake, None);
+    loop {
+        tokio::select! {
+            update = view.next_update() => match update {
+                Ok(update) => {
+                    let failed = view.apply(update).await.err();
+                    publish(&view, &shared, &wake, failed);
+                }
+                Err(closed) => {
+                    publish(&view, &shared, &wake, Some(closed));
+                    break;
+                }
+            },
+            ask = asked.recv() => match ask {
+                Some(()) => {
+                    if let Err(failed) = view.load_more().await {
+                        publish(&view, &shared, &wake, Some(failed));
+                    }
+                }
+                None => break,
+            },
+        }
+    }
+}
+
+/// Puts the view's rows where the window takes them, and wakes it if they moved and it is not woken already.
+fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Option<AccountFailed>) {
+    let latest: Vec<FeedRow> = view.rows().into_iter().map(|(account, row)| FeedRow { account, row }).collect();
+    let complete = view.complete();
+    let wakes = {
+        let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let moved = keyed(&latest) != keyed(&shared.latest) || complete != shared.complete || failed.is_some();
+        shared.latest = latest;
+        shared.complete = complete;
+        shared.failed.extend(failed);
+        let wakes = moved && !shared.woken;
+        shared.woken |= wakes;
+        wakes
+    };
+    // Outside the lock: a window may take at once, on this thread.
+    if wakes {
+        wake();
+    }
+}
