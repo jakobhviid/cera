@@ -42,7 +42,8 @@ web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The 
 - **A restore signs the VM out:** the fresh snapshot has an empty keyring and no stores, so after `up.sh` the app
   needs a new sign-in, and the VM's previous session stays at Proton (it ends after 60 days unused). Keep the VM
   signed in between checks: the everyday loop is `session.sh` (if the shell is not up), `deploy.sh` and a restart of
-  the app; `up.sh` only for a clean check.
+  the app; `up.sh` only for a clean check. Between rounds the VM is stopped (`../erebus/bin/incus stop --project lab
+  ind-cera-gnome-1`) and started again with `incus start` and `session.sh`, which keep its disk and its sign-ins.
 - **The first synthetic click can be dropped:** look before assuming it landed, and click again.
 - **The keyring is unlocked by hand** in session.sh (no login unlocks it); its password is the VM's own throwaway.
 - **`input.sh` runs as root in the VM** and reaches the session itself: use `lab/gnome-vm/input.sh`, not
