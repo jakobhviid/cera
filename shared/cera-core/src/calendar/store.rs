@@ -636,6 +636,25 @@ pub(crate) async fn pending(tether: &mut Tether, pending_id: &str) -> Result<Opt
         .map_err(sdk)
 }
 
+/// Forgets Cera's own IDs for an event that is gone: Proton deleted it, or refused to make it, or it was made and
+/// deleted while it waited.
+pub(crate) async fn forget_pending(tether: &mut Tether, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+    tables(tether).await?;
+    let key = (calendar_id.to_owned(), event_id.to_owned());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, id) = key;
+            tx.execute(
+                "DELETE FROM cera_calendar_pending WHERE calendar_id = ? AND (pending_id = ? OR real_id = ?)",
+                params(vec![Box::new(calendar), Box::new(id.clone()), Box::new(id)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
 /// Keeps a change made offline that Proton refused, for a window to tell the person.
 pub(crate) async fn keep_refusal(tether: &mut Tether, refusal: &Value) -> Result<(), MailError> {
     tables(tether).await?;

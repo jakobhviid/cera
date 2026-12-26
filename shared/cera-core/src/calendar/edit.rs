@@ -162,6 +162,11 @@ impl OpenAccount {
         if let Some(kept) = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await? {
             return Ok(kept);
         }
+        // An ID of Cera's own that is neither kept nor Proton's (refused, or made and deleted while it waited) is
+        // gone: Proton would not know it either. Its answer for a missing event, `NOT_FOUND`.
+        if is_pending(event_id) {
+            return Err(MailError::Proton(Problem::Refused { code: 2501, message: "The event does not exist".to_owned() }));
+        }
         let raw = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
         Ok(raw.get("Event").cloned().unwrap_or(Value::Null))
     }

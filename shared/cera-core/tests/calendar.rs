@@ -782,7 +782,7 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
         .respond_with(move |request: &wiremock::Request| {
             let body: Value = request.body_json().expect("JSON");
-            if body["Events"][0].get("DeletionReason").is_some() {
+            if body["Events"][0]["ID"] == "ev1" && body["Events"][0].get("DeletionReason").is_some() {
                 ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001,
                     "Responses": [{ "Index": 0, "Response": { "Code": 2011, "Error": "Not allowed" } }] }))
             } else {
@@ -815,6 +815,12 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     assert_eq!((refused[0].event_id.as_str(), refused[0].kind), ("ev1", cera_core::calendar::OfflineChange::Deleted));
     assert!(refused[0].why.contains("Not allowed"), "{refused:?}");
     assert!(account.refused_calendar_changes().await.expect("refusals").is_empty(), "given once");
+
+    // Deleted at Proton: Cera's own ID for it goes too, and is not asked of Proton.
+    account.delete_event(CALENDAR, "ev2").await.expect("deleted");
+    assert!(account.event(CALENDAR, &waiting).await.is_err());
+    let asked: Vec<String> = fake.server().received_requests().await.expect("recorded").iter().map(|request| request.url.path().to_owned()).collect();
+    assert!(asked.iter().all(|path| !path.ends_with("/events/ev2") && !path.contains("cera-pending-")), "{asked:?}");
 }
 
 /// Cera's own change is kept from Proton's answer, which holds the event as Proton keeps it: a range read before

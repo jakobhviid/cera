@@ -293,7 +293,10 @@ impl OpenAccount {
                 let Some(id) = change["ID"].as_str() else { continue };
                 match (change["Action"].as_u64(), change.get("Event")) {
                     // `EVENT_ACTIONS.DELETE`.
-                    (Some(0), _) => store::forget_event(&mut tether, calendar_id, id).await?,
+                    (Some(0), _) => {
+                        store::forget_event(&mut tether, calendar_id, id).await?;
+                        store::forget_pending(&mut tether, calendar_id, id).await?;
+                    }
                     (Some(_), Some(event)) => store::keep_times(&mut tether, calendar_id, event).await?,
                     _ => continue,
                 }

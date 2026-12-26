@@ -123,6 +123,9 @@ impl OpenAccount {
             .filter(|item| item.get("DeletionReason").is_some())
             .filter_map(|item| item["ID"].as_str().map(str::to_owned))
             .collect();
+        for id in &deleted {
+            store::forget_pending(&mut tether, calendar_id, id).await?;
+        }
         let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
         self.keep_answers(calendar_id, &deleted, &answers).await?;
         Ok(answers)
@@ -197,6 +200,7 @@ impl OpenAccount {
             if item.get("DeletionReason").is_some() {
                 queued[place] = Value::Null;
                 store::forget_event(&mut tether, calendar_id, id).await?;
+                store::forget_pending(&mut tether, calendar_id, id).await?;
             } else {
                 let packet = queued[place]["Event"]["SharedKeyPacket"].clone();
                 let mut event = item["Event"].clone();
@@ -257,6 +261,7 @@ impl OpenAccount {
         let mut tether = self.context().user_stash().connection();
         for (_, id) in &ahead.made {
             store::forget_event(&mut tether, calendar_id, id).await?;
+            store::forget_pending(&mut tether, calendar_id, id).await?;
         }
         for (id, before) in &ahead.before {
             match before {
