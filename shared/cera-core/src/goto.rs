@@ -676,4 +676,98 @@ mod tests {
         let rows: [&[u64]; 3] = [&[30, 31], &[30], &[]];
         assert_eq!(label_counts(rows), [(30, 2), (31, 1)]);
     }
+
+    #[test]
+    fn ways_cover_every_selection_state() {
+        for of in [0, 1, 2, 50] {
+            for have in 0..=of {
+                let expected = match (have, of) {
+                    (_, 0) => Vec::new(),
+                    (0, _) => vec![(Way::Add, of)],
+                    (have, _) if have == of => vec![(Way::Remove, of)],
+                    _ => vec![(Way::Add, of - have), (Way::Remove, have)],
+                };
+                assert_eq!(ways(Held { have, of }), expected, "{have} of {of}");
+            }
+        }
+    }
+
+    #[test]
+    fn label_rows_count_singular_and_plural_changes() {
+        let one = label_rows(&[target("Travel", 1)], 2);
+        assert_eq!(
+            shown(&one),
+            [("Label As Travel", Some("adds to 1")), ("Remove Label Travel", Some("removes from 1"))]
+        );
+        let many = label_rows(&[target("Travel", 25)], 50);
+        assert_eq!(
+            shown(&many),
+            [("Label As Travel", Some("adds to 25")), ("Remove Label Travel", Some("removes from 25"))]
+        );
+        let one_selected = label_rows(&[target("Travel", 0)], 1);
+        assert_eq!(shown(&one_selected), [("Label As Travel", None)]);
+        assert!(label_rows(&[target("Travel", 0)], 0).is_empty());
+    }
+
+    #[test]
+    fn calendar_rows_cover_one_several_and_mixed_calendars() {
+        let place = |key: &str, name: &str, shown: bool| CalendarPlace {
+            key: key.into(),
+            name: name.into(),
+            whose: None,
+            shown,
+        };
+        let check = |calendars: &[CalendarPlace], expected: &[&str]| {
+            let rows = calendar_rows(calendars);
+            // Rule 5's rows only: each calendar's Calendar Settings row is not a verb with an opposite.
+            let titles: Vec<&str> =
+                rows.iter().map(|row| row.title.as_str()).filter(|title| title.starts_with("Hide ") || title.starts_with("Show ")).collect();
+            assert_eq!(titles, expected.to_vec());
+        };
+        check(&[place("a/work", "Work", true)], &["Hide Work"]);
+        check(
+            &[place("a/work", "Work", true), place("a/home", "Home", true)],
+            &["Hide Work", "Show Only Work", "Hide Home", "Show Only Home"],
+        );
+        check(
+            &[place("a/work", "Work", false), place("a/home", "Home", false)],
+            &["Show Work", "Show Only Work", "Show Home", "Show Only Home"],
+        );
+        check(
+            &[place("a/work", "Work", true), place("a/home", "Home", false)],
+            &["Hide Work", "Show Home", "Show Only Home"],
+        );
+        check(
+            &[
+                place("a/work", "Work", true),
+                place("a/home", "Home", true),
+                place("a/personal", "Personal", false),
+            ],
+            &[
+                "Hide Work",
+                "Show Only Work",
+                "Hide Home",
+                "Show Only Home",
+                "Show Personal",
+                "Show Only Personal",
+            ],
+        );
+        assert!(calendar_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn label_changes_make_every_account_match() {
+        let travel = target("Travel", 1);
+        let added = label_change(&travel, Way::Add);
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0].1.add, vec![30]);
+        assert_eq!(added[1].1.add, vec![130]);
+        assert!(added.iter().all(|(_, change)| change.remove.is_empty()));
+
+        let removed = label_change(&travel, Way::Remove);
+        assert_eq!(removed.len(), 2);
+        assert_eq!(removed[0].1.remove, vec![30]);
+        assert_eq!(removed[1].1.remove, vec![130]);
+        assert!(removed.iter().all(|(_, change)| change.add.is_empty()));
+    }
 }

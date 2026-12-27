@@ -642,4 +642,64 @@ mod tests {
         assert!(rows.iter().filter(|row| row.opens).all(|row| row.title.ends_with('…')));
         assert!(!row(&rows, "Archive").expect("archive").opens);
     }
+
+    #[test]
+    fn every_pair_covers_selection_sizes_counts_and_keys() {
+        for (add, remove, key) in [
+            ("Star", "Unstar", "<Control>d"),
+            ("Mark as Read", "Mark as Unread", "<Control>u"),
+        ] {
+            for selected in [0, 1, 2, 50] {
+                let context = |have| {
+                    if add == "Star" {
+                        inbox(selected, 0, have)
+                    } else {
+                        inbox(selected, selected - have, 0)
+                    }
+                };
+                for have in 0..=selected {
+                    let rows = shown(&context(have));
+                    let adding = row(&rows, add);
+                    let removing = row(&rows, remove);
+                    if selected == 0 {
+                        assert!(adding.is_none() && removing.is_none());
+                        continue;
+                    }
+                    match (have, selected) {
+                        (0, _) => {
+                            assert!(adding.is_some());
+                            assert!(removing.is_none());
+                        }
+                        (have, _) if have == selected => {
+                            assert!(adding.is_none());
+                            assert!(removing.is_some());
+                        }
+                        _ => {
+                            assert!(adding.is_some() && removing.is_some());
+                            let at = |title| rows.iter().position(|row| row.title == title).expect("a row");
+                            assert!(at(add) < at(remove));
+                        }
+                    }
+                    let words = |title: &str, count: usize| match title {
+                        "Star" => format!("stars {count}"),
+                        "Unstar" => format!("unstars {count}"),
+                        "Mark as Read" => format!("marks {count} read"),
+                        "Mark as Unread" => format!("marks {count} unread"),
+                        _ => unreachable!(),
+                    };
+                    if let Some(row) = adding {
+                        let expected = (selected > 1).then(|| words(add, selected - have));
+                        assert_eq!(row.detail.as_deref(), expected.as_deref());
+                        assert_eq!(row.key.as_deref(), Some(key));
+                    }
+                    if let Some(row) = removing {
+                        let expected = (selected > 1).then(|| words(remove, have));
+                        assert_eq!(row.detail.as_deref(), expected.as_deref());
+                        let expected_key = (have == selected).then_some(key);
+                        assert_eq!(row.key.as_deref(), expected_key);
+                    }
+                }
+            }
+        }
+    }
 }
