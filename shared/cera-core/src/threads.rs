@@ -34,10 +34,16 @@ pub struct ThreadRow {
 impl OpenAccount {
     /// The newest threads in the inbox, at most `count`.
     pub async fn threads(&self, count: usize, wait: Duration) -> Result<Vec<ThreadRow>, MailError> {
-        let context = self.context();
         let label = self.label(LabelId::inbox()).await?;
+        self.threads_in(label.as_u64(), count, wait).await
+    }
+
+    /// The newest threads in the place `place` (its local ID, as [`OpenAccount::places`] gives it), at most `count`,
+    /// as Proton's conversation mode lists them.
+    pub async fn threads_in(&self, place: u64, count: usize, wait: Duration) -> Result<Vec<ThreadRow>, MailError> {
+        let context = self.context();
         let (scroller, handle) =
-            MailScroller::conversations(Arc::downgrade(context), label, count, None).await.map_err(sdk)?;
+            MailScroller::conversations(Arc::downgrade(context), place.into(), count, None).await.map_err(sdk)?;
         let threads = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
         // Dropping the scroller, on every path, ends its worker.
         drop(scroller);

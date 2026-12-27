@@ -55,7 +55,8 @@ usage:
   cera-dev attach-picture <account> <id> <path>
                                 put a picture at the end of a draft's body, and wait until Proton has it
 
-  cera-dev threads <account>    the newest threads in the account's inbox
+  cera-dev threads <account> [place]
+                                the newest threads in the account's inbox, or in a place (its ID)
   cera-dev thread <account> <id>
                                 a thread's messages, oldest first
   cera-dev reply <account> <message> <body>
@@ -180,7 +181,11 @@ fn main() -> ExitCode {
         ["diagnostics", account] => run(diagnostics(account, None)),
         ["diagnostics", account, "on"] => run(diagnostics(account, Some(true))),
         ["diagnostics", account, "off"] => run(diagnostics(account, Some(false))),
-        ["threads", account] => run(threads(account)),
+        ["threads", account] => run(threads(account, None)),
+        ["threads", account, place] => match place.parse() {
+            Ok(place) => run(threads(account, Some(place))),
+            Err(_) => fail(format!("not a place ID: {place}")),
+        },
         ["thread", account, id] => match id.parse() {
             Ok(id) => run(thread(account, id)),
             Err(_) => fail(format!("not a thread ID: {id}")),
@@ -1235,11 +1240,15 @@ async fn calendar_changes(which: &str, calendar: &str, since: Option<&str>) -> R
     Ok(())
 }
 
-async fn threads(which: &str) -> Result<(), String> {
+async fn threads(which: &str, place: Option<u64>) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
     account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
-    for thread in account.threads(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())? {
+    let threads = match place {
+        Some(place) => account.threads_in(place, INBOX_ROWS, WAIT).await,
+        None => account.threads(INBOX_ROWS, WAIT).await,
+    };
+    for thread in threads.map_err(|error| error.to_string())? {
         let unread = if thread.unread > 0 { "*" } else { " " };
         println!("{unread} {:>6}  {}  ({})  {}  {}", thread.id, thread.time, thread.messages, thread.senders.join(", "), thread.subject);
     }
