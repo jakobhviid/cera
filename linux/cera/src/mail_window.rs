@@ -610,16 +610,20 @@ impl MailWindow {
         None
     }
 
-    /// A person's actions (rule 3), with the person at the top: Show Mail, New Message, Copy Address.
+    /// A person's actions (rule 3), with the person at the top: Show Mail, New Message, Show Contact and Edit Contact (or
+    /// Add to Contacts…), Copy Address.
     fn person_level(&self, name: &str, address: &str) -> Level {
         let this = self.clone();
         let address = address.to_owned();
+        // A person in the contacts can be shown and edited; one who is not can be added.
+        let in_contacts = self.people.borrow().iter().any(|(_, known)| known.eq_ignore_ascii_case(&address));
+        let shown_name = name.to_owned();
         let header = (name.to_owned(), address.clone());
         Level {
             title: name.to_owned(),
             placeholder: format!("Actions for {name}"),
             header: Some(header),
-            rows: person_actions(Window::Mail),
+            rows: person_actions(Window::Mail, in_contacts),
             before: Before::All,
             create: None,
             reads: None,
@@ -631,6 +635,8 @@ impl MailWindow {
                     "act:show-mail" => this.search_for(&address),
                     "act:new-message" => this.new_message_to(&address),
                     "act:show-contact" => crate::contacts::show_address(&address),
+                    "act:edit-contact" => crate::contacts::edit_address(&address),
+                    "act:add-contact" => crate::contacts::add_person(if shown_name.contains('@') { "" } else { &shown_name }, &address),
                     "act:copy-address" => {
                         this.window.clipboard().set_text(&address);
                         this.toast("Address copied");

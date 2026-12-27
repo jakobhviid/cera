@@ -853,6 +853,18 @@ store's join of addresses and groups (`contact_group_members`). The list sorts b
 a letter (Danish letters after Z, no letter last as "#") and finds by every word typed in a name or an address, folded
 as Go To folds (`book.rs`).
 
+The Contacts window changes contacts only through the core (`create_contact`, `update_contact`, `delete_contacts`,
+`set_contact_group`), each of which leaves the store current, so the window reads the store again and shows the change
+at once, with no fetch of its own. What each costs Proton (`guard.rs`, `changing_contacts_keeps_to_its_budget`): a
+contact made is 2 requests (the card posted, the contact fetched into the store), a change 3 (Proton's fresh copy, the
+cards put, the contact fetched), a deletion 1 however many contacts and accounts' ids it holds (one request per
+account). Undo takes a change back by the same calls: an edit by `update_contact(id, after, before)`, which keeps what
+changed elsewhere meanwhile (a field the edit did not touch is Proton's as it is now), a new contact by
+`delete_contacts`, a group change by `set_contact_group` the other way. A deletion is not undone (the window asks
+first), since Proton keeps no copy to bring back. The form's checks are the core's (`ContactFields::problem`,
+`Birthday::parse`), so the Mac says the same, and a form is held to what Proton refuses before any request is made. Flatpak impact:
+none (no portal, no new permission; the requests are Proton's, through the sandbox's network).
+
 ## What Cera may keep itself
 
 Mail clients that keep features of their own have lost people's mail; Cera does not take that responsibility. The

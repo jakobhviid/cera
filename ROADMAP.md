@@ -42,8 +42,11 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); next
    the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. Contacts' first part on
    GNOME, seeing the contacts (the window, the merged list, search, the read-only card, Go To's Contacts rows and a
-   person's Show Contact), is built; left are the card's pictures from the web, groups as Go To rows, the window's
-   state kept across runs, editing (Edit Contact, New Contact, groups, import, merge) and New Event With.
+   person's Show Contact), and its second part, editing (Edit Contact, New Contact, Add to Contacts…, Delete with several
+   selected, joining and leaving groups on the card, Undo), are built on GNOME; left are the card's pictures from the
+   web, groups as Go To rows, the window's state kept across runs, the name's parts and each field's type, New
+   Contact from pasted text, New Group, photos, import and export, merge and duplicates, and New Event With; to
+   check live: joining a group on a paid plan (the lab accounts are free).
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's

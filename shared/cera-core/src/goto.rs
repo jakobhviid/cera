@@ -336,17 +336,27 @@ pub enum Window {
     Mail,
 }
 
-/// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, Show Contact,
-/// Copy Address. Edit Contact and New Event With come with the Contacts window's editing and the Calendar window's
-/// form. Their IDs are `act:` and the action's name; none has a key of its own (Ctrl+N is a new message to no one).
-pub fn person_actions(window: Window) -> Vec<Row> {
+/// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, then Show
+/// Contact and Edit Contact for a person who is a contact, or Add to Contacts… for one who is not (it opens a new
+/// card filled with their name and address, so it asks for more), then Copy Address. New Event With comes with the
+/// Calendar window's form. Their IDs are `act:` and the action's name; none has a key of its own (Ctrl+N is a new
+/// message to no one).
+pub fn person_actions(window: Window, in_contacts: bool) -> Vec<Row> {
     match window {
-        Window::Mail => vec![
-            Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search"]),
-            Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]),
-            Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "address book"]),
-            Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]),
-        ],
+        Window::Mail => {
+            let mut rows = vec![
+                Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search"]),
+                Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]),
+            ];
+            if in_contacts {
+                rows.push(Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "address book"]));
+                rows.push(Row::new("act:edit-contact", RowKind::Command, "Edit Contact").aliases(["change", "modify", "edit card"]));
+            } else {
+                rows.push(Row::new("act:add-contact", RowKind::Command, "Add to Contacts…").aliases(["save contact", "new contact", "address book"]));
+            }
+            rows.push(Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]));
+            rows
+        }
     }
 }
 
@@ -367,12 +377,15 @@ pub fn contact_row(key: &str, name: &str, addresses: &[String], whose: Option<&s
 /// (rule 3).
 const ADDRESSES_WITH_VERBS: usize = 2;
 
-/// A contact's actions in the Contacts window (rule 3), Show Contact first as the window's own act: with one address
-/// Show Mail, New Message and Copy Address; with several each of those for the first two, naming the address; with
-/// none, Show Contact alone. Their IDs are `act:` and the action's name, and the address after a colon for one of
+/// A contact's actions in the Contacts window (rule 3), Show Contact first as the window's own act, then Edit Contact:
+/// with one address Show Mail, New Message and Copy Address; with several each of those for the first two, naming
+/// the address; with none, Show Contact and Edit Contact alone. Their IDs are `act:` and the action's name, and the address after a colon for one of
 /// several.
 pub fn contact_actions(addresses: &[String]) -> Vec<Row> {
-    let mut rows = vec![Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "open"])];
+    let mut rows = vec![
+        Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "open"]),
+        Row::new("act:edit-contact", RowKind::Command, "Edit Contact").aliases(["change", "modify", "edit card"]),
+    ];
     let several = addresses.len() > 1;
     for address in addresses.iter().take(ADDRESSES_WITH_VERBS) {
         for (verb, id, aliases) in [
@@ -567,10 +580,13 @@ mod tests {
         assert_eq!(peter.detail.as_deref(), Some("peter@example.org"), "which Peter");
         assert_eq!(peter.spoken(None), "Peter Berg, peter@example.org, Person, opens a list");
         assert_eq!(person_row("", "a@example.org").title, "a@example.org");
-        let actions = person_actions(Window::Mail);
+        let actions = person_actions(Window::Mail, true);
         let titles: Vec<&str> = actions.iter().map(|row| row.title.as_str()).collect();
-        assert_eq!(titles, ["Show Mail", "New Message", "Show Contact", "Copy Address"]);
+        assert_eq!(titles, ["Show Mail", "New Message", "Show Contact", "Edit Contact", "Copy Address"]);
         assert!(actions.iter().all(|row| !row.opens && row.key.is_none()), "each does itself; none has a key that would do it");
+        let stranger = person_actions(Window::Mail, false);
+        let titles: Vec<&str> = stranger.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Show Mail", "New Message", "Add to Contacts…", "Copy Address"], "no card to show or edit: one to make");
     }
 
     #[test]
@@ -585,11 +601,11 @@ mod tests {
             let addresses: Vec<String> = addresses.iter().map(|address| (*address).to_owned()).collect();
             contact_actions(&addresses).into_iter().map(|row| row.title).collect::<Vec<_>>()
         };
-        assert_eq!(titles(&[]), ["Show Contact"]);
-        assert_eq!(titles(&["a@example.org"]), ["Show Contact", "New Message", "Show Mail", "Copy Address"]);
+        assert_eq!(titles(&[]), ["Show Contact", "Edit Contact"]);
+        assert_eq!(titles(&["a@example.org"]), ["Show Contact", "Edit Contact", "New Message", "Show Mail", "Copy Address"]);
         let several = titles(&["a@example.org", "b@example.org", "c@example.org"]);
-        assert_eq!(several.len(), 7, "about seven: the first two addresses get verbs");
-        assert_eq!(several[1], "New Message to a@example.org");
+        assert_eq!(several.len(), 8, "about seven: the first two addresses get verbs, and Show Contact and Edit Contact");
+        assert_eq!(several[2], "New Message to a@example.org");
         assert!(several.iter().all(|title| !title.contains("c@example.org")));
     }
 

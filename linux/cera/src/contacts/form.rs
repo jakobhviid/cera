@@ -1,0 +1,396 @@
+//! The contact form (DESIGN.md, "The Contacts window", Edit and New Contact): the card as fields in place, for an
+//! existing contact and a new one. It holds what the core's `ContactFields` holds (the name, addresses, phones, postal
+//! addresses, birthday, organisation and notes); the picture and everything else the card has stay as they were, which
+//! the core's `update_contact` keeps (it is given the fields as the card showed them). What is wrong with the fields is
+//! the core's to say (`ContactFields::problem`, `Birthday::parse`), shown under the form as it is typed.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use cera_core::contacts::{Birthday, ContactFields, PostalAddress};
+
+/// What is done when the form changes, which can be set once the window exists.
+type Hook = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+/// A list of single-line values (addresses, phones, organisations), each a row with a Remove button, then an Add row.
+#[derive(Clone)]
+struct Rows(Rc<RowsInner>);
+
+struct RowsInner {
+    section: gtk::Box,
+    list: gtk::ListBox,
+    entries: RefCell<Vec<adw::EntryRow>>,
+    kind: &'static str,
+    changed: Rc<dyn Fn()>,
+    /// Set while the form is being filled, so what it fills is not taken for a change.
+    loading: Rc<Cell<bool>>,
+}
+
+impl Rows {
+    fn new(heading: &str, kind: &'static str, add: &str, changed: Rc<dyn Fn()>, loading: Rc<Cell<bool>>) -> Self {
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        list.update_property(&[gtk::accessible::Property::Label(heading)]);
+        let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        section.append(&gtk::Label::builder().label(heading).xalign(0.0).css_classes(["heading"]).build());
+        section.append(&list);
+        let this = Self(Rc::new(RowsInner { section, list, entries: RefCell::default(), kind, changed, loading }));
+        let button = adw::ButtonRow::builder().title(add).start_icon_name("list-add-symbolic").build();
+        let again = this.clone();
+        button.connect_activated(move |_| {
+            let row = again.push("");
+            row.grab_focus();
+        });
+        this.0.list.append(&button);
+        this
+    }
+
+    fn widget(&self) -> &gtk::Box {
+        &self.0.section
+    }
+
+    /// An entry row with `value`, before the Add row.
+    fn push(&self, value: &str) -> adw::EntryRow {
+        let inner = &self.0;
+        let row = adw::EntryRow::builder().title(inner.kind).text(value).build();
+        let remove = gtk::Button::builder().icon_name("list-remove-symbolic").tooltip_text("Remove").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        remove.update_property(&[gtk::accessible::Property::Label(&format!("Remove {}", inner.kind))]);
+        row.add_suffix(&remove);
+        let (changed, loading) = (Rc::clone(&inner.changed), Rc::clone(&inner.loading));
+        row.connect_changed(move |_| {
+            if !loading.get() {
+                changed();
+            }
+        });
+        let (this, weak) = (self.clone(), row.downgrade());
+        remove.connect_clicked(move |_| {
+            if let Some(row) = weak.upgrade() {
+                this.0.list.remove(&row);
+                this.0.entries.borrow_mut().retain(|kept| kept != &row);
+                (this.0.changed)();
+            }
+        });
+        let at = i32::try_from(inner.entries.borrow().len()).unwrap_or(0);
+        inner.list.insert(&row, at);
+        inner.entries.borrow_mut().push(row.clone());
+        if !inner.loading.get() {
+            (inner.changed)();
+        }
+        row
+    }
+
+    fn set(&self, values: &[String]) {
+        for row in self.0.entries.borrow_mut().drain(..) {
+            self.0.list.remove(&row);
+        }
+        for value in values {
+            self.push(value);
+        }
+    }
+
+    /// What is written, as written (empty rows too: the core drops them).
+    fn values(&self) -> Vec<String> {
+        self.0.entries.borrow().iter().map(|row| row.text().to_string()).collect()
+    }
+}
+
+/// One postal address: its parts as rows, and a Remove row.
+struct AddressRows {
+    list: gtk::ListBox,
+    parts: [adw::EntryRow; 5],
+}
+
+impl AddressRows {
+    fn address(&self) -> PostalAddress {
+        let [street, postal_code, city, region, country] = &self.parts;
+        PostalAddress {
+            street: street.text().to_string(),
+            postal_code: postal_code.text().to_string(),
+            city: city.text().to_string(),
+            region: region.text().to_string(),
+            country: country.text().to_string(),
+        }
+    }
+}
+
+pub struct Form {
+    root: gtk::Box,
+    account: adw::ComboRow,
+    account_group: gtk::ListBox,
+    name: adw::EntryRow,
+    emails: Rows,
+    phones: Rows,
+    organizations: Rows,
+    addresses_box: gtk::Box,
+    addresses: RefCell<Vec<AddressRows>>,
+    birthday: adw::EntryRow,
+    notes: gtk::TextView,
+    problem: gtk::Label,
+    /// What the form was filled with, which a change is held against and which keeps the picture.
+    base: RefCell<ContactFields>,
+    loading: Rc<Cell<bool>>,
+    changed: Rc<dyn Fn()>,
+    hook: Hook,
+}
+
+impl Form {
+    /// What is done whenever the person changes something in the form.
+    pub fn on_change(&self, run: impl Fn() + 'static) {
+        self.hook.replace(Some(Rc::new(run)));
+    }
+
+    /// A form; [`Form::on_change`] says what is done whenever the person changes something in it.
+    pub fn new() -> Rc<Self> {
+        let hook: Hook = Rc::default();
+        let changed: Rc<dyn Fn()> = Rc::new({
+            let hook = Rc::clone(&hook);
+            move || {
+                let run = hook.borrow().clone();
+                if let Some(run) = run {
+                    run();
+                }
+            }
+        });
+        let loading = Rc::new(Cell::new(false));
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+        let account = adw::ComboRow::builder().title("Account").model(&gtk::StringList::new(&[])).build();
+        let account_group = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).visible(false).build();
+        account_group.append(&account);
+        root.append(&account_group);
+
+        let name = adw::EntryRow::builder().title("Name").build();
+        let name_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        name_list.append(&name);
+        root.append(&name_list);
+
+        let emails = Rows::new("Email", "Email", "Add Email", Rc::clone(&changed), Rc::clone(&loading));
+        let phones = Rows::new("Phone", "Phone", "Add Phone", Rc::clone(&changed), Rc::clone(&loading));
+        let organizations = Rows::new("Organisation", "Organisation", "Add Organisation", Rc::clone(&changed), Rc::clone(&loading));
+        root.append(emails.widget());
+        root.append(phones.widget());
+        root.append(organizations.widget());
+
+        let addresses_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        let address_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        address_section.append(&gtk::Label::builder().label("Address").xalign(0.0).css_classes(["heading"]).build());
+        address_section.append(&addresses_box);
+        root.append(&address_section);
+
+        let birthday = adw::EntryRow::builder().title("Birthday").build();
+        let birthday_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        birthday_list.append(&birthday);
+        let birthday_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        birthday_section.append(&gtk::Label::builder().label("Birthday").xalign(0.0).css_classes(["heading"]).build());
+        birthday_section.append(&birthday_list);
+        birthday_section.append(&gtk::Label::builder().label("Written 1815-12-10, or 12-10 without the year").xalign(0.0).css_classes(["caption", "dimmed"]).build());
+        root.append(&birthday_section);
+
+        let notes = gtk::TextView::builder()
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .accepts_tab(false)
+            .top_margin(8)
+            .bottom_margin(8)
+            .left_margin(12)
+            .right_margin(12)
+            .build();
+        notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
+        let frame = gtk::ScrolledWindow::builder().min_content_height(96).max_content_height(240).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).child(&notes).css_classes(["card"]).build();
+        let notes_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        notes_section.append(&gtk::Label::builder().label("Notes").xalign(0.0).css_classes(["heading"]).build());
+        notes_section.append(&frame);
+        root.append(&notes_section);
+
+        let problem = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error"]).visible(false).build();
+        problem.set_accessible_role(gtk::AccessibleRole::Alert);
+        root.append(&problem);
+
+        let this = Rc::new(Self {
+            root,
+            account,
+            account_group,
+            name,
+            emails,
+            phones,
+            organizations,
+            addresses_box,
+            addresses: RefCell::default(),
+            birthday,
+            notes,
+            problem,
+            base: RefCell::default(),
+            loading,
+            changed,
+            hook,
+        });
+        let hear = |this: &Rc<Self>| {
+            let (loading, changed) = (Rc::clone(&this.loading), Rc::clone(&this.changed));
+            move || {
+                if !loading.get() {
+                    changed();
+                }
+            }
+        };
+        this.name.connect_changed({
+            let hear = hear(&this);
+            move |_| hear()
+        });
+        this.birthday.connect_changed({
+            let hear = hear(&this);
+            move |_| hear()
+        });
+        this.notes.buffer().connect_changed({
+            let hear = hear(&this);
+            move |_| hear()
+        });
+        // Add Address, after the addresses.
+        let add = adw::ButtonRow::builder().title("Add Address").start_icon_name("list-add-symbolic").build();
+        let add_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        add_list.append(&add);
+        this.root.insert_child_after(&add_list, Some(&address_section));
+        let again = Rc::clone(&this);
+        add.connect_activated(move |_| {
+            if let Some(first) = again.push_address(&PostalAddress::default()) {
+                first.grab_focus();
+            }
+        });
+        this
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn focus_name(&self) {
+        self.name.grab_focus();
+    }
+
+    /// Offers the accounts a new contact can be made in, `selected` the one chosen first; with one the choice is not
+    /// shown.
+    pub fn set_accounts(&self, labels: &[String], selected: usize) {
+        let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        self.account.set_model(Some(&model));
+        self.account.set_selected(u32::try_from(selected).unwrap_or(0));
+        self.account_group.set_visible(labels.len() > 1);
+    }
+
+    /// The account chosen, by its place in what [`Form::set_accounts`] was given.
+    pub fn account(&self) -> usize {
+        self.account.selected() as usize
+    }
+
+    /// Fills the form with `fields`, which a change is held against and whose picture is kept.
+    pub fn fill(self: &Rc<Self>, fields: &ContactFields) {
+        self.loading.set(true);
+        self.base.replace(fields.clone());
+        self.name.set_text(&fields.name);
+        self.emails.set(&fields.emails);
+        self.phones.set(&fields.phones);
+        self.organizations.set(&fields.organizations);
+        self.birthday.set_text(&fields.birthday.as_ref().map(Birthday::text).unwrap_or_default());
+        self.notes.buffer().set_text(&fields.notes.join("\n\n"));
+        for address in self.addresses.borrow_mut().drain(..) {
+            self.addresses_box.remove(&address.list);
+        }
+        for address in fields.addresses.iter().filter(|address| !address.is_empty()) {
+            self.push_address(address);
+        }
+        self.loading.set(false);
+        self.problem.set_visible(false);
+    }
+
+    /// A postal address as a list of its parts, with a Remove row; gives its first row.
+    fn push_address(self: &Rc<Self>, address: &PostalAddress) -> Option<adw::EntryRow> {
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+        list.update_property(&[gtk::accessible::Property::Label("Address")]);
+        let titles = ["Street", "Postal Code", "City", "Region", "Country"];
+        let values = [&address.street, &address.postal_code, &address.city, &address.region, &address.country];
+        let parts: [adw::EntryRow; 5] = std::array::from_fn(|at| {
+            let row = adw::EntryRow::builder().title(titles[at]).text(values[at].as_str()).build();
+            let (loading, changed) = (Rc::clone(&self.loading), Rc::clone(&self.changed));
+            row.connect_changed(move |_| {
+                if !loading.get() {
+                    changed();
+                }
+            });
+            list.append(&row);
+            row
+        });
+        let remove = adw::ButtonRow::builder().title("Remove Address").start_icon_name("user-trash-symbolic").css_classes(["destructive-action"]).build();
+        list.append(&remove);
+        let (this, gone) = (Rc::clone(self), list.clone());
+        remove.connect_activated(move |_| {
+            this.addresses_box.remove(&gone);
+            this.addresses.borrow_mut().retain(|kept| kept.list != gone);
+            (this.changed)();
+        });
+        self.addresses_box.append(&list);
+        let first = parts[0].clone();
+        self.addresses.borrow_mut().push(AddressRows { list, parts });
+        if !self.loading.get() {
+            (self.changed)();
+        }
+        Some(first)
+    }
+
+    /// What the form says now, or what is wrong with it in words.
+    pub fn fields(&self) -> Result<ContactFields, String> {
+        let base = self.base.borrow();
+        let (start, end) = self.notes.buffer().bounds();
+        let notes_text = self.notes.buffer().text(&start, &end, false).to_string();
+        // Notes the person did not touch stay as the card has them, several notes as several.
+        let notes = if notes_text.trim() == base.notes.join("\n\n").trim() {
+            base.notes.clone()
+        } else if notes_text.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![notes_text.trim().to_owned()]
+        };
+        let typed = self.birthday.text().to_string();
+        // A birthday left as it was keeps its form (a date's year, words).
+        let birthday = match &base.birthday {
+            Some(kept) if kept.text() == typed.trim() => Some(kept.clone()),
+            _ => Birthday::parse(&typed)?,
+        };
+        let trimmed = |values: Vec<String>| values.into_iter().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+        let fields = ContactFields {
+            name: self.name.text().trim().to_owned(),
+            emails: trimmed(self.emails.values()),
+            phones: trimmed(self.phones.values()),
+            addresses: self.addresses.borrow().iter().map(AddressRows::address).filter(|address| !address.is_empty()).collect(),
+            birthday,
+            picture: base.picture.clone(),
+            organizations: trimmed(self.organizations.values()),
+            notes,
+        };
+        match fields.problem() {
+            Some(problem) => Err(problem),
+            None => Ok(fields),
+        }
+    }
+
+    /// What was filled in, as the window read the card: what the core's `update_contact` is told was shown.
+    pub fn shown(&self) -> ContactFields {
+        self.base.borrow().clone()
+    }
+
+    /// Shows what is wrong, or nothing; the sentence starts with a capital.
+    pub fn say(&self, problem: Option<&str>) {
+        match problem {
+            Some(text) => {
+                let mut letters = text.chars();
+                let sentence: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+                self.problem.set_label(&format!("{sentence}."));
+                self.problem.set_visible(true);
+            }
+            None => self.problem.set_visible(false),
+        }
+    }
+
+    /// Whether the person changed anything from what was filled in.
+    pub fn is_changed(&self) -> bool {
+        match self.fields() {
+            Ok(fields) => fields != *self.base.borrow(),
+            Err(_) => true,
+        }
+    }
+}

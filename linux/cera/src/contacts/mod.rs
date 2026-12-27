@@ -4,9 +4,13 @@
 //! the search (`cera_core::contacts`), the commands (`cera_core::contacts_commands`) and Go To's rows
 //! (`cera_core::goto`). The window reads the store only and reads it again when an account's contacts change
 //! (`OpenAccount::watch_contacts`), so a contact made at Proton shows within a poll; looking at the list asks Proton
-//! nothing (ARCHITECTURE.md, "Contacts"). Seeing contacts comes first; editing comes in a later part.
+//! nothing (ARCHITECTURE.md, "Contacts"). Editing (`edit.rs`: Edit, New Contact, Delete, groups and Undo) is made
+//! through the core, which writes Proton's cards and keeps the store current at once, so the list shows a change as
+//! it is made.
 
 mod card;
+mod edit;
+mod form;
 mod goto;
 
 use std::cell::{Cell, RefCell};
@@ -59,6 +63,11 @@ struct Held {
 enum Pending {
     Address(String),
     Key(String),
+    /// Edit Contact: the card of this address, or of this key, in edit mode.
+    EditAddress(String),
+    EditKey(String),
+    /// Add to Contacts…: a new contact with this name and address.
+    New { name: String, address: String },
 }
 
 pub struct Inner {
@@ -73,7 +82,7 @@ pub struct Inner {
     search: gtk::SearchEntry,
     stack: gtk::Stack,
     store: gio::ListStore,
-    selection: gtk::SingleSelection,
+    selection: gtk::MultiSelection,
     view: gtk::ListView,
     groups: gtk::ListBox,
     card: card::Card,
@@ -84,10 +93,24 @@ pub struct Inner {
     order: Cell<Order>,
     style: Cell<Style>,
     filter: RefCell<Filter>,
-    /// The contact selected, by `Entry::key`, and the card read for it.
+    /// The contact selected, by `Entry::key`, when exactly one is, and the card read for it.
     selected: RefCell<Option<String>>,
+    /// Every contact selected (the one selected, or several), by `Entry::key`.
+    chosen: RefCell<Vec<String>>,
     read_card: RefCell<Option<ContactCard>>,
+    /// The groups of the card's account, and which the contact is in, as drawn.
+    card_groups: RefCell<card::GroupsView>,
+    /// The contact form and what it is for, while the card is being edited or a contact made.
+    form: Rc<form::Form>,
+    editing: RefCell<Option<edit::Editing>>,
+    /// What Ctrl+Z takes back, the newest last, and the toast that offers it.
+    undos: RefCell<Vec<edit::Undo>>,
+    undo_toast: RefCell<Option<adw::Toast>>,
+    /// The header bar's buttons of the card, which editing turns around.
+    buttons: edit::Buttons,
     pending: RefCell<Option<Pending>>,
+    /// The next card read is opened in edit mode (Edit Contact from another window).
+    edit_next: Cell<bool>,
     /// The store is being filled by the window, not the person.
     quiet: Cell<bool>,
     /// Counts the card reads, so an older one's answer is dropped.
@@ -125,6 +148,26 @@ pub fn show_address(address: &str) {
     }
 }
 
+/// Opens the Contacts window with the contact with `address` in edit mode (Edit Contact from every window).
+pub fn edit_address(address: &str) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("contacts", None);
+    }
+    if let Some(window) = open_window() {
+        window.select_when_read(Pending::EditAddress(address.to_owned()));
+    }
+}
+
+/// Opens the Contacts window with a new contact filled with `name` and `address` (Add to Contacts…).
+pub fn add_person(name: &str, address: &str) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("contacts", None);
+    }
+    if let Some(window) = open_window() {
+        window.select_when_read(Pending::New { name: name.to_owned(), address: address.to_owned() });
+    }
+}
+
 impl ContactsWindow {
     /// The window's widget name, by which a test finds it.
     pub const NAME: &str = "cera-contacts";
@@ -153,7 +196,7 @@ impl ContactsWindow {
         });
         let sorted = gtk::SortListModel::new(Some(store.clone()), Some(by_index));
         sorted.set_section_sorter(Some(&by_section));
-        let selection = gtk::SingleSelection::builder().model(&sorted).autoselect(false).can_unselect(true).build();
+        let selection = gtk::MultiSelection::new(Some(sorted.clone()));
         let view = gtk::ListView::builder().model(&selection).css_classes(["navigation-sidebar"]).single_click_activate(false).build();
         view.update_property(&[gtk::accessible::Property::Label("Contacts")]);
         let this = Self(Rc::new(Inner {
@@ -183,8 +226,16 @@ impl ContactsWindow {
             style: Cell::new(Style::FirstLast),
             filter: RefCell::default(),
             selected: RefCell::default(),
+            chosen: RefCell::default(),
             read_card: RefCell::default(),
+            card_groups: RefCell::default(),
+            form: form::Form::new(),
+            editing: RefCell::default(),
+            undos: RefCell::default(),
+            undo_toast: RefCell::default(),
+            buttons: edit::Buttons::new(),
             pending: RefCell::default(),
+            edit_next: Cell::new(false),
             quiet: Cell::new(false),
             generation: Cell::new(0),
             watching: RefCell::default(),
@@ -250,6 +301,7 @@ impl ContactsWindow {
         // The list: a header with the sidebar toggle and the main menu, the search field, and the contacts.
         let list_header = adw::HeaderBar::new();
         list_header.pack_start(&inner.toggle);
+        list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
         list_header.pack_end(&self.main_menu());
         let list_toolbar = adw::ToolbarView::new();
@@ -290,21 +342,35 @@ impl ContactsWindow {
         }
 
         // The card.
-        let card_header = adw::HeaderBar::new();
+        let card_header = inner.buttons.header.clone();
         card_header.set_show_title(false);
         let card_menu = gio::Menu::new();
         card_menu.append(Some("New Message"), Some("win.new-message-to"));
         card_menu.append(Some("Show Mail"), Some("win.show-mail-with"));
         card_menu.append(Some("Copy Address"), Some("win.copy-address"));
-        card_header.pack_end(
-            &gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&card_menu).tooltip_text("Contact Menu").build(),
-        );
+        let change = gio::Menu::new();
+        change.append(Some("Edit"), Some("win.edit-contact"));
+        change.append(Some("Delete…"), Some("win.delete-contacts"));
+        card_menu.append_section(None, &change);
+        inner.buttons.menu.set_menu_model(Some(&card_menu));
+        card_header.pack_end(&inner.buttons.menu);
+        card_header.pack_end(&inner.buttons.edit);
+        card_header.pack_end(&inner.buttons.save);
+        card_header.pack_start(&inner.buttons.cancel);
         let card_toolbar = adw::ToolbarView::new();
         card_toolbar.add_top_bar(&card_header);
         card_toolbar.set_content(Some(inner.card.widget()));
         inner.card_page.set_child(Some(&card_toolbar));
         inner.nav.set_content(Some(&inner.card_page));
         inner.card.show_none("");
+        self.add_form_keys();
+        // Ctrl+Z is the window's only while no text field has the focus.
+        let focus = gtk::EventControllerFocus::new();
+        let this = self.clone();
+        focus.connect_enter(move |_| this.update_commands());
+        let this = self.clone();
+        focus.connect_leave(move |_| this.update_commands());
+        inner.search.add_controller(focus);
 
         inner.split.set_content(Some(&inner.nav));
         inner.toasts.set_child(Some(&inner.split));
@@ -396,13 +462,17 @@ impl ContactsWindow {
         inner.view.set_header_factory(Some(&headers));
         {
             let this = self.clone();
-            inner.selection.connect_selected_notify(move |_| {
+            inner.selection.connect_selection_changed(move |_, _, _| {
                 if !this.inner().quiet.get() {
                     this.selection_changed(true);
                 }
             });
             let this = self.clone();
             inner.view.connect_activate(move |_, _| this.selection_changed(true));
+            // Delete is the list's, so it never deletes from a field.
+            let delete = gtk::ShortcutController::new();
+            delete.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string("Delete"), Some(gtk::NamedAction::new("win.delete-contacts"))));
+            inner.view.add_controller(delete);
             // A letter typed in the list opens Go To with it, as Mail's list does.
             let keys = gtk::EventControllerKey::new();
             let this = self.clone();
@@ -462,6 +532,12 @@ impl ContactsWindow {
         plain("find-contacts", |this| {
             this.inner().search.grab_focus();
         });
+        plain("new-contact", |this| this.begin_new(None));
+        plain("edit-contact", |this| this.begin_edit());
+        plain("delete-contacts", |this| this.delete_chosen());
+        plain("undo", |this| this.undo());
+        plain("save-contact", |this| this.save_contact());
+        plain("cancel-edit", |this| this.cancel_edit());
         plain("sort-first-name", |this| this.set_order(Order::FirstName));
         plain("sort-surname", |this| this.set_order(Order::Surname));
         plain("names-first-last", |this| this.set_style(Style::FirstLast));
@@ -496,7 +572,8 @@ impl ContactsWindow {
         }
         self.enable_card_actions(false);
         for definition in cera_core::contacts_commands::COMMANDS {
-            if definition.linux.is_empty() {
+            // Delete is the list's own key (`build_list`), never the window's, so a field keeps it.
+            if definition.linux.is_empty() || definition.name == "delete-contacts" {
                 continue;
             }
             let action = match definition.name {
@@ -515,6 +592,7 @@ impl ContactsWindow {
                 action.set_enabled(on);
             }
         }
+        self.update_commands();
     }
 
     fn set_state(&self, name: &str, to: &str) {
@@ -620,6 +698,7 @@ impl ContactsWindow {
         if let Some(entry) = selected.and_then(|key| self.entry(&key)) {
             self.read_card_of(&entry);
         }
+        self.update_commands();
     }
 
     /// The sidebar: All Contacts, then each account's groups (a heading per account with two or more).
@@ -755,14 +834,17 @@ impl ContactsWindow {
             }
         }
         let count = items.len();
-        let selected = inner.selected.borrow().clone();
-        let at = selected.as_ref().and_then(|key| sections.iter().flat_map(|section| &section.entries).position(|entry| entry.key() == *key));
+        // What was selected stays selected where it is still listed.
+        let chosen = inner.chosen.borrow().clone();
+        let shown = sections.iter().flat_map(|section| &section.entries);
+        let positions: Vec<usize> = shown.enumerate().filter(|(_, entry)| chosen.contains(&entry.key())).map(|(at, _)| at).collect();
         inner.quiet.set(true);
         inner.store.splice(0, inner.store.n_items(), &items);
-        match at {
-            Some(at) => inner.selection.set_selected(u32::try_from(at).unwrap_or(gtk::INVALID_LIST_POSITION)),
-            None => inner.selection.set_selected(gtk::INVALID_LIST_POSITION),
+        let bits = gtk::Bitset::new_empty();
+        for at in &positions {
+            bits.add(u32::try_from(*at).unwrap_or(0));
         }
+        inner.selection.set_selection(&bits, &gtk::Bitset::new_range(0, inner.selection.n_items()));
         inner.quiet.set(false);
         let total = inner.entries.borrow().len();
         inner.title.set_subtitle(&match (count, total) {
@@ -782,16 +864,20 @@ impl ContactsWindow {
         } else {
             inner.stack.set_visible_child_name("list");
         }
-        if selected.is_some() && at.is_none() {
-            // The contact selected is no longer in the list: deleted, or filtered out.
-            let gone = self.entry(selected.as_deref().unwrap_or_default()).is_none();
-            if gone {
-                inner.selected.replace(None);
+        // A contact selected that is no longer in the list is deleted, or filtered out: only the first is let go of.
+        let before = chosen.len();
+        let kept: Vec<String> = chosen.into_iter().filter(|key| self.entry(key).is_some()).collect();
+        if kept.len() != before {
+            self.choose(kept);
+            if inner.selected.borrow().is_none() {
                 inner.read_card.replace(None);
-                self.enable_card_actions(false);
+            }
+            self.enable_card_actions(false);
+            if !self.is_editing() {
+                self.show_chosen();
             }
         }
-        if inner.selected.borrow().is_none() {
+        if inner.chosen.borrow().is_empty() && !self.is_editing() {
             inner.card.show_none(&match total {
                 0 => String::new(),
                 1 => "1 contact".to_owned(),
@@ -800,11 +886,47 @@ impl ContactsWindow {
         }
     }
 
+    /// What is selected, by key: one makes the card, several the list of them, none the empty page.
+    fn choose(&self, keys: Vec<String>) {
+        let inner = self.inner();
+        inner.selected.replace(match keys.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        });
+        inner.chosen.replace(keys);
+    }
+
+    /// The card page as the selection stands, with a card read for one contact kept.
+    fn show_chosen(&self) {
+        let inner = self.inner();
+        let total = inner.entries.borrow().len();
+        match inner.chosen.borrow().len() {
+            0 => inner.card.show_none(&match total {
+                0 => String::new(),
+                1 => "1 contact".to_owned(),
+                total => format!("{total} contacts"),
+            }),
+            1 => {
+                if let Some(entry) = self.selected_entry() {
+                    let card = inner.read_card.borrow().clone();
+                    self.show_card(&entry, card.as_ref());
+                }
+            }
+            count => inner.card.show_many(count),
+        }
+    }
+
+    /// Draws `entry`'s card, with the groups read for it.
+    fn show_card(&self, entry: &Entry, card: Option<&ContactCard>) {
+        let inner = self.inner();
+        inner.card.show(entry, card, &inner.card_groups.borrow(), &self.card_actions());
+    }
+
     fn focus_list(&self) {
         let inner = self.inner();
-        if inner.selection.selected() == gtk::INVALID_LIST_POSITION && inner.store.n_items() > 0 {
+        if inner.chosen.borrow().is_empty() && inner.store.n_items() > 0 {
             inner.quiet.set(true);
-            inner.selection.set_selected(0);
+            inner.selection.select_item(0, true);
             inner.quiet.set(false);
             self.selection_changed(false);
         }
@@ -821,55 +943,72 @@ impl ContactsWindow {
         self.entry(&key)
     }
 
-    /// The list's selection changed: its card is read and shown. `reveal` shows the card's page when the window is
-    /// narrow.
+    /// The list's selection changed: one contact's card is read and shown, several say how many, none leaves the pane
+    /// empty. `reveal` shows the card's page when the window is narrow.
     fn selection_changed(&self, reveal: bool) {
         let inner = self.inner();
-        let item = inner.selection.selected_item().and_downcast::<glib::BoxedAnyObject>().map(|boxed| boxed.borrow::<Item>().entry.clone());
-        match item {
-            Some(entry) => {
-                inner.selected.replace(Some(entry.key()));
+        let bits = inner.selection.selection();
+        let mut entries = Vec::new();
+        for nth in 0..bits.size() {
+            let at = bits.nth(u32::try_from(nth).unwrap_or(0));
+            if let Some(boxed) = inner.selection.item(at).and_downcast::<glib::BoxedAnyObject>() {
+                entries.push(boxed.borrow::<Item>().entry.clone());
+            }
+        }
+        self.choose(entries.iter().map(Entry::key).collect());
+        match entries.as_slice() {
+            [entry] => {
                 self.enable_card_actions(!entry.emails.is_empty());
-                self.read_card_of(&entry);
+                self.read_card_of(entry);
                 if reveal {
                     inner.nav.set_show_content(true);
                 }
             }
-            None => {
-                inner.selected.replace(None);
+            [] => {
                 inner.read_card.replace(None);
                 self.enable_card_actions(false);
+            }
+            many => {
+                inner.read_card.replace(None);
+                self.enable_card_actions(false);
+                inner.card.show_many(many.len());
+                if reveal {
+                    inner.nav.set_show_content(true);
+                }
             }
         }
     }
 
     /// Reads `entry`'s card (its cards are fetched from Proton the first time it is opened, which is the person's
-    /// own use) and shows it; the name and addresses the list knows show meanwhile.
+    /// own use) and shows it; the name and addresses the list knows show meanwhile. A form being filled in is left
+    /// as it is.
     fn read_card_of(&self, entry: &Entry) {
         let inner = self.inner();
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
         if inner.read_card.borrow().as_ref().is_none_or(|card| card.id != entry.id) {
             inner.read_card.replace(None);
-            inner.card.show(entry, None, &[], &self.card_actions());
+            inner.card_groups.replace(card::GroupsView::default());
+            if !self.is_editing() {
+                self.show_card(entry, None);
+            }
         }
         let Some(open) = self.open_of(&entry.user_id) else { return };
         let (id, this, shown) = (entry.id, self.clone(), entry.clone());
         tasks::run(
             async move {
                 let card = open.contact(id).await;
-                let names = open.contact_groups().await.unwrap_or_default();
-                let mut groups: Vec<String> = Vec::new();
+                let all = open.contact_groups().await.unwrap_or_default();
+                let paid = open.can_edit_contact_groups().await.unwrap_or(false);
+                let mut joined: Vec<String> = Vec::new();
                 for address in open.contact_addresses(id).await.unwrap_or_default() {
                     for group in address.groups {
-                        if let Some(found) = names.iter().find(|candidate| candidate.id == group)
-                            && !groups.contains(&found.name)
-                        {
-                            groups.push(found.name.clone());
+                        if all.iter().any(|candidate| candidate.id == group) && !joined.contains(&group) {
+                            joined.push(group);
                         }
                     }
                 }
-                (card, groups)
+                (card, card::GroupsView { paid, all, joined })
             },
             move |(card, groups)| {
                 if this.inner().generation.get() != generation {
@@ -878,7 +1017,12 @@ impl ContactsWindow {
                 match card {
                     Ok(card) => {
                         this.inner().read_card.replace(Some(card.clone()));
-                        this.inner().card.show(&shown, Some(&card), &groups, &this.card_actions());
+                        this.inner().card_groups.replace(groups);
+                        this.update_commands();
+                        if !this.is_editing() {
+                            this.show_card(&shown, Some(&card));
+                        }
+                        this.edit_when_read(&shown);
                     }
                     Err(error) => this.toast(&format!("The contact could not be read: {error}")),
                 }
@@ -891,6 +1035,10 @@ impl ContactsWindow {
         card::Actions {
             copy: Rc::new(move |text| copy.copy_text(text)),
             write_to: Rc::new(move |address| write.write_to(Some(address))),
+            set_group: {
+                let this = self.clone();
+                Rc::new(move |group, member| this.set_group(group, member))
+            },
         }
     }
 
@@ -949,6 +1097,11 @@ impl ContactsWindow {
         self.select_when_read(Pending::Key(key.to_owned()));
     }
 
+    /// Opens the card of the contact `key` in edit mode (Go To's Edit Contact).
+    pub fn edit_key(&self, key: &str) {
+        self.select_when_read(Pending::EditKey(key.to_owned()));
+    }
+
     /// Selects the contact with `address` (Show Contact from another window).
     pub fn show_address(&self, address: &str) {
         self.select_when_read(Pending::Address(address.to_owned()));
@@ -956,9 +1109,17 @@ impl ContactsWindow {
 
     fn select_when_read(&self, pending: Pending) {
         self.present();
+        if self.is_editing() {
+            self.toast("Finish editing the contact first");
+            return;
+        }
+        let ready = match &pending {
+            Pending::New { .. } => !self.inner().held.borrow().is_empty(),
+            _ => !self.inner().entries.borrow().is_empty(),
+        };
         self.inner().pending.replace(Some(pending));
-        if self.inner().entries.borrow().is_empty() {
-            // Selected once the contacts are read.
+        if !ready {
+            // Done once the contacts are read.
             return;
         }
         self.resolve_pending();
@@ -970,13 +1131,22 @@ impl ContactsWindow {
     fn resolve_pending(&self) {
         let inner = self.inner();
         let Some(pending) = inner.pending.borrow().clone() else { return };
+        if let Pending::New { name, address } = &pending {
+            if inner.held.borrow().is_empty() {
+                return;
+            }
+            inner.pending.replace(None);
+            self.begin_new(Some((name, address)));
+            return;
+        }
         if inner.entries.borrow().is_empty() {
             return;
         }
         inner.pending.replace(None);
         let entry = match &pending {
-            Pending::Key(key) => self.entry(key),
-            Pending::Address(address) => cera_core::contacts::with_address(&inner.entries.borrow(), address).cloned(),
+            Pending::Key(key) | Pending::EditKey(key) => self.entry(key),
+            Pending::Address(address) | Pending::EditAddress(address) => cera_core::contacts::with_address(&inner.entries.borrow(), address).cloned(),
+            Pending::New { .. } => None,
         };
         let Some(entry) = entry else {
             self.toast("That contact is not in your contacts");
@@ -986,19 +1156,31 @@ impl ContactsWindow {
         inner.search.set_text("");
         inner.filter.replace(Filter::All);
         self.fill_groups();
-        inner.selected.replace(Some(entry.key()));
+        self.choose(vec![entry.key()]);
         self.enable_card_actions(!entry.emails.is_empty());
         self.refresh();
+        inner.edit_next.set(matches!(pending, Pending::EditAddress(_) | Pending::EditKey(_)));
         self.read_card_of(&entry);
         inner.nav.set_show_content(true);
         self.focus_card_row();
+    }
+
+    /// Edit Contact from another window waits for the card to be read, then opens the form.
+    fn edit_when_read(&self, entry: &Entry) {
+        let inner = self.inner();
+        if inner.edit_next.replace(false) && inner.selected.borrow().as_deref() == Some(entry.key().as_str()) {
+            self.begin_edit();
+        }
     }
 
     /// Makes the contact `key` the one the card's commands act on, without raising the window (Go To's New Message,
     /// Show Mail and Copy Address from a contact's actions).
     fn show_key_quietly(&self, key: &str) {
         let Some(entry) = self.entry(key) else { return };
-        self.inner().selected.replace(Some(key.to_owned()));
+        if self.is_editing() {
+            return;
+        }
+        self.choose(vec![key.to_owned()]);
         self.enable_card_actions(!entry.emails.is_empty());
         self.refresh();
         self.read_card_of(&entry);
@@ -1007,20 +1189,25 @@ impl ContactsWindow {
     /// The keyboard's focus on the contact selected, scrolled to.
     fn focus_card_row(&self) {
         let inner = self.inner();
-        let at = inner.selection.selected();
+        let bits = inner.selection.selection();
+        let at = if bits.is_empty() { gtk::INVALID_LIST_POSITION } else { bits.minimum() };
         if at != gtk::INVALID_LIST_POSITION {
             inner.view.scroll_to(at, gtk::ListScrollFlags::FOCUS, None);
         }
         inner.view.grab_focus();
     }
 
-    /// The right-click menu of a row: the card's actions, on the contact the row is.
+    /// The right-click menu of a row: the card's actions, on the contact the row is, or on every contact selected
+    /// when the row is one of them.
     fn row_menu(&self, row: &gtk::Box, x: f64, y: f64) {
         let key = row.widget_name().to_string();
         let Some(entry) = self.entry(&key) else { return };
         let inner = self.inner();
-        if inner.selected.borrow().as_deref() != Some(key.as_str()) {
-            inner.selected.replace(Some(key.clone()));
+        if self.is_editing() {
+            return;
+        }
+        if !inner.chosen.borrow().contains(&key) {
+            self.choose(vec![key.clone()]);
             self.enable_card_actions(!entry.emails.is_empty());
             self.read_card_of(&entry);
             let at = (0..inner.selection.n_items()).find(|&at| {
@@ -1028,19 +1215,20 @@ impl ContactsWindow {
             });
             if let Some(at) = at {
                 inner.quiet.set(true);
-                inner.selection.set_selected(at);
+                inner.selection.select_item(at, true);
                 inner.quiet.set(false);
             }
         }
         let menu = gio::Menu::new();
-        if !entry.emails.is_empty() {
-            menu.append(Some("New Message"), Some("win.new-message-to"));
-            menu.append(Some("Show Mail"), Some("win.show-mail-with"));
-            menu.append(Some("Copy Address"), Some("win.copy-address"));
+        if inner.chosen.borrow().len() == 1 {
+            if !entry.emails.is_empty() {
+                menu.append(Some("New Message"), Some("win.new-message-to"));
+                menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+                menu.append(Some("Copy Address"), Some("win.copy-address"));
+            }
+            menu.append(Some("Edit"), Some("win.edit-contact"));
         }
-        if menu.n_items() == 0 {
-            return;
-        }
+        menu.append(Some("Delete…"), Some("win.delete-contacts"));
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(row);
         popover.set_has_arrow(false);

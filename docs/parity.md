@@ -30,15 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 53 | 0 |
-| Partly | 42 | 0 |
-| Designed | 100 | 171 |
+| Built | 54 | 0 |
+| Partly | 46 | 0 |
+| Designed | 97 | 173 |
 | Not built | 4 | 22 |
 | N/A | 9 | 15 |
 
-Of the 208 rows, 96 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 29 of them
+Of the 210 rows, 101 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 30 of them
 differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 47 are the same on both. No gaps.
+on, what Proton cannot give, what is left out on both), and 44 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -67,7 +67,7 @@ on, what Proton cannot give, what is left out on both), and 47 are the same on b
 | Go To's message mode (search mail from any window) | Designed | Designed | |
 | A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Partly | Designed | not yet: built in Mail on GNOME (the suggestions under the field on Go To's own list, from the core's `cera_core::finding`: "Search Mail for “…”" first, people as From tokens, With Attachments, dates, accounts, the messages on this computer, Proton's below once typing rests, the states in words; Return's results with the scope "All Mailboxes" or the place shown and a switch between them, "Search All Mailboxes" from No Results, the note on what Proton searches; Escape gives the mailbox back); To, Subject, Label and Folder tokens, Calendar's and Contacts' fields later; on purpose: a `GtkSearchEntry` with chips and a popover over the list on GNOME, the scope an `AdwToggleGroup`; the toolbar's search field with Mail's tokens and scope bar on the Mac |
 | Move to… and Label As… as searchable pickers (most used first, Suggested, New Folder and New Label, Label As or Remove Label per row, a selection across accounts merged by name, Undo) | Built | Designed | not yet: the Mac (M3); the targets, the merge, the counts and the rows are the core's (`cera_core::pickers`, `cera_core::goto`), the labels counted from the store as the list opens; on purpose: Go To's list narrowed to one verb on GNOME, opened by its key or in Go To's place from "Move to…  ›" and "Label As…  ›" |
-| A person's and an event's actions in Go To, a "›" list opened with Enter | Partly | Designed | not yet: a person's in Mail on GNOME (the person at the top, Show Mail, New Message with them in To, Copy Address, most used first, filtered by typing, Escape or Backspace back); an event's from every window on GNOME (the event at the top with its time and calendar, Open, which shows it in the Calendar window with its popover, Join Meeting when it has a link, and for an invitation Accept, Maybe and Decline but the answer given and Show Invitation in Mail; GNOME's go-next arrow marks the row); Email Attendees and Duplicate there, and Edit Contact and New Event With come with the Contacts window's editing and the Calendar window's form; the Mac (M3) |
+| A person's and an event's actions in Go To, a "›" list opened with Enter | Partly | Designed | not yet: a person's in Mail on GNOME (the person at the top, Show Mail, New Message with them in To, Copy Address, most used first, filtered by typing, Escape or Backspace back); an event's from every window on GNOME (the event at the top with its time and calendar, Open, which shows it in the Calendar window with its popover, Join Meeting when it has a link, and for an invitation Accept, Maybe and Decline but the answer given and Show Invitation in Mail; GNOME's go-next arrow marks the row); Email Attendees and Duplicate there, Edit Contact (or Add to Contacts… for a person who is not a contact) there, and in the Contacts window a contact's list has Show Contact, Edit Contact, then New Message, Show Mail and Copy Address; New Event With comes with the Calendar window's form; the Mac (M3) |
 | The next message selected after a triage action (Next, Previous, Back to the List) | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Mail, Reading, After Archiving or Deleting, the choice the core's (`cera_core::preferences::AfterMove`) |
 | Message stepping | Built | Designed | GNOME: header arrows and conversation menu; Mac: not yet (M3) |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
@@ -233,21 +233,23 @@ on, what Proton cannot give, what is left out on both), and 47 are the same on b
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Contacts window | Partly | Designed | not yet: built on GNOME, seeing the contacts (every open account's contacts merged and grouped by letter, sorted by first name or surname, written First Last or Last, First, searched by name and address, the card read-only with New Message, Show Mail and Copy Address, following Proton with no request of its own); editing, the card's other sections and the rest below later; the Mac (M3) |
-| Groups sidebar by account; free plans told why in one line | Partly | Designed | on purpose: hidden with one account and no groups on GNOME (GNOME Contacts' two panes); always there on the Mac (Contacts.app). Not yet: built on GNOME (All Contacts and each account's groups with their members; the line for a free plan); a contact dropped on a group, group editing |
+| The Contacts window | Partly | Designed | not yet: built on GNOME, seeing the contacts (every open account's contacts merged and grouped by letter, sorted by first name or surname, written First Last or Last, First, searched by name and address, the card with New Message, Show Mail and Copy Address, following Proton with no request of its own; editing, below); the card's other sections and the rest below later; the Mac (M3) |
+| Groups sidebar by account; free plans told why in one line | Partly | Designed | on purpose: hidden with one account and no groups on GNOME (GNOME Contacts' two panes); always there on the Mac (Contacts.app). Not yet: built on GNOME (All Contacts and each account's groups with their members; the line for a free plan); a contact dropped on a group, making and renaming groups |
 | List: sort, name order, letter headings, account label | Built | Designed | not yet: the Mac; kept for the window's life, not across runs |
-| Batch: Add to Group, Export, Merge, Delete | Designed | Designed | |
-| Card with actions: New Message, New Event, Copy Address | Partly | Designed | not yet: built on GNOME with New Message, Show Mail and Copy Address, read-only; New Event waits for the Calendar window's form and a contact dragged there; the Mac (M3) |
+| Batch: Add to Group, Export, Merge, Delete | Partly | Designed | not yet: Delete… is built on GNOME (several contacts selected in the list with Ctrl and Shift clicks, asked first, one request however many; no Undo, as Delete Forever in Mail); Add to Group, Export and Merge later |
+| Card with actions: New Message, New Event, Copy Address | Partly | Designed | not yet: built on GNOME with New Message, Show Mail and Copy Address; New Event waits for the Calendar window's form and a contact dragged there; the Mac (M3) |
 | Encryption section: keys, pinning, Encrypt and Sign, PGP scheme, import key | Designed | Designed | on purpose: expander rows on GNOME; a sheet from the Card menu on the Mac |
 | Recent Mail and Upcoming Events on the card, from the store | Designed | Designed | |
 | Signed card shown; failed signature said | Designed | Designed | |
-| Edit in place, Add Field, saved against Proton's copy | Designed | Designed | |
+| Edit in place, Add Field, saved against Proton's copy | Partly | Designed | on purpose: on GNOME the card becomes a form in place with Cancel and Save in its header (Ctrl+L, Ctrl+S or Ctrl+Return, Escape), the list out of reach meanwhile as in GNOME Contacts, every field shown with Add rows rather than an Add Field… menu; Save writes against Proton's fresh copy, keeps what the form does not show, and is taken back with Ctrl+Z or the toast's Undo. Not yet: each address's and number's type (the core keeps a type unchanged, `ContactFields` has none), the name's parts, the picture; the Mac (M3) |
+| New Contact (header button, Ctrl+N, Go To), Add to Contacts… | Built | Designed | not yet: the Mac. On GNOME the same form, the account asked with two accounts (the first choice the group shown's, else the card's), Add to Contacts… from a person's list in Mail's Go To filled with name and address; Undo deletes it |
+| Join and leave groups from the card | Partly | Designed | not yet: built on GNOME (a Groups section with Remove from Group and Add to Group, dimmed with the reason on a free plan, Undo); not tried live, since the lab accounts are free plans; the Mac (M3) |
 | New contact from pasted text | Designed | Designed | |
 | Photos | Designed | Designed | on purpose: a file chooser and crop on GNOME; the system's picture picker on the Mac |
 | Duplicates within one account, merge | Designed | Designed | on purpose: also a "Possible Duplicates" row on GNOME (GNOME Contacts); Look for Duplicates… on the Mac (Contacts.app) |
 | vCard import and export, drag out (a basic) | Designed | Designed | |
 | Share a card | Designed | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac |
-| Person popover from any name, Add to Contacts | Designed | Designed | |
+| Person popover from any name, Add to Contacts | Partly | Designed | not yet: the popover; Add to Contacts… is in a person's list in Mail's Go To on GNOME (for a person who is not a contact, where Show Contact and Edit Contact are for one who is); the Mac (M3) |
 | Drag a contact to a composer, the grid or New Message | Designed | Designed | |
 
 ## Drag and drop

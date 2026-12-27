@@ -73,7 +73,7 @@ async fn a_deleted_contact_goes() {
 
 /// What the fake Proton keeps of the one contact made: the cards last sent.
 #[derive(Clone, Default)]
-struct Kept(std::sync::Arc<std::sync::Mutex<Value>>);
+pub(crate) struct Kept(pub(crate) std::sync::Arc<std::sync::Mutex<Value>>);
 
 impl wiremock::Respond for Kept {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
@@ -91,7 +91,7 @@ impl wiremock::Respond for Kept {
 }
 
 /// Proton's answer for the contact: its name and addresses as its server reads them from the signed card.
-struct Serve(Kept);
+pub(crate) struct Serve(pub(crate) Kept);
 
 impl wiremock::Respond for Serve {
     fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
@@ -382,4 +382,32 @@ async fn a_contact_made_elsewhere_rings_the_watch_within_a_poll() {
     assert_eq!(carol.emails, ["carol@example.com"]);
     assert_eq!(account.stored_contact_picture(carol.id).await, None, "no card kept, so no picture, and none asked for");
     assert!(fake.requests("GET", "/contacts/v4/contacts/c-carol").await.len() <= 1);
+}
+
+/// What Undo does for an edit: the card written back from what it became to what it was, by the same `update_contact`.
+/// A field the edit did not touch is Proton's as it is now, so a change made elsewhere in between is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_is_taken_back_by_writing_the_card_as_it_was() {
+    use cera_core::contacts::ContactFields;
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let grace = ContactFields {
+        name: "Grace Hopper".to_owned(),
+        emails: vec!["grace@example.com".to_owned()],
+        organizations: vec!["US Navy".to_owned()],
+        ..ContactFields::default()
+    };
+    let id = account.create_contact(&grace).await.expect("made");
+    let renamed = ContactFields { name: "Rear Admiral Hopper".to_owned(), phones: vec!["+1 202 555 0100".to_owned()], ..grace.clone() };
+    account.update_contact(id, &grace, &renamed).await.expect("changed");
+    assert_eq!(account.contact(id).await.expect("card").name, "Rear Admiral Hopper");
+
+    account.update_contact(id, &renamed, &grace).await.expect("taken back");
+    let card = account.contact(id).await.expect("card");
+    assert_eq!((card.name.as_str(), card.phones.len(), card.organizations.as_slice()), ("Grace Hopper", 0, &["US Navy".to_owned()][..]));
+    assert_eq!(ContactFields::from(card), grace);
 }

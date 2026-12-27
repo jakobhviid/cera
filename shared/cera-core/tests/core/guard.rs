@@ -62,6 +62,14 @@ const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 /// store, which Proton's events keep current.
 const CONTACTS_LOOK: Budget = Budget { first: 0, again: 0 };
 
+/// A contact made: the card posted, then the contact fetched into the store so the window shows it at once.
+const CONTACT_MADE: Budget = Budget { first: 2, again: 0 };
+/// A contact changed: Proton's fresh copy first (so a change made elsewhere is not written over), the cards put, and
+/// the contact fetched into the store. Taken back (Undo), the same again.
+const CONTACT_CHANGED: Budget = Budget { first: 3, again: 3 };
+/// Contacts deleted, in one account or several selected: one request however many.
+const CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -420,4 +428,44 @@ async fn the_contacts_window_keeps_to_its_budget() {
     look().await;
     let again = settled_count(&fake).await - looked;
     within("the Contacts window's look", &CONTACTS_LOOK, looked - before, again);
+}
+
+/// Making, changing, taking back and deleting a contact each ask Proton for what the change needs and no more, and
+/// a change of several contacts at once is one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_contacts_keeps_to_its_budget() {
+    use cera_core::contacts::ContactFields;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let fake = crate::contacts::two_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            "Responses": [{ "ID": "c-bob", "Response": { "Code": 1000 } }, { "ID": "c-alice", "Response": { "Code": 1000 } }],
+        })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let renamed = ContactFields { name: "Ada Lovelace".to_owned(), ..ada.clone() };
+
+    let before = settled_count(&fake).await;
+    let id = account.create_contact(&ada).await.expect("made");
+    let made = settled_count(&fake).await;
+    account.update_contact(id, &ada, &renamed).await.expect("changed");
+    let changed = settled_count(&fake).await;
+    account.update_contact(id, &renamed, &ada).await.expect("taken back");
+    let undone = settled_count(&fake).await;
+    let everyone: Vec<u64> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.id).collect();
+    account.delete_contacts(&everyone).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    let deleted = settled_count(&fake).await;
+
+    within("a contact made", &CONTACT_MADE, made - before, 0);
+    within("a contact changed", &CONTACT_CHANGED, changed - made, undone - changed);
+    within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
 }

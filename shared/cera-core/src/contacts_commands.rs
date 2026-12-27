@@ -1,14 +1,13 @@
 //! The Contacts window's commands (ARCHITECTURE.md, "Commands, Go To and typed times"; `docs/shortcuts.md`,
 //! "Contacts"): one table both apps read, each command's ID, the words people type for it, its keys on GNOME and on
 //! the Mac, its title as the window stands (so a row says whose card Enter acts on) and its places outside Go To.
-//! Go To lists what applies (rule 10); GNOME's accelerators come from the table. The commands that make and change
-//! cards come with the window's editing.
+//! Go To lists what applies (rule 10); GNOME's accelerators come from the table.
 
 use crate::commands::{CommandPlace, Platform};
 use crate::contacts::{Order, Style};
 use crate::goto::{Row, RowKind};
 
-use CommandPlace::{HeaderBar, Key, Menu};
+use CommandPlace::{ContextMenu, HeaderBar, Key, Menu, Toast};
 
 /// What the window shows, which the rows are decided over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,9 +15,16 @@ pub struct Context<'a> {
     /// The window has a sidebar (two accounts or more, or a group), and whether it is shown.
     pub has_sidebar: bool,
     pub sidebar: bool,
-    /// The name of the card shown, which the card's commands act on, and whether it has an address.
+    /// The name of the card shown (with several selected, the first's), which the card's commands act on, and whether
+    /// it has an address (false with several selected: the card's commands act on one).
     pub selected: Option<&'a str>,
     pub has_address: bool,
+    /// How many cards are selected (the list may select several; the card's commands act on one).
+    pub selected_count: usize,
+    /// The card shown is read, so it can be changed.
+    pub can_edit: bool,
+    /// A change made in this window can be taken back.
+    pub can_undo: bool,
     pub order: Order,
     pub style: Style,
 }
@@ -59,12 +65,48 @@ fn quoted(name: &str) -> String {
 /// Every command, in the order `>` lists them before any is used.
 pub const COMMANDS: &[Definition] = &[
     Definition {
+        name: "new-contact",
+        aliases: &["add contact", "create contact", "add person"],
+        linux: &["<Control>n"],
+        mac: Some("⌘N"),
+        title: |_| plain("New Contact"),
+        places: &[HeaderBar, Key],
+    },
+    Definition {
+        name: "edit-contact",
+        aliases: &["change", "modify", "edit card"],
+        linux: &["<Control>l"],
+        mac: Some("⌘L"),
+        title: |context| context.selected.filter(|_| context.can_edit && context.selected_count == 1).map(|name| format!("Edit {}", quoted(name))),
+        places: &[HeaderBar, Menu, ContextMenu, Key],
+    },
+    Definition {
+        name: "delete-contacts",
+        aliases: &["remove contact", "remove"],
+        linux: &["Delete"],
+        mac: Some("⌫"),
+        title: |context| match (context.selected, context.selected_count) {
+            (_, 0) | (None, _) => None,
+            (Some(name), 1) => Some(format!("Delete {}…", quoted(name))),
+            (Some(_), count) => Some(format!("Delete {count} Contacts…")),
+        },
+        places: &[Menu, ContextMenu, Key],
+    },
+    Definition {
+        name: "undo",
+        aliases: &["take back"],
+        linux: &["<Control>z"],
+        mac: Some("⌘Z"),
+        title: |context| context.can_undo.then(|| "Undo".to_owned()),
+        places: &[Toast, Key],
+    },
+    Definition {
         name: "new-message-to",
         aliases: &["write", "compose", "email", "mail to"],
         linux: &[],
         mac: None,
         title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("New Message to {}", quoted(name))),
-        places: &[Menu, CommandPlace::ContextMenu],
+        places: &[Menu, ContextMenu],
     },
     Definition {
         name: "show-mail-with",
@@ -72,7 +114,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &[],
         mac: None,
         title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("Show Mail with {}", quoted(name))),
-        places: &[Menu, CommandPlace::ContextMenu],
+        places: &[Menu, ContextMenu],
     },
     Definition {
         name: "copy-address",
@@ -80,7 +122,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &[],
         mac: None,
         title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("Copy Address of {}", quoted(name))),
-        places: &[Menu, CommandPlace::ContextMenu],
+        places: &[Menu, ContextMenu],
     },
     Definition {
         name: "find-contacts",
@@ -191,6 +233,25 @@ mod tests {
         let surname = titles(&Context { order: Order::Surname, style: Style::LastFirst, ..Context::default() });
         assert!(surname.contains(&"Sort by First Name".to_owned()) && !surname.contains(&"Sort by Surname".to_owned()));
         assert!(surname.contains(&"Write Names as First Last".to_owned()) && !surname.contains(&"Write Names as Last, First".to_owned()));
+    }
+
+    #[test]
+    fn editing_acts_on_one_card_and_deleting_on_every_card_selected_and_undo_only_when_there_is_something_to_undo() {
+        let none = titles(&Context::default());
+        assert!(none.contains(&"New Contact".to_owned()), "a new contact needs no selection");
+        for absent in ["Edit", "Delete", "Undo"] {
+            assert!(!none.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on");
+        }
+        let one = Context { selected: Some("Anna Berg"), selected_count: 1, can_edit: true, ..Context::default() };
+        let titles_of = titles(&one);
+        assert!(titles_of.contains(&"Edit “Anna Berg”".to_owned()) && titles_of.contains(&"Delete “Anna Berg”…".to_owned()));
+        let not_read = titles(&Context { can_edit: false, ..one });
+        assert!(!not_read.iter().any(|title| title.starts_with("Edit")), "a card not read yet cannot be changed");
+        assert!(not_read.contains(&"Delete “Anna Berg”…".to_owned()), "but it can be deleted");
+        let three = titles(&Context { selected: Some("Anna Berg"), selected_count: 3, ..Context::default() });
+        assert!(three.contains(&"Delete 3 Contacts…".to_owned()));
+        assert!(!three.iter().any(|title| title.starts_with("Edit")), "one card is edited at a time");
+        assert!(titles(&Context { can_undo: true, ..Context::default() }).contains(&"Undo".to_owned()));
     }
 
     #[test]

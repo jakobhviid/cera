@@ -148,7 +148,72 @@ pub enum Birthday {
     Text(String),
 }
 
+/// The months' names, for a birthday typed in words.
+const MONTH_NAMES: [&str; 12] =
+    ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
 impl Birthday {
+    /// Whether the year (none: any leap year, so 29 February is a day), month and day make a real date.
+    pub(crate) fn is_a_day(year: Option<u16>, month: u8, day: u8) -> bool {
+        let year = year.map_or(Some(2000), |year| i16::try_from(year).ok());
+        year.is_some_and(|year| jiff::civil::Date::new(year, i8::try_from(month).unwrap_or(0), i8::try_from(day).unwrap_or(0)).is_ok())
+    }
+
+    /// The birthday as a form shows it for editing: "1815-12-10", "12-10" with no year, or the words as written.
+    /// [`Birthday::parse`] reads it back.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Date { year: Some(year), month, day } => format!("{year:04}-{month:02}-{day:02}"),
+            Self::Date { year: None, month, day } => format!("{month:02}-{day:02}"),
+            Self::Text(text) => text.clone(),
+        }
+    }
+
+    /// A birthday as a person types it: "1815-12-10" (also "18151210"), "12-10" or "--12-10" with no year, "10
+    /// December 1815" or "10 December" (a month's first three letters do), else the words as they are, which Proton
+    /// keeps too. Nothing typed is no birthday. What looks like a date and is not a day ("1815-13-10") is an error
+    /// in words, never kept as text by mistake.
+    pub fn parse(typed: &str) -> Result<Option<Self>, String> {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return Ok(None);
+        }
+        let number = |part: &str, digits: std::ops::RangeInclusive<usize>| {
+            (digits.contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())).then(|| part.parse::<u16>().ok()).flatten()
+        };
+        let numeric = |parts: &[&str]| match *parts {
+            [year, month, day] => Some((number(year, 4..=4), number(month, 1..=2)?, number(day, 1..=2)?)).filter(|(year, ..)| year.is_some()),
+            [month, day] => Some((None, number(month, 1..=2)?, number(day, 1..=2)?)),
+            _ => None,
+        };
+        let plain: Vec<&str> = typed.trim_start_matches("--").split('-').collect();
+        let compact = (typed.len() == 8).then(|| [&typed[..4], &typed[4..6], &typed[6..]]);
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        let in_words = |day: &str, month: &str, year: Option<&str>| {
+            let month = month.trim_end_matches(',').to_lowercase();
+            let at = MONTH_NAMES.iter().position(|name| *name == month || (month.len() == 3 && name.starts_with(&month)))?;
+            let year = match year {
+                Some(year) => Some(number(year, 4..=4)?),
+                None => None,
+            };
+            Some((year, u16::try_from(at + 1).ok()?, number(day, 1..=2)?))
+        };
+        let found = match words.as_slice() {
+            [day, month] => in_words(day, month, None),
+            [day, month, year] => in_words(day, month, Some(year)),
+            _ => None,
+        }
+        .or_else(|| numeric(&plain))
+        .or_else(|| compact.as_ref().and_then(|parts| numeric(parts)));
+        match found {
+            None => Ok(Some(Self::Text(typed.to_owned()))),
+            Some((year, month, day)) => match (u8::try_from(month), u8::try_from(day)) {
+                (Ok(month), Ok(day)) if Self::is_a_day(year, month, day) => Ok(Some(Self::Date { year, month, day })),
+                _ => Err("the birthday is not a day".to_owned()),
+            },
+        }
+    }
+
     /// A birthday as Proton's SDK reads one: a date needs its month and day; anything else is shown as written.
     pub(crate) fn read(value: MaybeDateAndOrTime) -> Option<Self> {
         let birthday = match value {
@@ -270,4 +335,40 @@ fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
         }
     }
     card
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_birthday_typed_is_read_as_a_date_or_kept_as_words_and_a_wrong_day_is_refused() {
+        let date = |year, month, day| Ok(Some(Birthday::Date { year, month, day }));
+        assert_eq!(Birthday::parse(""), Ok(None));
+        assert_eq!(Birthday::parse("  "), Ok(None));
+        assert_eq!(Birthday::parse("1815-12-10"), date(Some(1815), 12, 10));
+        assert_eq!(Birthday::parse("18151210"), date(Some(1815), 12, 10));
+        assert_eq!(Birthday::parse("12-10"), date(None, 12, 10));
+        assert_eq!(Birthday::parse("--12-10"), date(None, 12, 10));
+        assert_eq!(Birthday::parse("10 December 1815"), date(Some(1815), 12, 10));
+        assert_eq!(Birthday::parse("10 dec"), date(None, 12, 10));
+        assert_eq!(Birthday::parse("29 February"), date(None, 2, 29));
+        assert_eq!(Birthday::parse("circa 1900"), Ok(Some(Birthday::Text("circa 1900".to_owned()))));
+        assert_eq!(Birthday::parse("1900"), Ok(Some(Birthday::Text("1900".to_owned()))));
+        for wrong in ["1815-13-10", "2023-02-29", "13-01", "31 June", "0-0"] {
+            assert!(Birthday::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_birthday_shown_for_editing_reads_back_as_it_was() {
+        for birthday in [
+            Birthday::Date { year: Some(1815), month: 12, day: 10 },
+            Birthday::Date { year: Some(815), month: 2, day: 3 },
+            Birthday::Date { year: None, month: 2, day: 29 },
+            Birthday::Text("circa 1900".to_owned()),
+        ] {
+            assert_eq!(Birthday::parse(&birthday.text()), Ok(Some(birthday.clone())), "{}", birthday.text());
+        }
+    }
 }

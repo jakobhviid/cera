@@ -214,27 +214,29 @@ fn merged(shown: &ContactFields, mine: &ContactFields, theirs: ContactFields) ->
 }
 
 fn check(fields: &ContactFields) -> Result<(), MailError> {
-    let name = fields.name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(MailError::Proton(Problem::Refused {
-            code: 0,
-            message: format!("a contact needs a name of 1 to {MAX_NAME} characters"),
-        }));
+    match fields.problem() {
+        Some(message) => Err(MailError::Proton(Problem::Refused { code: 0, message })),
+        None => Ok(()),
     }
-    if let Some(bad) = fields.emails.iter().find(|email| !email.trim().contains('@')) {
-        return Err(MailError::Proton(Problem::Refused { code: 0, message: format!("{bad} is not an email address") }));
-    }
-    if let Some(Birthday::Date { year, month, day }) = fields.birthday {
-        // Without a year, 29 February is a day; 2000 was a leap year.
-        let year = year.map_or(Some(2000), |year| i16::try_from(year).ok());
-        let real = year.is_some_and(|year| {
-            jiff::civil::Date::new(year, i8::try_from(month).unwrap_or(0), i8::try_from(day).unwrap_or(0)).is_ok()
-        });
-        if !real {
-            return Err(MailError::Proton(Problem::Refused { code: 0, message: "the birthday is not a day".to_owned() }));
+}
+
+impl ContactFields {
+    /// What is wrong with the fields, in words a form shows next to them, or none: Proton refuses a contact with no
+    /// name (or one over [`MAX_NAME`]), an address with no `@` and a birthday that is not a day, so a window says so
+    /// before it asks.
+    pub fn problem(&self) -> Option<String> {
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME {
+            return Some(format!("a contact needs a name of 1 to {MAX_NAME} characters"));
+        }
+        if let Some(bad) = self.emails.iter().find(|email| !email.trim().is_empty() && !email.trim().contains('@')) {
+            return Some(format!("{bad} is not an email address"));
+        }
+        match self.birthday {
+            Some(Birthday::Date { year, month, day }) if !Birthday::is_a_day(year, month, day) => Some("the birthday is not a day".to_owned()),
+            _ => None,
         }
     }
-    Ok(())
 }
 
 /// `kept` changed to say `fields`: the shown properties set anew, everything else as it was. An address kept keeps
@@ -457,6 +459,8 @@ mod tests {
         assert!(check(&ContactFields::default()).is_err());
         assert!(check(&fields(&["not an address"])).is_err());
         assert!(check(&fields(&["ada@example.com"])).is_ok());
+        assert_eq!(fields(&["", "ada@example.com"]).problem(), None, "an empty row of a form is dropped, not refused");
+        assert_eq!(fields(&["not an address"]).problem().as_deref(), Some("not an address is not an email address"));
         let born = |year, month, day| check(&ContactFields { birthday: Some(Birthday::Date { year, month, day }), ..fields(&[]) });
         assert!(born(None, 2, 29).is_ok());
         assert!(born(Some(2023), 2, 29).is_err());

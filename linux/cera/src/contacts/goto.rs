@@ -22,13 +22,18 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
     if !text.is_empty() && inner.goto.type_in(text) {
         return;
     }
+    // The card's commands act on one contact; Delete on every one selected, named by the first.
+    let chosen: Vec<_> = inner.chosen.borrow().iter().filter_map(|key| window.entry(key)).collect();
     let selected = window.selected_entry();
-    let title = selected.as_ref().map(|entry| entry.title(inner.style.get()));
+    let title = chosen.first().map(|entry| entry.title(inner.style.get()));
     let context = Context {
         has_sidebar: inner.has_sidebar.get(),
         sidebar: inner.split.shows_sidebar(),
         selected: title.as_deref(),
         has_address: selected.as_ref().is_some_and(|entry| !entry.emails.is_empty()),
+        selected_count: chosen.len(),
+        can_edit: !window.is_editing() && selected.is_some() && inner.read_card.borrow().is_some(),
+        can_undo: !window.is_editing() && !inner.undos.borrow().is_empty(),
         order: inner.order.get(),
         style: inner.style.get(),
     };
@@ -107,6 +112,7 @@ fn contact_level(window: &ContactsWindow, key: &str) -> Option<Level> {
             let (_, action, address) = (parts.next(), parts.next().unwrap_or_default(), parts.next());
             match action {
                 "show-contact" => this.show_key(&shown.key()),
+                "edit-contact" => this.edit_key(&shown.key()),
                 "new-message" => {
                     this.show_key_quietly(&shown.key());
                     this.write_to(address);

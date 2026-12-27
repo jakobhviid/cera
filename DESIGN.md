@@ -958,9 +958,29 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   last ring, and reads the card shown again; looking asks Proton nothing. Go To in this window: every contact as a
   row with their address and "›" (Enter opens Show Contact first, then New Message, Show Mail and Copy Address, naming
   the address when there are several), the window's commands from `cera_core::contacts_commands` and the settings.
-  From Mail's Go To a person's list gains **Show Contact**, which opens the Contacts window at the card. Left for
-  the next parts: Edit, New Contact and New Group, deleting, photos on the web, Recent Mail and Upcoming Events, the
-  Encryption section, duplicates, import and export, drags, and groups as Go To rows.
+  From Mail's Go To a person's list gains **Show Contact**, which opens the Contacts window at the card.
+- **Built on GNOME (2026-12-27), editing the contacts:** **Edit** (the card's header button, Ctrl+L, the card's and
+  the row's menus, and Edit Contact in a contact's "›" list in the Contacts window and a person's in Mail's Go To) turns
+  the card into a form in place: Name, Email, Phone and Organisation as rows each with Remove and an Add row, the
+  postal addresses as five parts each, Birthday written 1815-12-10 (or 12-10 without the year; words are kept as
+  words, a date that is no day is refused, the core's `Birthday::parse`), and Notes. The list is out of reach while it
+  is open, as in GNOME Contacts; **Save** (Ctrl+S or Ctrl+Return) is for fields that are right and changed, Cancel
+  (Escape) leaves, and what is wrong is said under the form as it is typed in the core's words
+  (`ContactFields::problem`). Save writes through `update_contact` against Proton's fresh copy, keeping what the form
+  does not show (the picture, an address's keys and preferences, a type). **New Contact** (the list's "+", Ctrl+N, Go
+  To) is the same form in an account chosen, asked when there are two, the first choice the account of the group
+  shown, else of the card shown; **Add to Contacts…** in a person's list in Mail's Go To (for a person who is not a
+  contact; Show Contact and Edit Contact are for one who is) opens it filled with their name and address. **Delete…**
+  (Delete in the list, the card's and the row's menus) asks first and deletes every contact selected (Ctrl and Shift
+  clicks select several; the card says how many) in one request per account; a deleted contact is not taken back. **The
+  card's Groups** section lists the groups the contact's addresses are in, each with Remove from Group, and Add to
+  Group; on a free plan both are dimmed with "Contact groups need a paid Proton plan" beside them (not tried live: the
+  lab accounts are free). An edit, a new contact and a group change are each taken back by Ctrl+Z or the toast's Undo
+  (an edit by writing the card as it was, so a change made elsewhere meanwhile stays; a new contact by deleting it),
+  and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's
+  parts, each address's and number's type, Add Field…, New Contact from pasted text, New Group, photos, Recent Mail
+  and Upcoming Events, the Encryption section, duplicates, import and export, drags, Add to Group… for several and
+  groups as Go To rows.
 
 ## Moving between the windows
 
@@ -985,7 +1005,10 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    2026-12-27: the newest of Proton's invitation and update mails from the organiser for the event, opened in Mail); Show Message on
    an event made from a message; Email Attendees… opens a composer to every invitee, subject the event's title.
 4. **A sender becomes a contact in one step:** Add to Contacts… opens a new card filled with name and address in the
-   account the message came to, offering the key the mail was signed with for pinning.
+   account the message came to, offering the key the mail was signed with for pinning. Built on GNOME (2026-12-27) in a
+   person's list in Mail's Go To, for a person who is not a contact, in the account chosen in the form (the first
+   account unless a group or a card of another is shown); the account the message came to and the key wait for the
+   person popover.
 5. **A contact shows its context:** Recent Mail and Upcoming Events on the card; New Message and New Event.
 6. **Calendar into a message:** Insert ▸ Free Times… in the composer opens a small week; the person marks free slots
    and the text is inserted ("Tuesday 14:00 to 15:00 (Copenhagen)"). No server needed. Insert ▸ Booking Link where
