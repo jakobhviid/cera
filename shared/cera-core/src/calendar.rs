@@ -32,6 +32,7 @@ mod setup;
 pub mod shown;
 mod store;
 mod user_settings;
+mod warm;
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
 pub use follow::Follower;
@@ -87,6 +88,9 @@ pub(crate) struct KeptList {
     settings: tokio::sync::Mutex<Option<(Instant, Result<CalendarSettings, crate::problem::Problem>)>>,
     /// Each calendar's own settings (its default event length and reminders), kept as the list is (`own_settings`).
     details: tokio::sync::Mutex<HashMap<String, (Instant, CalendarDetails)>>,
+    /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
+    /// for every follower and warm-up of the account to go by (`poll`, `warm`).
+    polled: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
@@ -697,6 +701,8 @@ pub struct CalendarChanges {
 impl OpenAccount {
     /// The newest point in one calendar's change log, to poll from.
     pub async fn calendar_latest(&self, calendar_id: &str) -> Result<String, MailError> {
+        // The log followed from now: as fresh as a poll.
+        self.note_polled(calendar_id);
         let body = self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/latest")).await?;
         body.get("CalendarModelEventID")
             .and_then(serde_json::Value::as_str)
@@ -712,6 +718,7 @@ impl OpenAccount {
         self.send_waiting(calendar_id).await?;
         let mut tether = self.context().user_stash().connection();
         let Some(mut since) = store::since(&mut tether, calendar_id).await? else { return Ok(false) };
+        self.note_polled(calendar_id);
         let mut changed = false;
         loop {
             let body = self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/{since}")).await?;

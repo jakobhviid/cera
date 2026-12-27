@@ -1615,6 +1615,33 @@ fn touches_period(item: &Item, period: &Period) -> bool {
     }
 }
 
+/// How long after the accounts open the store's weeks around today are filled: once Mail's first page has listed, so
+/// Mail's start goes first.
+pub const WARM_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Fills the store's weeks around today and the invitations' half year for each open account, one after another, in
+/// the background (`OpenAccount::warm_calendar`; ARCHITECTURE.md, "Filled at start-up"), so the Calendar window opens
+/// on its events. Not while the request guard has stopped anything, and the rest left at the first failure (offline).
+pub fn warm(model: &Model) {
+    if !model.core.guard().stops_made().is_empty() {
+        return;
+    }
+    let accounts = model.open_accounts();
+    let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
+    let (everywhere, week_start, zone) = (everywhere(), locale_week_start(), zone());
+    tasks::runtime().spawn(async move {
+        for (_, open) in accounts {
+            match open.warm_calendar(&shown, everywhere, week_start, &zone).await {
+                Ok(read) => tracing::info!(read, "the calendar's first look made ahead of its window"),
+                Err(error) => {
+                    tracing::info!(%error, "the calendar's first look could not be made ahead of its window");
+                    return;
+                }
+            }
+        }
+    });
+}
+
 /// The person keeps the calendars' checks in step with Proton (Preferences, Calendar).
 pub fn everywhere() -> bool {
     crate::settings::get().calendars_on_every_device

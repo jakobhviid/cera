@@ -62,6 +62,15 @@ impl PollPlan {
         self.asked.insert(calendar.to_owned(), at);
     }
 
+    /// Takes the times the account's change logs were asked by others (a warm-up, another follower, a first fetch):
+    /// a calendar asked a moment ago is not asked again because this plan is new.
+    pub fn learn(&mut self, asked: &HashMap<String, Instant>) {
+        for (calendar, at) in asked {
+            let kept = self.asked.entry(calendar.clone()).or_insert(*at);
+            *kept = (*kept).max(*at);
+        }
+    }
+
     /// How long the timer sleeps before the next calendar is due: zero when one is due now. Calendars on the same
     /// interval come due together, so they are asked on the same wake.
     pub fn wait(&self, calendars: &[String], now: Instant) -> Duration {
@@ -72,6 +81,7 @@ impl PollPlan {
 impl OpenAccount {
     /// Asks the change log of each of `calendars` that `plan` says is due, and says whether anything changed.
     pub async fn poll_due(&self, plan: &mut PollPlan, calendars: &[String]) -> Result<bool, MailError> {
+        plan.learn(&self.polled());
         let now = Instant::now();
         let mut changed = false;
         for calendar in plan.due(calendars, now) {
@@ -79,6 +89,17 @@ impl OpenAccount {
             changed |= self.poll_calendar(&calendar).await?;
         }
         Ok(changed)
+    }
+
+    /// Notes that `calendar_id`'s change log is being asked now.
+    pub(crate) fn note_polled(&self, calendar_id: &str) {
+        let mut polled = self.calendar_list().polled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        polled.insert(calendar_id.to_owned(), Instant::now());
+    }
+
+    /// When each of the account's change logs was last asked.
+    pub(crate) fn polled(&self) -> HashMap<String, Instant> {
+        self.calendar_list().polled.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// A watch on the calendar's store: rings after each change to the events kept (a poll, Cera's own change, a
@@ -138,6 +159,17 @@ mod tests {
         plan.asked("work", later);
         assert_eq!(plan.wait(&calendars, later), EVENT_INTERVAL);
         assert_eq!(plan.due(&calendars, start + KEPT_INTERVAL), calendars, "the other on its own pace");
+    }
+
+    #[test]
+    fn a_new_plan_learns_what_was_just_asked() {
+        let calendars = names(&["work", "home"]);
+        let mut plan = PollPlan::default();
+        let start = Instant::now();
+        plan.asked("home", start + EVENT_INTERVAL);
+        plan.learn(&HashMap::from([("work".to_owned(), start), ("home".to_owned(), start)]));
+        assert!(plan.due(&calendars, start).is_empty(), "both asked a moment ago");
+        assert_eq!(plan.due(&calendars, start + KEPT_INTERVAL), names(&["work"]), "the later of two times kept");
     }
 
     #[test]

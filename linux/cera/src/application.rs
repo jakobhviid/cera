@@ -285,6 +285,16 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                     if let Some(contacts) = contacts {
                         contacts.show(Rc::clone(&model));
                     }
+                    // The Calendar window's first look, made ahead of it once Mail has started; a Calendar window
+                    // open by then reads for itself.
+                    let (warming, warm_model) = (Rc::downgrade(&held), Rc::downgrade(&model));
+                    glib::timeout_add_local_once(crate::calendar::WARM_AFTER, move || {
+                        if let (Some(held), Some(model)) = (warming.upgrade(), warm_model.upgrade())
+                            && held.calendar.borrow().is_none()
+                        {
+                            crate::calendar::warm(&model);
+                        }
+                    });
                     window.show(model);
                 }
                 Err(problem) => window.cannot_open(&problem),

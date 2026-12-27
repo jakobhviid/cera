@@ -868,7 +868,8 @@ async fn a_change_is_kept_from_protons_answer() {
 }
 
 /// A window's watch on the store rings when a poll brings a change, so it reads its range again; a poll that finds
-/// nothing new leaves it quiet.
+/// nothing new leaves it quiet. A follower's plan goes by the account's last ask of the log (the first fetch's start, a
+/// poll), so it asks only when due.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watch_rings_when_the_store_changes() {
     let fake = calendar().await;
@@ -892,9 +893,11 @@ async fn a_watch_rings_when_the_store_changes() {
         "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })).mount(fake.server()).await;
     let mut plan = cera_core::calendar::PollPlan::default();
     plan.show([CALENDAR.to_owned()], true);
-    assert!(account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("polled"));
+    assert!(!account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("not due"), "the log's start asked a moment ago");
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
     tokio::time::timeout(std::time::Duration::from_secs(5), watch.next()).await.expect("rang").expect("a ring");
     assert!(!account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("not due"), "asked again only when due");
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/modelevents/m1")).await.len(), 1, "the log asked once");
 }
 
 /// Reminders come from Proton's alarms, kept for the next two days: each with its event's words and the start of

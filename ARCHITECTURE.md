@@ -428,7 +428,9 @@ after the same request's limit, said once, refused after with nothing asked, the
 and it gives each flow a named budget: an account opened (28 the first time, none again), the inbox listed (32, the
 first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
 calendar's first look at two calendars (36, none again), the Calendar window's first read at two calendars (12,
-none again, a step inside its six weeks included) and Preferences' Proton settings (1, none again).
+none again, a step inside its six weeks included), the store's weeks around today filled at start-up (38 for two calendars,
+as the person's own first look; none after) and Preferences' Proton settings (1, none
+again).
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -851,12 +853,20 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   asked (`shown::proton_changes`).
   `calendar::Follower`, one per account, is the window's timer: the calendars shown asked at the mail loop's pace
   while the window is on screen, the rest every five minutes; each poll that brings a change rings the store's watch,
-  and the window reads its period again from the store.
+  and the window reads its period again from the store. The account keeps when each change log was last asked (a
+  poll, or its starting point as a range was first fetched), and every follower goes by it (`PollPlan::learn`), so a
+  window opened just after a warm-up or another window's poll does not ask the same logs again.
 - **The window's read first, and at once:** the GNOME window's first read of its period goes before its other reads
   (the Invitations row and Go To's list follow once it is shown). `OpenAccount::period` reads the calendars shown at
   once, four at a time, each account apart, and a range's four kinds of event are asked of Proton at once, as the web
   calendar asks them: the same requests as before, sooner (a request-budget test, `tests/core/guard.rs`: 12 for two
   calendars' six weeks, none again). Proton answers over HTTP/2, so they share one connection.
+- **Filled at start-up** (`OpenAccount::warm_calendar`): a cache, not an offline mirror. Ten seconds after the
+  accounts open, with no Calendar window open and nothing stopped by the request guard, GNOME fills the store's weeks
+  around today (each shown calendar's mini month) and the invitations' half year, asking only for the days the store
+  lacks; the change log keeps them fresh after, the account noting each log's last ask so no follower asks it again
+  and no range is read twice. It asks no more than the person's own first look would, only earlier, and the window
+  then asks nothing (`tests/core/guard.rs`); Flatpak impact: none.
 - **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
   bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
   forgotten when an event does not open with them; an event once decrypted is kept while Proton's form of it is the

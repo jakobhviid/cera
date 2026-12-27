@@ -55,6 +55,11 @@ const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
 /// calendar's four kinds together, the calendars together), never more than asked one after another. Read again (a
 /// step inside the six weeks, the store ringing), Proton is asked nothing.
 const WINDOW_FIRST_READ: Budget = Budget { first: 12, again: 0 };
+/// The store's weeks around today filled at start-up, before the window opens, two calendars: the list and the
+/// calendar settings, the window's first read (each calendar's bootstrap, change log's start and four kinds of event
+/// for the mini month's six weeks) and the invitations' half year. Never more than the person's own first look, which
+/// it makes early: the window opened after it, its follower and a second fill ask Proton nothing.
+const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
 /// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
 /// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
 /// after it, Proton is asked nothing.
@@ -355,6 +360,100 @@ async fn the_windows_first_read_keeps_to_its_budget() {
     for calendar in ["cal1", "cal2"] {
         assert_eq!(fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await.len(), 4, "{calendar}: four kinds, once each");
     }
+}
+
+/// Proton with two calendars of the person's own, shown, and their calendar settings; each calendar's change log
+/// quiet.
+async fn two_calendars_listed(fake: &FakeProton) {
+    calendars_on(fake).await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let calendar = |id: &str| {
+        let member = json!({ "ID": format!("m-{id}"), "CalendarID": id, "AddressID": "a1", "Email": me, "Name": id, "Color": "#273EB2",
+            "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+        json!({ "ID": id, "Type": 0, "CreateTime": 1, "Owner": { "Email": me }, "Members": [member] })
+    };
+    let answers = [
+        ("/api/calendar/v1", json!({ "Code": 1000, "Calendars": [calendar("cal1"), calendar("cal2")] })),
+        ("/api/calendar/v1/user-settings", json!({ "Code": 1000, "CalendarUserSettings": { "DisplayWeekNumber": 1, "WeekLength": 7 } })),
+    ];
+    for (at, body) in answers {
+        Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(fake.server()).await;
+    }
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/calendar/v1/[^/]+/modelevents/m1$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1", "More": 0 })))
+        .mount(fake.server())
+        .await;
+}
+
+/// The Calendar window's first look as the window makes it: the list and the settings, the shown calendars' mini month
+/// around today (`CalendarWindow::read_then`), then the invitations' half year.
+async fn the_windows_first_look(account: &cera_core::core::OpenAccount, zone: &jiff::tz::TimeZone) -> Vec<String> {
+    let calendars = account.calendars().await.expect("the list");
+    account.calendar_settings().await.expect("the settings");
+    let week_start = account.week_start().await.unwrap_or(jiff::civil::Weekday::Monday);
+    let mini = cera_calendar::view::mini_month(jiff::Timestamp::now().to_zoned(zone.clone()).date(), week_start);
+    let from = mini.first.to_zoned(zone.clone()).expect("the first day");
+    let to = mini.last().tomorrow().expect("a day").to_zoned(zone.clone()).expect("the day after");
+    account.period(&calendars, &from, &to).await.expect("the first read");
+    let now = jiff::Timestamp::now().to_zoned(zone.clone());
+    let ahead = now.checked_add(INVITATIONS_AHEAD_DAYS.days()).expect("ahead");
+    account.waiting_invitations(&calendars, &now, &ahead).await.expect("the invitations");
+    calendars.into_iter().map(|calendar| calendar.id).collect()
+}
+
+/// The Calendar's warm-up at start-up asks Proton no more than the person's own first look at the window would, which
+/// it makes earlier: the same requests, counted against a fake with no warm-up. After it, the window's first look
+/// (inside the list's few minutes), its follower started then, and a second warm-up ask Proton nothing. Opened again
+/// later on the same store, the warm-up asks each calendar's change log once, as the window's follower would on
+/// opening, and nothing else of the events.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early() {
+    use cera_core::calendar::PollPlan;
+    use cera_core::calendar::shown::Shown;
+    let zone = jiff::tz::TimeZone::system();
+    let own = {
+        let fake = FakeProton::new().await;
+        two_calendars_listed(&fake).await;
+        let (_core, account) = fake.sign_in().await;
+        let before = settled_count(&fake).await;
+        // The follower starts as the list comes, before the read: a calendar never read has no log to ask.
+        let ids = vec!["cal1".to_owned(), "cal2".to_owned()];
+        let mut plan = PollPlan::default();
+        plan.show(ids.clone(), true);
+        account.poll_due(&mut plan, &ids).await.expect("the follower's first poll");
+        the_windows_first_look(&account, &zone).await;
+        settled_count(&fake).await - before
+    };
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let read = account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    assert_eq!(read, 2, "both calendars shown");
+    let warmed = settled_count(&fake).await;
+    let ids = the_windows_first_look(&account, &zone).await;
+    let mut plan = PollPlan::default();
+    plan.show(ids.clone(), true);
+    account.poll_due(&mut plan, &ids).await.expect("the follower's first poll");
+    account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed again");
+    let after = settled_count(&fake).await - warmed;
+    let first = warmed - before;
+    within("the calendar's warm-up", &CALENDAR_WARMED, first, after);
+    assert!(first <= own, "the warm-up asked Proton {first} times, more than the person's own first look's {own}");
+    for calendar in ["cal1", "cal2"] {
+        assert_eq!(fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await.len(), 16, "{calendar}: four kinds a part, once each");
+    }
+    // A later start: the account opened again on the same store, nothing in memory.
+    let again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    let before = settled_count(&fake).await;
+    again.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
+    let later = settled_count(&fake).await - before;
+    let polls = fake.requests("GET", "/modelevents/m1").await.len();
+    assert_eq!(polls, 2, "each calendar's change log asked once");
+    // The list, the settings and the two logs: what the window's own first look asks on a later start, its follower
+    // asking each log as it opens.
+    assert_eq!(later, 2 + polls, "a later start's warm-up asked Proton {later} times");
 }
 
 #[tokio::test(flavor = "multi_thread")]
