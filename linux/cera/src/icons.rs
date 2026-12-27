@@ -18,6 +18,11 @@ const ICONS: &[(&str, &str)] = &[
     ("dev.hviid.Cera-unread-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-unread-symbolic.svg")),
     ("dev.hviid.Cera-sign-in-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-sign-in-symbolic.svg")),
     ("dev.hviid.Cera-offline-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-offline-symbolic.svg")),
+    // The same in colour (Preferences, General: Colour Icon).
+    ("dev.hviid.Cera-tray", include_str!("../../packaging/icons/dev.hviid.Cera-tray.svg")),
+    ("dev.hviid.Cera-tray-unread", include_str!("../../packaging/icons/dev.hviid.Cera-tray-unread.svg")),
+    ("dev.hviid.Cera-tray-sign-in", include_str!("../../packaging/icons/dev.hviid.Cera-tray-sign-in.svg")),
+    ("dev.hviid.Cera-tray-offline", include_str!("../../packaging/icons/dev.hviid.Cera-tray-offline.svg")),
 ];
 
 /// The folder the tray's icons are in for the desktop's top bar (StatusNotifierItem's `IconThemePath`), for a desktop

@@ -1325,6 +1325,16 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     path is built against the portal's documented request and answered by it on GNOME 50 only as a refusal of a host
     program: unchecked in a Flatpak until one exists. **Flatpak impact:** no `--talk-name` (the portal is reachable from
     the sandbox); the command it runs is `cera --background`.
+  - **The top bar icon's choices** (built 2026-12-27), in Preferences, General, Top Bar with Show in Top Bar, which is
+    where the Tray rows have always been, not on Appearance (maintainer's brief, 2026-12-27; Appearance keeps App Icon
+    alone): **Unread Count** (Inbox Only, the default; All Unread; None) chooses which unread mail the icon's dot and
+    the count in its status line follow: the Inbox's, all mail's (Proton's All Mail, which leaves out Spam and Trash,
+    never fewer than the Inbox's), or none, so the icon shows only the sign-in and offline states; the menu's own
+    "Inbox: 12 Unread" line always says the Inbox's, since it names the Inbox. **Colour Icon** (off) shows the envelope
+    with its red seal in colour, with the same three states (a red dot, an amber disc with an exclamation mark, faded;
+    `dev.hviid.Cera-tray{,-unread,-sign-in,-offline}`, drawn by `draw.py`), rather than the symbolic icon in the bar's
+    own colour. Both are read at once from what the tray last read: neither asks Proton for anything. They are dim
+    while Show in Top Bar is off. The Mac's menu bar item takes the template icon alone, so Colour Icon is GNOME's.
   - **Seen in GNOME 50's top bar with the AppIndicator extension** (the lab VMs carry it; 2026-12-27): the icon in each
     of its states (the unread dot, the sign-in exclamation mark, the faded offline icon and the plain one; the last two
     only by a stand-in item with Cera's own icon files, since an account is not signed out for a check and unread mail
@@ -1348,13 +1358,13 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     window; Invitations shows its list; "Must Sign In Again…" shows that account's sign-in page.
   - **The icon's states** (`dev.hviid.Cera-{unread,sign-in,offline}-symbolic`, drawn by `draw.py` as the plain
     one): the most pressing shows, an account to sign in again (the exclamation mark, and the item says it needs
-    attention) before unread mail (the dot) before Proton out of reach (faded); the plain icon otherwise. Their
-    colour versions wait for the tray's colour option, which Cera does not offer yet.
+    attention) before unread mail (the dot) before Proton out of reach (faded); the plain icon otherwise. Their colour
+    versions are Colour Icon's (below). Seen in GNOME 50's top bar (2026-12-27).
   - **Flatpak impact:** `--talk-name=org.kde.StatusNotifierWatcher` for the item; its own connection needs no name; the
     exported hicolor icons stand in for `IconThemePath`, which is empty there. A sandboxed Cera that keeps running
     with no window needs the Background portal's leave first (xdg-desktop-portal stops an app with no window and no
     leave at once), asked at start and at each close while Run in Background is on: not built yet, with the status
-    line.
+    line (both wait for the Flatpak, above). Colour Icon's four icons are exported to hicolor with the others.
 - **On KDE Plasma:** the same StatusNotifierItem in Plasma's system tray. Its icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
   Dark at once (Vox Nubis, verified in Plasma 6.8); an icon with a fixed fill would stay dark on a dark panel.
@@ -1431,7 +1441,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
 - **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso): Accounts, General, Mail, Calendar,
-  Notifications, Privacy and Security, Appearance (app icon, top bar icon), AI Agents; Ctrl+,. An account's
+  Notifications, Privacy and Security, Appearance (app icon), AI Agents; Ctrl+,. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
 - **On the Mac:** the `Settings` scene with Mail's tabs (General, Accounts, Notifications, Reading, Composing,
   Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App
@@ -1452,7 +1462,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Meet Links Automatically (Proton's `AutoAddConferenceLink`, which Cera follows as Proton's other apps do: a new
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
-  Top Bar (Cera's own; the Tray rows) and Open at Login, Notifications for posting, Appearance for
+  Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon, Notifications for posting, Appearance for
   App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default

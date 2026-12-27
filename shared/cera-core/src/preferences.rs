@@ -136,6 +136,30 @@ impl AskLinks {
     }
 }
 
+/// Which unread mail the top bar icon counts (Preferences, General: Unread Count; DESIGN.md, "The tray and the menu bar
+/// item"): the Inbox's, all mail's, or none. It sets the icon's dot and the count in its status line; the menu's Inbox
+/// line always says the Inbox's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnreadCount {
+    #[default]
+    InboxOnly,
+    AllUnread,
+    NoCount,
+}
+
+impl UnreadCount {
+    pub const ALL: [UnreadCount; 3] = [UnreadCount::InboxOnly, UnreadCount::AllUnread, UnreadCount::NoCount];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            UnreadCount::InboxOnly => "Inbox Only",
+            UnreadCount::AllUnread => "All Unread",
+            UnreadCount::NoCount => "None",
+        }
+    }
+}
+
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
 pub const ZOOM_STEPS: &[i32] = &[50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200, 240, 300];
 pub const MIN_MESSAGE_ZOOM: i32 = 50;
@@ -213,6 +237,13 @@ pub struct Preferences {
     /// leaves Cera running with no tray to show it. Kept here so it is said once, ever, on this computer.
     #[serde(default)]
     pub told_running: bool,
+    /// Which unread mail the top bar icon counts (Preferences, General: Unread Count).
+    #[serde(default)]
+    pub unread_count: UnreadCount,
+    /// The top bar icon in colour, the envelope with its seal, rather than the bar's own colour (Preferences, General:
+    /// Colour Icon). Off by default: a symbolic icon follows the bar's colours, light or dark.
+    #[serde(default)]
+    pub top_bar_colour: bool,
     /// Cera opens when the person logs in, with no window (Preferences, General: Open at Login). The truth is the
     /// autostart entry the platform keeps; this is what was asked, to put the entry right at each start.
     #[serde(default)]
@@ -249,6 +280,8 @@ impl Default for Preferences {
             run_in_background: true,
             show_in_top_bar: true,
             told_running: false,
+            unread_count: UnreadCount::default(),
+            top_bar_colour: false,
             open_at_login: false,
             told_login: false,
         }
@@ -282,6 +315,8 @@ impl Preferences {
             run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
             show_in_top_bar: field(&kept, "showInTopBar", defaults.show_in_top_bar),
             told_running: field(&kept, "toldRunning", defaults.told_running),
+            unread_count: field(&kept, "unreadCount", defaults.unread_count),
+            top_bar_colour: field(&kept, "topBarColour", defaults.top_bar_colour),
             open_at_login: field(&kept, "openAtLogin", defaults.open_at_login),
             told_login: field(&kept, "toldLogin", defaults.told_login),
         }
@@ -338,6 +373,8 @@ mod tests {
         assert_eq!((defaults.days_per_week, defaults.day_starts, defaults.day_ends), (7, 8, 18));
         assert!(defaults.run_in_background && defaults.show_in_top_bar, "the tray on, closing the window keeps Cera running");
         assert!(!defaults.told_running, "the one notice not yet given");
+        assert_eq!(defaults.unread_count, UnreadCount::InboxOnly, "the Inbox's count, as the dock's badge");
+        assert!(!defaults.top_bar_colour, "the symbolic icon, in the bar's own colour");
         assert!(!defaults.open_at_login && !defaults.told_login, "Cera opens at login only when asked, and has not yet asked");
     }
 
@@ -372,6 +409,8 @@ mod tests {
             run_in_background: false,
             show_in_top_bar: false,
             told_running: true,
+            unread_count: UnreadCount::AllUnread,
+            top_bar_colour: true,
             open_at_login: true,
             told_login: true,
         };
@@ -380,6 +419,7 @@ mod tests {
         assert!(!path.with_extension("json.new").exists(), "nothing left beside it");
         let text = std::fs::read_to_string(&path).expect("the file");
         assert!(text.contains("\"afterMove\": \"list\"") && text.contains("\"markRead\": \"manually\""), "{text}");
+        assert!(text.contains("\"unreadCount\": \"allUnread\""), "{text}");
     }
 
     #[test]

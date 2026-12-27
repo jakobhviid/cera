@@ -165,6 +165,8 @@ fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
     }
     let summary = Summary {
         unread: readings.iter().map(|reading| reading.unread).sum(),
+        unread_all: readings.iter().map(|reading| reading.unread_all).sum(),
+        count: crate::settings::get().unread_count,
         invitations,
         events,
         sign_in: closed.iter().map(|(account, _)| SignIn { key: account.user_id.clone(), name: shown_name(account) }).collect(),
@@ -182,15 +184,18 @@ fn clock(time: &jiff::Zoned) -> String {
         .unwrap_or_default()
 }
 
-/// The icon's view of `summary` now.
+/// The icon's view of `summary` now, by the settings now: what it counts and whether it is in colour.
 fn view_of(summary: &Summary) -> View {
     let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
+    let settings = crate::settings::get();
+    let summary = &Summary { count: settings.unread_count, ..summary.clone() };
     View {
         lines: summary.lines(&now, &clock),
         badge: summary.badge(),
         status_line: summary.status_line(&now, &clock),
-        shown: crate::settings::get().show_in_top_bar,
+        shown: settings.show_in_top_bar,
         icon_folder: crate::icons::tray_folder().unwrap_or_default(),
+        colour: settings.top_bar_colour,
     }
 }
 
@@ -209,7 +214,8 @@ fn show(view: View) {
 
 /// Makes the view again from what was last read, after a setting changed.
 pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &cera_core::preferences::Preferences) {
-    if before.show_in_top_bar != after.show_in_top_bar {
+    // What was read is kept, so a setting that only changes how it is shown makes the view again, asking nothing.
+    if (before.show_in_top_bar, before.unread_count, before.top_bar_colour) != (after.show_in_top_bar, after.unread_count, after.top_bar_colour) {
         show(view_of(&LAST.with(|last| last.borrow().clone())));
     }
     if before.run_in_background != after.run_in_background

@@ -30,14 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 71 | 0 |
+| Built | 73 | 0 |
 | Partly | 45 | 0 |
-| Designed | 88 | 178 |
+| Designed | 87 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 217 rows, 111 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 35 of them
-differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
+Of the 218 rows, 111 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 35 of them
+differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -80,6 +80,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Tray or menu bar icon states: unread, must sign in, offline | Built | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac. Seen in GNOME 50's top bar with the AppIndicator extension: the unread dot from the real item; the sign-in and offline icons through a stand-in item with Cera's icon files (no account is signed out for a check). Their colour versions wait for the tray's colour option |
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
 | Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac. Not yet: the Flatpak, since GNOME 50's portal refuses `SetStatus` to a program outside a sandbox (checked 2026-12-27); the tray's tooltip carries the line meanwhile |
+| Unread count of the top bar icon (Inbox Only, All Unread, None), in General | Built | Designed | on purpose: GNOME's tray dot and status line; the Mac's Dock badge is the next row. Read from the store alone, with no request |
 | Unread count on the dock icon (Inbox Only, All Unread, None) | Designed | Designed | on purpose: the Unity count for docks that read it on GNOME (GNOME's dash shows none); the Dock badge on the Mac |
 | Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (maintainer, 2026-12-26); GNOME's dash shows running apps on its own |
 | First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
@@ -108,7 +109,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Sign Out asks, with no default button | Designed | Designed | |
 | AI Agents page for the MCP server | Designed | Designed | |
 | App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
-| Top bar icon choice | Designed | N/A | on purpose: Vox Nubis's Appearance page on GNOME; on the Mac the menu bar item's template icon follows the system |
+| Top bar icon choice (Colour Icon: the envelope in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system |
 | KDE Plasma: the same GTK window, no Plasma interface of its own | Designed | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later |
 | KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Designed | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar |
 | KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Designed | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols |

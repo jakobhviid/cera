@@ -110,6 +110,8 @@ setting_ids! {
     RunInBackground = "run-in-background",
     ShowInTopBar = "show-in-top-bar",
     OpenAtLogin = "open-at-login",
+    UnreadCount = "unread-count",
+    TopBarColour = "top-bar-colour",
     NewestFirst = "newest-first",
     AfterMove = "after-move",
     MarkRead = "mark-read",
@@ -203,6 +205,18 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Cera opens when you log in, with no window, and keeps checking your mail and calendar",
         keywords: "autostart, startup, login items",
         ..row(SettingId::OpenAtLogin, Page::General, BACKGROUND, "Open at Login", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Which unread mail the top bar icon counts; the menu's Inbox line always says the Inbox's",
+        keywords: "badge, dot, unread dot",
+        platforms: LINUX,
+        ..row(SettingId::UnreadCount, Page::General, TOP_BAR, "Unread Count", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The envelope with its seal in colour, rather than the top bar's own colour",
+        keywords: "color, symbolic, tint",
+        platforms: LINUX,
+        ..row(SettingId::TopBarColour, Page::General, TOP_BAR, "Colour Icon", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",
@@ -586,9 +600,15 @@ mod tests {
         }
         let rows = goto_rows(Platform::Linux);
         assert!(rows.iter().any(|row| row.id == "set:run-in-background") && rows.iter().any(|row| row.id == "set:show-in-top-bar"));
-        let login = SettingRow::of(SettingId::OpenAtLogin);
-        assert_eq!((login.title, login.page, login.group), ("Open at Login", Page::General, BACKGROUND));
-        assert!(rows.iter().any(|found| found.id == "set:open-at-login"), "Go To finds Open at Login");
+        for (id, title, group) in [
+            (SettingId::OpenAtLogin, "Open at Login", BACKGROUND),
+            (SettingId::UnreadCount, "Unread Count", TOP_BAR),
+            (SettingId::TopBarColour, "Colour Icon", TOP_BAR),
+        ] {
+            let row = SettingRow::of(id);
+            assert_eq!((row.title, row.page, row.group), (title, Page::General, group), "{title}");
+            assert!(rows.iter().any(|found| found.id == format!("set:{}", id.key())), "Go To finds {title}");
+        }
         assert!(!goto_rows(Platform::Mac).iter().any(|row| row.id == "set:show-in-top-bar"), "the Mac's is the menu bar's, its own row");
     }
 

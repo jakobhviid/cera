@@ -1267,6 +1267,14 @@ async fn the_trays_reading_asks_nothing() {
     for _ in 0..3 {
         assert_eq!(account.tray_reading(&now).await.expect("again"), read);
     }
+    // The unread count's scope (Preferences, General: Unread Count) is made from the same reading, never from another:
+    // the Inbox's count and all mail's come together from the places in the store, and each scope is a choice between
+    // them with no further request.
+    assert!(read.unread_all >= read.unread, "all mail counts at least the Inbox's: {} against {}", read.unread_all, read.unread);
+    for count in cera_core::preferences::UnreadCount::ALL {
+        let summary = cera_core::tray::Summary { unread: read.unread, unread_all: read.unread_all, count, ..Default::default() };
+        let _ = (summary.counted(), summary.badge());
+    }
     let after = settled_count(&fake).await - looked;
     assert_eq!(after, 0, "the tray's reading asked Proton for {after} requests");
 }

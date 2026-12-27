@@ -1205,7 +1205,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   kept 5 seconds for the window a click shows). Run in Background holds the `adw::Application`, so closing the last
   window leaves it running; the first such close with no tray showing says so once. **Flatpak impact:**
   `--talk-name=org.kde.StatusNotifierWatcher`; and the Background portal's leave, asked before the last window
-  closes (a sandboxed app with no window and no leave is stopped at once), which is not built yet.
+  closes (a sandboxed app with no window and no leave is stopped at once), which is not built yet. The icon's Unread
+  Count (the Inbox's, all mail's, none) and Colour Icon are choices between values the one reading holds
+  (`Reading::unread` and `unread_all`), so neither asks Proton for more.
 
 ## Linux
 

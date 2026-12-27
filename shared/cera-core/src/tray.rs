@@ -12,6 +12,7 @@ use crate::calendar::{self, CalendarKind, EventOccurrence};
 use crate::core::OpenAccount;
 use crate::places::Kind;
 use crate::mail::MailError;
+use crate::preferences::UnreadCount;
 
 /// How long before an event starts its Join is offered, and until it ends (DESIGN.md, "Join Meeting").
 pub const JOIN_BEFORE_MINUTES: i64 = 10;
@@ -48,6 +49,10 @@ pub struct SignIn {
 pub struct Summary {
     /// Unread messages in the Inbox, over every account that is open.
     pub unread: u64,
+    /// Unread messages in all mail (Proton's All Mail, which leaves out Spam and Trash), over every open account.
+    pub unread_all: u64,
+    /// Which of the two the icon counts (Preferences, General: Unread Count).
+    pub count: UnreadCount,
     /// Invitations waiting for an answer.
     pub invitations: usize,
     /// The events from now to the end of tomorrow, soonest first (the app has dropped what is over).
@@ -190,11 +195,20 @@ pub fn sign_in_words(name: &str) -> String {
 }
 
 impl Summary {
+    /// The unread mail the icon counts, by the setting: the Inbox's, all mail's (never fewer than the Inbox's), or none.
+    pub fn counted(&self) -> u64 {
+        match self.count {
+            UnreadCount::InboxOnly => self.unread,
+            UnreadCount::AllUnread => self.unread_all.max(self.unread),
+            UnreadCount::NoCount => 0,
+        }
+    }
+
     /// The state the icon shows: an account to sign in again, then unread mail, then Proton out of reach.
     pub fn badge(&self) -> Badge {
         if !self.sign_in.is_empty() {
             Badge::SignIn
-        } else if self.unread > 0 {
+        } else if self.counted() > 0 {
             Badge::Unread
         } else if self.offline {
             Badge::Offline
@@ -270,8 +284,8 @@ impl Summary {
         if let Some(account) = self.sign_in.first() {
             parts.push(format!("{} must sign in again", account.name));
         }
-        if self.unread > 0 {
-            parts.push(format!("{} unread", self.unread));
+        if self.counted() > 0 {
+            parts.push(format!("{} unread", self.counted()));
         }
         if let Some(event) = self.next(now) {
             parts.push(format!("Next: {} at {}", event.title, clock(&event.start)));
@@ -297,6 +311,8 @@ fn index_of(events: &[Event], event: &Event) -> usize {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reading {
     pub unread: u64,
+    /// All mail's unread count, the Inbox's when the account has no All Mail place.
+    pub unread_all: u64,
     pub invitations: usize,
     pub events: Vec<Event>,
     /// The SDK's network monitor says Proton cannot be reached (the monitor's own state, no request).
@@ -315,6 +331,7 @@ impl OpenAccount {
     pub async fn tray_reading(&self, now: &Zoned) -> Result<Reading, MailError> {
         let places = self.places().await?;
         let unread = places.system.iter().find(|place| place.kind == Kind::Inbox).map_or(0, |place| place.count);
+        let unread_all = places.system.iter().find(|place| place.kind == Kind::AllMail).map_or(unread, |place| place.count).max(unread);
         let own: Vec<_> = self.kept_calendars().await.into_iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.shown_at_proton).collect();
         let loaded = self.loaded_occurrences(&own, now.time_zone()).await?;
         let end = now.start_of_day().and_then(|day| day.checked_add(jiff::Span::new().days(DAYS_AHEAD))).unwrap_or_else(|_| now.clone());
@@ -333,7 +350,7 @@ impl OpenAccount {
             use mail_core_api::connection_status::ConnectionStatus;
             self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
         };
-        Ok(Reading { unread, invitations: invitations.len(), events, offline })
+        Ok(Reading { unread, unread_all, invitations: invitations.len(), events, offline })
     }
 }
 
@@ -359,11 +376,14 @@ fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned) -> Option<Event> 
     Some(Event { title: found.summary.clone(), start, end: stop, all_day, link: found.link.clone() })
 }
 
-/// The icon's name for a badge: `dev.hviid.Cera-symbolic`, or with the badge `dev.hviid.Cera-unread-symbolic`.
-pub fn icon_name(app_id: &str, badge: Badge) -> String {
-    match badge.name() {
-        Some(state) => format!("{app_id}-{state}-symbolic"),
-        None => format!("{app_id}-symbolic"),
+/// The icon's name for a badge: `dev.hviid.Cera-symbolic`, or with the badge `dev.hviid.Cera-unread-symbolic`; in
+/// colour (Preferences, General: Colour Icon) `dev.hviid.Cera-tray` and `dev.hviid.Cera-tray-unread`.
+pub fn icon_name(app_id: &str, badge: Badge, colour: bool) -> String {
+    match (badge.name(), colour) {
+        (Some(state), false) => format!("{app_id}-{state}-symbolic"),
+        (None, false) => format!("{app_id}-symbolic"),
+        (Some(state), true) => format!("{app_id}-tray-{state}"),
+        (None, true) => format!("{app_id}-tray"),
     }
 }
 
@@ -494,13 +514,13 @@ mod tests {
     #[test]
     fn the_icon_shows_the_most_pressing_state() {
         let id = "dev.hviid.Cera";
-        assert_eq!(icon_name(id, summary().badge()), "dev.hviid.Cera-symbolic");
+        assert_eq!(icon_name(id, summary().badge(), false), "dev.hviid.Cera-symbolic");
         let offline = Summary { offline: true, ..summary() };
-        assert_eq!(icon_name(id, offline.badge()), "dev.hviid.Cera-offline-symbolic");
+        assert_eq!(icon_name(id, offline.badge(), false), "dev.hviid.Cera-offline-symbolic");
         let unread = Summary { unread: 3, ..offline.clone() };
-        assert_eq!(icon_name(id, unread.badge()), "dev.hviid.Cera-unread-symbolic", "unread mail first, offline or not");
+        assert_eq!(icon_name(id, unread.badge(), false), "dev.hviid.Cera-unread-symbolic", "unread mail first, offline or not");
         let sign_in = Summary { sign_in: vec![SignIn { key: "k".into(), name: "Jane".into() }], ..unread };
-        assert_eq!(icon_name(id, sign_in.badge()), "dev.hviid.Cera-sign-in-symbolic", "an account to sign in again before all");
+        assert_eq!(icon_name(id, sign_in.badge(), false), "dev.hviid.Cera-sign-in-symbolic", "an account to sign in again before all");
     }
 
     #[test]
@@ -617,8 +637,45 @@ mod tests {
             (Badge::Offline, "dev.hviid.Cera-offline-symbolic"),
         ];
         for (badge, expected) in cases {
-            assert_eq!(icon_name("dev.hviid.Cera", badge), expected);
+            assert_eq!(icon_name("dev.hviid.Cera", badge, false), expected);
         }
+    }
+
+    #[test]
+    fn the_colour_icons_are_named_by_their_badge_too() {
+        let cases = [
+            (Badge::None, "dev.hviid.Cera-tray"),
+            (Badge::Unread, "dev.hviid.Cera-tray-unread"),
+            (Badge::SignIn, "dev.hviid.Cera-tray-sign-in"),
+            (Badge::Offline, "dev.hviid.Cera-tray-offline"),
+        ];
+        for (badge, expected) in cases {
+            assert_eq!(icon_name("dev.hviid.Cera", badge, true), expected);
+        }
+    }
+
+    #[test]
+    fn the_unread_count_the_icon_shows_follows_the_setting() {
+        let many = Summary { unread: 3, unread_all: 20, ..summary() };
+        assert_eq!(many.count, UnreadCount::InboxOnly, "the Inbox's, by default");
+        assert_eq!((many.counted(), many.badge()), (3, Badge::Unread));
+        assert_eq!(many.status_line(&at("13:00"), &clock), "3 unread");
+        let all = Summary { count: UnreadCount::AllUnread, ..many.clone() };
+        assert_eq!(all.counted(), 20);
+        assert_eq!(all.status_line(&at("13:00"), &clock), "20 unread");
+        // Unread mail outside the Inbox alone makes the dot only when all mail is counted.
+        let elsewhere = Summary { unread: 0, unread_all: 4, ..summary() };
+        assert_eq!(elsewhere.badge(), Badge::None, "the Inbox is read");
+        assert_eq!(Summary { count: UnreadCount::AllUnread, ..elsewhere.clone() }.badge(), Badge::Unread);
+        // All mail never counts fewer than the Inbox (a store that has not caught up with an All Mail place).
+        assert_eq!(Summary { unread: 5, unread_all: 2, count: UnreadCount::AllUnread, ..summary() }.counted(), 5);
+        // None: no dot and no count, yet an account to sign in again still shows, and the Inbox line still says its own.
+        let none = Summary { count: UnreadCount::NoCount, ..many.clone() };
+        assert_eq!((none.counted(), none.badge()), (0, Badge::None));
+        assert_eq!(none.status_line(&at("13:00"), &clock), "");
+        assert!(texts(&none.lines(&at("13:00"), &clock)).contains(&"Inbox: 3 Unread".to_string()), "the menu's line names the Inbox");
+        let offline = Summary { offline: true, ..none };
+        assert_eq!(offline.badge(), Badge::Offline, "with nothing counted, offline shows");
     }
 
     #[test]

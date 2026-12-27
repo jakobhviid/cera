@@ -50,13 +50,14 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
    menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
    menu, the one "Cera is still running" notice, launching again raising the last window. Open at Login (the offer after the first
-   sign-in, the switch, `--background`) is built on GNOME too (2026-12-27). Left, in this order: the
+   sign-in, the switch, `--background`), Unread Count and Colour Icon are built on GNOME too (2026-12-27). Left, in this order: the
    Background portal in the Flatpak (the leave to run with no window, asked at start and at each close, the status
    line in quick settings, and Open at Login through the portal, none of which GNOME 50's portal gives a program
    outside a sandbox), the desktop file's actions (New Message, New Event, New
    Contact and the windows; they need `DBusActivatable` or a command line), the tray's events while no Calendar
    window is open (a background poll of the calendar, which is a request the person's own use would not make:
-   the maintainer decides), the tray's colour option and the colour icons, and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
+   the maintainer decides), the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
+   the symbolic ones), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
@@ -114,8 +115,7 @@ thirty-two looks, and the symbolic icon (DESIGN.md, "The icon"; `linux/packaging
 default and Square Tablet the Mac's, the seal red; every look is to be offered under App Icon on both apps. Left, in
 this order:
 - **GNOME:** the other looks among the app's own icons, installed beside the program, for App Icon's choice to show
-  in the window, About and the sign-in page; the tray's colour versions of the symbolic icon and its states (the
-  states themselves are drawn), with the colour option, as Vox Nubis's; Preferences, Appearance, App Icon (a design, by day or by night, for each style, and the wax), applied
+  in the window, About and the sign-in page; Preferences, Appearance, App Icon (a design, by day or by night, for each style, and the wax), applied
   through the launcher entry's `Icon` as Vox Nubis's `app_icon` (ARCHITECTURE.md, "Linux"), hidden in the Flatpak.
 - **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: Square Tablet as the Icon Composer document
   and an asset catalogue for macOS 15; every look on Apple's rounded square for Settings, General, App Icon; the menu

@@ -51,6 +51,11 @@ for state in "" -unread -sign-in -offline; do
     install -D -m 0644 "linux/packaging/icons/dev.hviid.Cera${state}-symbolic.svg" \
         "$stage/share/icons/hicolor/symbolic/apps/dev.hviid.Cera${state}-symbolic.svg"
 done
+# The same four in colour, for Preferences, General: Colour Icon.
+for state in "" -unread -sign-in -offline; do
+    install -D -m 0644 "linux/packaging/icons/dev.hviid.Cera-tray${state}.svg" \
+        "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera-tray${state}.svg"
+done
 install -D -m 0644 LICENSE "$stage/share/doc/cera/LICENSE"
 # Our notices for code taken from others, then every crate the window links, with its license.
 python3 linux/packaging/third-party-licenses.py "$stage/share/doc/cera/THIRD-PARTY-LICENSES.md" cera

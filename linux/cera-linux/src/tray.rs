@@ -45,12 +45,15 @@ pub struct View {
     pub shown: bool,
     /// Where the icons are when the icon theme has none (`IconThemePath`): the app's own icon folder.
     pub icon_folder: String,
+    /// The icon in colour (Preferences, General: Colour Icon), rather than the symbolic one in the bar's own colour.
+    pub colour: bool,
 }
 
 impl View {
-    /// The icon for the state: the symbolic icon, which the top bar colours as its own, with the state's badge.
+    /// The icon for the state: the symbolic icon, which the top bar colours as its own, with the state's badge; or the
+    /// colour icon of the same state.
     pub fn icon(&self) -> String {
-        cera_core::tray::icon_name(crate::ICON, self.badge)
+        cera_core::tray::icon_name(crate::ICON, self.badge, self.colour)
     }
 }
 
@@ -424,11 +427,11 @@ impl Tray {
         }
         if let Ok(item) = server.interface::<_, Item>(ITEM_PATH).await {
             let emitter = item.signal_emitter();
-            if before.badge != view.badge {
+            if before.badge != view.badge || before.colour != view.colour {
                 let _ = Item::new_icon(emitter).await;
                 let _ = Item::new_attention_icon(emitter).await;
             }
-            if before.status_line != view.status_line || before.badge != view.badge {
+            if before.status_line != view.status_line || before.badge != view.badge || before.colour != view.colour {
                 let _ = Item::new_tool_tip(emitter).await;
             }
             if item_status(&before) != item_status(&view) {
@@ -458,7 +461,7 @@ mod tests {
     }
 
     fn view_of(summary: &Summary) -> View {
-        View { lines: summary.lines(&now(), &clock), badge: summary.badge(), status_line: summary.status_line(&now(), &clock), shown: true, icon_folder: String::new() }
+        View { lines: summary.lines(&now(), &clock), badge: summary.badge(), status_line: summary.status_line(&now(), &clock), shown: true, icon_folder: String::new(), colour: false }
     }
 
     fn busy() -> Summary {
@@ -528,6 +531,9 @@ mod tests {
         assert_eq!(item_status(&quiet), "Active");
         assert_eq!(quiet.icon(), "dev.hviid.Cera-symbolic", "the release's icon in every build");
         assert_eq!(view.icon(), "dev.hviid.Cera-sign-in-symbolic");
+        let colour = View { colour: true, ..quiet.clone() };
+        assert_eq!(colour.icon(), "dev.hviid.Cera-tray", "Colour Icon: the envelope with its seal in colour");
+        assert_eq!(View { colour: true, ..view }.icon(), "dev.hviid.Cera-tray-sign-in", "its states in colour too");
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences, ZOOM_STEPS};
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
@@ -423,7 +423,8 @@ fn own_message_zoom() -> adw::ComboRow {
     row
 }
 
-/// General: Open at Login, Run in Background and Show in Top Bar, Cera's own (DESIGN.md, "The tray and the menu bar item").
+/// General: Open at Login, Run in Background, and the top bar icon's Show in Top Bar, Unread Count and Colour Icon,
+/// Cera's own (DESIGN.md, "The tray and the menu bar item").
 fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
     use cera_core::settings_rows::{BACKGROUND, TOP_BAR};
     let page = adw::PreferencesPage::new();
@@ -435,7 +436,23 @@ fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
         .title(TOP_BAR)
         .description("A click on the icon shows its menu. GNOME shows the icon with the AppIndicator extension; KDE Plasma in its system tray.")
         .build();
-    top.add(&own_switch(SettingId::ShowInTopBar, |kept| kept.show_in_top_bar, |kept, on| kept.show_in_top_bar = on));
+    let shown = own_switch(SettingId::ShowInTopBar, |kept| kept.show_in_top_bar, |kept, on| kept.show_in_top_bar = on);
+    let count = own_choice(SettingId::UnreadCount, &UnreadCount::ALL, UnreadCount::title, |kept| kept.unread_count, |kept, choice| kept.unread_count = choice);
+    let colour = own_switch(SettingId::TopBarColour, |kept| kept.top_bar_colour, |kept, on| kept.top_bar_colour = on);
+    // Hidden, the icon's other choices have nothing to act on.
+    for row in [count.upcast_ref::<gtk::Widget>(), colour.upcast_ref()] {
+        row.set_sensitive(settings::get().show_in_top_bar);
+    }
+    shown.connect_active_notify({
+        let (count, colour) = (count.clone(), colour.clone());
+        move |row| {
+            count.set_sensitive(row.is_active());
+            colour.set_sensitive(row.is_active());
+        }
+    });
+    top.add(&shown);
+    top.add(&count);
+    top.add(&colour);
     page.add(&top);
     page
 }

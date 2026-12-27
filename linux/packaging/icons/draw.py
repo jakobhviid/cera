@@ -15,6 +15,9 @@ writes:
                                        tablet-night-violet, tablet-square, ...)
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
+    dev.hviid.Cera-tray.svg, dev.hviid.Cera-tray-{unread,sign-in,offline}.svg   the same in colour, for Preferences,
+                                       General: Colour Icon: the envelope with its red seal, a red dot, an amber disc
+                                       with an exclamation mark, faded
 
 The Mac's app icon is Square Tablet (DESIGNS, MAC_DEFAULT), red, its day and night drawings the light and dark
 appearances; the Mac's assets are made from these drawings when the Mac app exists (ROADMAP.md, "Priority: the app
@@ -456,6 +459,26 @@ def symbolic_icon(badge=None):
 '''
 
 
+def tray_colour_icon(badge=None):
+    """The top bar icon in colour (Preferences, General: Colour Icon): the day envelope with its red seal, alone on the
+    grid, as the Tablet's day drawing is the app icon; the tray's states as the symbolic icon has them, a badge cut clear
+    of the paper by a ring in the bar's dark: a red dot at the top right for unread mail that notifies (the dot is
+    brighter than the seal's wax, so it is not taken for it), an amber disc with an exclamation mark at the bottom right
+    while an account must sign in again, the whole icon faded while Proton cannot be reached."""
+    body = envelope(6, 24, 116, 80, 4, "day", "red", seal_r=19)
+    if badge == "unread":
+        body += ('\n  <circle cx="108" cy="30" r="19" fill="#1e1e1e" fill-opacity="0.55"/>'
+                 '\n  <circle cx="108" cy="30" r="15" fill="#e5242b"/>')
+    elif badge == "sign-in":
+        body += ('\n  <circle cx="104" cy="92" r="26" fill="#1e1e1e" fill-opacity="0.55"/>'
+                 '\n  <circle cx="104" cy="92" r="22" fill="#f5a30a"/>'
+                 '\n  <rect x="99.5" y="77" width="9" height="19" rx="4.5" fill="#ffffff"/>'
+                 '\n  <circle cx="104" cy="105" r="5" fill="#ffffff"/>')
+    elif badge == "offline":
+        body = f'\n  <g opacity="0.45">{body}\n  </g>'
+    return svg(body)
+
+
 # ------------------------------------------------------------------------------------------------------------ the sheet
 
 def sheet(target: Path, svgs: Path):
@@ -525,7 +548,10 @@ def main():
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-{badge}-symbolic.svg").write_text(symbolic_icon(badge))
-    print(f"wrote {len(LOOKS)} looks and the symbolic icon, with its {len(BADGES)} tray states, into {out}")
+    (out / "dev.hviid.Cera-tray.svg").write_text(tray_colour_icon())
+    for badge in BADGES:
+        (out / f"dev.hviid.Cera-tray-{badge}.svg").write_text(tray_colour_icon(badge))
+    print(f"wrote {len(LOOKS)} looks and the symbolic icon, with its {len(BADGES)} tray states in one colour and in colour, into {out}")
 
 
 if __name__ == "__main__":
