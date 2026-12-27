@@ -792,8 +792,9 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   Month and Week's title; Preferences' Calendar page (Week Starts On, Days per Week, Day Starts and Ends, Show Week Numbers, the secondary time
   zone with its ruler in Day and Week, Default Calendar, Add Invitations Automatically, Add Proton Meet Links
   Automatically, Show Declined Events, and Show and Hide Calendars on Every Device, the maintainer's decision,
-  2026-12-27: the checks this computer's unless it is on). Left: Cera adding a Proton Meet link to an event it makes
-  with guests (the setting is written, Proton's other apps follow it). What is not GTK is the
+  2026-12-27: the checks this computer's unless it is on). Proton Meet links in the form and the popover, made as the
+  web calendar makes them, and Proton's automatic link added as a new event with invitees is saved (`meet`,
+  `cera_core::calendar::meet`, `cera_calendar::conference`). What is not GTK is the
   core's: what a drag, a double click and the keys mean in time, snapped to quarters, a moved, resized or nudged
   occurrence in its own zones, a typed time, Repeat's and the reminders' choices, a week's number
   (`cera_calendar::editing`); each change with its Undo, a copy, which occurrences a change offers and the alert's
@@ -941,6 +942,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   counting it (3.3.10) and takes the first of a repeated local time (3.3.5); Cera moves the first and takes the later
   of the second. Check what Proton's web calendar does, then follow it or the RFC.
 - Proton's rate limits for the event loop with several accounts.
+- **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
+  Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and
+  Meet's feature flags, `useProtonMeetIntegration.ts`). Cera reads neither, so such an account is shown Proton's
+  refusal when the meeting is made. Check with an organization's account what Proton answers, and whether the button
+  should hide instead.
 - Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: only `CERA_WEBKIT_GPU=on`
   needs checking on other GPUs now, including NVIDIA's proprietary driver, a laptop with two GPUs or a remote
   desktop session.

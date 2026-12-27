@@ -1,5 +1,6 @@
 //! An event's popover (DESIGN.md, "Making and changing events"), opened by a click or Return: its title, time (with
-//! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link, the
+//! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link (Add
+//! Proton Meet Link where it has none and the person organizes it, Remove Meet Link where it is its conference), the
 //! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees summarised and
 //! their answers, the notes. For an event the person may change, the simple
 //! fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
@@ -114,6 +115,28 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
             gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
         });
         column.append(&join);
+    }
+    // Proton Meet, for an event the person organizes: Add Proton Meet Link where it has no meeting link, Remove Meet
+    // Link where its link is its conference (one only written in the notes is the person's to take out).
+    if editable && occurrence.invited.is_none() && !occurrence.cancelled {
+        let (label, adding) = match (&occurrence.link, occurrence.conference) {
+            (None, _) => (Some("Add Proton Meet Link"), true),
+            (Some(_), true) => (Some("Remove Meet Link"), false),
+            (Some(_), false) => (None, false),
+        };
+        if let Some(label) = label {
+            let button = gtk::Button::builder().label(label).css_classes(["flat"]).halign(gtk::Align::Start).build();
+            let (window, item) = (window.clone(), item.clone());
+            button.connect_clicked(move |button| {
+                close_popover(button);
+                if adding {
+                    super::meet::add_to(&window, &item);
+                } else {
+                    super::meet::remove_from(&window, &item);
+                }
+            });
+            column.append(&button);
+        }
     }
     if let Some(invited) = occurrence.invited {
         column.append(&line("mail-unread-symbolic", &format!("Invitation: {}", answer_words(invited.answer)), "Your answer"));

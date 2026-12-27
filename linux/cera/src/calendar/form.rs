@@ -382,6 +382,7 @@ pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo,
                 .collect(),
             invited: None,
             link: None,
+            conference: false,
             waiting: false,
         },
         laid: cera_calendar::view::event_of(&when, &zone),
@@ -419,6 +420,17 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     words.add(&title);
     words.add(&place);
     page.add(&words);
+
+    // Proton Meet: Add Proton Meet Link, or the link with Join Meeting and Remove Meet Link; made for the calendar
+    // the event is in when it is made.
+    let chosen_calendar = Rc::new(RefCell::new(item.calendar.id.clone()));
+    let meet = edit::account(window, &item.user_id).map(|open| {
+        let (chosen, typed) = (Rc::clone(&chosen_calendar), title.clone());
+        super::meet::MeetGroup::new(window, open, fields.conference.clone(), move || chosen.borrow().clone(), move || typed.text().to_string())
+    });
+    if let Some(meet) = &meet {
+        page.add(&meet.group);
+    }
 
     let when = adw::PreferencesGroup::new();
     let all_day = adw::ActionRow::builder().title("All Day").activatable_widget(&editor.all_day).build();
@@ -485,6 +497,14 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let calendar = adw::ComboRow::builder().title("Calendar").model(&gtk::StringList::new(&calendar_words)).build();
     calendar.set_tooltip_text(Some("The account's calendars: Proton cannot move an event to another account"));
     calendar.set_selected(calendars.iter().position(|(id, _)| *id == item.calendar.id).unwrap_or(0) as u32);
+    {
+        let (chosen, calendars) = (Rc::clone(&chosen_calendar), calendars.clone());
+        calendar.connect_selected_notify(move |row| {
+            if let Some((id, _)) = calendars.get(row.selected() as usize) {
+                chosen.replace(id.clone());
+            }
+        });
+    }
     more.add(&calendar);
     page.add(&more);
 
@@ -574,6 +594,40 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     notes_group.add(&frame);
     page.add(&notes_group);
 
+    // Proton's Add Proton Meet Links Automatically: a link when the first attendee is added (for a new event, those
+    // read from the line count as added), as the web calendar adds one.
+    if let Some(meet) = &meet {
+        let last = Rc::new(RefCell::new(original.attendees.clone()));
+        let now_fields = {
+            let (attendees, place, notes, original, meet) = (attendees.clone(), place.clone(), notes.clone(), original.clone(), Rc::clone(meet));
+            move || {
+                let buffer = notes.buffer();
+                EventFields {
+                    location: place.text().to_string(),
+                    description: buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string(),
+                    attendees: invitees_of(&attendees, &original.attendees),
+                    conference: meet.conference(),
+                    ..original.clone()
+                }
+            }
+        };
+        let check = {
+            let (meet, last) = (Rc::clone(meet), Rc::clone(&last));
+            Rc::new(move || {
+                let now = now_fields();
+                let before = last.replace(now.attendees.clone());
+                meet.attendees_changed(before, now);
+            })
+        };
+        {
+            let check = Rc::clone(&check);
+            attendees.connect_changed(move || check());
+        }
+        if making && !fields.attendees.is_empty() {
+            check();
+        }
+    }
+
     let foot = adw::PreferencesGroup::new();
     let delete = adw::ButtonRow::builder().title("Delete Event").css_classes(["destructive-action"]).build();
     foot.add(&delete);
@@ -627,7 +681,12 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         let (window, item, dialog, editor, rows, attendees) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows), attendees.clone());
         let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
         let attendee_names = attendee_names.clone();
+        let meet = meet.clone();
         Rc::new(move || {
+            if meet.as_ref().is_some_and(|meet| meet.busy()) {
+                window.toast("Wait for the Proton Meet link to be made");
+                return;
+            }
             attendees.finish();
             let buffer = notes.buffer();
             let reminders = (!defaults.is_active()).then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
@@ -640,7 +699,10 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
                 repeat: chosen.rule(),
                 reminders,
                 attendees: invitees_of(&attendees, &original.attendees),
+                conference: meet.as_ref().map_or_else(|| original.conference.clone(), |meet| meet.conference()),
             };
+            // A link Proton's setting asks for, made only now the event is saved.
+            let adds_meet = meet.as_ref().is_some_and(|meet| meet.adds_on_save());
             let to = calendars.get(calendar.selected() as usize).cloned().filter(|(to, _)| *to != item.calendar.id);
             dialog.close();
             if making {
@@ -655,12 +717,13 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
                         email: invitee.email.clone(),
                     })
                     .collect();
+                let meet = if adds_meet { edit::Meet::Add } else { edit::Meet::No };
                 edit::make_event(&window, item.user_id.clone(), calendar_id, changed, move || {
                     show_new(&again_window, &again_item.user_id, &again_item.calendar, again_fields, &people);
-                });
+                }, meet);
                 return;
             }
-            if changed == original {
+            if changed == original && !adds_meet {
                 if let Some((to, name)) = to {
                     edit::move_to_calendar(&window, &item, &to, &name);
                 }
@@ -670,13 +733,13 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             let said = format!("Saved “{}”", changed.title.trim());
             // The calendar after the rest, so the two do not cross on their way to Proton.
             let (this, moving) = (window.clone(), item.clone());
-            edit::change_then(&window, &item, "Change", said, new_rule, move |fields| *fields = changed, move |done| {
+            edit::change_then_with_meet(&window, &item, said, new_rule, move |fields| *fields = changed, move |done| {
                 if let Some((to, name)) = to {
                     let mut moved = moving.clone();
                     moved.occurrence.event_id.clone_from(&done.event_id);
                     edit::move_to_calendar(&this, &moved, &to, &name);
                 }
-            });
+            }, adds_meet);
         })
     };
     {

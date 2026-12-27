@@ -148,6 +148,10 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+  cera-dev meet-check <account> <calendar>
+                                makes a Proton Meet link, checks it as Proton's apps use it (its key and name, a
+                                guest's proof, an event a month ahead with it) and deletes the event and the meeting
+                                (lab accounts only); the link's password is never printed
   cera-dev contract <account> [record] [writes]
                                 Proton's answers to Cera's own requests against the recorded shapes (lab accounts
                                 only); record writes the shapes anew; writes makes and deletes an event too
@@ -317,6 +321,7 @@ fn command(args: &[&str]) -> ExitCode {
             run(change_occurrence(account, calendar, event, at, which, title, Some((start, end))))
         }
         ["senders", account] => run(senders(account)),
+        ["meet-check", account, calendar] => run(meet_check(account, calendar)),
         ["contract", account] => run(contract(account, false, false)),
         ["contract", account, "record"] => run(contract(account, true, false)),
         ["contract", account, "writes"] => run(contract(account, false, true)),
@@ -1125,6 +1130,7 @@ async fn create_event(
                     .collect()
             })
             .unwrap_or_default(),
+        conference: None,
     };
     let core = open().await?;
     let account = open_account(&core, which).await?;
@@ -1242,6 +1248,26 @@ async fn delete_event(which: &str, calendar: &str, event: &str) -> Result<(), St
     let core = open().await?;
     let account = open_account(&core, which).await?;
     account.delete_event(calendar, event).await.map_err(|error| error.to_string())
+}
+
+async fn meet_check(which: &str, calendar: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let checked = account.check_meet_link(calendar).await.map_err(|error| error.to_string())?;
+    let mut failed = false;
+    for (name, result) in &checked.checks {
+        match result {
+            Ok(()) => println!("ok    {name}"),
+            Err(why) => {
+                failed = true;
+                println!("FAIL  {name}: {why}");
+            }
+        }
+    }
+    for note in &checked.notes {
+        println!("note  {note}");
+    }
+    if failed { Err("a check failed".into()) } else { Ok(()) }
 }
 
 /// Where the core's tests keep the recorded shapes.

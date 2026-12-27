@@ -91,6 +91,8 @@ pub struct OpenAccount {
     range_locks: crate::calendar::RangeLocks,
     /// Each calendar's keys once unlocked, and each event once decrypted, for the account's life (`calendar`).
     calendar_unlocked: crate::calendar::Unlocked,
+    /// The keys of the Proton Meet meetings made or opened, for renaming them with their events (`calendar::meet`).
+    meetings: crate::calendar::Meetings,
 }
 
 impl OpenAccount {
@@ -116,6 +118,10 @@ impl OpenAccount {
 
     pub(crate) fn range_locks(&self) -> &crate::calendar::RangeLocks {
         &self.range_locks
+    }
+
+    pub(crate) fn meetings(&self) -> &crate::calendar::Meetings {
+        &self.meetings
     }
 
     pub(crate) fn calendar_unlocked(&self) -> &crate::calendar::Unlocked {
@@ -394,6 +400,7 @@ impl Core {
             calendar_list: Default::default(),
             range_locks: Default::default(),
             calendar_unlocked: Default::default(),
+            meetings: Default::default(),
         })
     }
 }

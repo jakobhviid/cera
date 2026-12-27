@@ -13,6 +13,7 @@ mod edit;
 mod form;
 pub mod goto;
 mod invitations;
+mod meet;
 mod placeholder;
 mod popover;
 mod properties;

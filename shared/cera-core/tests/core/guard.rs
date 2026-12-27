@@ -135,6 +135,14 @@ const CONTACT_CHANGED: Budget = Budget { first: 3, again: 3 };
 /// Contacts deleted, in one account or several selected: one request however many.
 const CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
 
+/// A Proton Meet link made, as the web calendar makes one: Proton's signed modulus and the meeting, and the calendar's
+/// bootstrap the first time (whose address hosts it); another link, the modulus and the meeting again, as the web
+/// calendar asks for each.
+const MEET_LINK_MADE: Budget = Budget { first: 3, again: 2 };
+/// An event's meeting renamed with the event's title where its key is not kept (made elsewhere, or before a restart):
+/// the meeting asked for once by its link; renamed again, nothing. A change that keeps the title asks nothing of Meet.
+const MEETING_RENAMED: Budget = Budget { first: 1, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -2310,4 +2318,58 @@ async fn a_list_held_offline_asks_nothing_and_asks_once_when_back() {
         let _ = view.load_more().await.expect("asked");
     }
     assert_eq!(settled_count(&fake).await, now, "nothing more asked once the list went on");
+}
+
+/// Proton Meet links made one after another keep to the web calendar's two requests each.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meet_link_made_keeps_to_its_budget() {
+    let fake = calendar().await;
+    crate::meet::meet(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    account.create_meet_link(CALENDAR, "Lab review").await.expect("made");
+    let made = settled_count(&fake).await;
+    account.create_meet_link(CALENDAR, "Lab review").await.expect("made again");
+    let again = settled_count(&fake).await;
+    within("a Proton Meet link made", &MEET_LINK_MADE, made - before, again - made);
+}
+
+/// The Meet requests `fake` has had.
+async fn meet_requests(fake: &FakeProton) -> usize {
+    let all = fake.server().received_requests().await.expect("recorded");
+    all.iter().filter(|request| request.url.path().starts_with("/api/meet/")).count()
+}
+
+/// An event whose meeting's key Cera no longer holds (a restart between): a change that keeps the title asks Meet
+/// nothing; one that changes it asks for the meeting once, by its link; a second change of title, nothing more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_renamed_with_its_event_keeps_to_its_budget() {
+    let fake = calendar().await;
+    crate::meet::meet(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    let conference = account.create_meet_link(CALENDAR, "Lab review").await.expect("made");
+    let review = cera_core::calendar::EventFields { conference: Some(conference), ..fields("Lab review", 10, 11) };
+    account.create_event(CALENDAR, &review).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": event })))
+        .mount(fake.server())
+        .await;
+    drop(account);
+    let (_core, account) = fake.restart(core).await;
+
+    let before = meet_requests(&fake).await;
+    account.update_event(CALENDAR, "ev1", &cera_core::calendar::EventFields { location: "Room 2".to_owned(), ..review.clone() }).await.expect("moved");
+    assert_eq!(meet_requests(&fake).await, before, "the title kept");
+    let later = cera_core::calendar::EventFields { title: "Lab review, later".to_owned(), ..review.clone() };
+    account.update_event(CALENDAR, "ev1", &later).await.expect("renamed");
+    let renamed = meet_requests(&fake).await;
+    let title = &sent(&fake, 2).await["Events"][0]["Event"]["VideoConferencingData"]["MeetEncryptedTitle"];
+    assert!(title.is_string(), "the meeting renamed with the event");
+    let last = cera_core::calendar::EventFields { title: "Lab review, last".to_owned(), ..review };
+    account.update_event(CALENDAR, "ev1", &last).await.expect("renamed again");
+    let again = meet_requests(&fake).await;
+    within("a meeting renamed", &MEETING_RENAMED, renamed - before, again - renamed);
 }

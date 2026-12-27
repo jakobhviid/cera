@@ -69,7 +69,12 @@ pub(crate) async fn calendar() -> FakeProton {
 
 /// `fake` with the test calendar: its bootstrap, its change log, and Proton taking a change to it.
 async fn calendar_on(fake: FakeProton) -> FakeProton {
-    let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
+    calendar_with(fake, &bootstrap()).await
+}
+
+/// [`calendar_on`] with the calendar's bootstrap `bootstrap`, whose key a test opens the events with.
+pub(crate) async fn calendar_with(fake: FakeProton, bootstrap: &CalendarBootstrap) -> FakeProton {
+    let mut answer = serde_json::to_value(bootstrap).expect("JSON");
     answer["Code"] = json!(1000);
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
@@ -146,7 +151,7 @@ fn attendees_kept(event: &Value) -> Value {
 }
 
 /// Proton lists `event` for a range, for the next `times` asks (one per event kind).
-async fn listing(fake: &FakeProton, event: &Value, times: u64) {
+pub(crate) async fn listing(fake: &FakeProton, event: &Value, times: u64) {
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
@@ -169,6 +174,7 @@ pub(crate) fn fields(title: &str, start: i8, end: i8) -> EventFields {
         repeat: None,
         reminders: None,
         attendees: Vec::new(),
+        conference: None,
     }
 }
 

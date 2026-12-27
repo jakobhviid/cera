@@ -26,6 +26,7 @@ mod changes;
 mod draft;
 mod edit;
 mod follow;
+mod meet;
 mod own_settings;
 mod poll;
 mod reminders;
@@ -38,12 +39,15 @@ pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, 
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
 pub use follow::Follower;
+pub use cera_calendar::conference::Conference;
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
 pub use user_settings::{CalendarSetting, CalendarSettings, default_calendar};
 pub(crate) use user_settings::Answer as CalendarUserSettingsAnswer;
+pub(crate) use meet::Meetings;
+pub use meet::MeetCheck;
 
 /// What a calendar is to the person, as Proton's web calendar groups them in its sidebar (`calendarTaxonomy.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -216,6 +220,9 @@ pub struct EventOccurrence {
     pub invited: Option<Invited>,
     /// Its meeting link, for Join (`cera_calendar::links`).
     pub link: Option<String>,
+    /// It has a conference the event keeps as Proton's apps do (`cera_calendar::conference`), which Remove Meet Link
+    /// takes away; a link only written in the place or the notes is not one.
+    pub conference: bool,
     /// A change to it made offline waits to go to Proton.
     pub waiting: bool,
 }
@@ -670,6 +677,17 @@ impl OpenAccount {
             let description = text(vevent.description.as_ref().map(|description| &description.value));
             let conference = texts.iter().find_map(|ics| cera_calendar::links::conference_url(ics));
             let link = cera_calendar::links::meeting_link(conference.as_deref(), location.as_deref(), description.as_deref());
+            // The notes without the conference's block, as the web calendar's popover shows them. A Proton Meet link
+            // the person wrote in the notes is theirs to take out: the event has a conference to remove only where
+            // Proton's properties or the block hold one.
+            let blocked = description.as_deref().is_some_and(|notes| notes.contains(cera_calendar::conference::SEPARATOR));
+            let read = cera_calendar::conference::read(&texts, description.as_deref());
+            let has_conference = read.is_some() && (blocked || cera_calendar::conference::read(&texts, None).is_some());
+            let description = if read.is_some() {
+                description.map(|notes| cera_calendar::conference::without_details(&notes).trim().to_owned()).filter(|notes| !notes.is_empty())
+            } else {
+                description
+            };
             let (organizer, attendees, invited) = edit::people(&vevent, raw, email);
             let id = event.id.to_string();
             let is_waiting = waiting.contains(&id);
@@ -688,6 +706,7 @@ impl OpenAccount {
                     attendees: attendees.clone(),
                     invited,
                     link: link.clone(),
+                    conference: has_conference,
                     waiting: is_waiting,
                 });
             }

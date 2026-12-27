@@ -103,6 +103,7 @@ impl Draft {
             repeat: None,
             reminders: None,
             attendees: Vec::new(),
+            conference: None,
         })
     }
 
@@ -117,6 +118,9 @@ impl Draft {
             repeat: None,
             reminders: None,
             attendees: Vec::new(),
+            // A Proton Meet link is the form's to add: by hand, or as Proton's setting asks when it is saved with
+            // invitees.
+            conference: None,
         }
     }
 }

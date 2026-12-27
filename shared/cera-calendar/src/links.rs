@@ -18,14 +18,7 @@ pub fn meeting_link(conference: Option<&str>, location: Option<&str>, descriptio
 /// The value of `X-PM-CONFERENCE-URL` in an event's iCalendar text, which the SDK's parser drops: its line unfolded
 /// (RFC 5545, 3.1), its parameters left out.
 pub fn conference_url(ics: &str) -> Option<String> {
-    let mut unfolded: Vec<String> = Vec::new();
-    for line in ics.split('\n').map(|line| line.trim_end_matches('\r')) {
-        match (line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')), unfolded.last_mut()) {
-            (Some(rest), Some(last)) => last.push_str(rest),
-            _ => unfolded.push(line.to_owned()),
-        }
-    }
-    unfolded.into_iter().find_map(|line| {
+    crate::conference::unfold(ics).into_iter().find_map(|line| {
         let (name, value) = split_property(&line)?;
         name.eq_ignore_ascii_case("X-PM-CONFERENCE-URL").then(|| value.trim().to_owned()).filter(|value| !value.is_empty())
     })

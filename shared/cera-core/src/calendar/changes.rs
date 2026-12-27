@@ -192,9 +192,10 @@ fn shifted(series: &When, was: &When, now: &When) -> Result<When, jiff::Error> {
 }
 
 /// A copy of an event's `fields`, for a copy-drag, Duplicate or Paste: the same words, times and reminders, as a
-/// single event (a copy of an occurrence does not repeat) with no one invited, so making it mails no one.
+/// single event (a copy of an occurrence does not repeat) with no one invited, so making it mails no one, and no
+/// conference, whose meeting is the first event's (the web calendar makes a duplicate a meeting of its own).
 pub fn copied(fields: &EventFields) -> EventFields {
-    EventFields { repeat: None, attendees: Vec::new(), ..fields.clone() }
+    EventFields { repeat: None, attendees: Vec::new(), conference: None, ..fields.clone() }
 }
 
 /// What a change does, for its question.
@@ -249,7 +250,8 @@ pub fn mailing(before: &EventFields, after: &EventFields) -> Mailing {
         || text(&before.location) != text(&after.location)
         || text(&before.description) != text(&after.description)
         || before.when != after.when
-        || before.repeat != after.repeat;
+        || before.repeat != after.repeat
+        || before.conference != after.conference;
     Mailing { invited, updated: if says_otherwise { kept } else { 0 }, cancelled }
 }
 
@@ -404,6 +406,7 @@ mod tests {
             repeat: None,
             reminders: None,
             attendees: vec![Invitee::new("anna@example.org"), Invitee::new("bo@proton.me")],
+            conference: None,
         };
         let only_reminders = EventFields { reminders: Some(Vec::new()), ..before.clone() };
         assert_eq!(mailing(&before, &only_reminders).total(), 0, "a reminder is the person's own");
@@ -420,6 +423,11 @@ mod tests {
         assert_eq!(ask(&added).expect("asked").heading, "Send Invitation to 1 Invitee?");
 
         let removed = EventFields { attendees: vec![Invitee::new("anna@example.org")], ..before.clone() };
+        let linked = EventFields {
+            conference: Some(cera_calendar::conference::Conference::proton_meet("ABCDEFGHIJ", "aB3dE5gH9jK1", "jane@proton.me")),
+            ..before.clone()
+        };
+        assert_eq!(mailing(&before, &linked), Mailing { updated: 2, ..Mailing::default() }, "a Meet link added is an update");
         assert_eq!(mailing(&before, &removed), Mailing { cancelled: 1, ..Mailing::default() });
         assert_eq!(ask(&removed).expect("asked").heading, "Send Cancellation to 1 Invitee?", "an attendee is never removed silently");
 
@@ -446,8 +454,10 @@ mod tests {
             repeat: Some("FREQ=WEEKLY".into()),
             reminders: None,
             attendees: vec![super::super::Invitee::new("anna@example.org")],
+            conference: Some(cera_calendar::conference::Conference::proton_meet("ABCDEFGHIJ", "aB3dE5gH9jK1", "jane@proton.me")),
         };
         let copy = copied(&fields);
         assert_eq!((copy.repeat, copy.attendees.len(), copy.title.as_str()), (None, 0, "Standup"));
+        assert_eq!(copy.conference, None, "the meeting is the first event's");
     }
 }

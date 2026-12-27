@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
 use super::{
-    EventFields, Invitee, Keys, Opened, When, create_item, made, now_stamp, prodid, reminders_json, uid_text,
+    EventFields, Invitee, Keys, Opened, When, create_item, folded, made, now_stamp, prodid, reminders_json, uid_text,
     update_item, versioned, when, written,
 };
 use crate::core::OpenAccount;
@@ -182,14 +182,16 @@ impl OpenAccount {
         let organizer = self.organizer(bootstrap).await?;
         event.organizer = Some(organizer.property());
         let notifications = reminders_json(fields.reminders.as_ref());
-        let item = create_item(pgp, keys, &event, notifications.clone(), false)?;
+        let mut item = create_item(pgp, keys, &event, fields.conference.as_ref(), notifications.clone(), false)?;
+        self.with_meet_title(bootstrap, &mut item, fields, None).await?;
         let answers = self.sync_all(calendar_id, bootstrap, vec![item]).await?;
         let id = made(&answers)?;
         let raw = match answers.iter().rev().find_map(|answer| answer.event.clone()) {
             Some(raw) if raw.get("SharedKeyPacket").is_some() => raw,
             _ => self.stored_event(calendar_id, &id).await?,
         };
-        let opened = self.open_event(pgp, keys, bootstrap, raw, "inviting to an event").await?;
+        let mut opened = self.open_event(pgp, keys, bootstrap, raw, "inviting to an event").await?;
+        opened.conference.clone_from(&fields.conference);
 
         let emails: Vec<String> = fields.attendees.iter().map(|invitee| invitee.email.clone()).collect();
         let canonical = self.canonical_emails(&emails).await?;
@@ -200,7 +202,7 @@ impl OpenAccount {
         let preferences = mail_common::ics_send_preferences(self.context(), pgp, &emails).await.map_err(sdk)?;
         let added = proton_attendees(pgp, &opened.session_key, &preferences)?;
         let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
-        let ics = self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key)).await?;
+        let ics = self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key, opened.conference.as_ref())).await?;
         self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, &ics).await?;
 
         let statuses = HashMap::new();
@@ -223,8 +225,10 @@ impl OpenAccount {
         fields: &EventFields,
     ) -> Result<(), MailError> {
         let organizer = self.organizer(bootstrap).await?;
-        let opened = self.open_organized(pgp, keys, bootstrap, raw, &organizer).await?;
+        let mut opened = self.open_organized(pgp, keys, bootstrap, raw, &organizer).await?;
         let previous = opened.vevent.clone();
+        let conference_changed = opened.conference != fields.conference;
+        opened.conference.clone_from(&fields.conference);
         if previous.recurrence_id.is_some() {
             // The web calendar changes a series with attendees as a whole (`getSaveEventActions`).
             return Err(MailError::Unsupported("changing one occurrence of an event with attendees"));
@@ -276,7 +280,7 @@ impl OpenAccount {
                 attendee.partstat = Some(ical::PartStat::NeedsAction);
             }
         }
-        let changed = says_otherwise(&previous, &event);
+        let changed = says_otherwise(&previous, &event) || conference_changed;
         let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
 
         // The mails first, as the web calendar sends them: if one fails, the event stays as it was.
@@ -288,7 +292,7 @@ impl OpenAccount {
         let request = if kept.is_empty() && added.is_empty() || !changed && added.is_empty() {
             None
         } else {
-            Some(self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key)).await?)
+            Some(self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key, opened.conference.as_ref())).await?)
         };
         if let (Some(ics), true, false) = (&request, changed, kept.is_empty()) {
             let preferences = mail_common::ics_send_preferences(self.context(), pgp, &kept).await.map_err(sdk)?;
@@ -302,7 +306,9 @@ impl OpenAccount {
         }
 
         let mut items = if moved { self.lost_edits(calendar_id, &previous, &opened.raw, None).await? } else { Vec::new() };
+        let previous_title = previous.summary.as_ref().map(|summary| summary.value.as_str().to_owned()).unwrap_or_default();
         let mut item = update_item(pgp, keys, opened, &event, reminders_json(fields.reminders.as_ref()))?;
+        self.with_meet_title(bootstrap, &mut item, fields, Some(&previous_title)).await?;
         item["Event"]["Attendees"] = attendee_statuses(&event, &statuses);
         if !proton_added.is_empty() {
             item["Event"]["AddedProtonAttendees"] = json!(proton_added);
@@ -400,18 +406,19 @@ impl OpenAccount {
         let Some(shared_key_packet) = &stored.shared_key_packet else {
             return Err(MailError::Unsupported("changing an event you were invited to"));
         };
-        let vevent = keys.decrypt(self, pgp, bootstrap, &stored).await?;
+        let (vevent, texts) = keys.decrypt_parts(self, pgp, bootstrap, &stored).await?;
         if !vevent.attendees.is_empty() && !organizer.organizes(&vevent) {
             return Err(MailError::Unsupported("changing an event you were invited to"));
         }
         let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
         let session_key =
             pgp.new_decryptor().with_decryption_key(&keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
-        Ok(Opened { raw, vevent, session_key })
+        let conference = cera_calendar::conference::read(&texts, None);
+        Ok(Opened { raw, vevent, session_key, conference })
     }
 
     /// The person's address the calendar belongs to, which organizes its events and sends their mail.
-    pub(super) async fn organizer(&self, bootstrap: &CalendarBootstrap) -> Result<Organizer, MailError> {
+    pub(in crate::calendar) async fn organizer(&self, bootstrap: &CalendarBootstrap) -> Result<Organizer, MailError> {
         let id = bootstrap.member().address_id.clone();
         let tether = self.context().user_stash().connection();
         let address = Address::find_by_remote_id(id, &tether)
@@ -531,8 +538,8 @@ impl OpenAccount {
 }
 
 /// The address that organizes.
-pub(super) struct Organizer {
-    pub(super) email: String,
+pub(in crate::calendar) struct Organizer {
+    pub(in crate::calendar) email: String,
     name: String,
 }
 
@@ -602,29 +609,22 @@ fn says_otherwise(previous: &ical::VEvent, event: &ical::VEvent) -> bool {
         || previous.rrule != event.rrule
 }
 
-/// The lines Proton's apps take an invitation in by: the event's shared ID and its session key.
-fn request_lines<K: mail_crypto_inbox::proton_crypto::crypto::SessionKey>(shared_id: &str, key: &K) -> Vec<String> {
-    vec![shared_line(shared_id), format!("X-PM-SESSION-KEY:{}", BASE64_STANDARD.encode(key.export()))]
+/// The lines Proton's apps take an invitation in by: the event's shared ID and its session key, and its conference
+/// as the event keeps it (`createInviteIcs` leaves Proton's conference properties in a request).
+fn request_lines<K: mail_crypto_inbox::proton_crypto::crypto::SessionKey>(
+    shared_id: &str,
+    key: &K,
+    conference: Option<&cera_calendar::conference::Conference>,
+) -> Vec<String> {
+    let mut lines = vec![shared_line(shared_id), format!("X-PM-SESSION-KEY:{}", BASE64_STANDARD.encode(key.export()))];
+    if let Some(conference) = conference {
+        lines.extend([conference.id_line(), conference.url_line()]);
+    }
+    lines
 }
 
 fn shared_line(shared_id: &str) -> String {
     format!("X-PM-SHARED-EVENT-ID:{shared_id}")
-}
-
-/// One content line folded at 75 octets, as RFC 5545 asks, with its line end.
-fn folded(line: &str) -> String {
-    let mut out = String::new();
-    let mut width = 0;
-    for character in line.chars() {
-        if width + character.len_utf8() > 75 {
-            out.push_str("\r\n ");
-            width = 1;
-        }
-        out.push(character);
-        width += character.len_utf8();
-    }
-    out.push_str("\r\n");
-    out
 }
 
 /// The web calendar's subject (`generateEmailSubject`).

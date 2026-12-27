@@ -86,13 +86,14 @@ fn fields_of(reading: &Reading) -> EventFields {
         repeat: None,
         reminders: None,
         attendees: reading.invitees.iter().map(|person| Invitee::new(person.email.clone())).collect(),
+        conference: None,
     }
 }
 
 /// Makes the event `made` reads, asking first where it invites people. Where the person cancels that question,
 /// `again` shows the line they typed again.
 pub fn make(window: &CalendarWindow, made: &Made, again: impl FnOnce() + 'static) {
-    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again);
+    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again, edit::Meet::IfAsked);
 }
 
 /// Reads the account's contacts from its store (no request) for the names a line can invite.

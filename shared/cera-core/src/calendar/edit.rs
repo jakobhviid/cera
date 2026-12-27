@@ -35,6 +35,8 @@ use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use cera_calendar::conference::{self, Conference};
+
 use super::{Keys, store};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
@@ -82,6 +84,10 @@ pub struct EventFields {
     /// Those invited, the person organizing it. Saving the event mails each the invitation, update or cancellation
     /// that the change makes.
     pub attendees: Vec<Invitee>,
+    /// Its video conference (a Proton Meet link, or a Zoom meeting made in the web calendar), kept in Proton's
+    /// conference properties and at the end of the notes, which [`Self::description`] is without
+    /// (`cera_calendar::conference`). `None` removes it from the event; Proton deletes its meeting.
+    pub conference: Option<Conference>,
 }
 
 /// Someone invited to an event, as its organizer sees them.
@@ -161,7 +167,8 @@ impl OpenAccount {
         if !fields.attendees.is_empty() {
             return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;
         }
-        let item = create_item(&pgp, &keys, &event, reminders_json(fields.reminders.as_ref()), false)?;
+        let mut item = create_item(&pgp, &keys, &event, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), false)?;
+        self.with_meet_title(&bootstrap, &mut item, fields, None).await?;
         let answers = self.sync(calendar_id, &bootstrap, vec![item], Offline::Wait).await?;
         made(&answers)
     }
@@ -174,8 +181,21 @@ impl OpenAccount {
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
         let raw = self.stored_event(calendar_id, event_id).await?;
         let event: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
-        let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
-        fields_of(&vevent, &raw)
+        let (vevent, texts) = keys.decrypt_parts(self, &pgp, &bootstrap, &event).await?;
+        fields_of(&vevent, &raw, &texts)
+    }
+
+    /// Puts the meeting's new name into the change `item` where the event's title is not its Proton Meet meeting's
+    /// name (`meet::meet_title`); `previous` is the title the event had.
+    async fn with_meet_title(&self, bootstrap: &CalendarBootstrap, item: &mut Value, fields: &EventFields, previous: Option<&str>) -> Result<(), MailError> {
+        if !fields.conference.as_ref().is_some_and(Conference::is_proton_meet) {
+            return Ok(());
+        }
+        let host = self.organizer(bootstrap).await?.email;
+        if let Some(title) = self.meet_title(&host, fields, previous).await {
+            item["Event"]["VideoConferencingData"] = json!({ "MeetEncryptedTitle": title });
+        }
+        Ok(())
     }
 
     /// The event stored as `event_id`, as Proton gives it.
@@ -206,29 +226,35 @@ impl OpenAccount {
         let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
             return Err(MailError::Unsupported(doing));
         };
-        let vevent = keys.decrypt(self, pgp, bootstrap, &old).await?;
+        let (vevent, texts) = keys.decrypt_parts(self, pgp, bootstrap, &old).await?;
         if !vevent.attendees.is_empty() {
             return Err(MailError::Unsupported(doing));
         }
         let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
         let session_key =
             pgp.new_decryptor().with_decryption_key(&keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
-        Ok(Opened { raw, vevent, session_key })
+        let conference = conference::read(&texts, None);
+        Ok(Opened { raw, vevent, session_key, conference })
     }
 }
 
-/// What a stored event says, for a window.
-fn fields_of(vevent: &ical::VEvent, raw: &Value) -> Result<EventFields, MailError> {
+/// What a stored event says, for a window, `texts` being its parts' iCalendar text: its conference read as the web
+/// calendar reads it (`propertiesToModel`), and the notes without the conference's block.
+fn fields_of(vevent: &ical::VEvent, raw: &Value, texts: &[String]) -> Result<EventFields, MailError> {
     let text = |text: Option<&ical::Text>| text.map(|text| text.as_str().to_owned()).unwrap_or_default();
     let reminders = raw.get("Notifications").and_then(Value::as_array).map(|all| all.iter().filter_map(Reminder::from_json).collect());
+    let description = text(vevent.description.as_ref().map(|description| &description.value));
+    let conference = conference::read(texts, Some(&description));
+    let description = if conference.is_some() { conference::without_details(&description).trim().to_owned() } else { description };
     Ok(EventFields {
         title: text(vevent.summary.as_ref().map(|summary| &summary.value)),
         location: text(vevent.location.as_ref().map(|location| &location.value)),
-        description: text(vevent.description.as_ref().map(|description| &description.value)),
+        description,
         when: when(vevent)?,
         repeat: vevent.rrule.clone().map(rule_text),
         reminders,
         attendees: invite::invitees(vevent, raw),
+        conference,
     })
 }
 
@@ -258,11 +284,13 @@ impl OpenAccount {
         bootstrap: &CalendarBootstrap,
         pgp: &P,
         keys: &Keys<P>,
-        opened: Opened<P>,
+        mut opened: Opened<P>,
         fields: &EventFields,
         chain: Option<&[Linked]>,
     ) -> Result<(), MailError> {
         let previous = opened.vevent.clone();
+        let conferences = (opened.conference.clone(), fields.conference.clone());
+        opened.conference.clone_from(&fields.conference);
         let mut event = previous.clone();
         written(&mut event, fields)?;
         if previous.recurrence_id.is_some() {
@@ -278,11 +306,14 @@ impl OpenAccount {
         } else if moved {
             self.lost_edits(calendar_id, &previous, &opened.raw, chain).await?
         } else {
-            let change = Carried { previous: &previous, event: &event, notifications: &notifications, raw: &opened.raw };
+            let change = Carried { previous: &previous, event: &event, notifications: &notifications, raw: &opened.raw, conferences: &conferences };
             self.carried_edits(calendar_id, bootstrap, pgp, keys, change, chain).await?
         };
+        let previous_title = previous.summary.as_ref().map(|summary| summary.value.as_str().to_owned()).unwrap_or_default();
         // The event's session key stays, so the key packet Proton keeps still opens the new parts.
-        items.push(update_item(pgp, keys, opened, &event, notifications)?);
+        let mut item = update_item(pgp, keys, opened, &event, notifications)?;
+        self.with_meet_title(bootstrap, &mut item, fields, Some(&previous_title)).await?;
+        items.push(item);
         // A change to the event alone may wait offline; one asked about its occurrences was online.
         let offline = if chain.is_none() { Offline::Wait } else { Offline::Fail };
         self.sync(calendar_id, bootstrap, items, offline).await?;
@@ -301,7 +332,7 @@ impl OpenAccount {
         change: Carried<'_>,
         chain: Option<&[Linked]>,
     ) -> Result<Vec<Value>, MailError> {
-        let Carried { previous, event, notifications, raw } = change;
+        let Carried { previous, event, notifications, raw, conferences } = change;
         if previous.rrule.is_none() || previous.recurrence_id.is_some() {
             return Ok(Vec::new());
         }
@@ -309,7 +340,8 @@ impl OpenAccount {
         let place = previous.location != event.location;
         let words = previous.description != event.description;
         let reminders = raw.get("Notifications").unwrap_or(&Value::Null) != notifications;
-        if !(title || place || words || reminders) {
+        let conference = conferences.0 != conferences.1;
+        if !(title || place || words || reminders || conference) {
             return Ok(Vec::new());
         }
         let series_id = raw["ID"].as_str().unwrap_or_default();
@@ -319,8 +351,12 @@ impl OpenAccount {
         };
         let mut items = Vec::new();
         for edit in chain.unwrap_or(&asked).iter().filter(|edit| edit.id != series_id && edit.recurrence_id) {
-            let opened = self.open_event(pgp, keys, bootstrap, edit.raw.clone(), "carrying a series' change").await?;
+            let mut opened = self.open_event(pgp, keys, bootstrap, edit.raw.clone(), "carrying a series' change").await?;
             let mut carried = opened.vevent.clone();
+            let own_conference = opened.conference.clone();
+            if conference {
+                opened.conference.clone_from(&conferences.1);
+            }
             if title {
                 carried.summary.clone_from(&event.summary);
             }
@@ -332,7 +368,7 @@ impl OpenAccount {
             }
             let own = edit.raw.get("Notifications").cloned().unwrap_or(Value::Null);
             let carried_notifications = if reminders { notifications.clone() } else { own.clone() };
-            if carried == opened.vevent && carried_notifications == own {
+            if carried == opened.vevent && carried_notifications == own && opened.conference == own_conference {
                 continue;
             }
             items.push(update_item(pgp, keys, opened, &carried, carried_notifications)?);
@@ -383,10 +419,11 @@ impl OpenAccount {
         let (Some(shared_key_packet), true) = (&old.shared_key_packet, old.attendees.is_empty()) else {
             return Err(MailError::Unsupported("moving an event with attendees"));
         };
-        let previous = old_keys.decrypt(self, &pgp, &old_bootstrap, &old).await?;
+        let (previous, texts) = old_keys.decrypt_parts(self, &pgp, &old_bootstrap, &old).await?;
         if !previous.attendees.is_empty() {
             return Err(MailError::Unsupported("moving an event with attendees"));
         }
+        let kept_conference = conference::read(&texts, None);
         let packet = BASE64_STANDARD.decode(shared_key_packet).map_err(sdk)?;
         let session_key =
             pgp.new_decryptor().with_decryption_key(&old_keys.calendar.private_key).decrypt_session_key(packet).map_err(sdk)?;
@@ -398,7 +435,7 @@ impl OpenAccount {
         let mut event = previous.clone();
         // As `withUpdatedDtstamp`: the same version of the event, stamped anew.
         event.dtstamp = Some(now_stamp()?);
-        let mut body = Sealer::new(&pgp, &new_keys, session_key)?.parts(&event)?;
+        let mut body = Sealer::new(&pgp, &new_keys, session_key)?.parts(&event, kept_conference.as_ref())?;
         body["Permissions"] = json!(PERMISSIONS);
         body["IsOrganizer"] = json!(1);
         body["IsBreakingChange"] = json!(0);
@@ -486,12 +523,13 @@ impl OpenAccount {
             repeat: None,
             reminders: None,
             attendees: Vec::new(),
+            conference: None,
         };
         let mut event = ical::VEvent::new(new_uid(), now_stamp()?);
         event.status = Some(ical::Status::Confirmed);
         event.sequence = Some(ical::Sequence::from(0));
         written(&mut event, &fields)?;
-        let item = create_item(&pgp, &keys, &event, reminders_json(None), false)?;
+        let item = create_item(&pgp, &keys, &event, None, reminders_json(None), false)?;
         let made = self.sync_answer(calendar_id, &bootstrap, vec![item]).await?;
         let Some(id) = made["Responses"][0]["Response"]["Event"]["ID"].as_str() else {
             return Err(MailError::Proton(Problem::Refused { code: 0, message: format!("no event made: {made}") }));
@@ -552,6 +590,8 @@ struct Carried<'a> {
     event: &'a ical::VEvent,
     notifications: &'a Value,
     raw: &'a Value,
+    /// The series' conference before and after.
+    conferences: &'a (Option<Conference>, Option<Conference>),
 }
 
 /// An event of a chain, as Proton lists it.
@@ -567,6 +607,9 @@ struct Opened<P: PGPProviderSync> {
     raw: Value,
     vevent: ical::VEvent,
     session_key: P::SessionKey,
+    /// Its conference as kept in Proton's properties, which the SDK's parser drops from `vevent`: written again
+    /// with the event, so a change made in Cera keeps it.
+    conference: Option<Conference>,
 }
 
 /// The change that makes the stored event `opened` say `event`, sealed with its own session key, so the key packet
@@ -578,7 +621,7 @@ fn update_item<P: PGPProviderSync>(
     event: &ical::VEvent,
     notifications: Value,
 ) -> Result<Value, MailError> {
-    let mut body = Sealer::new(pgp, keys, opened.session_key)?.parts(event)?;
+    let mut body = Sealer::new(pgp, keys, opened.session_key)?.parts(event, opened.conference.as_ref())?;
     body["Permissions"] = json!(PERMISSIONS);
     body["IsOrganizer"] = json!(1);
     body["IsBreakingChange"] = json!(0);
@@ -589,20 +632,21 @@ fn update_item<P: PGPProviderSync>(
     Ok(json!({ "ID": opened.raw["ID"], "Event": body }))
 }
 
-/// The change that makes `event` anew, sealed with a new session key that the calendar's key opens.
+/// The change that makes `event` anew with `conference`, sealed with a new session key that the calendar's key opens.
 /// `personal_single_edit` is the web calendar's `IsPersonalSingleEdit`: a changed occurrence whose words and
 /// times are its series' (only its reminders differ).
 fn create_item<P: PGPProviderSync>(
     pgp: &P,
     keys: &Keys<P>,
     event: &ical::VEvent,
+    conference: Option<&Conference>,
     notifications: Value,
     personal_single_edit: bool,
 ) -> Result<Value, MailError> {
     let session_key = pgp.session_key_generate(SessionKeyAlgorithm::default()).map_err(sdk)?;
     let key_packet =
         pgp.new_encryptor().with_encryption_key(&keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
-    let mut body = Sealer::new(pgp, keys, session_key)?.parts(event)?;
+    let mut body = Sealer::new(pgp, keys, session_key)?.parts(event, conference)?;
     body["Permissions"] = json!(PERMISSIONS);
     body["IsPersonalSingleEdit"] = json!(personal_single_edit);
     body["Notifications"] = notifications;
@@ -689,7 +733,9 @@ fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailErr
     let text = |text: &str| Some(text.trim()).filter(|text| !text.is_empty()).map(ical::Text::new);
     event.summary = text(&fields.title).map(ical::Summary::from);
     event.location = text(&fields.location).map(ical::Location::from);
-    event.description = text(&fields.description).map(ical::Description::from);
+    // The notes, and the conference's block after them as the web calendar writes it.
+    let notes = conference::with_details(fields.description.trim(), fields.conference.as_ref());
+    event.description = Some(notes).filter(|notes| !notes.trim().is_empty()).map(|notes| ical::Description::from(ical::Text::new(notes)));
     let (start, end): (ical::DateOrDt, Option<ical::DateOrDt>) = match &fields.when {
         When::AllDay { first, last } => {
             // DTEND is the day after, and left out for one day, as the web calendar writes it.
@@ -789,6 +835,31 @@ fn ics(part: ical::VEvent) -> String {
     }
 }
 
+/// `ics` with `lines` folded before the event's end, as Proton's apps write the properties the SDK's iCal does not.
+pub(super) fn with_lines(ics: String, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return ics;
+    }
+    let extra: String = lines.iter().map(|line| folded(line)).collect();
+    ics.replacen("END:VEVENT\r\n", &format!("{extra}END:VEVENT\r\n"), 1)
+}
+
+/// One content line folded at 75 octets, as RFC 5545 asks, with its line end.
+pub(super) fn folded(line: &str) -> String {
+    let mut out = String::new();
+    let mut width = 0;
+    for character in line.chars() {
+        if width + character.len_utf8() > 75 {
+            out.push_str("\r\n ");
+            width = 1;
+        }
+        out.push(character);
+        width += character.len_utf8();
+    }
+    out.push_str("\r\n");
+    out
+}
+
 fn prodid() -> String {
     format!("-//Cera//cera-core {}//EN", crate::product::VERSION)
 }
@@ -809,8 +880,9 @@ impl<'a, P: PGPProviderSync> Sealer<'a, P> {
     }
 
     /// The parts of `event` as the sync request takes them (`veventHelper.ts`, `getVeventParts`): the shared ones
-    /// (times and the rule signed, the words encrypted) and the calendar's (its status).
-    fn parts(&self, event: &ical::VEvent) -> Result<Value, MailError> {
+    /// (times, the rule and the conference's ID signed, the words and the conference's link encrypted) and the
+    /// calendar's (its status).
+    fn parts(&self, event: &ical::VEvent, conference: Option<&Conference>) -> Result<Value, MailError> {
         let base = || {
             let mut part = ical::VEvent::default();
             part.uid.clone_from(&event.uid);
@@ -837,8 +909,13 @@ impl<'a, P: PGPProviderSync> Sealer<'a, P> {
         calendar_signed.status = event.status;
         calendar_signed.transp = event.transp;
 
+        // `SHARED_SIGNED_FIELDS` and `SHARED_ENCRYPTED_FIELDS` hold the conference's two properties.
+        let (id_line, url_line) = conference.map(|conference| (conference.id_line(), conference.url_line())).unzip();
         let mut parts = json!({
-            "SharedEventContent": [self.signed(shared_signed)?, self.sealed(shared_encrypted)?],
+            "SharedEventContent": [
+                self.signed_with(shared_signed, id_line.as_slice())?,
+                self.sealed_with(shared_encrypted, url_line.as_slice())?,
+            ],
             "CalendarEventContent": [self.signed(calendar_signed)?],
             "Attendees": [],
         });
@@ -853,13 +930,23 @@ impl<'a, P: PGPProviderSync> Sealer<'a, P> {
     }
 
     fn signed(&self, part: ical::VEvent) -> Result<Value, MailError> {
-        let ics = ics(part);
+        self.signed_with(part, &[])
+    }
+
+    /// The part signed, with `lines` the SDK's iCal does not write.
+    fn signed_with(&self, part: ical::VEvent, lines: &[String]) -> Result<Value, MailError> {
+        let ics = with_lines(ics(part), lines);
         let signature = self.signature(&ics)?;
         Ok(json!({ "Type": SIGNED, "Data": ics, "Signature": signature }))
     }
 
     fn sealed(&self, part: ical::VEvent) -> Result<Value, MailError> {
-        let ics = ics(part);
+        self.sealed_with(part, &[])
+    }
+
+    /// The part signed and encrypted, with `lines` the SDK's iCal does not write.
+    fn sealed_with(&self, part: ical::VEvent, lines: &[String]) -> Result<Value, MailError> {
+        let ics = with_lines(ics(part), lines);
         let signature = self.signature(&ics)?;
         let encrypted = self.pgp.new_encryptor().with_session_key_ref(&self.session_key).encrypt(&ics).map_err(sdk)?;
         let data = BASE64_STANDARD.encode(encrypted.as_data_packet());

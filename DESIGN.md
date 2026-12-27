@@ -900,6 +900,18 @@ dragging mail in.
   says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
 - **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
   Meet and links the core recognises.
+- **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
+  it"). Add Proton Meet Link, in the form under title and place and in the popover of an event the person organizes,
+  makes the meeting at once, as the person asked for it, and puts its link into the event; the form then shows the
+  link ("Proton Meet", the link without its password) with Join Meeting, Copy Link and Remove Meet Link, and the
+  popover Join and Remove Meet Link. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
+  first invitees (in the form, a placeholder's Add Details… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet
+  link will be added" with Turn Off (the setting, for every event) and Don't Add (this event only), so the person sees
+  it before invitations go out, and a form cancelled leaves nothing at Proton, a spare meeting included (maintainer,
+  2026-12-27). An event made by the one-line field with invitees gets its link as it is made, a toast saying so with
+  Turn Off. Removing a link takes it and its block in the notes out of the event, and Proton deletes the meeting
+  itself; the meeting's name follows the event's title. A link only written in the notes is the person's text, not
+  removed by Remove Meet Link.
 - **On GNOME:** the form is GNOME Calendar's `AdwDialog` editor (a bottom sheet when narrow), Save on Ctrl+S, Delete
   Event at its foot; "Attendees" as GNOME Calendar names them.
 - **On the Mac:** the form is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
@@ -1358,8 +1370,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   is turned on, as the web calendar's toggle does); in Calendars, Default Calendar (Proton's: among the calendars the
   person may write to) and Show and Hide Calendars on Every Device (Cera's own, off); in Invitations, Add Invitations
   Automatically (Proton's `AutoImportInvite`: Proton adds an invitation to the calendar marked pending) and Add Proton
-  Meet Links Automatically (Proton's `AutoAddConferenceLink`: written, so Proton's other apps follow it; **Cera does
-  not yet add a Meet link to an event it makes**, and the row says so). Each of Proton's is each account's own, as
+  Meet Links Automatically (Proton's `AutoAddConferenceLink`, which Cera follows as Proton's other apps do: a new
+  event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
   Top Bar (Cera's own; the Tray rows) and waits for Open at Login (the Background portal), Notifications for posting, Appearance for
   App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in

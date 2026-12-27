@@ -46,8 +46,8 @@ impl OpenAccount {
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
         let raw = self.stored_event(calendar_id, event_id).await?;
         let event: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
-        let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
-        let mut fields = fields_of(&vevent, &raw)?;
+        let (vevent, texts) = keys.decrypt_parts(self, &pgp, &bootstrap, &event).await?;
+        let mut fields = fields_of(&vevent, &raw, &texts)?;
         if vevent.recurrence_id.is_none() && vevent.rrule.is_some() {
             fields.when = times(&found(&Recurrence::new(&vevent, &floating()).map_err(sdk)?, moment)?.when);
         }
@@ -216,7 +216,7 @@ impl OpenAccount {
 
         let notifications = notifications(&series.raw);
         items.push(update_item(&pgp, &keys, series, &old, notifications)?);
-        items.push(create_item(&pgp, &keys, &new, reminders_json(fields.reminders.as_ref()), false)?);
+        items.push(create_item(&pgp, &keys, &new, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), false)?);
         made(&self.sync_all(calendar_id, &bootstrap, items).await?)
     }
 
@@ -295,7 +295,8 @@ impl OpenAccount {
         let personal = !moved
             && child.summary == parent.summary
             && child.description == parent.description
-            && child.location == parent.location;
+            && child.location == parent.location
+            && fields.conference == series.conference;
 
         let mut items = Vec::new();
         if parent.sequence.is_none() {
@@ -304,7 +305,7 @@ impl OpenAccount {
             let notifications = notifications(&series.raw);
             items.push(update_item(pgp, keys, series, &parent, notifications)?);
         }
-        items.push(create_item(pgp, keys, &child, reminders_json(fields.reminders.as_ref()), personal)?);
+        items.push(create_item(pgp, keys, &child, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), personal)?);
         made(&self.sync_all(calendar_id, bootstrap, items).await?)
     }
 

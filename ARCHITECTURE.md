@@ -363,7 +363,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | A request out of Proton's reach fails only after about ten seconds, the SDK trying again (the calendar's list and a period on a line cut, measured on the fake, 2026-12-27) | When the SDK's network monitor already knows the account offline, the calendar asks nothing and reads the store at once (`known_offline`); a period or list out of reach reads what the store holds instead (`period_read`, `calendars`; tested, `tests/core/calendar.rs`) |
 | The SDK unlocks an address's keys and a calendar's key anew at each call (19 to 86 ms a calendar a read, measured on the GNOME VM, 2026-12-27), and each read decrypted every event of its range again | `calendar::Unlocked`, per account: a calendar's keys kept while its bootstrap is the same, forgotten when an event fails to open with them; each event decrypted kept while Proton's form of it is the same, 5000 at most (unit-tested: an event kept as Proton gave it; the bootstrap fetched again after `CalendarKeys` tested on the fake) |
 | Proton refuses a zone it does not keep ("The time zone is not supported", code 2011), among them `Etc/UTC`, which a Linux system with no zone chosen has: every calendar read failed on such a system (seen on the GNOME VM, 2026-12-27) | What is asked of Proton names the zone it keeps (`cera_calendar::zones::proton_zone`, the web calendar's `unsupportedTimezoneLinks`), for a range and a first calendar's zone; the times shown stay in the system's zone (unit-tested) |
-| The SDK's iCal parser drops the properties it does not know, among them `X-PM-CONFERENCE-URL`, where Proton Meet links made in the web calendar are kept | The meeting link is read from each decrypted part's text (`cera_calendar::links::conference_url`), then from the place and the notes as the web calendar finds them (unit-tested; the notes' link tested against the fake) |
+| The SDK's iCal parser drops the properties it does not know, among them `X-PM-CONFERENCE-ID` and `X-PM-CONFERENCE-URL`, where Proton's apps keep an event's Proton Meet or Zoom link: read through the SDK alone, the link was missed, and an event Cera wrote back from what the SDK read lost it | The conference is read from each decrypted part's text (`cera_calendar::conference::read`, `links::conference_url`), then from the place and the notes as the web calendar finds a link; it is kept with the event's fields and written back as the web calendar writes it on every change, move and single edit (`edit::Sealer`, `edit::with_lines`; unit-tested, and against the fake in `tests/core/meet.rs`) |
+| Proton deletes a Proton Meet meeting itself once no event holds its link, and with its event (seen on the lab accounts, 2026-12-27); the web calendar never deletes one | Cera asks nothing to delete a meeting (Remove Meet Link only takes the link out of the event), and makes Proton's automatic link only when the event is saved, so a form cancelled leaves no meeting behind (`cera-dev meet-check` notes what Proton did) |
+| A meeting's name follows the event's title only through `VideoConferencingData.MeetEncryptedTitle` with the event's change, sealed with the meeting's key, which only the link's password opens | The key of a meeting made in this run is kept in memory (`calendar::Meetings`), else asked once by its link (`GET meet/v1/meetings/by-link/{name}`) and only when the title changed; a name that cannot be sealed lets the change go without it (tested: `guard.rs`, `MEETING_RENAMED`) |
 | The list of calendars was asked of Proton at each look (every window opening, each Go To) | Kept five minutes per account (`OpenAccount::calendars`), forgotten when the person makes one (tested: a second look asks nothing) |
 | The same refused zones in an event written: an event made or changed on such a system (`Etc/UTC`) was written with `TZID=Etc/UTC`, and a zone with no name (a fixed offset) failed to write at all | Each end's zone is written as the one Proton keeps for it, at the same moment (`edit::kept_zone`: `Etc/UTC` as UTC, `Etc/GMT-1` as Paris), a nameless one in UTC; the popover and form compare zones by Proton's names, so `Etc/UTC` and UTC are not "another zone" (tested against the fake) |
 | The SDK keeps no calendar settings (`calendar/v1/user-settings`), so Show Week Numbers and the default calendar would be asked at each look | Asked as the web calendar asks and kept with the list of calendars (`calendar_settings`); a change writes the web calendar's request, keeps Proton's answer, and a value the account has already asks nothing; the same for a calendar's `Display` (tested: one read for two looks, no request for a value so already) |
@@ -445,7 +447,9 @@ calendar's first look at two calendars (36, none again), the Calendar window's f
 none again, a step inside its six weeks included), the store's weeks around today filled at start-up (38 for two calendars,
 as the person's own first look; none after), Preferences' Proton settings (1, none
 again) and the contacts' cards filled (one request per fifty contacts and one more, 3 for 120; none again, and no
-card or picture asks after it).
+card or picture asks after it), a Proton Meet link made (the modulus and the meeting, and the calendar's bootstrap the
+first time: 3, then 2 a link, as the web calendar asks) and a meeting renamed with its event where its key is not kept
+(1, none again).
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -785,6 +789,29 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   encrypted with the event's session key, the calendar's status signed), each a calendar of its own, signed with the
   member's address key; the session key goes to Proton once, encrypted to the calendar's key, and a change reuses
   it. Zones are named by TZID alone, as the web calendar writes them (`cera_core::calendar::edit`).
+- **Proton Meet links** (`cera_core::calendar::meet`, `cera_calendar::conference`), ported from the web calendar
+  and Meet (WebClients' `packages/meet`, `packages/calendar-video-conferencing`), which Proton's SDK has none of. A
+  link is two requests, as the web calendar's: Proton's signed SRP modulus (`GET core/v4/auth/modulus`) and the meeting
+  (`POST meet/v1/meetings`). Cera makes a password of twelve letters and digits, which only the link holds (after
+  `#pwd-`); a new AES-256 session key sealed with the password's bcrypt hash and a new salt, so whoever holds the link
+  opens the meeting; the meeting's name sealed with a key derived from the session key; the password sealed to the
+  person's primary user key and signed in Meet's context, so their own apps can show the link again; and an SRP
+  verifier of the password, by which a guest proves they hold the link. The person's first address that sends makes
+  the meeting, the calendar's address hosts it. The event keeps the link as the web calendar writes it: its ID
+  (`X-PM-CONFERENCE-ID;X-PM-PROVIDER=2`) in the signed part, the link (`X-PM-CONFERENCE-URL;X-PM-HOST`) in the
+  encrypted part, and a block in the notes ("Join Proton Meet: …") for apps that read only those, taken out of the
+  notes as they are read. A change to the event carries the link along, a copy leaves it out (a meeting is one
+  event's), and a link added or removed mails invitees an update; the invitation's `invite.ics` carries it. The
+  meeting's name follows the event's title, sent with the event's change (`VideoConferencingData.MeetEncryptedTitle`).
+  Proton's Add Proton Meet Links Automatically (`AutoAddConferenceLink`, Provider 2) asks for a link when an event is
+  given its first invitees and has no video link (`shouldAutoAddMeetingLink`); Cera makes it when such an event is
+  saved, never as the form is typed in, so a cancelled form leaves no meeting at Proton (maintainer, 2026-12-27).
+  Removing a link takes it out of the event and asks Proton nothing more, as the web calendar; Proton deletes the
+  meeting itself (seen on the lab accounts, 2026-12-27). The password is never written to a log: a conference's
+  `Debug` hides it, and the link shown leaves it out. Checked on a lab account with `cera-dev meet-check` (made, read
+  by its link, opened with the password, a guest's SRP proof taken, an event made with it a month ahead and read back,
+  the link removed, all deleted after). Flatpak impact: none (two more HTTPS paths on Proton's API, nothing kept on
+  disk, no permission).
 - **Invitations:** an invitation or an event reminder in a message is read through the SDK's RSVP support
   (`cera_core::invitations`): found from the message's headers (Proton's reminder mails) or its `invite.ics`, its
   event looked up in the person's calendars, and answered as the SDK answers it, written into the event and mailed

@@ -55,12 +55,13 @@ psl = { workspace = true }
 unicode-normalization = { workspace = true }
 mail-api = { workspace = true }
 non-empty-string = { workspace = true }
+# Sealing a Proton Meet meeting's name (`calendar::meet`), as Proton's apps do; the lock already has it.
+proton-crypto-subtle = { workspace = true }
 
 [dev-dependencies]
 uuid = { workspace = true }
 mail-core-common = { workspace = true, features = ["test-utils"] }
 mail-common = { workspace = true, features = ["test-utils"] }
-proton-crypto-subtle = { workspace = true }
 # Reads back the `.eml` Forward as Attachment writes, with the parser the SDK reads MIME with.
 mail-parser = "0.10.2"
 base64 = { workspace = true }

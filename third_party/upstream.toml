@@ -361,6 +361,43 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-calendar/src/conference.rs"
+source = "webclients"
+how = "ported"
+# An event's conference as the web calendar writes and reads it: its ID signed, its link (with Zoom's password) in the
+# encrypted part, the block in the notes, and when a Proton Meet link is added by itself.
+paths = [
+    "applications/calendar/src/app/components/eventModal/eventForm/modelToProperties.ts",
+    "applications/calendar/src/app/components/eventModal/eventForm/propertiesToModel.ts",
+    "applications/calendar/src/app/components/eventModal/eventForm/utils.ts",
+    "packages/calendar-video-conferencing/videoConferencing/videoConfHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/modelHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/protonMeet/protonMeetHelpers.ts",
+    "packages/calendar-video-conferencing/protonMeetIntegration/shouldAutoAddMeetingLink.ts",
+    "packages/shared/lib/calendar/constants.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/meet.rs"
+source = "webclients"
+how = "ported"
+# A Proton Meet link made for an event as the web calendar makes one: the modulus and the meeting, its password,
+# session key, sealed name and SRP verifier; the meeting renamed with the event; the automatic link's rule.
+paths = [
+    "packages/meet/hooks/useCreateMeeting.ts",
+    "packages/meet/hooks/useSaveMeeting.ts",
+    "packages/meet/utils/cryptoUtils.ts",
+    "packages/meet/utils/getMeetingLink.ts",
+    "packages/meet/api/meetSrpRequests.ts",
+    "packages/shared/lib/api/meet.ts",
+    "packages/shared/lib/srp.ts",
+    "packages/calendar-video-conferencing/protonMeetIntegration/useProtonMeetIntegration.ts",
+    "packages/calendar-video-conferencing/protonMeetIntegration/useAutoAddMeetLinkNotification.tsx",
+    "packages/calendar-video-conferencing/protonMeetIntegration/ProtonMeetRow.tsx",
+    "packages/calendar/formatData.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/rules.rs"
 source = "webclients"
 how = "ported"

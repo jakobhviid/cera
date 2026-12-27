@@ -1,0 +1,27 @@
+{
+  "Code": "number",
+  "Meeting": {
+    "AddressID": "string",
+    "CalendarEventID": "null",
+    "CalendarID": "null",
+    "CreateTime": "number",
+    "CustomPassword": "number",
+    "EndTime": "null",
+    "ID": "string",
+    "LastUsedTime": "null",
+    "MeetingLinkName": "string",
+    "MeetingName": "string",
+    "Password": "string",
+    "ProtonCalendar": "number",
+    "RRule": "null",
+    "SRPModulusID": "string",
+    "SRPSalt": "string",
+    "SRPVerifier": "string",
+    "Salt": "string",
+    "SessionKey": "string",
+    "StartTime": "null",
+    "Timezone": "null",
+    "Type": "number",
+    "WaitingRoom": "number"
+  }
+}

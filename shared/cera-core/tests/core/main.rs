@@ -15,6 +15,7 @@ mod finding;
 mod forwarding;
 mod guard;
 mod mail;
+mod meet;
 mod pickers;
 mod recipients;
 mod places;

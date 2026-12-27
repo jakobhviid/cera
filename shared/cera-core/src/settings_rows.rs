@@ -319,7 +319,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::InvitationsAutomatically, Page::Calendar, INVITATIONS, "Add Invitations Automatically", Owner::Proton)
     },
     SettingRow {
-        meaning: "Proton's other apps put a Proton Meet link on an event you make with guests; Cera does not yet",
+        meaning: "An event you make with guests gets a Proton Meet link when it is saved",
         keywords: "video call, meet link, conference",
         ..row(SettingId::MeetLinksAutomatically, Page::Calendar, INVITATIONS, "Add Proton Meet Links Automatically", Owner::Proton)
     },

@@ -174,6 +174,32 @@ pub fn change_then(
     change: impl FnOnce(&mut EventFields) + 'static,
     after: impl FnOnce(&Done) + 'static,
 ) {
+    change_with(window, item, (what, said), new_rule, change, after, false);
+}
+
+/// [`change_then`] from the form, which said a Proton Meet link will be added (`add_meet`): made once the person
+/// has answered the change's question, then saved with it.
+pub fn change_then_with_meet(
+    window: &CalendarWindow,
+    item: &Item,
+    said: String,
+    new_rule: bool,
+    change: impl FnOnce(&mut EventFields) + 'static,
+    after: impl FnOnce(&Done) + 'static,
+    add_meet: bool,
+) {
+    change_with(window, item, ("Change", said), new_rule, change, after, add_meet);
+}
+
+fn change_with(
+    window: &CalendarWindow,
+    item: &Item,
+    (what, said): (&'static str, String),
+    new_rule: bool,
+    change: impl FnOnce(&mut EventFields) + 'static,
+    after: impl FnOnce(&Done) + 'static,
+    add_meet: bool,
+) {
     if let Err(why) = editable(item) {
         window.toast(why);
         super::drag::release_ghost(window);
@@ -210,7 +236,14 @@ pub fn change_then(
                         return;
                     };
                     let writing = Arc::clone(&open);
-                    run(&this, &open, what, said, async move { writing.change(&target, which, &fields).await }, after);
+                    let changing = async move {
+                        let mut fields = fields;
+                        if add_meet && fields.conference.is_none() {
+                            fields.conference = Some(writing.create_meet_link(&target.calendar_id, &fields.title).await?);
+                        }
+                        writing.change(&target, which, &fields).await
+                    };
+                    run(&this, &open, what, said, changing, after);
                 });
             }
         });
@@ -331,10 +364,24 @@ fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &Eve
     }
 }
 
-/// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo. One that
-/// invites people asks first, as saving any change that mails them does (DESIGN.md, "Invitees told first"): `again`
-/// is called where the person cancels the question, so what was typed can be shown again.
-pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static) {
+/// Whether saving gives the event a Proton Meet link Proton's setting asks for (DESIGN.md, "Making and changing
+/// events"). Such a link is made only once the event is saved and the person has said to send its invitations: a
+/// form cancelled leaves nothing at Proton, a meeting included.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Meet {
+    No,
+    /// Where it invites people and the setting asks (`OpenAccount::adds_meet_link`): an event made straight from the
+    /// one-line field, which a toast then tells of, with Turn Off.
+    IfAsked,
+    /// The form said it would be added (a new event's form, a placeholder's Add Details… included).
+    Add,
+}
+
+/// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo, a Proton
+/// Meet link made for it first as `meet` says. One that invites people asks first, as saving any change that mails
+/// them does (DESIGN.md, "Invitees told first"): `again` is called where the person cancels the question, so what was
+/// typed can be shown again.
+pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static, meet: Meet) {
     let Some(open) = account(window, &user_id) else {
         super::drag::release_ghost(window);
         return;
@@ -356,9 +403,31 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
         let this = window.clone();
         let writing = Arc::clone(&open);
         let calendar = calendar_id.clone();
+        let linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = Arc::clone(&linked);
         queued(move || {
             let made = fields.clone();
-            run(&window, &open, "New Event", said, async move { writing.make(&calendar, &fields).await }, move |done| {
+            let making = async move {
+                let mut fields = fields;
+                let asked = match meet {
+                    Meet::No => false,
+                    Meet::Add => fields.conference.is_none(),
+                    Meet::IfAsked => writing.adds_meet_link(&calendar, &[], &fields).await.unwrap_or(false),
+                };
+                if asked {
+                    fields.conference = Some(writing.create_meet_link(&calendar, &fields.title).await?);
+                    linked.store(meet == Meet::IfAsked, std::sync::atomic::Ordering::Relaxed);
+                }
+                writing.make(&calendar, &fields).await
+            };
+            let open_now = Arc::clone(&open);
+            run(&window, &open, "New Event", said, making, move |done| {
+                if told.load(std::sync::atomic::Ordering::Relaxed) {
+                    let toast = adw::Toast::builder().title("Added a Proton Meet link automatically").button_label("Turn Off").build();
+                    let (window, open) = (this.clone(), open_now);
+                    toast.connect_button_clicked(move |_| super::meet::turn_off_automatic(&window, Arc::clone(&open)));
+                    this.add_toast(toast);
+                }
                 shown(&this, &user_id, &calendar_id, &made, done);
             });
         });

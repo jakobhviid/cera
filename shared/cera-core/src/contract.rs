@@ -4,7 +4,8 @@
 //! `tests/contract/`. The core's tests check their mocks against the same recorded shapes, so a change at Proton's
 //! servers shows here before a person meets it, and a mock that drifted from Proton shows in the tests.
 //!
-//! Only reads: Cera's writes (an event's sync, a contact's cards) are checked by hand against a lab account.
+//! Only reads, unless asked for the writes too: an event's sync, and a Proton Meet link with its meeting, each made and
+//! deleted again on a lab account.
 
 use std::collections::BTreeSet;
 
@@ -155,14 +156,20 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (ten reads at most: a page of the contacts' cards, and the nine one look at a calendar makes) and gives
-    /// each answer's shape and whether Cera read it; with `writes`, an event made and deleted in the first calendar
-    /// too. For lab accounts only (AGENTS.md).
+    /// Makes each request Cera builds itself once (eleven reads at most: Proton's SRP modulus, a page of the
+    /// contacts' cards, and the nine one look at a calendar makes) and gives each answer's shape and whether Cera
+    /// read it; with `writes`, an event made and deleted in the first calendar too, and a Proton Meet link made,
+    /// checked and deleted with an event a month ahead (`check_meet_link`). For lab accounts only (AGENTS.md).
     pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
         let mut probes = Vec::new();
 
         let settings = self.calendar_get("/core/v4/settings").await?;
         probes.push(probe("user-settings", "GET core/v4/settings", &settings, reads::<Answer>(&settings)));
+
+        // Proton's signed SRP modulus, asked for each new Proton Meet link (`calendar::meet`).
+        let modulus = self.modulus().await?;
+        let read = (modulus["Modulus"].is_string() && modulus["ModulusID"].is_string()).not_then("no Modulus or ModulusID");
+        probes.push(probe("auth-modulus", "GET core/v4/auth/modulus", &modulus, read));
 
         let calendar_settings = self.calendar_get("/calendar/v1/user-settings").await?;
         let read = reads::<crate::calendar::CalendarUserSettingsAnswer>(&calendar_settings);
@@ -230,6 +237,18 @@ impl OpenAccount {
             probes.push(probe("calendar-sync-create", "PUT calendar/v1/{id}/events/sync (a new event)", &made, read));
             let read = (deleted["Code"].as_u64() == Some(1001)).not_then("not taken");
             probes.push(probe("calendar-sync-delete", "PUT calendar/v1/{id}/events/sync (a delete)", &deleted, read));
+            // A Proton Meet link made, checked as Proton's apps use it, and deleted with its event.
+            let checked = self.check_meet_link(&calendar).await?;
+            let failed: Vec<String> =
+                checked.checks.iter().filter_map(|(name, result)| result.as_ref().err().map(|why| format!("{name}: {why}"))).collect();
+            for (name, answer) in &checked.answers {
+                let (request, read) = match *name {
+                    "meet-create" => ("POST meet/v1/meetings", (!failed.is_empty()).then(|| failed.join("; "))),
+                    "meet-by-link" => ("GET meet/v1/meetings/by-link/{name}", answer["Meeting"]["SessionKey"].is_string().not_then("no SessionKey")),
+                    _ => ("DELETE meet/v1/meetings/{id}", None),
+                };
+                probes.push(probe(name, request, answer, read));
+            }
         }
 
         Ok(probes)

@@ -30,15 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 68 | 0 |
+| Built | 69 | 0 |
 | Partly | 45 | 0 |
-| Designed | 90 | 178 |
+| Designed | 89 | 178 |
 | Not built | 4 | 23 |
 | N/A | 9 | 15 |
 
-Of the 216 rows, 108 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
+Of the 216 rows, 109 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
 differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 42 are the same on both. No gaps.
+on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -210,7 +210,7 @@ on, what Proton cannot give, what is left out on both), and 42 are the same on b
 | Move a selected event by keys | Partly | Designed | on purpose: Alt+Shift+arrows on GNOME (its Ctrl+Alt+arrows switch workspaces), ⌃⌥ arrows on the Mac. Not yet: built on GNOME, a burst of presses one change; the Mac (M3) |
 | New Event in natural language, parsed by the core, English and Danish first | Partly | Designed | not yet: built on GNOME (the header's "+" and Ctrl+N open one line, read live in the core: title, time, place and invitees from contacts, shown part by part before Return; Add Details… opens the form filled in; Go To's "New Event “…”" row in the Calendar window); the same row in Mail's Go To, date ranges and "tonight" later; the Mac (M3) |
 | Event popover that edits simple fields in place | Partly | Designed | not yet: built on GNOME (title, All Day, the start's and end's date and time, calendar, place and notes, each saved as one leaves it, a repeating event's or one with invitees' once as it closes; its menu Edit…, Duplicate, Delete; read only for one that cannot be changed, saying why; for an invitation Accept, Maybe and Decline and Show Invitation in Mail; for the organiser each attendee's answer and Invite or Edit Attendees… opening the form); the Mac (M3) |
-| Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in Proton's choices, calendar, notifications, attendees as tokens completed from contacts with each one's answer, notes, Delete Event); Repeat's Custom…, Add Proton Meet Link and Email Attendees… later; the Mac (M3) |
+| Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in Proton's choices, calendar, notifications, attendees as tokens completed from contacts with each one's answer, a Proton Meet link, notes, Delete Event); Repeat's Custom… and Email Attendees… later; the Mac (M3) |
 | Get Info for a calendar or event | Built | Designed | on purpose: Calendar Settings… on GNOME (a calendar's name, colour, description, length and notifications for new events, read-only with its reason for one that is not the person's own); Calendar.app's Get Info (⌘I) on the Mac. Not yet: the Mac (M3); an event's Get Info is its popover on GNOME |
 | Per-event time zones | Partly | Designed | not yet: on GNOME the form's Time Zone (one for the event, among the zones Proton keeps); a zone per end and the Mac later |
 | Repeating events: this, all future, all | Partly | Designed | not yet: built on GNOME, each change and delete asking as the web calendar offers (no All Future Events from the first event); the Mac (M3) |
@@ -219,7 +219,7 @@ on, what Proton cannot give, what is left out on both), and 42 are the same on b
 | Copy and Paste, Duplicate of events | Partly | Designed | not yet: built on GNOME (Ctrl+C, Ctrl+V at the empty time chosen, Ctrl+D); the Mac (M3) |
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
 | Reminders by notification or email | Partly | Designed | not yet: an event's own reminders set in the form on GNOME (or the calendar's); the notifications themselves and the Mac later |
-| Add Proton Meet Link; automatic links as Proton's setting says | Designed | Designed | |
+| Add Proton Meet Link; automatic links as Proton's setting says | Built | Designed | not yet: the Mac (M3). On GNOME in the event form and the popover, made as the web calendar makes them; Proton's automatic link added when a new event with invitees is saved, the form saying so first with Turn Off and Don't Add (maintainer, 2026-12-27); Remove Meet Link |
 | Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification later; the tray's Join item is built but seen only in tests (the event must be within ten minutes); the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Partly | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac. Not yet: built on GNOME (the row with its count under the mini month, a popover of every account's invitations waiting, half a year ahead, each answered there or shown in the grid); the Mac (M3) |
 | An invitation in Mail is a calendar card; Show in Calendar; Show Invitation in Mail | Partly | Designed | not yet: built on GNOME (the card above the body with the event, the answers and Show in Calendar; an outside attendee's answer applied as it opens and said; Show Invitation in Mail from the popover, Go To and the Invitations row); the day's strip, Update Calendar and Remove from Calendar later; the Mac (M3) |
@@ -230,7 +230,7 @@ on, what Proton cannot give, what is left out on both), and 42 are the same on b
 | Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |
 | Import and export `.ics` (a basic) | Designed | Designed | |
 | Show one account's calendars | Designed | Designed | on purpose: also a Focus filter on the Mac |
-| Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Built | Designed | not yet: the Mac (M3). On GNOME Preferences' Calendar page: Week Starts On, Show Week Numbers, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically (Proton's, each account's own; Cera does not yet add a Meet link to an event it makes), Days per Week, Day Starts, Day Ends, Show Declined Events (off: Proton keeps none) and Show and Hide Calendars on Every Device (off; maintainer, 2026-12-27) (Cera's own); Time zones per event is the event form's |
+| Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Built | Designed | not yet: the Mac (M3). On GNOME Preferences' Calendar page: Week Starts On, Show Week Numbers, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically (Proton's, each account's own), Days per Week, Day Starts, Day Ends, Show Declined Events (off: Proton keeps none) and Show and Hide Calendars on Every Device (off; maintainer, 2026-12-27) (Cera's own); Time zones per event is the event form's |
 | Reminder notifications: Join, Snooze | Designed | Designed | on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service |
 | Invitation notifications: Accept, Maybe, Decline | Designed | Designed | |
 | Grid accessible by screen reader and keyboard | Partly | Designed | not yet: on GNOME each event a button with its title, time, calendar and state, in reading order by Tab, Return opening its popover; not yet heard with a screen reader; the Mac (M3) |
