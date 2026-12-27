@@ -350,7 +350,7 @@ pub const COMMANDS: &[Definition] = &[
     Definition {
         linux: &["<Control>l"],
         mac: Some("⌘L"),
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Key],
         ..command("filter", "Filter and Sort…", listing)
     },
     Definition {
