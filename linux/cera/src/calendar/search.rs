@@ -31,9 +31,9 @@ struct Loaded {
 }
 
 struct State {
-    toggle: gtk::ToggleButton,
-    bar: gtk::SearchBar,
     entry: gtk::SearchEntry,
+    /// The field holds words: the finds are shown in the grid's place.
+    searching: Cell<bool>,
     loaded: RefCell<Option<Loaded>>,
     /// Counts the reads, so an older one's answer is dropped.
     generation: Cell<u64>,
@@ -51,23 +51,20 @@ fn state() -> Option<Rc<State>> {
     STATE.with(|state| state.borrow().clone())
 }
 
-/// The search toggle in the header and the bar under it, for `window`.
+/// The search field, always shown under the header (DESIGN.md, "Search": every window shows one), for `window`. The
+/// grid gives its place to the finds while the field holds words, and back when it is empty.
 pub fn attach(window: &CalendarWindow) {
     let inner = window.inner();
-    let toggle = gtk::ToggleButton::builder().icon_name("system-search-symbolic").tooltip_text("Search Events (Ctrl+F)").build();
-    toggle.update_property(&[gtk::accessible::Property::Label("Search Events")]);
     let entry = gtk::SearchEntry::builder().placeholder_text("Search events by title, place or notes").hexpand(true).build();
+    entry.set_tooltip_text(Some("Search Events (Ctrl+F)"));
     entry.update_property(&[gtk::accessible::Property::Label("Search events by title, place or notes")]);
     let clamp = adw::Clamp::builder().maximum_size(560).child(&entry).build();
-    let bar = gtk::SearchBar::builder().child(&clamp).show_close_button(false).build();
-    bar.connect_entry(&entry);
-    toggle.bind_property("active", &bar, "search-mode-enabled").bidirectional().sync_create().build();
-    inner.header.pack_end(&toggle);
+    let bar = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
+    bar.append(&clamp);
     inner.content.add_top_bar(&bar);
     let this = Rc::new(State {
-        toggle,
-        bar: bar.clone(),
         entry: entry.clone(),
+        searching: Cell::new(false),
         loaded: RefCell::default(),
         generation: Cell::new(0),
         first: RefCell::default(),
@@ -76,26 +73,26 @@ pub fn attach(window: &CalendarWindow) {
     STATE.with(|state| state.replace(Some(Rc::clone(&this))));
     {
         let window = window.clone();
-        bar.connect_search_mode_enabled_notify(move |bar| {
+        entry.connect_search_changed(move |entry| {
             let Some(state) = state() else { return };
-            if bar.is_search_mode() {
+            let words = !entry.text().trim().is_empty();
+            if words && !state.searching.get() {
+                state.searching.set(true);
                 window.set_searching(true);
                 state.loaded.replace(None);
                 load(&window);
-                show(&window);
-                state.entry.grab_focus();
-            } else {
-                state.entry.set_text("");
+            } else if !words && state.searching.get() {
+                state.searching.set(false);
                 state.first.replace(None);
                 window.set_searching(false);
                 window.redraw();
+                return;
             }
+            show(&window);
         });
     }
-    {
-        let window = window.clone();
-        entry.connect_search_changed(move |_| show(&window));
-    }
+    // Escape in the field empties it, which gives the grid back.
+    entry.connect_stop_search(move |entry| entry.set_text(""));
     {
         let window = window.clone();
         entry.connect_activate(move |_| {
@@ -112,13 +109,10 @@ pub fn attach(window: &CalendarWindow) {
     });
 }
 
-/// Ctrl+F: the bar opens with the field ready, or takes the focus back if it is open.
+/// Ctrl+F: the field takes the focus.
 pub fn open(_window: &CalendarWindow) {
-    let Some(state) = state() else { return };
-    if state.bar.is_search_mode() {
+    if let Some(state) = state() {
         state.entry.grab_focus();
-    } else {
-        state.toggle.set_active(true);
     }
 }
 
@@ -198,7 +192,7 @@ pub fn load(window: &CalendarWindow) {
 /// The finds of the line typed, or what to type, in the grid's place.
 fn show(window: &CalendarWindow) {
     let Some(state) = state() else { return };
-    if !state.bar.is_search_mode() {
+    if !state.searching.get() {
         return;
     }
     state.first.replace(None);
@@ -312,7 +306,7 @@ fn leave_on_escape(page: gtk::Widget) -> gtk::Widget {
         if key == gtk::gdk::Key::Escape
             && let Some(state) = state()
         {
-            state.bar.set_search_mode(false);
+            state.entry.set_text("");
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
@@ -324,7 +318,7 @@ fn leave_on_escape(page: gtk::Widget) -> gtk::Widget {
 /// Shows the event `item` is in the grid, its popover open, and gives the grid back.
 fn found(window: &CalendarWindow, item: &Item) {
     if let Some(state) = state() {
-        state.bar.set_search_mode(false);
+        state.entry.set_text("");
     }
     window.show_found(item);
 }

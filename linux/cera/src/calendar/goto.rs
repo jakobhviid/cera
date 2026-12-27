@@ -55,6 +55,9 @@ struct Found {
     invited: Option<Option<cera_core::invitations::Answer>>,
     cancelled: bool,
     organizer: Option<String>,
+    /// The occurrence as the window shows it, which Duplicate copies, and whether its calendar can take the copy.
+    item: Item,
+    can_change: bool,
 }
 
 thread_local! {
@@ -97,6 +100,8 @@ fn found_of(item: &Item) -> Found {
         invited: item.occurrence.invited.map(|invited| invited.answer),
         cancelled: item.occurrence.cancelled,
         organizer: item.occurrence.organizer.as_ref().map(|organizer| organizer.email.clone()),
+        item: item.clone(),
+        can_change: super::edit::editable(item).is_ok(),
     }
 }
 
@@ -189,7 +194,12 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
         title: found.title.clone(),
         placeholder: format!("Actions for {}", found.title),
         header: Some(header),
-        rows: event_actions(EventFacts { link: found.link.is_some(), invited: found.invited, cancelled: found.cancelled }),
+        rows: event_actions(EventFacts {
+            link: found.link.is_some(),
+            invited: found.invited,
+            cancelled: found.cancelled,
+            can_change: found.can_change,
+        }),
         before: Before::All,
         create: None,
         reads: None,
@@ -202,6 +212,7 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
                 "act:accept" => answer(&found, Answer::Yes),
                 "act:maybe" => answer(&found, Answer::Maybe),
                 "act:decline" => answer(&found, Answer::No),
+                "act:duplicate" => duplicate(&found),
                 "act:show-invitation" => {
                     if let Some(open) = account(&found.user_id) {
                         super::answers::show_in_mail(open, found.user_id.clone(), found.calendar_info.id.clone(), found.event_id.clone(), found.organizer.clone());
@@ -238,6 +249,22 @@ fn answer(found: &Found, answer: Answer) {
             });
         }
     });
+}
+
+/// Duplicates the event from Go To, in its own calendar at its time, in the Calendar window (raised, as Open does),
+/// which says so and offers Undo as Ctrl+D does.
+fn duplicate(found: &Found) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("calendar", None);
+    }
+    if let Some(window) = super::open_window() {
+        if window.accounts().is_empty() {
+            // A window just opened has not listed its calendars yet: nothing is made on a guess.
+            window.toast("The Calendar is still loading: choose Duplicate again in a moment");
+        } else {
+            super::edit::duplicate(&window, &found.item);
+        }
+    }
 }
 
 /// Opens the Calendar window at the event, its popover open.

@@ -135,6 +135,8 @@ pub struct MailWindow {
     places: Rc<RefCell<Vec<Places>>>,
     /// The contacts of every open account, as Go To finds them: name and address.
     people: Rc<RefCell<Vec<(String, String)>>>,
+    /// The senders of the mail on this computer who are no contact, as Go To finds them as people too.
+    senders: Rc<RefCell<Vec<(String, String)>>>,
     /// The draft selected in Drafts, which Open Draft (Return, a double click, the pane's button) opens in the
     /// composer: its account's place among the open accounts, the account, and its row.
     draft: Rc<RefCell<Option<DraftRow>>>,
@@ -256,6 +258,7 @@ impl MailWindow {
             goto_pending: Rc::default(),
             places: Rc::default(),
             people: Rc::default(),
+            senders: Rc::default(),
             draft: Rc::default(),
             replies: Rc::default(),
             typing: Rc::default(),
@@ -741,7 +744,7 @@ impl MailWindow {
             let row = place_row(&place.key, &place.title, place.kind, place.subtitle.as_deref());
             if twins.contains(&fold_name(&place.title)) { row.rank_offset(1) } else { row }
         });
-        let people = self.people.borrow().iter().map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
+        let people = self.people.borrow().iter().chain(self.senders.borrow().iter()).map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
         let mut all: Vec<Row> = place_rows.collect();
         all.extend(people);
         // Events by title, from every window (rule 3), each opening its actions.
@@ -869,24 +872,31 @@ impl MailWindow {
         self.search(query);
     }
 
-    /// Reads the open accounts' contacts for Go To, in the background; the next opening finds them.
+    /// Reads the open accounts' contacts, and the senders of the mail on this computer who are none, for Go To, in the
+    /// background; the next opening finds them. A read of the store: no request.
     fn read_people(&self) {
         let accounts: Vec<Arc<OpenAccount>> = self.opened.borrow().iter().map(|(_, open)| Arc::clone(open)).collect();
-        let people = Rc::clone(&self.people);
+        let (people, senders) = (Rc::clone(&self.people), Rc::clone(&self.senders));
         tasks::run(
             async move {
                 let mut found = Vec::new();
+                let mut others = Vec::new();
                 for account in accounts {
                     for contact in account.contacts().await.unwrap_or_default() {
                         found.extend(contact.emails.into_iter().map(|email| (contact.name.clone(), email)));
                     }
+                    others.extend(account.gather(None).await.map(|gathered| gathered.people).unwrap_or_default());
                 }
                 found.sort();
                 found.dedup();
-                found
+                others.retain(|(_, address)| !found.iter().any(|(_, known)| known.eq_ignore_ascii_case(address)));
+                others.sort();
+                others.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
+                (found, others)
             },
-            move |found| {
+            move |(found, others)| {
                 people.replace(found);
+                senders.replace(others);
             },
         );
     }

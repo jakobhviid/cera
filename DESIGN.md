@@ -956,8 +956,9 @@ dragging mail in.
   `tests/core/guard.rs`), and the second look, a month or a week of the same year, and the same year after a restart
   ask nothing. There is no per-day dot: the shade carries the count, and the sidebar's mini month keeps its dots.
 
-- **Search, built on GNOME (2026-12-27):** the header's search button and Ctrl+F (Go To's "Search Events") open a
-  search bar under the header; the finds replace the grid until Escape, in the field or the list, gives it back. What
+- **Search, built on GNOME (2026-12-27; always shown 2026-12-28):** the field is always in sight under the header, as
+  Mail's is (Ctrl+F, Go To's "Search Events", takes the focus to it); the finds replace the grid while it holds words,
+  until Escape (in the field or the list) empties it and gives the grid back. What
   is found is every shown calendar's events by **title, place and notes**, each word of the line in one of them, case
   and accents ignored (the Danish letters as the one line reads them, `cera_calendar::search`), as a list grouped by
   day: the days from today on first, nearest first, then "Earlier", the day before today first, each find a row with
@@ -1227,7 +1228,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   does not show (the picture, an address's keys and preferences, a type). **New Contact** (the list's "+", Ctrl+N, Go
   To) is the same form in an account chosen, asked when there are two, the first choice the account of the group
   shown, else of the card shown; **Add to Contacts…** in a person's list in Mail's Go To (for a person who is not a
-  contact; Show Contact and Edit Contact are for one who is) opens it filled with their name and address (Mail's Go To lists only contacts as people today, so the row waits for people who are not, such as senders; the form's filling is built and Edit Contact from Mail was tried on the VM). **Delete…**
+  contact; Show Contact and Edit Contact are for one who is) opens it filled with their name and address (Mail's Go To lists the senders of the mail on this computer who are no contact as people too, built 2026-12-28, read from the store as Go To opens; the form's filling is built and Edit Contact from Mail was tried on the VM). **Delete…**
   (Delete in the list, the card's and the row's menus) asks first and deletes every contact selected (Ctrl and Shift
   clicks select several; the card says how many) in one request per account; a deleted contact is not taken back. **The
   card's Groups** section lists the groups the contact's addresses are in, each with Remove from Group, and Add to
@@ -1662,7 +1663,7 @@ what Enter will do, without remembering anything done earlier in the list?**
    Contacts). Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
    matches are few; a mail account's contacts run to thousands, so Cera keeps no verb rows on people and opens their
    actions instead (maintainer, 2026-12-27). An event's: Open, Join Meeting (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
-   Mail, Email Attendees, Duplicate; one row per event, its next occurrence (or its last, all past) with its time and
+   Mail, Email Attendees, Duplicate (built on GNOME, 2026-12-28, where the calendar can take a copy; Email Attendees waits for the composer's side); one row per event, its next occurrence (or its last, all past) with its time and
    calendar, and Open shows it in the Calendar window with its popover. At most about seven each; a new one is added here first.
 4. **Verbs on the selection are rows.** With mail selected, typing a folder's name gives "Move to Receipts" above
    "Go to Receipts", and a label's "Label As Travel"; with an event selected in Calendar, "Accept", "Move to Work";

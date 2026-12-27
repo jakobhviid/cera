@@ -473,6 +473,8 @@ pub struct EventFacts {
     pub invited: Option<Option<crate::invitations::Answer>>,
     /// It was cancelled by its organizer: nothing is answered.
     pub cancelled: bool,
+    /// The person can change it (its calendar is theirs to write to), so it can be duplicated.
+    pub can_change: bool,
 }
 
 /// An event's actions (rule 3): Open, which shows it in the Calendar window with its popover; Join Meeting when it
@@ -497,6 +499,10 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
             }
         }
         rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "email"]));
+    }
+    // Rule 10: left out where the calendar cannot take a copy (a subscribed or a read-only one).
+    if facts.can_change {
+        rows.push(Row::new("act:duplicate", RowKind::Command, "Duplicate").aliases(["copy", "copy of", "again"]));
     }
     rows
 }
@@ -668,6 +674,8 @@ mod tests {
         let accepted = EventFacts { invited: Some(Some(crate::invitations::Answer::Yes)), ..EventFacts::default() };
         assert_eq!(titles(event_actions(accepted)), ["Open", "Maybe", "Decline", "Show Invitation in Mail"], "the answer given is not offered again");
         let cancelled = EventFacts { cancelled: true, ..invited };
+        let changeable = EventFacts { can_change: true, ..EventFacts::default() };
+        assert_eq!(titles(event_actions(changeable)), ["Open", "Duplicate"], "a copy only where the calendar can take one");
         assert_eq!(titles(event_actions(cancelled)), ["Open", "Show Invitation in Mail"]);
     }
 
