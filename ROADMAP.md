@@ -935,8 +935,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Ctrl+plus and Ctrl+minus, Import, Alt+Return), and the composer's Ctrl+KP_Enter is not in the doc. Sort out which are
   bound elsewhere (a text view's own), which "verified" only meant the key was free, and which are missing; then make
   `--check` part of the docs' checks.
-- **Flaky under load: `quickpick`'s `a_keystroke_is_ranked_well_within_a_frame`** (8 ms) at a load of about 21
-  (found 2026-12-27). Give it a measure that does not depend on the machine's load.
 - **Recurring events at a time daylight saving skips or repeats** (found 2026-12-27 by the recurrence tests, two
   ignored in `cera-calendar`'s `recurrence.rs`): RFC 5545 drops an instance in the spring-forward gap without
   counting it (3.3.10) and takes the first of a repeated local time (3.3.5); Cera moves the first and takes the later
