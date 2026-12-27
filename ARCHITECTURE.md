@@ -638,6 +638,17 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   nothing shown says so on a page, and its row leaving the list does not clear it (the window asks the store whether
   the selection emptied because of the person's own move, which clears as before, or because of a deletion elsewhere).
   A conversation moved elsewhere still exists in All Mail, so its pane stays as it is. Flatpak impact: none.
+- **A long thread opens a few bodies, and reads them a few at a time** (DESIGN.md, "The conversation"; the review
+  `docs/design/review-mail-robustness.md`, R7, P4). `threads::first_open` says which messages open: the newest and
+  the four newest unread (`UNREAD_OPENED`); the other unread ones are folded behind a row that opens them, and a
+  read message opens when clicked. Every open message is one `OpenAccount::open`, a request where the SDK has not kept
+  the body (patch 0010 keeps it to one), so the bound is the request budget: a thread of 30 unread messages asks
+  for the thread and five bodies, the other twenty-five one each only when unfolded, none twice (`guard.rs`,
+  `LONG_CONVERSATION_OPENED`, `LONG_CONVERSATION_UNFOLDED`). The Linux pane reads bodies four at a time per
+  conversation (a semaphore; a pane closed before a body's turn asks nothing) and makes a card's web view when the card
+  is within one screen of the visible part of the pane, the card holding the body's height until then. An undecryptable
+  body opens (`OpenAccount::open` no longer fails on it; the cause goes to the log) with `Notice::UnableToDecrypt`, the
+  SDK's text escaped as plain text under it (tested). Flatpak impact: none.
 - **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
   `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it. A place's view takes
   either as the same row (`mail::MessageRow`, with `conversation` and `messages`), per account, so a merged list may
@@ -1165,7 +1176,9 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   hardware acceleration can crash. A body view is as tall as its content, so scrolling moves a page already drawn: a
   long scroll on the lab VM cost the web process 0.01 s of CPU. `CERA_WEBKIT_GPU=on` opts into WebKit's GPU path; if
   a body's web process crashes, the rest of the run falls back to the CPU and that body is shown again. A crash on
-  the CPU is not retried.
+  the CPU is not retried by itself: the card says "This message could not be shown." with Try Again, which loads the
+  body once more in a new web process, and a second crash of the same body says so with no more tries (the log names
+  the message's local ID only).
   **Not chosen: a per-run GPU probe.** It would load GBM and EGL libraries unsafely, and a GPU that passes a probe can
   still paint a body blank. `WEBKIT_DISABLE_DMABUF_RENDERER`, when set, is left to WebKit and reported in the log.
   **Flatpak impact:** none for the CPU default; the opt-in GPU path needs WebKit's `--device=dri` access.

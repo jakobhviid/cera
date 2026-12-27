@@ -221,3 +221,19 @@ async fn a_misleading_link_comes_with_its_warning() {
         )]
     );
 }
+
+/// A body that cannot be decrypted (sealed to a key the account lacks, or damaged) opens with what Proton has, as
+/// plain escaped text, under the notice that it could not be decrypted, never as an error: the window keeps the
+/// message's head and actions, and says so in words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_that_cannot_be_decrypted_opens_as_text_with_its_notice() {
+    let mut message = message_with("<p>Never read.</p>");
+    message.body.body = "-----BEGIN PGP MESSAGE-----\n\nwcBMA<script>alert(1)</script>\n-----END PGP MESSAGE-----".to_owned();
+    let fake = inbox_holding(&message, |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let opened = account.open(inbox[0].id, Showing::default()).await.expect("opens, not an error");
+    assert!(opened.notices.contains(&Notice::UnableToDecrypt), "{:?}", opened.notices);
+    assert!(opened.html.contains("PGP MESSAGE"), "{}", opened.html);
+    assert!(!opened.html.contains("<script"), "{}", opened.html);
+}

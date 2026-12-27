@@ -371,8 +371,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 ### The conversation
 
 - **Order:** the newest at the top (maintainer, 2026-12-26; Apple Mail's default, Outlook's too), the view starting
-  there; the newest and every unread message open, read ones folded to one line, a long thread's middle folded to
-  "5 more messages". Reading's "Show Newest Message at the Top" ("Settings and Preferences"), on by default; off
+  there; the newest and the newest unread messages open, five at most, read ones folded to one line, a long thread's
+  middle folded to "5 more messages". Reading's "Show Newest Message at the Top" ("Settings and Preferences"), on by default; off
   gives Proton's order, oldest at the top, the view going to the first unread.
   Conversation or single-message mode follows Proton's setting (conversations by default).
 - **It follows the store, in place** (2026-12-27): a message that arrives while the conversation is open is added at
@@ -383,6 +383,23 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   and an inline reply being typed stay. A draft the person is writing inline, or saved from another window, never
   appears as a message. None of this asks Proton anything: the pane reads the store, which Proton's events keep
   current.
+- **A long thread opens a few messages, not all** (2026-12-27). The newest message opens, and with it the four newest
+  unread ones; the unread ones left, if any, stay folded (each keeps its dot) behind one row, "12 more unread
+  messages", in the column where the first of them is; one click opens them all, and the row goes. Every open
+  message is a body fetched from Proton where the store lacks it, so a mailing-list thread of sixty unread messages
+  asks for five bodies, not sixty, and for the rest only when the person opens them: a click on a head opens that one,
+  the row all that were folded. A conversation reads its bodies four at a time, and a pane closed before a body's turn
+  asks for nothing. A message's web view is made when its card comes within one screen of what is shown; until then
+  the card holds the body's height (the one it was measured at, or a guess), so nothing moves as the views are made.
+- **A body that cannot be decrypted** (a key the account lacks, a damaged message) opens like any other: the head and
+  the actions as usual, "This message could not be decrypted: Cera does not have the key it was sealed with. What shows
+  is the text as Proton has it." first among the notices, and under it the encrypted text as plain text (2026-12-27;
+  Proton's apps show the same under their banner). Never a bare error, and never the SDK's own words.
+- **A body that crashes WebKit** on the CPU leaves its card with a line in the body's place, "This message could not
+  be shown." and **Try Again**, which loads it once more. If it crashes again the line says "This message could not
+  be shown, and trying again did not help." with nothing to press. The head and the actions stay; the log names the
+  message's local ID, never its content. A crash on the GPU (an opt-in) moves the run to the CPU and loads the body
+  again, as before.
 - **A conversation deleted elsewhere says so:** the pane keeps what was read, with a banner over it, "This
   conversation was deleted at Proton, or from another device. What shows is what was here.", Back to the List on it,
   and an inline reply being typed stays where it is. Opened after the deletion (a notification, Show in Mail, an old

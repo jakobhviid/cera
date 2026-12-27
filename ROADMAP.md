@@ -652,6 +652,10 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   place); a body measured before the page took a new width, or kept tall by WebKit's natural size, or scrolled inside
   itself while squeezed; the lab VM's GPU (`video` group; the VM's virtio-gpu has no 3D, so its bodies are drawn on
   the CPU, as Cera decides for itself where the GPU would paint them blank, ARCHITECTURE.md, "Linux").
+- Long threads and broken bodies (review R7, R9, R10, P4) are built on GNOME: five bodies open, the rest behind "N
+  more unread messages", four fetched at a time, web views made near the view; an undecryptable body shown with its
+  notice; a body that crashes WebKit on the CPU says so with Try Again. To check on the VM with a thread of many unread
+  messages (the lab has none; one needs sending), and a body that crashes WebKit (none known).
 - Left of step 2: the lock line and its popover, attachment cards, the invitation card, a long thread's middle folded
   ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, "to me and 3
   others", Hide Quoted Text, notices and remote content seen on live mail (the lab's mail has none blocked).

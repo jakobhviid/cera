@@ -77,6 +77,39 @@ pub fn update(shown: &[MessageRow], stored: &[MessageRow], writing: &[u64]) -> U
     }
 }
 
+/// How many unread messages open with the newest when a conversation opens; the others stay folded, one click away.
+pub const UNREAD_OPENED: usize = 4;
+
+/// Which messages of a conversation open when it does (DESIGN.md, "The conversation"): the newest, and the newest
+/// unread ones up to [`UNREAD_OPENED`] more. Every open message is a body fetched (a request where the SDK has not kept
+/// it) and a web view, so a mailing-list thread of sixty unread messages does not open sixty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FirstOpen {
+    /// The messages to open, oldest first.
+    pub open: Vec<u64>,
+    /// The unread messages left folded, oldest first: "N more unread messages" opens them.
+    pub folded_unread: Vec<u64>,
+}
+
+/// The messages of a thread `oldest_first` that open at first.
+pub fn first_open(oldest_first: &[MessageRow]) -> FirstOpen {
+    let Some(newest) = oldest_first.last() else { return FirstOpen::default() };
+    let mut room = UNREAD_OPENED;
+    let mut taken = vec![newest.id];
+    let mut folded = Vec::new();
+    for message in oldest_first[..oldest_first.len() - 1].iter().rev().filter(|message| message.unread) {
+        if room > 0 {
+            room -= 1;
+            taken.push(message.id);
+        } else {
+            folded.push(message.id);
+        }
+    }
+    taken.reverse();
+    folded.reverse();
+    FirstOpen { open: taken, folded_unread: folded }
+}
+
 /// One thread in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
@@ -228,5 +261,53 @@ fn thread_row(thread: ContextualConversation) -> ThreadRow {
         messages: thread.num_messages,
         unread: thread.num_unread,
         time: thread.time.as_u64(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: u64, unread: bool) -> MessageRow {
+        MessageRow {
+            id,
+            conversation: false,
+            from: "anna@example.com".into(),
+            from_name: String::new(),
+            to: String::new(),
+            subject: "Hello".into(),
+            time: id,
+            unread,
+            messages: 1,
+            starred: false,
+            attachments: false,
+            size: 0,
+            draft: false,
+            recipients: Vec::new(),
+        }
+    }
+
+    /// A short thread opens as it always did: the newest, and each unread one.
+    #[test]
+    fn a_short_thread_opens_its_newest_and_its_unread_ones() {
+        let thread = [message(1, false), message(2, true), message(3, false), message(4, true), message(5, false)];
+        assert_eq!(first_open(&thread), FirstOpen { open: vec![2, 4, 5], folded_unread: vec![] });
+        assert_eq!(first_open(&[]), FirstOpen::default());
+        assert_eq!(first_open(&[message(1, true)]), FirstOpen { open: vec![1], folded_unread: vec![] });
+    }
+
+    /// A long thread of unread messages opens the newest and the four newest unread before it; the rest stay folded.
+    #[test]
+    fn a_long_thread_opens_five_at_most_and_folds_the_unread_rest() {
+        let thread: Vec<MessageRow> = (1..=30).map(|id| message(id, id > 5)).collect();
+        let first = first_open(&thread);
+        assert_eq!(first.open, [26, 27, 28, 29, 30]);
+        assert_eq!(first.folded_unread, (6..=25).collect::<Vec<u64>>());
+        // The newest opens even when it is read, with the four newest unread ones.
+        let mut thread = thread;
+        thread[29].unread = false;
+        let first = first_open(&thread);
+        assert_eq!(first.open, [26, 27, 28, 29, 30]);
+        assert_eq!(first.folded_unread.len(), 20);
     }
 }

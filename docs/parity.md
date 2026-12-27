@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 69 | 0 |
+| Built | 70 | 0 |
 | Partly | 45 | 0 |
 | Designed | 89 | 178 |
-| Not built | 4 | 23 |
+| Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 216 rows, 109 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
+Of the 217 rows, 110 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
 differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
 
@@ -148,6 +148,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Built | Designed | not yet: the Mac. On GNOME for list rows, the Mail sidebar's rows and the Calendar sidebar's rows (Show Only This Calendar, Calendar Settings…, Delete Calendar…; Share… and Export… wait for their windows) |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
+| A long thread opens its newest and four unread messages, the other unread ones behind "N more unread messages"; a body that cannot be decrypted shows its text under a notice; a body that crashes the web view says so with Try Again | Built | Not built | not yet (M3); on GNOME the bodies are read four at a time and the web views made near the view |
 | A conversation shown follows its thread: new messages added at the newest end, flags changed in place, a deleted conversation said so in words with the way back to the list | Built | Not built | not yet (M3); on GNOME a banner over what was read, or a page when it was never read, in place with no request |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3); on GNOME followed by the lists and changed in Preferences, Mail, Reading, the lists following at once |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Reply (a split button with Reply All, Forward and Forward as Attachment), Archive, Trash, Move to…, Label As… and the menu (Reply, Reply All, Forward, Forward as Attachment, Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Delete Forever… in Trash and Spam) built on GNOME; Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |

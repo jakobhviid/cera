@@ -75,6 +75,12 @@ const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 const INBOX_LISTED_CONVERSATIONS: Budget = Budget { first: 8, again: 2 };
 /// One conversation of three messages opened, then each body opened. Opened again, the conversation and bodies are kept.
 const CONVERSATION_OPENED: Budget = Budget { first: 4, again: 0 };
+/// A long conversation, thirty unread messages, opened as the window opens it (`threads::first_open`): the thread and
+/// the bodies of the newest five. The twenty-five folded ones are fetched only when the person unfolds them, one request
+/// each, and never twice.
+const LONG_CONVERSATION_OPENED: Budget = Budget { first: 6, again: 0 };
+/// The folded twenty-five unfolded: one body each.
+const LONG_CONVERSATION_UNFOLDED: Budget = Budget { first: 25, again: 0 };
 /// A search's list opened with ten results: its page and each result's body. Opened again, its page is asked afresh.
 const SEARCH_LISTED: Budget = Budget { first: 2, again: 1 };
 /// A Mail reader taking every store wake asks nothing beyond its first listing.
@@ -795,6 +801,95 @@ async fn a_conversation_opened_keeps_to_its_budget() {
     }
     let again = settled_count(&fake).await - opened_at;
     within("a conversation opened", &CONVERSATION_OPENED, opened_at - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_conversation_opened_fetches_five_bodies_and_the_rest_when_unfolded() {
+    let mut conversation = api_conversation("c-1", 30, 1_700_000_300);
+    conversation.num_unread = 30;
+    let messages: Vec<ApiMessage> = (0..30)
+        .map(|n| {
+            message_in(
+                &crate::bodies::message_with(&format!("<p>Message {n}.</p>")),
+                &format!("m-{n:02}"),
+                &conversation,
+                1_700_000_300 - n * 60,
+                true,
+            )
+        })
+        .collect();
+    let params = Params {
+        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 1 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/conversations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
+            conversations: vec![conversation.clone()],
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 1,
+        }))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("ConversationID")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            total: 0,
+            messages: Vec::new(),
+            tasks_running: RunningTasks::none(),
+            stale: false,
+        }))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/conversations/c-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationResponse {
+            conversation: conversation.clone(),
+            messages: messages.iter().map(|message| message.metadata.clone()).collect(),
+        }))
+        .mount(fake.server())
+        .await;
+    for message in &messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    assert_eq!(threads.len(), 1);
+    let before = settled_count(&fake).await;
+
+    let thread = account.thread(threads[0].id).await.expect("the conversation");
+    assert_eq!(thread.len(), 30);
+    let first = cera_core::threads::first_open(&thread);
+    assert_eq!(first.open.len(), 5);
+    assert_eq!(first.folded_unread.len(), 25);
+    for id in &first.open {
+        account.open(*id, Showing::default()).await.expect("opened");
+    }
+    let opened_at = settled_count(&fake).await;
+    // Opened again, the thread and the five bodies are the SDK's, kept.
+    let again_thread = account.thread(threads[0].id).await.expect("the conversation again");
+    for id in &cera_core::threads::first_open(&again_thread).open {
+        account.open(*id, Showing::default()).await.expect("opened again");
+    }
+    let again = settled_count(&fake).await - opened_at;
+    within("a long conversation opened", &LONG_CONVERSATION_OPENED, opened_at - before, again);
+
+    // "25 more unread messages" opened: a body each, four at a time as the window does, none twice.
+    for chunk in first.folded_unread.chunks(4) {
+        let opening: Vec<_> = chunk.iter().map(|id| account.open(*id, Showing::default())).collect();
+        for opened in futures::future::join_all(opening).await {
+            opened.expect("unfolded");
+        }
+    }
+    let unfolded = settled_count(&fake).await - opened_at - again;
+    within("a long conversation unfolded", &LONG_CONVERSATION_UNFOLDED, unfolded, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

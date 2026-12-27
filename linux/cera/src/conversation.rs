@@ -1,6 +1,7 @@
 //! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages newest first (oldest first with
-//! Preferences' Show Newest Message at the Top off), the newest and every unread one open, the read ones folded to
-//! their sender and date until clicked; each open message with its head, its notices (at most three, Proton's verdict
+//! Preferences' Show Newest Message at the Top off), the newest and the newest unread ones open (five at most; the
+//! rest of the unread ones behind a row "N more unread messages"), the others folded to their sender and date until
+//! clicked; each open message with its head, its notices (at most three, Proton's verdict
 //! first) and its body. Opening an unread conversation marks it read at Proton, as Proton's apps do, when Preferences'
 //! Mark Messages as Read says: as it opens, once shown for two seconds, or never by opening it. A message in
 //! single-message mode is shown the same way, alone.
@@ -8,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
 use cera_core::actions::Act;
@@ -17,13 +19,52 @@ use cera_core::mail::{MailError, MessageRow};
 use cera_core::threads::{self, Stored, Update};
 use gtk::glib;
 
-use crate::body_view::BodyView;
+use crate::body_view::{BodyView, Crash};
 use crate::mail_window::MailWindow;
 use crate::tasks;
 
 /// The bodies made for a conversation, by message, so a text size change reaches those already shown and a message
 /// gone takes its body with it.
 type Bodies = Rc<RefCell<Vec<(u64, BodyView)>>>;
+
+/// A card's web view, made when its body is near the visible part of the pane; kept for the card's reloads.
+type Slot = Rc<RefCell<Option<BodyView>>>;
+
+/// How many bodies of one conversation are fetched and opened at once; the rest wait their turn.
+const BODIES_AT_ONCE: usize = 4;
+
+/// The bodies a conversation reads, four at a time, and not at all once its pane is closed: a thread unfolded all at
+/// once asks Proton for a few bodies at a time, never for all of them together (ARCHITECTURE.md, "Mail").
+#[derive(Clone)]
+struct Fetching {
+    slots: Arc<tokio::sync::Semaphore>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Fetching {
+    fn new() -> Self {
+        Self { slots: Arc::new(tokio::sync::Semaphore::new(BODIES_AT_ONCE)), closed: Arc::default() }
+    }
+
+    /// The message opened when its turn comes; None when the pane was closed before it did.
+    async fn open(&self, account: &OpenAccount, id: u64, showing: Showing) -> Option<Result<Opened, MailError>> {
+        let _turn = self.slots.acquire().await.ok()?;
+        if self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(account.open(id, showing).await)
+    }
+}
+
+/// What a card needs to read and show its body.
+#[derive(Clone)]
+struct Reading {
+    window: MailWindow,
+    account: Arc<OpenAccount>,
+    bodies: Bodies,
+    viewport: gtk::Viewport,
+    fetching: Fetching,
+}
 
 /// The pane's content; dropping it lets its views go, and ends its watch of the store.
 pub struct ConversationView {
@@ -40,6 +81,7 @@ pub struct ConversationView {
     gone: Rc<Cell<bool>>,
     /// Set when the view is dropped, so a read that was under way changes nothing.
     closed: Rc<Cell<bool>>,
+    fetching: Fetching,
     /// The task that watches the store for this conversation.
     watching: tokio::task::AbortHandle,
     pane: Rc<RefCell<Pane>>,
@@ -48,6 +90,7 @@ pub struct ConversationView {
 impl Drop for ConversationView {
     fn drop(&mut self) {
         self.closed.set(true);
+        self.fetching.closed.store(true, Ordering::Relaxed);
         self.watching.abort();
     }
 }
@@ -62,6 +105,7 @@ struct Pane {
     viewport: gtk::Viewport,
     banner: adw::Banner,
     bodies: Bodies,
+    fetching: Fetching,
     messages: Rc<RefCell<Vec<u64>>>,
     gone: Rc<Cell<bool>>,
     showing: Showing,
@@ -79,6 +123,20 @@ struct Card {
     row: MessageRow,
     widget: gtk::Widget,
     marks: Marks,
+    /// Opens the card if it is folded (what "N more unread messages" does for each).
+    unfold: Rc<dyn Fn()>,
+}
+
+impl Pane {
+    fn reading(&self) -> Reading {
+        Reading {
+            window: self.window.clone(),
+            account: Arc::clone(&self.account),
+            bodies: Rc::clone(&self.bodies),
+            viewport: self.viewport.clone(),
+            fetching: self.fetching.clone(),
+        }
+    }
 }
 
 /// The marks in a message's head: a dot while it is unread, a star while it is starred.
@@ -157,6 +215,7 @@ impl ConversationView {
         crate::mail_window::spinner_unless_answered(&widget, &answered);
 
         let bodies: Bodies = Rc::default();
+        let fetching = Fetching::new();
         let messages: Rc<RefCell<Vec<u64>>> = Rc::default();
         // A body re-wraps when the column's width changes, so it is measured again.
         {
@@ -188,6 +247,7 @@ impl ConversationView {
             viewport: viewport.clone(),
             banner,
             bodies: Rc::clone(&bodies),
+            fetching: fetching.clone(),
             messages: Rc::clone(&messages),
             gone: Rc::clone(&gone),
             showing,
@@ -224,7 +284,8 @@ impl ConversationView {
             move |messages| match messages {
                 Ok(mut messages) if !messages.is_empty() => {
                     answered.set(true);
-                    // Proton gives them oldest first.
+                    // Proton gives them oldest first. The newest and the newest unread ones open; the rest stay folded.
+                    let first_open = threads::first_open(&messages);
                     if newest_first {
                         messages.reverse();
                     }
@@ -232,10 +293,9 @@ impl ConversationView {
                     let mut ids: Vec<u64> = messages.iter().filter(|message| !message.draft).map(|message| message.id).collect();
                     let writing = window.reply_drafts();
                     messages.retain(|message| !writing.contains(&message.id));
-                    let newest = if newest_first { 0 } else { messages.len().saturating_sub(1) };
-                    // Oldest first, the view goes to the first unread (or the newest) at the foot; newest first, the
-                    // unread ones are at the top already, and the view starts there.
-                    let target = (!newest_first).then(|| messages.iter().position(|message| message.unread).unwrap_or(newest));
+                    // Oldest first, the view goes to the first open message (the first unread one, or the newest) at the
+                    // foot; newest first, the open ones are at the top already, and the view starts there.
+                    let target = (!newest_first).then(|| messages.iter().position(|message| first_open.open.contains(&message.id))).flatten();
                     if !newest_first {
                         ids.reverse();
                     }
@@ -245,10 +305,10 @@ impl ConversationView {
                         .into_iter()
                         .enumerate()
                         .map(|(at, message)| {
-                            let open = at == newest || message.unread;
+                            let open = first_open.open.contains(&message.id);
                             let card = {
                                 let pane = first.borrow();
-                                card(&pane.window, &pane.account, message, open, pane.account_name.clone(), &pane.bodies, pane.showing)
+                                card(&pane.reading(), message, open, pane.account_name.clone(), pane.showing)
                             };
                             if Some(at) == target {
                                 target_card = Some(card.widget.clone());
@@ -260,6 +320,9 @@ impl ConversationView {
                         let mut pane = first.borrow_mut();
                         for card in &made {
                             pane.column.append(&card.widget);
+                        }
+                        if !first_open.folded_unread.is_empty() {
+                            more_row(&pane.column, &made, &first_open.folded_unread, newest_first);
                         }
                         pane.cards = made;
                         pane.ready = true;
@@ -291,7 +354,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column, messages, bodies, newest_first, gone, closed, watching, pane }
+        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -394,11 +457,10 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
         return;
     }
     let mut pane = pane.borrow_mut();
-    let (window, account, name, bodies, showing) =
-        (pane.window.clone(), Arc::clone(&pane.account), pane.account_name.clone(), Rc::clone(&pane.bodies), pane.showing);
+    let (reading, name, bodies, showing) = (pane.reading(), pane.account_name.clone(), Rc::clone(&pane.bodies), pane.showing);
     let removed = update.removed.clone();
     let Pane { column, viewport, cards, newest_first, messages, .. } = &mut *pane;
-    change(column, viewport, cards, *newest_first, update, |row| card(&window, &account, row, false, name.clone(), &bodies, showing));
+    change(column, viewport, cards, *newest_first, update, |row| card(&reading, row, false, name.clone(), showing));
     bodies.borrow_mut().retain(|(body, _)| !removed.contains(body));
     let mut ids: Vec<u64> = cards.iter().filter(|card| !card.row.draft).map(|card| card.row.id).collect();
     if !*newest_first {
@@ -564,15 +626,8 @@ fn mark_read(window: &MailWindow, shown: &gtk::Stack, account: Arc<OpenAccount>,
 }
 
 /// One message: its head, and when open its notices and body; a click on the head opens or folds it.
-fn card(
-    window: &MailWindow,
-    account: &Arc<OpenAccount>,
-    message: MessageRow,
-    open: bool,
-    account_name: Option<String>,
-    bodies: &Bodies,
-    showing: Showing,
-) -> Card {
+fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option<String>, showing: Showing) -> Card {
+    let (window, account) = (&reading.window, &reading.account);
     let row = message.clone();
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     card.add_css_class("card");
@@ -598,19 +653,25 @@ fn card(
 
     let loaded = Rc::new(Cell::new(false));
     let toggle = {
-        let (window, account, body, bodies, loaded) =
-            (window.clone(), Arc::clone(account), body.clone(), Rc::clone(bodies), Rc::clone(&loaded));
+        let (reading, body, loaded) = (reading.clone(), body.clone(), Rc::clone(&loaded));
         let id = message.id;
         move || {
             let opening = !body.is_visible();
             body.set_visible(opening);
             if opening && !loaded.get() {
                 loaded.set(true);
-                let view = BodyView::new(window.window(), Arc::clone(&account), id);
-                bodies.borrow_mut().push((id, view.clone()));
-                load(&window, &account, id, &body, view, showing);
+                load(&reading, id, &body, &Slot::default(), showing);
             }
         }
+    };
+    // What "N more unread messages" does for this card: open it if it is folded.
+    let unfold: Rc<dyn Fn()> = {
+        let (toggle, body) = (toggle.clone(), body.clone());
+        Rc::new(move || {
+            if !body.is_visible() {
+                toggle();
+            }
+        })
     };
     let click = gtk::GestureClick::new();
     let toggling = toggle.clone();
@@ -634,7 +695,7 @@ fn card(
     if open {
         toggle();
     }
-    Card { row, widget: card.upcast(), marks }
+    Card { row, widget: card.upcast(), marks, unfold }
 }
 
 /// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. The sender and
@@ -840,27 +901,30 @@ fn try_again_when_back(account: &Arc<OpenAccount>, again: &gtk::Button, closed: 
     });
 }
 
-/// Opens the body as `showing` says and puts it in the card, with its notices above and the quote's button below.
-fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, view: BodyView, showing: Showing) {
-    let (window, account, area) = (window.clone(), Arc::clone(account), area.clone());
-    let opening = Arc::clone(&account);
-    tasks::run(async move { opening.open(id, showing).await }, move |opened| {
+/// Opens the body as `showing` says (when its turn comes among the conversation's four at once) and puts it in the
+/// card, with its notices above and the quote's button below.
+fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showing) {
+    let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(slot));
+    let (account, fetching) = (Arc::clone(&reading.account), reading.fetching.clone());
+    tasks::run(async move { fetching.open(&account, id, showing).await }, move |opened| {
+        // The pane was closed before this body's turn: nothing was asked.
+        let Some(opened) = opened else { return };
         while let Some(child) = area.first_child() {
             area.remove(&child);
         }
         match opened {
             Ok(opened) => {
                 let reload = {
-                    let (window, account, area, view) = (window.clone(), Arc::clone(&account), area.clone(), view.clone());
-                    move |showing: Showing| load(&window, &account, id, &area, view.clone(), showing)
+                    let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(&slot));
+                    move |showing: Showing| load(&reading, id, &area, &slot, showing)
                 };
                 let edit = {
-                    let (window, account) = (window.clone(), Arc::clone(&account));
+                    let (window, account) = (reading.window.clone(), Arc::clone(&reading.account));
                     move || edit_scheduled(&window, &account, id)
                 };
-                fill(&area, &view, opened, showing, reload, edit);
+                fill(&reading, &area, &slot, id, opened, showing, reload, edit);
                 // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2).
-                crate::invitation_card::add(&account, id, &area);
+                crate::invitation_card::add(&reading.account, id, &area);
             }
             Err(error) => {
                 let label = gtk::Label::builder()
@@ -876,13 +940,13 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
                 if retry_helps(&error) {
                     let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Start).margin_start(12).margin_bottom(12).build();
                     {
-                        let (window, account, area, view) = (window.clone(), Arc::clone(&account), area.clone(), view.clone());
-                        again.connect_clicked(move |_| load(&window, &account, id, &area, view.clone(), showing));
+                        let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(&slot));
+                        again.connect_clicked(move |_| load(&reading, id, &area, &slot, showing));
                     }
                     area.append(&again);
                     // Offline, once the account is back, still shown: it tries by itself, once.
                     if matches!(error, MailError::Proton(cera_core::problem::Problem::Offline)) {
-                        try_again_when_back(&account, &again, None);
+                        try_again_when_back(&reading.account, &again, None);
                     }
                 }
             }
@@ -890,9 +954,37 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
     });
 }
 
+/// How a card says its body crashed WebKit on the CPU, and whether it offers Try Again: once, and not again for a body
+/// that crashed twice.
+fn crash_words(crash: Crash) -> (&'static str, bool) {
+    match crash {
+        Crash::First => ("This message could not be shown.", true),
+        Crash::Again => ("This message could not be shown, and trying again did not help.", false),
+    }
+}
+
+/// The line in a card whose body crashed its web view: the words, and Try Again when it may help.
+fn crash_row(crash: Crash, try_again: impl Fn() + 'static) -> gtk::Box {
+    let (words, offer) = crash_words(crash);
+    let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(12).build();
+    row.append(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    let label = gtk::Label::builder().label(words).xalign(0.0).hexpand(true).wrap(true).build();
+    row.append(&label);
+    if offer {
+        let button = gtk::Button::with_label("Try Again");
+        button.add_css_class("flat");
+        button.connect_clicked(move |_| try_again());
+        row.append(&button);
+    }
+    row
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fill(
+    reading: &Reading,
     area: &gtk::Box,
-    view: &BodyView,
+    slot: &Slot,
+    id: u64,
     opened: Opened,
     showing: Showing,
     reload: impl Fn(Showing) + Clone + 'static,
@@ -921,16 +1013,61 @@ fn fill(
         }
         area.append(&row);
     }
-    view.set_links(opened.link_warnings, opened.suspect);
     let frame = crate::body_view::BodyHolder::new();
     frame.set_margin_start(12);
     frame.set_margin_end(12);
-    view.place_in(&frame);
     area.append(&frame);
-    let area_for_error = area.clone();
-    view.show(opened.html, move |why| {
-        area_for_error.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
-    });
+    // Said when the body crashes WebKit on the CPU; hidden until then.
+    let crashed = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+    area.append(&crashed);
+    let (link_warnings, suspect, html) = (opened.link_warnings, opened.suspect, opened.html);
+    // The web view is made when the body is near the visible part of the pane, and at once when it was made before
+    // (a reload): a long thread costs what is seen. Until then the card holds the body's height.
+    let place = {
+        let (reading, slot, frame, crashed, area) = (reading.clone(), Rc::clone(slot), frame.clone(), crashed.clone(), area.clone());
+        let html = html.clone();
+        move || {
+            let made = slot.borrow().clone();
+            let view = made.unwrap_or_else(|| {
+                let view = BodyView::new(reading.window.window(), Arc::clone(&reading.account), id);
+                reading.bodies.borrow_mut().push((id, view.clone()));
+                slot.replace(Some(view.clone()));
+                view
+            });
+            view.set_links(link_warnings, suspect);
+            frame.set_height_request(-1);
+            view.place_in(&frame);
+            let (retry, frame, crashed) = (Rc::new(view.retrier()), frame.clone(), crashed.clone());
+            view.when_crashed(move |crash| {
+                while let Some(child) = crashed.first_child() {
+                    crashed.remove(&child);
+                }
+                frame.set_visible(false);
+                let again = {
+                    let (retry, frame, crashed) = (retry.clone(), frame.clone(), crashed.clone());
+                    move || {
+                        crashed.set_visible(false);
+                        frame.set_visible(true);
+                        retry();
+                    }
+                };
+                crashed.append(&crash_row(crash, again));
+                crashed.set_visible(true);
+            });
+            view.show(html, move |why| {
+                area.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
+            });
+        }
+    };
+    if slot.borrow().is_some() {
+        place();
+    } else {
+        let window_height = reading.window.window().height();
+        if let Some(height) = crate::body_view::reserved_height(&reading.account.user_id, id, html.len(), window_height) {
+            frame.set_height_request(height);
+        }
+        when_near(&reading.viewport, frame.upcast_ref(), place);
+    }
     if opened.quote_hidden {
         let button = gtk::Button::builder()
             .label("Show Quoted Text")
@@ -944,6 +1081,67 @@ fn fill(
     }
     // The card's foot.
     area.append(&gtk::Box::builder().height_request(12).build());
+}
+
+/// Whether a body at `top` (its `height` tall) in the pane's content is within one screen of what `value` and `page`
+/// show: above it, below it, or in it.
+fn within_reach(top: f64, height: f64, value: f64, page: f64) -> bool {
+    page > 0.0 && top + height >= value - page && top <= value + 2.0 * page
+}
+
+/// Calls `make` once, when `widget` comes within one screen of the visible part of the pane (at once if it is), watching
+/// every fifth of a second until then, and giving up when the widget is gone. A thread of sixty unread messages makes
+/// the web views of the few seen, not sixty.
+fn when_near(viewport: &gtk::Viewport, widget: &gtk::Widget, make: impl FnOnce() + 'static) {
+    let near = |viewport: &gtk::Viewport, widget: &gtk::Widget| {
+        let (Some(adjustment), Some(child)) = (viewport.vadjustment(), viewport.child()) else { return true };
+        let Some(top) = widget.compute_point(&child, &gtk::graphene::Point::zero()) else { return false };
+        within_reach(f64::from(top.y()), f64::from(widget.height()), adjustment.value(), adjustment.page_size())
+    };
+    if near(viewport, widget) {
+        return make();
+    }
+    let make = Cell::new(Some(make));
+    let (viewport, widget) = (viewport.downgrade(), widget.downgrade());
+    glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+        let (Some(viewport), Some(widget)) = (viewport.upgrade(), widget.upgrade()) else { return glib::ControlFlow::Break };
+        if !near(&viewport, &widget) {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(make) = make.take() {
+            make();
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// "N more unread messages" in the column where the folded unread ones are, the first of them in the column's order:
+/// one click opens them all, and the row goes. Each opens through the same turns as any other body, four at a time.
+fn more_row(column: &gtk::Box, cards: &[Card], folded: &[u64], newest_first: bool) {
+    let mut unfolding: Vec<&Card> = cards.iter().filter(|card| folded.contains(&card.row.id)).collect();
+    // In the column's order.
+    if !newest_first {
+        unfolding.sort_by_key(|card| card.row.time);
+    } else {
+        unfolding.sort_by_key(|card| std::cmp::Reverse(card.row.time));
+    }
+    let Some(first) = unfolding.first().map(|card| card.widget.clone()) else { return };
+    let opens: Vec<Rc<dyn Fn()>> = unfolding.iter().map(|card| Rc::clone(&card.unfold)).collect();
+    let words = if opens.len() == 1 { "1 more unread message".to_owned() } else { format!("{} more unread messages", opens.len()) };
+    let button = gtk::Button::builder().label(words).build();
+    button.add_css_class("flat");
+    button.add_css_class("cera-more-unread");
+    button.update_property(&[gtk::accessible::Property::Description("Opens the unread messages that are folded")]);
+    let column_weak = column.downgrade();
+    button.connect_clicked(move |button| {
+        for open in &opens {
+            open();
+        }
+        if let Some(column) = column_weak.upgrade() {
+            column.remove(button);
+        }
+    });
+    column.insert_child_after(&button, first.prev_sibling().as_ref());
 }
 
 /// Edit… on a scheduled message: asks first, as the message leaves Scheduled for Drafts and is not sent until it is
@@ -986,7 +1184,8 @@ fn edit_scheduled(window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
 /// At most three notices, in DESIGN.md's order: Proton's verdict first, then what expires, then hidden content.
 fn shown_notices(notices: &[Notice]) -> Vec<&Notice> {
     let rank = |notice: &Notice| match notice {
-        Notice::Phishing { .. } | Notice::Spam { .. } | Notice::UnableToDecrypt | Notice::SenderNotAuthenticated => 0,
+        Notice::UnableToDecrypt => -1,
+        Notice::Phishing { .. } | Notice::Spam { .. } | Notice::SenderNotAuthenticated => 0,
         Notice::BlockedSender => 1,
         Notice::Expires(_) | Notice::AutoDeleted(_) | Notice::ScheduledSend(_) | Notice::Snoozed(_) => 2,
         Notice::RemoteContentHidden | Notice::EmbeddedImagesHidden => 3,
@@ -1026,7 +1225,10 @@ fn words(notice: &Notice) -> (String, Option<(&'static str, Change)>) {
             "Remote content is blocked".into(),
             Some(("Load", |showing| Showing { remote_content: Some(true), ..showing })),
         ),
-        Notice::UnableToDecrypt => ("This message could not be decrypted".into(), None),
+        Notice::UnableToDecrypt => (
+            "This message could not be decrypted: Cera does not have the key it was sealed with. What shows is the text as Proton has it.".into(),
+            None,
+        ),
         Notice::SenderNotAuthenticated => ("The sender's address could not be verified".into(), None),
     }
 }
@@ -1149,8 +1351,86 @@ mod tests {
         });
     }
 
+    /// A long thread's unread messages that stay folded are behind one row, where the first of them is in the column;
+    /// pressing it opens each of them and takes the row away.
+    #[test]
+    fn the_folded_unread_ones_are_behind_one_row_that_opens_them_all() {
+        crate::gtk_test::run("the_folded_unread_ones_are_behind_one_row_that_opens_them_all", || {
+            for newest_first in [true, false] {
+                let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let opened: Rc<RefCell<Vec<u64>>> = Rc::default();
+                let mut cards: Vec<Card> = (1..=6)
+                    .map(|id| {
+                        let mut card = plain(id);
+                        let seen = Rc::clone(&opened);
+                        card.unfold = Rc::new(move || seen.borrow_mut().push(id));
+                        card
+                    })
+                    .collect();
+                if newest_first {
+                    cards.reverse();
+                }
+                for card in &cards {
+                    column.append(&card.widget);
+                }
+                more_row(&column, &cards, &[2, 3], newest_first);
+                let shown = children(&column);
+                assert_eq!(shown.len(), 7);
+                let row = shown.iter().find(|child| child.is::<gtk::Button>()).expect("the row").clone();
+                let at = shown.iter().position(|child| *child == row).expect("in the column");
+                // Before the first folded card in the column's order: the oldest one, 2, or the newest one, 3.
+                let next = if newest_first { cards.iter().find(|card| card.row.id == 3) } else { cards.iter().find(|card| card.row.id == 2) };
+                assert_eq!(shown[at + 1], next.expect("a card").widget);
+                assert_eq!(row.downcast_ref::<gtk::Button>().and_then(|button| button.label()).as_deref(), Some("2 more unread messages"));
+                row.downcast_ref::<gtk::Button>().expect("a button").emit_clicked();
+                let mut done = opened.borrow().clone();
+                done.sort_unstable();
+                assert_eq!(done, [2, 3], "each folded unread message opened");
+                assert_eq!(children(&column).len(), 6, "the row went");
+            }
+        });
+    }
+
+    /// The first crash offers Try Again; a second says it did not help and offers nothing.
+    #[test]
+    fn a_body_that_crashed_says_so_with_try_again_once() {
+        assert_eq!(crash_words(Crash::First), ("This message could not be shown.", true));
+        assert!(!crash_words(Crash::Again).1);
+        crate::gtk_test::run("a_body_that_crashed_says_so_with_try_again_once", || {
+            let tried = Rc::new(Cell::new(0));
+            let counted = Rc::clone(&tried);
+            let first = crash_row(Crash::First, move || counted.set(counted.get() + 1));
+            let button = children(&first).into_iter().find_map(|child| child.downcast::<gtk::Button>().ok()).expect("Try Again");
+            assert_eq!(button.label().as_deref(), Some("Try Again"));
+            button.emit_clicked();
+            assert_eq!(tried.get(), 1);
+            let again = crash_row(Crash::Again, || {});
+            assert!(children(&again).iter().all(|child| !child.is::<gtk::Button>()), "a body that crashed twice offers no more");
+        });
+    }
+
+    /// Whether a body gets its web view: within one screen above or below what is seen.
+    #[test]
+    fn a_body_gets_its_web_view_within_one_screen_of_what_is_seen() {
+        // The pane shows 0 to 600 of a long column.
+        assert!(within_reach(100.0, 300.0, 0.0, 600.0), "in the view");
+        assert!(within_reach(1100.0, 300.0, 0.0, 600.0), "one screen below");
+        assert!(!within_reach(1300.0, 300.0, 0.0, 600.0), "further below");
+        assert!(!within_reach(300.0, 200.0, 2000.0, 600.0), "far above");
+        assert!(within_reach(1500.0, 200.0, 2000.0, 600.0), "just above, one screen");
+        assert!(!within_reach(0.0, 100.0, 0.0, 0.0), "no page yet: not laid out");
+    }
+
+    /// An undecryptable body's notice comes first, and says what happened.
+    #[test]
+    fn the_undecryptable_notice_comes_first_in_words() {
+        let notices = [Notice::Spam { auto: true }, Notice::UnableToDecrypt, Notice::RemoteContentHidden];
+        assert_eq!(shown_notices(&notices)[0], &Notice::UnableToDecrypt);
+        assert!(words(&Notice::UnableToDecrypt).0.contains("could not be decrypted"));
+    }
+
     fn plain_from(row: MessageRow) -> Card {
-        Card { marks: Marks::new(&row), widget: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), row }
+        Card { marks: Marks::new(&row), widget: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), row, unfold: Rc::new(|| {}) }
     }
 
     #[test]

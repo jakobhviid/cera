@@ -179,6 +179,33 @@ pub struct BodyView {
     html: Rc<RefCell<Option<String>>>,
     /// The person's text size as a multiplier, shared by clones of this view.
     person: Rc<Cell<f64>>,
+    /// How many times this body's web process crashed on the CPU, and who is told when it does.
+    crashes: Rc<Cell<u8>>,
+    told: Told,
+}
+
+/// Who is told of a crash, if anyone.
+type Told = Rc<RefCell<Option<Rc<dyn Fn(Crash)>>>>;
+
+/// What a body that crashed WebKit on the CPU says: the first time, it can be tried once more; the second time, it
+/// is not shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crash {
+    First,
+    Again,
+}
+
+/// What a web process that crashed is answered with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// It was drawing on the GPU, the likely cause: on the CPU from now on, and the body is loaded again.
+    OnTheCpu,
+    /// It crashed on the CPU: the card says so; `repeated` when this body did before.
+    Say { repeated: bool },
+}
+
+fn after_crash(on_gpu: bool, crashes_on_the_cpu: u8) -> Step {
+    if on_gpu { Step::OnTheCpu } else { Step::Say { repeated: crashes_on_the_cpu > 0 } }
 }
 
 /// What the core said of a body's links: those not to open without asking, and whether the message is suspect.
@@ -284,9 +311,12 @@ impl BodyView {
             }
         });
         // A web process that crashes leaves its body blank. On the GPU, the GPU is the likely cause: the rest of the run
-        // draws on the CPU, and this body is shown again so. On the CPU it is not shown again, so a body that crashes
-        // WebKit cannot do it over and over.
+        // draws on the CPU, and this body is shown again so. On the CPU the card says so, with Try Again once; a body
+        // that crashes WebKit twice is not shown again (`conversation.rs`, `crash_row`).
         let shown = Rc::clone(&html);
+        let crashes: Rc<Cell<u8>> = Rc::default();
+        let told: Told = Rc::default();
+        let (counted, speaking) = (Rc::clone(&crashes), Rc::clone(&told));
         view.connect_web_process_terminated(move |view, reason| {
             if reason != webkit6::WebProcessTerminationReason::Crashed {
                 return;
@@ -295,15 +325,42 @@ impl BodyView {
                 tracing::warn!("a message body's web process crashed: bodies are drawn on the CPU for the rest of the run");
             }
             let Some(settings) = webkit6::prelude::WebViewExt::settings(view) else { return };
-            if settings.hardware_acceleration_policy() == webkit6::HardwareAccelerationPolicy::Never {
-                return;
-            }
-            settings.set_hardware_acceleration_policy(webkit6::HardwareAccelerationPolicy::Never);
-            if let Some(html) = shown.borrow().as_deref() {
-                view.load_html(html, None);
+            let on_gpu = settings.hardware_acceleration_policy() != webkit6::HardwareAccelerationPolicy::Never;
+            match after_crash(on_gpu, counted.get()) {
+                Step::OnTheCpu => {
+                    settings.set_hardware_acceleration_policy(webkit6::HardwareAccelerationPolicy::Never);
+                    if let Some(html) = shown.borrow().as_deref() {
+                        view.load_html(html, None);
+                    }
+                }
+                Step::Say { repeated } => {
+                    counted.set(counted.get().saturating_add(1));
+                    // The message's local ID only, never its content.
+                    tracing::warn!(message, repeated, "a message body's web process crashed on the CPU");
+                    let speak = speaking.borrow().clone();
+                    if let Some(speak) = speak {
+                        speak(if repeated { Crash::Again } else { Crash::First });
+                    }
+                }
             }
         });
-        Self { view, links, html, person }
+        Self { view, links, html, person, crashes, told }
+    }
+
+    /// Who is told when this body's web process crashes on the CPU, in place of any told before.
+    pub fn when_crashed(&self, then: impl Fn(Crash) + 'static) {
+        self.told.replace(Some(Rc::new(then)));
+    }
+
+    /// Loads the body once more, after a crash: a new web process, so no one else's crash is carried over. It holds the
+    /// view weakly, so a handler of the view's own that keeps it is no cycle.
+    pub fn retrier(&self) -> impl Fn() + 'static {
+        let (view, html) = (self.view.downgrade(), Rc::clone(&self.html));
+        move || {
+            if let (Some(view), Some(html)) = (view.upgrade(), html.borrow().as_deref()) {
+                view.load_html(html, None);
+            }
+        }
     }
 
     /// What the core said of the body's links ([`cera_core::bodies::Opened`]), before it is shown.
@@ -323,6 +380,7 @@ impl BodyView {
             }
         }
         self.html.replace(Some(html.clone()));
+        self.crashes.set(0);
         let view = self.view.downgrade();
         when_filtered(move |ready| match ready {
             Ok(()) => {
@@ -513,6 +571,13 @@ fn has_late_pictures(html: &str) -> bool {
     html.contains("cid:") || html.contains("proton-https:") || html.contains("proton-http:")
 }
 
+/// The height to hold for a body whose web view is not made yet (`conversation.rs`, a view is made near the visible part
+/// only): the height it was last measured at in this run, else a guess from the length of its HTML. None for an empty one.
+pub fn reserved_height(user_id: &str, message: u64, html_len: usize, window_height: i32) -> Option<i32> {
+    let known = HEIGHTS.with(|heights| heights.borrow().get(&(user_id.to_owned(), message)).copied());
+    known.or_else(|| guessed_height(html_len, window_height.max(200)))
+}
+
 /// A starting height for a body not measured before, from the length of its HTML: a few lines for a short one, never
 /// more than `cap` (the window's height). None for an empty one.
 fn guessed_height(html_len: usize, cap: i32) -> Option<i32> {
@@ -641,6 +706,26 @@ mod tests {
         let long = guessed_height(2000, 700).expect("a guess");
         assert!(short < long);
         assert_eq!(guessed_height(1_000_000, 500), Some(500));
+    }
+
+    /// A web process that crashes on the GPU moves to the CPU; one that crashes on the CPU says so, and a second crash
+    /// of the same body says it again, with no further try.
+    #[test]
+    fn a_crash_moves_to_the_cpu_and_then_says_so() {
+        assert_eq!(after_crash(true, 0), Step::OnTheCpu);
+        assert_eq!(after_crash(false, 0), Step::Say { repeated: false });
+        assert_eq!(after_crash(false, 1), Step::Say { repeated: true });
+    }
+
+    /// The height held for a body with no view yet is the one it was measured at, else the guess.
+    #[test]
+    fn a_body_with_no_view_yet_holds_its_known_height() {
+        assert_eq!(reserved_height("u", 1, 0, 700), None);
+        let guess = reserved_height("u", 1, 5000, 700).expect("a guess");
+        HEIGHTS.with(|heights| heights.borrow_mut().insert(("u".to_owned(), 1), 1234));
+        assert_eq!(reserved_height("u", 1, 5000, 700), Some(1234));
+        assert_ne!(guess, 1234);
+        assert_eq!(reserved_height("u", 2, 5000, 700), Some(guess));
     }
 
     #[test]

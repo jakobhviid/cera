@@ -151,8 +151,11 @@ impl OpenAccount {
     pub async fn open(&self, id: u64, showing: Showing) -> Result<Opened, MailError> {
         let context = self.context();
         let (from, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+        // A body that cannot be decrypted is shown as the SDK has it (the armoured text, as plain text, escaped by its
+        // transformer) under the `UnableToDecrypt` notice, as Proton's apps do: the person still sees who wrote it and
+        // when, and that it is a key problem. The cause is for the log, never for the window.
         if let Some(error) = &body.decryption_error {
-            return Err(MailError::Sdk(format!("the body could not be decrypted: {error}")));
+            tracing::warn!(message = id, "a message body could not be decrypted: {error}");
         }
         let options = TransformOpts {
             show_block_quote: showing.quote,
