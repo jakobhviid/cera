@@ -1,0 +1,283 @@
+//! The Calendar window's sidebar (DESIGN.md, "The Calendar window"; `docs/design/gnome.md`, 3.3): the mini month,
+//! its days with events dotted and a click going to the day, then each account's calendars (a heading per account
+//! with two or more) grouped as Proton's web calendar groups them, My Calendars, Shared with Me, Subscribed and
+//! Holidays; each row a check in the calendar's colour that shows or hides it (a click, or Space on the row), Ctrl+click
+//! showing only that one. GNOME Calendar's calendar list is a `GtkListBox` with a check per row, as this is.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use cera_calendar::view::Period;
+use cera_core::calendar::{CalendarInfo, CalendarKind};
+use gtk::{gdk, glib};
+use jiff::ToSpan as _;
+use jiff::civil::Date;
+
+use super::style;
+
+/// One account's calendars as the sidebar lists them, each with whether it shows.
+pub struct AccountGroup {
+    pub user_id: String,
+    /// The account's label, with two accounts or more.
+    pub heading: Option<String>,
+    pub calendars: Vec<(CalendarInfo, bool)>,
+}
+
+/// What a calendar's row asks: show or hide it, or (`only`) show it alone.
+pub type Toggle = Rc<dyn Fn(&str, &str, bool)>;
+
+/// What a day or a month chosen in the mini month does.
+type Chosen = RefCell<Option<Rc<dyn Fn(Date)>>>;
+
+struct Day {
+    button: gtk::Button,
+    number: gtk::Label,
+    dot: gtk::Box,
+}
+
+struct Inner {
+    scrolled: gtk::ScrolledWindow,
+    month: gtk::Label,
+    weekdays: Vec<gtk::Label>,
+    days: Vec<Day>,
+    dates: RefCell<Vec<Date>>,
+    shown: RefCell<Option<Date>>,
+    calendars: gtk::Box,
+    /// The calendar whose row last asked for a change, which keeps the focus as the list is drawn again (so Space
+    /// toggles it again), with its row.
+    focused: Rc<RefCell<Option<String>>>,
+    on_day: Chosen,
+    on_month: Chosen,
+}
+
+#[derive(Clone)]
+pub struct Sidebar(Rc<Inner>);
+
+impl Sidebar {
+    pub fn new() -> Self {
+        let month = gtk::Label::builder().hexpand(true).css_classes(["heading"]).build();
+        let previous = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Previous Month").css_classes(["flat", "circular"]).build();
+        let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next Month").css_classes(["flat", "circular"]).build();
+        let bar = gtk::Box::builder().margin_start(6).margin_end(6).build();
+        bar.append(&previous);
+        bar.append(&month);
+        bar.append(&next);
+        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(2).margin_start(6).margin_end(6).build();
+        let weekdays: Vec<gtk::Label> = (0..7)
+            .map(|column| {
+                let label = gtk::Label::builder().css_classes(["caption", "dimmed"]).build();
+                grid.attach(&label, column, 0, 1, 1);
+                label
+            })
+            .collect();
+        let days: Vec<Day> = (0..42)
+            .map(|at| {
+                let number = gtk::Label::new(None);
+                let dot = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["cera-mini-dot", "idle"]).build();
+                let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).valign(gtk::Align::Center).build();
+                content.append(&number);
+                content.append(&dot);
+                let button = gtk::Button::builder().child(&content).css_classes(["flat", "cera-mini-day"]).build();
+                grid.attach(&button, at % 7, 1 + at / 7, 1, 1);
+                Day { button, number, dot }
+            })
+            .collect();
+        let calendars = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(12).margin_bottom(12).build();
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).build();
+        column.append(&bar);
+        column.append(&grid);
+        column.append(&calendars);
+        let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&column).build();
+        let this = Self(Rc::new(Inner {
+            scrolled,
+            month,
+            weekdays,
+            days,
+            dates: RefCell::default(),
+            shown: RefCell::default(),
+            calendars,
+            focused: Rc::default(),
+            on_day: RefCell::default(),
+            on_month: RefCell::default(),
+        }));
+        for (at, day) in this.0.days.iter().enumerate() {
+            let weak = Rc::downgrade(&this.0);
+            day.button.connect_clicked(move |_| {
+                let Some(inner) = weak.upgrade() else { return };
+                let date = inner.dates.borrow().get(at).copied();
+                let on_day = inner.on_day.borrow().clone();
+                if let (Some(date), Some(on_day)) = (date, on_day) {
+                    on_day(date);
+                }
+            });
+        }
+        for (button, months) in [(previous, -1), (next, 1)] {
+            let weak = Rc::downgrade(&this.0);
+            button.connect_clicked(move |_| {
+                let Some(inner) = weak.upgrade() else { return };
+                let shown = *inner.shown.borrow();
+                let on_month = inner.on_month.borrow().clone();
+                if let (Some(shown), Some(on_month)) = (shown, on_month) {
+                    on_month(shown.checked_add(months.months()).unwrap_or(shown));
+                }
+            });
+        }
+        this
+    }
+
+    pub fn widget(&self) -> &gtk::ScrolledWindow {
+        &self.0.scrolled
+    }
+
+    /// What a click on a day of the mini month does.
+    pub fn on_day(&self, chosen: impl Fn(Date) + 'static) {
+        self.0.on_day.replace(Some(Rc::new(chosen)));
+    }
+
+    /// What the mini month's arrows do, given the day a month on or back.
+    pub fn on_month(&self, chosen: impl Fn(Date) + 'static) {
+        self.0.on_month.replace(Some(Rc::new(chosen)));
+    }
+
+    /// Shows the six weeks of `mini`, `selected` and `today` marked.
+    pub fn set_month(&self, mini: &Period, selected: Date, today: Date) {
+        let inner = &self.0;
+        let before = inner.shown.replace(Some(mini.anchor));
+        // Another month's dots are not this one's: none until it is read.
+        if before.is_none_or(|before| (before.year(), before.month()) != (mini.anchor.year(), mini.anchor.month())) {
+            self.set_busy(&[false; 42]);
+        }
+        inner.month.set_label(&mini.anchor.strftime("%B %Y").to_string());
+        for (column, label) in inner.weekdays.iter().enumerate() {
+            let date = mini.day(column as i64);
+            label.set_label(&date.strftime("%a").to_string().chars().take(2).collect::<String>());
+        }
+        let mut dates = Vec::with_capacity(42);
+        for (at, day) in inner.days.iter().enumerate() {
+            let date = mini.day(at as i64);
+            dates.push(date);
+            day.number.set_label(&date.day().to_string());
+            for (class, on) in [("other", date.month() != mini.anchor.month()), ("today", date == today), ("selected", date == selected)] {
+                if on {
+                    day.button.add_css_class(class);
+                } else {
+                    day.button.remove_css_class(class);
+                }
+            }
+            day.button.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B %Y").to_string())]);
+        }
+        inner.dates.replace(dates);
+    }
+
+    /// Dots the days of the mini month with events (one flag per day, in its order).
+    pub fn set_busy(&self, busy: &[bool]) {
+        for (day, busy) in self.0.days.iter().zip(busy) {
+            if *busy {
+                day.dot.remove_css_class("idle");
+            } else {
+                day.dot.add_css_class("idle");
+            }
+        }
+    }
+
+    /// Lists each account's calendars, grouped by kind.
+    pub fn show_calendars(&self, groups: Vec<AccountGroup>, toggle: Toggle) {
+        let column = &self.0.calendars;
+        while let Some(child) = column.first_child() {
+            column.remove(&child);
+        }
+        let focus = self.0.focused.borrow().clone();
+        let mut refocus = None;
+        for group in groups {
+            if let Some(heading) = &group.heading {
+                let label = gtk::Label::builder()
+                    .label(heading)
+                    .xalign(0.0)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .css_classes(["heading"])
+                    .margin_start(12)
+                    .margin_top(12)
+                    .build();
+                column.append(&label);
+            }
+            for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
+                let of_kind: Vec<&(CalendarInfo, bool)> = group.calendars.iter().filter(|(calendar, _)| calendar.kind == kind).collect();
+                if of_kind.is_empty() {
+                    continue;
+                }
+                let title = match kind {
+                    CalendarKind::Mine => "My Calendars",
+                    CalendarKind::Shared => "Shared with Me",
+                    CalendarKind::Subscribed => "Subscribed",
+                    CalendarKind::Holidays => "Holidays",
+                };
+                let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_start(12).margin_top(8).build();
+                column.append(&label);
+                let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).build();
+                list.update_property(&[gtk::accessible::Property::Label(title)]);
+                for (calendar, shown) in of_kind {
+                    let row = row(&group.user_id, calendar, *shown, title, &toggle, &self.0.focused);
+                    if focus.as_deref() == Some(format!("{}/{}", group.user_id, calendar.id).as_str()) {
+                        refocus = Some(row.clone());
+                    }
+                    list.append(&row);
+                }
+                column.append(&list);
+            }
+        }
+        if let Some(row) = refocus {
+            row.grab_focus();
+        }
+    }
+}
+
+/// A calendar's row: its check in its colour, its name, a mark for one shared or subscribed.
+fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle: &Toggle, focused: &Rc<RefCell<Option<String>>>) -> gtk::ListBoxRow {
+    let key = format!("{user_id}/{}", calendar.id);
+    let check = gtk::CheckButton::builder().active(shown).can_focus(false).can_target(false).build();
+    check.add_css_class(&style::class(&calendar.color));
+    let name = gtk::Label::builder().label(&calendar.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    let line = gtk::Box::builder().spacing(8).build();
+    line.append(&check);
+    line.append(&name);
+    let mark = match calendar.kind {
+        CalendarKind::Shared => Some(("avatar-default-symbolic", format!("Shared by {}", calendar.owner))),
+        CalendarKind::Subscribed => Some(("application-rss+xml-symbolic", "Subscribed, read-only".to_owned())),
+        _ => None,
+    };
+    if let Some((icon, words)) = &mark {
+        let image = gtk::Image::builder().icon_name(*icon).css_classes(["dimmed"]).tooltip_text(words).build();
+        line.append(&image);
+    }
+    let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
+    row.set_tooltip_text(Some("Show or hide (Space); show only this calendar (Ctrl+click)"));
+    let spoken = match &mark {
+        Some((_, words)) => format!("{}, {group}, {words}", calendar.name),
+        None => format!("{}, {group}", calendar.name),
+    };
+    row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    row.update_state(&[gtk::accessible::State::Checked(if shown { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
+    {
+        let (toggle, user, id, focused, key) = (Rc::clone(toggle), user_id.to_owned(), calendar.id.clone(), Rc::clone(focused), key.clone());
+        row.connect_activate(move |_| {
+            focused.replace(Some(key.clone()));
+            toggle(&user, &id, false);
+        });
+    }
+    // Ctrl+click shows this calendar alone (Calendar.app's ⌥⌘-click; GNOME has none).
+    let click = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+    {
+        let (toggle, user, id, focused) = (Rc::clone(toggle), user_id.to_owned(), calendar.id.clone(), Rc::clone(focused));
+        click.connect_pressed(move |gesture, _, _, _| {
+            let only = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            focused.replace(Some(key.clone()));
+            let (toggle, user, id) = (Rc::clone(&toggle), user.clone(), id.clone());
+            // After the click is done with the row, which the toggle draws again.
+            glib::idle_add_local_once(move || toggle(&user, &id, only));
+        });
+    }
+    row.add_controller(click);
+    row
+}

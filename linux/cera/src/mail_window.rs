@@ -416,7 +416,7 @@ impl MailWindow {
     fn add_keys(&self, app: &adw::Application) {
         let mut keys: Vec<(String, Vec<&'static str>)> = Vec::new();
         for definition in COMMANDS {
-            let action = format!("win.{}", action_of(definition.name));
+            let action = full_action(definition.name);
             match keys.iter_mut().find(|(known, _)| *known == action) {
                 Some((_, known)) => {
                     for key in definition.linux {
@@ -477,6 +477,9 @@ impl MailWindow {
             return;
         }
         self.read_people();
+        if let Some(model) = self.model.borrow().clone() {
+            crate::calendar::goto::refresh(&model);
+        }
         let Some(selection) = triage::selection(self) else {
             let level = self.go_to_level(None);
             self.goto.open(&self.window, level, text);
@@ -535,6 +538,8 @@ impl MailWindow {
         let people = self.people.borrow().iter().map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
         let mut all: Vec<Row> = place_rows.collect();
         all.extend(people);
+        // Events by title, from every window (rule 3), each opening its actions.
+        all.extend(crate::calendar::goto::event_rows());
         all.extend(move_rows(&moves, Platform::Linux));
         all.extend(labels);
         all.extend(commands::rows(Platform::Linux, &context));
@@ -574,6 +579,7 @@ impl MailWindow {
                 self.with_list(MessageList::focus);
             }
             "person" => return Some(self.person_level(&row.title, rest)),
+            "event" => return crate::calendar::goto::event_level(rest, &self.goto_learned),
             "set" => {
                 if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
                     crate::preferences::show_row(self, id);
@@ -589,7 +595,7 @@ impl MailWindow {
                 "mark-read" => triage::set_mark(self, Act::Read),
                 "mark-unread" => triage::set_mark(self, Act::Unread),
                 name => {
-                    let _ = WidgetExt::activate_action(&self.window, &format!("win.{}", action_of(name)), None);
+                    let _ = WidgetExt::activate_action(&self.window, &full_action(name), None);
                 }
             },
             _ => self.search_for(typed.trim()),
@@ -1430,6 +1436,9 @@ impl MailWindow {
 
     fn set_split(&self, places: &Sidebar, banner: Option<adw::Banner>) {
         let menu = gio::Menu::new();
+        let windows = gio::Menu::new();
+        windows.append(Some("Calendar"), Some("app.calendar"));
+        menu.append_section(None, &windows);
         let writing = gio::Menu::new();
         writing.append(Some("New Message"), Some("win.new-message"));
         menu.append_section(None, &writing);
@@ -1599,10 +1608,17 @@ impl MailWindow {
 /// each in its own direction ([`triage::set_mark`]), while their window actions are the keys' toggles.
 fn action_of(name: &str) -> &str {
     match name {
+        "calendar-window" => "app.calendar",
         "not-spam" => "spam",
         "search-messages" | "search-field" => "search",
         other => other,
     }
+}
+
+/// The action, with its group, for a command of the core's table: the window's, or the app's for the windows.
+fn full_action(name: &str) -> String {
+    let action = action_of(name);
+    if action.contains('.') { action.to_owned() } else { format!("win.{action}") }
 }
 
 /// The conversation's Reply button as Preferences' Default Reply says: that reply on the button, the other and
@@ -1637,7 +1653,7 @@ pub fn waiting(title: &str) -> adw::StatusPage {
 }
 
 /// About Cera, with the non-affiliation notice (DESIGN.md, principle 10).
-fn about(window: &adw::ApplicationWindow) {
+pub fn about(window: &adw::ApplicationWindow) {
     let dialog = adw::AboutDialog::builder()
         .application_name("Cera")
         .application_icon(cera_linux::ICON)

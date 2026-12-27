@@ -285,6 +285,12 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⌘N"),
         ..command("new-message", "New Message", always)
     },
+    Definition {
+        aliases: "events, agenda, week",
+        linux: &["<Control><Alt>2"],
+        mac: Some("⌥⌘2"),
+        ..command("calendar-window", "Go to Calendar", always)
+    },
     Definition { aliases: "sign in, login", ..command("add-account", "Add Account…", always) },
     Definition {
         aliases: "settings, options",

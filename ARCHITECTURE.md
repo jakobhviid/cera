@@ -403,7 +403,8 @@ opened, a week never fetched) pretends to work.
 - **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
   recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
   revision it came from (`shared/quickpick/NOTICE.md`; it keeps Vox Nubis's Rust edition so the copy stays verbatim).
-  The table of commands is `cera_core::commands`; GNOME's accelerators are read from it. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
+  The table of commands is `cera_core::commands` (Mail's) and `cera_core::calendar_commands` (the Calendar window's,
+  each title said as the window stands: "Next Week", "Next Month"); GNOME's accelerators are read from them. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
   carried over by hand.
 - **Move to… and Label As…** take what they offer from the core (`cera_core::pickers`): for the rows selected, the
   folders and the system places a move makes sense to (not the rows' own place; no Inbox or Spam for messages moved

@@ -30,15 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 39 | 0 |
-| Partly | 17 | 0 |
-| Designed | 131 | 164 |
+| Built | 46 | 0 |
+| Partly | 25 | 0 |
+| Designed | 117 | 165 |
 | Not built | 4 | 21 |
 | N/A | 9 | 15 |
 
-Of the 200 rows, 57 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 17 of them
-differ **on purpose** too), 1 **not planned**, 66 more **on purpose**, 6 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 70 are the same on both. No gaps.
+Of the 200 rows, 68 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 21 of them
+differ **on purpose** too), 1 **not planned**, 62 more **on purpose**, 6 for another reason (a check they wait
+on, what Proton cannot give, what is left out on both), and 63 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -59,14 +59,14 @@ on, what Proton cannot give, what is left out on both), and 70 are the same on b
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
 | Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
-| Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
+| Moving between the windows by key, menu, tray and dock | Partly | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac. Not yet: on GNOME Mail and Calendar by Ctrl+Alt+1 and Ctrl+Alt+2, each main menu's first section and Go To ("Go to Calendar", "Go to Mail"), one Calendar window raised when asked for again; Contacts, the tray and the desktop file's actions later; the Mac (M3) |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
-| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); settings found by name, Enter opening Preferences at the row lit (`cera_core::settings_rows`); Calendar's and Contacts' rows later, Forget in Preferences, Privacy and Security; the Mac's in M3 |
+| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); settings found by name, Enter opening Preferences at the row lit (`cera_core::settings_rows`); in the Calendar window its calendars (Hide, Show and Show Only, as each stands), events by title from every window, and its commands from the core's table (`cera_core::calendar_commands`); Contacts' rows later, Forget in Preferences, Privacy and Security; the Mac's in M3 |
 | Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, Move to…, Label As…, filter and sort built on GNOME from the core's table (`cera_core::commands::rows`, only what would do something), with rows selected "Move to <folder>" before "Go to <folder>", "Label As <label>" and "Remove Label <label>", and Star and Unstar, Mark as Read and Unread each in its own direction, both on a mixed selection with how many each changes and the toggle key on the one it does; Reply, Reply All, Forward and Forward as Attachment built on GNOME (one row selected, not in Drafts or Scheduled), opening the inline reply; snooze with Snooze |
 | Go To's message mode (search mail from any window) | Designed | Designed | |
 | A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Partly | Designed | not yet: built in Mail on GNOME (the suggestions under the field on Go To's own list, from the core's `cera_core::finding`: "Search Mail for “…”" first, people as From tokens, With Attachments, dates, accounts, the messages on this computer, Proton's below once typing rests, the states in words; Return's results with the scope "All Mailboxes" or the place shown and a switch between them, "Search All Mailboxes" from No Results, the note on what Proton searches; Escape gives the mailbox back); To, Subject, Label and Folder tokens, Calendar's and Contacts' fields later; on purpose: a `GtkSearchEntry` with chips and a popover over the list on GNOME, the scope an `AdwToggleGroup`; the toolbar's search field with Mail's tokens and scope bar on the Mac |
 | Move to… and Label As… as searchable pickers (most used first, Suggested, New Folder and New Label, Label As or Remove Label per row, a selection across accounts merged by name, Undo) | Built | Designed | not yet: the Mac (M3); the targets, the merge, the counts and the rows are the core's (`cera_core::pickers`, `cera_core::goto`), the labels counted from the store as the list opens; on purpose: Go To's list narrowed to one verb on GNOME, opened by its key or in Go To's place from "Move to…  ›" and "Label As…  ›" |
-| A person's and an event's actions in Go To, a "›" list opened with Enter | Partly | Designed | not yet: a person's in Mail on GNOME (the person at the top, Show Mail, New Message with them in To, Copy Address, most used first, filtered by typing, Escape or Backspace back); Show Contact, Edit Contact and New Event With come with the Contacts and Calendar windows, an event's actions with Calendar; the Mac (M3) |
+| A person's and an event's actions in Go To, a "›" list opened with Enter | Partly | Designed | not yet: a person's in Mail on GNOME (the person at the top, Show Mail, New Message with them in To, Copy Address, most used first, filtered by typing, Escape or Backspace back); an event's from every window on GNOME (the event at the top with its time and calendar, Open, which shows it in the Calendar window with its popover, and Join Meeting when it has a link; Accept, Maybe and Decline with answering in the window); Show Contact, Edit Contact and New Event With come with the Contacts and Calendar windows; the Mac (M3) |
 | The next message selected after a triage action (Next, Previous, Back to the List) | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Mail, Reading, After Archiving or Deleting, the choice the core's (`cera_core::preferences::AfterMove`) |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
@@ -186,21 +186,21 @@ on, what Proton cannot give, what is left out on both), and 70 are the same on b
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Calendar window | Designed | Designed | |
-| Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Designed | Designed | |
-| Show only one calendar | Designed | Designed | on purpose: Ctrl+click on GNOME; Calendar.app's ⌥⌘-click on the Mac |
-| Day, Week (7 or 5 days), Month, Year | Designed | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac |
-| Agenda when narrow | Designed | N/A | on purpose: GNOME Calendar's narrow layout; the Mac has no narrow window |
+| The Calendar window | Partly | Designed | not yet: reading built on GNOME (every open account's calendars merged, followed from Proton within a poll); making and changing events next; the Mac (M3) |
+| Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the calendars grouped per account as the web calendar groups them, a person mark for shared and a feed mark for subscribed, checks remembered on this computer (a calendar not yet chosen shows as Proton's web calendar shows it); a row's menu comes with the calendars' settings |
+| Show only one calendar | Built | Designed | on purpose: Ctrl+click on GNOME (and Go To's Show Only); Calendar.app's ⌥⌘-click on the Mac. Not yet: the Mac (M3) |
+| Day, Week (7 or 5 days), Month, Year | Partly | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac. Not yet: Day, Week of 7 days and Month built on GNOME, with the core's layout; the 5-day week with Calendar's Preferences (Days per Week), Year after (DESIGN.md), the Mac (M3) |
+| Agenda when narrow | Built | N/A | on purpose: GNOME Calendar's narrow layout (at most 700sp, Day stays, the month's days with events and today); the Mac has no narrow window |
 | Search results as a list | Built | Designed | not yet: the Mac (M3); triaged as any list on GNOME |
 | Secondary time zone as a second ruler | Designed | Designed | |
 | Working hours tinted, where Proton has them | Designed | Designed | depends on a check |
-| Now-line | Designed | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac |
-| Pending invitations hatched; declined hidden unless shown | Designed | Designed | |
-| Events waiting offline or refused, marked | Designed | Designed | |
+| Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
+| Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline and declined ones hidden; Show Declined Events with Calendar's Preferences; the Mac (M3) |
+| Events waiting offline or refused, marked | Partly | Designed | not yet: on GNOME an event waiting offline has a clock and says so; one Proton refused with changing events; the Mac (M3) |
 | Drag to make, move, resize, copy | Designed | Designed | |
 | Move a selected event by keys | Designed | Designed | |
 | New Event in natural language, parsed by the core, English and Danish first | Designed | Designed | |
-| Event popover that edits simple fields in place | Designed | Designed | |
+| Event popover that edits simple fields in place | Partly | Designed | not yet: on GNOME read only (title, time with its own zone where it differs, calendar, place, Join, the person's answer, invitees summarised, notes); editing in place with making and changing events; the Mac (M3) |
 | Full event form | Designed | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac |
 | Get Info for a calendar or event | Designed | Designed | on purpose: Calendar Settings… on GNOME; Calendar.app's Get Info (⌘I) on the Mac |
 | Per-event time zones | Designed | Designed | |
@@ -209,7 +209,7 @@ on, what Proton cannot give, what is left out on both), and 70 are the same on b
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
 | Reminders by notification or email | Designed | Designed | |
 | Add Proton Meet Link; automatic links as Proton's setting says | Designed | Designed | |
-| Join Meeting in the popover, notification and tray | Designed | Designed | |
+| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification and the tray later; the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Designed | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac |
 | Share a calendar: people and links, in Proton's words | Designed | Designed | on purpose: a dialog on GNOME; a sheet on the Mac |
 | New calendar, subscribe by URL, holidays | Designed | Designed | |
@@ -220,7 +220,7 @@ on, what Proton cannot give, what is left out on both), and 70 are the same on b
 | Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Designed | Designed | |
 | Reminder notifications: Join, Snooze | Designed | Designed | on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service |
 | Invitation notifications: Accept, Maybe, Decline | Designed | Designed | |
-| Grid accessible by screen reader and keyboard | Designed | Designed | |
+| Grid accessible by screen reader and keyboard | Partly | Designed | not yet: on GNOME each event a button with its title, time, calendar and state, in reading order by Tab, Return opening its popover; not yet heard with a screen reader; the Mac (M3) |
 
 ## Contacts
 

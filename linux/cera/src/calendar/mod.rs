@@ -1,0 +1,965 @@
+//! The Calendar window (DESIGN.md, "The Calendar window"; `docs/design/gnome.md`, 3.3): `AdwOverlaySplitView` with
+//! the sidebar (the mini month, then each account's calendars with their checks) and the grid (Day, Week, Month,
+//! and Agenda in Week's and Month's place at most 700sp), every open account's calendars merged. What is not GTK is
+//! the core's: the period and its title, the layout, the month's "3 more", the agenda's days (`cera_calendar::view`),
+//! the events read from each account's store (`OpenAccount::period`), which calendars show (`calendar::shown`), and
+//! the timer that keeps them current (`calendar::Follower`). Reading only in this part: making and changing events
+//! comes next.
+
+mod canvas;
+pub mod goto;
+mod popover;
+mod sidebar;
+mod style;
+mod views;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_calendar::layout;
+use cera_calendar::recurrence::When;
+use cera_calendar::view::{Period, View, event_of, mini_month};
+use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
+use cera_core::calendar::{CalendarInfo, EventOccurrence, Follower};
+use cera_core::core::{Account, OpenAccount};
+use gtk::{gio, glib};
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+
+use crate::goto::{Before, GoTo, Learned, Level};
+use crate::model::{Model, label};
+use crate::tasks;
+
+pub use style::STYLE;
+
+/// One account's calendars, as the window shows them.
+#[derive(Clone)]
+pub struct Calendars {
+    pub account: Account,
+    pub open: Arc<OpenAccount>,
+    pub calendars: Vec<CalendarInfo>,
+}
+
+/// One occurrence shown, with its calendar and where the layout puts it.
+#[derive(Clone)]
+pub struct Item {
+    pub user_id: String,
+    pub calendar: CalendarInfo,
+    /// Its account's label, with two accounts or more.
+    pub whose: Option<String>,
+    pub occurrence: EventOccurrence,
+    pub laid: layout::Event,
+}
+
+impl Item {
+    /// Its event, the same for every occurrence: its account, calendar and ID.
+    pub fn event_key(&self) -> String {
+        format!("{}/{}/{}", self.user_id, self.occurrence.calendar_id, self.occurrence.event_id)
+    }
+
+    /// This occurrence: its event and when it starts by its rule.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.event_key(), self.laid.start)
+    }
+
+    /// Declined by the person: hidden (DESIGN.md, "Grid"; Show Declined Events comes with Calendar's Preferences).
+    fn declined(&self) -> bool {
+        self.occurrence.invited.is_some_and(|invited| invited.answer == Some(cera_core::invitations::Answer::No))
+    }
+}
+
+/// The window and what it shows; cloning it shares both.
+#[derive(Clone)]
+pub struct CalendarWindow(Rc<Inner>);
+
+pub struct Inner {
+    window: adw::ApplicationWindow,
+    toasts: adw::ToastOverlay,
+    split: adw::OverlaySplitView,
+    content: adw::ToolbarView,
+    /// The view shown, replaced as the period or the events change.
+    shown_view: RefCell<Option<views::Built>>,
+    period_label: gtk::Label,
+    title: adw::WindowTitle,
+    header: adw::HeaderBar,
+    toggle: adw::ToggleGroup,
+    bottom: gtk::CenterBox,
+    sidebar: sidebar::Sidebar,
+    model: RefCell<Option<Rc<Model>>>,
+    accounts: RefCell<Vec<Calendars>>,
+    shown: RefCell<Shown>,
+    /// The view the person chose; narrow, Week and Month show as Agenda.
+    chosen: Cell<View>,
+    anchor: Cell<Date>,
+    /// The month the mini month shows: the anchor's, unless its arrows moved it.
+    mini: Cell<Date>,
+    narrow: Cell<bool>,
+    /// The toggle group is in the bottom bar (at most 1000sp).
+    folded: Cell<bool>,
+    items: RefCell<Vec<Item>>,
+    /// Counts the reads, so an older one's answer is dropped.
+    generation: Cell<u64>,
+    followers: RefCell<Vec<Follower>>,
+    watching: RefCell<Vec<tokio::task::AbortHandle>>,
+    goto: Rc<GoTo>,
+    learned: Rc<Learned>,
+    /// Each occurrence's widget in the view shown, for its popover.
+    buttons: RefCell<HashMap<String, gtk::Widget>>,
+    /// An occurrence to open the popover of once it shows (Go To's Open).
+    open_after: RefCell<Option<(String, Date)>>,
+    /// The next drawing follows a read just done.
+    fresh: Cell<bool>,
+    zone: TimeZone,
+    week_start: Cell<Weekday>,
+    /// The toggle group is being set by the window, not the person.
+    quiet: Cell<bool>,
+    /// The time grid's scroll, kept while the same period is drawn again.
+    scroll: Cell<Option<(Period, f64)>>,
+    /// A read waits for the store to settle after its watch rang.
+    ring_pending: Cell<bool>,
+}
+
+thread_local! {
+    /// The Calendar window while it is open, for Go To's events from the Mail window.
+    static OPEN: RefCell<Option<CalendarWindow>> = const { RefCell::new(None) };
+}
+
+/// The Calendar window, while one is open.
+pub fn open_window() -> Option<CalendarWindow> {
+    OPEN.with(|open| open.borrow().clone())
+}
+
+/// Today in the person's zone.
+pub fn today(zone: &TimeZone) -> Date {
+    jiff::Timestamp::now().to_zoned(zone.clone()).date()
+}
+
+/// The person's zone: the system's, as GNOME's clock shows it.
+pub fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// The locale's first day of the week (`LC_TIME`), as GNOME Calendar reads it; Monday where it cannot be read.
+pub fn locale_week_start() -> Weekday {
+    #[cfg(target_env = "gnu")]
+    {
+        // glibc's `_NL_TIME_WEEK_1STDAY` and `_NL_TIME_FIRST_WEEKDAY`, which the libc crate does not name.
+        const WEEK_1STDAY: libc::nl_item = 0x2_0066;
+        const FIRST_WEEKDAY: libc::nl_item = 0x2_0068;
+        // SAFETY: nl_langinfo reads the C library's locale data, set as GTK started; the first item is a number in the
+        // pointer's place (glibc's union), the second a string whose first byte is a number.
+        let (origin, first) = unsafe {
+            let origin = libc::nl_langinfo(WEEK_1STDAY) as usize as u32;
+            let first = libc::nl_langinfo(FIRST_WEEKDAY);
+            (origin, if first.is_null() { 1 } else { i32::from(*first.cast::<u8>()) })
+        };
+        let week_1stday = match origin {
+            19_971_130 => 0,
+            19_971_201 => 1,
+            _ => return Weekday::Monday,
+        };
+        // Days from Sunday.
+        match (week_1stday + first - 1).rem_euclid(7) {
+            0 => Weekday::Sunday,
+            6 => Weekday::Saturday,
+            _ => Weekday::Monday,
+        }
+    }
+    #[cfg(not(target_env = "gnu"))]
+    Weekday::Monday
+}
+
+impl CalendarWindow {
+    /// The window's widget name, by which a test finds it.
+    pub const NAME: &str = "cera-calendar";
+
+    pub fn new(app: &adw::Application) -> Self {
+        let toasts = adw::ToastOverlay::new();
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("Cera Calendar")
+            .default_width(1100)
+            .default_height(760)
+            .width_request(360)
+            .height_request(294)
+            .content(&toasts)
+            .build();
+        window.set_widget_name(Self::NAME);
+        let zone = zone();
+        let today = today(&zone);
+        let this = Self(Rc::new(Inner {
+            window,
+            toasts,
+            split: adw::OverlaySplitView::builder().min_sidebar_width(240.0).max_sidebar_width(300.0).build(),
+            content: adw::ToolbarView::new(),
+            shown_view: RefCell::default(),
+            period_label: gtk::Label::builder().css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).build(),
+            title: adw::WindowTitle::new("", ""),
+            header: adw::HeaderBar::new(),
+            toggle: adw::ToggleGroup::new(),
+            bottom: gtk::CenterBox::builder().margin_top(6).margin_bottom(6).build(),
+            sidebar: sidebar::Sidebar::new(),
+            model: RefCell::default(),
+            accounts: RefCell::default(),
+            shown: RefCell::new(shown_path().map(|path| Shown::load(&path)).unwrap_or_default()),
+            chosen: Cell::new(View::Week),
+            anchor: Cell::new(today),
+            mini: Cell::new(today),
+            narrow: Cell::new(false),
+            folded: Cell::new(false),
+            items: RefCell::default(),
+            generation: Cell::new(0),
+            followers: RefCell::default(),
+            watching: RefCell::default(),
+            goto: GoTo::new(),
+            learned: Learned::open("goto.json"),
+            buttons: RefCell::default(),
+            open_after: RefCell::default(),
+            fresh: Cell::new(false),
+            zone,
+            week_start: Cell::new(locale_week_start()),
+            quiet: Cell::new(false),
+            scroll: Cell::new(None),
+            ring_pending: Cell::new(false),
+        }));
+        this.build();
+        this.add_actions(app);
+        OPEN.with(|open| open.replace(Some(this.clone())));
+        {
+            let this = this.clone();
+            this.0.window.clone().connect_close_request(move |_| {
+                this.stop_following();
+                OPEN.with(|open| open.replace(None));
+                glib::Propagation::Proceed
+            });
+        }
+        this
+    }
+
+    fn inner(&self) -> &Inner {
+        &self.0
+    }
+
+    pub fn window(&self) -> &adw::ApplicationWindow {
+        &self.0.window
+    }
+
+    pub fn present(&self) {
+        self.0.window.present();
+    }
+
+    /// The window's parts: the sidebar's header and content, the content's header with the period and the views'
+    /// toggle group, the breakpoints.
+    fn build(&self) {
+        let inner = self.inner();
+        let menu = gio::Menu::new();
+        let windows = gio::Menu::new();
+        windows.append(Some("Mail"), Some("app.mail"));
+        menu.append_section(None, &windows);
+        let calendars = gio::Menu::new();
+        calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
+        menu.append_section(None, &calendars);
+        let about = gio::Menu::new();
+        about.append(Some("About Cera"), Some("win.about"));
+        menu.append_section(None, &about);
+        let menu_button =
+            gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build();
+        let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.set_title_widget(Some(&adw::WindowTitle::new("Cera Calendar", "")));
+        sidebar_header.pack_end(&menu_button);
+        let sidebar_toolbar = adw::ToolbarView::new();
+        sidebar_toolbar.add_top_bar(&sidebar_header);
+        sidebar_toolbar.set_content(Some(inner.sidebar.widget()));
+        inner.split.set_sidebar(Some(&sidebar_toolbar));
+        {
+            let this = self.clone();
+            inner.sidebar.on_day(move |date| this.go_to_date(date));
+            let this = self.clone();
+            inner.sidebar.on_month(move |date| {
+                this.inner().mini.set(date);
+                this.read();
+            });
+        }
+
+        let show_sidebar = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Sidebar (F9)").build();
+        inner.split.bind_property("show-sidebar", &show_sidebar, "active").bidirectional().sync_create().build();
+        inner.header.pack_start(&show_sidebar);
+        let today_button = gtk::Button::builder().label("Today").tooltip_text("Today (Ctrl+T)").action_name("win.today").build();
+        inner.header.pack_start(&today_button);
+        let previous = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Previous (Alt+Left)").action_name("win.previous").build();
+        let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next (Alt+Right)").action_name("win.next").build();
+        let arrows = gtk::Box::builder().css_classes(["linked"]).build();
+        arrows.append(&previous);
+        arrows.append(&next);
+        inner.header.pack_start(&arrows);
+        inner.header.pack_start(&inner.period_label);
+        inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
+        self.fill_toggle();
+        inner.header.set_title_widget(Some(&inner.toggle));
+        {
+            let this = self.clone();
+            inner.toggle.connect_active_name_notify(move |toggle| {
+                if this.inner().quiet.get() {
+                    return;
+                }
+                let view = match toggle.active_name().as_deref() {
+                    Some("day") => View::Day,
+                    Some("month") => View::Month,
+                    _ => View::Week,
+                };
+                this.set_view(view);
+            });
+        }
+        inner.content.add_top_bar(&inner.header);
+        inner.content.add_bottom_bar(&inner.bottom);
+        inner.content.set_reveal_bottom_bars(false);
+        inner.content.set_content(Some(&crate::mail_window::waiting("Opening…")));
+        inner.split.set_content(Some(&inner.content));
+        inner.toasts.set_child(Some(&inner.split));
+
+        // Bare keys that a field or list may want are the content's, after them: Home for today, Page Up and Page
+        // Down for the period.
+        let keys = gtk::ShortcutController::new();
+        for (key, action) in [("Home", "win.today"), ("Page_Up", "win.previous"), ("Page_Down", "win.next")] {
+            keys.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(key), Some(gtk::NamedAction::new(action))));
+        }
+        inner.content.add_controller(keys);
+
+        for (condition, narrow, folded) in [("max-width: 1000sp", false, true), ("max-width: 700sp", true, true)] {
+            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
+            for (signal, now) in [("apply", (narrow, folded)), ("unapply", (false, false))] {
+                let this = self.clone();
+                breakpoint.connect_local(signal, false, move |_| {
+                    this.fold(now.0, now.1);
+                    None
+                });
+            }
+            inner.window.add_breakpoint(breakpoint);
+        }
+        // The calendars a window in use shows are asked at the mail loop's pace, the rest more slowly.
+        for property in ["visible", "suspended", "is-active"] {
+            let this = self.clone();
+            inner.window.connect_notify_local(Some(property), move |_, _| this.tell_followers());
+        }
+        // The now-line moves, and the day turns.
+        let weak = Rc::downgrade(&self.0);
+        let mut day = today(&inner.zone);
+        glib::timeout_add_seconds_local(60, move || {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let this = CalendarWindow(inner);
+            let now = today(&this.inner().zone);
+            if now != day {
+                day = now;
+                this.render();
+            } else if let Some(view) = &*this.inner().shown_view.borrow() {
+                view.tick();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// The toggle group's views: Day, Week and Month; narrow, Day and Agenda (Year comes later).
+    fn fill_toggle(&self) {
+        let inner = self.inner();
+        inner.quiet.set(true);
+        inner.toggle.remove_all();
+        let toggles: &[(&str, &str, &str)] = if inner.narrow.get() {
+            &[("day", "Day", "Day (Ctrl+1)"), ("week", "Agenda", "Agenda (Ctrl+2)")]
+        } else {
+            &[("day", "Day", "Day (Ctrl+1)"), ("week", "Week", "Week (Ctrl+2)"), ("month", "Month", "Month (Ctrl+3)")]
+        };
+        for (name, label, tip) in toggles {
+            inner.toggle.add(adw::Toggle::builder().name(*name).label(*label).tooltip(*tip).build());
+        }
+        let active = match self.view() {
+            View::Day => "day",
+            View::Month => "month",
+            View::Week | View::Agenda => "week",
+        };
+        inner.toggle.set_active_name(Some(active));
+        inner.quiet.set(false);
+    }
+
+    /// Folds the window as its breakpoints say: narrow, the agenda in Week's and Month's place; folded, the sidebar
+    /// over the grid and the toggle group in a bottom bar, the period the title.
+    fn fold(&self, narrow: bool, folded: bool) {
+        let inner = self.inner();
+        inner.split.set_collapsed(folded);
+        if inner.folded.replace(folded) != folded {
+            let toggle: &gtk::Widget = inner.toggle.upcast_ref();
+            if folded {
+                inner.header.set_title_widget(Some(&inner.title));
+                inner.bottom.set_center_widget(Some(toggle));
+                inner.period_label.set_visible(false);
+            } else {
+                inner.bottom.set_center_widget(None::<&gtk::Widget>);
+                inner.header.set_title_widget(Some(toggle));
+                inner.period_label.set_visible(true);
+            }
+            inner.content.set_reveal_bottom_bars(folded);
+        }
+        if inner.narrow.replace(narrow) != narrow {
+            self.fill_toggle();
+            self.read();
+        }
+    }
+
+    /// The view shown: the one chosen, or the agenda in Week's and Month's place when narrow.
+    pub fn view(&self) -> View {
+        let inner = self.inner();
+        match inner.chosen.get() {
+            View::Week | View::Month | View::Agenda if inner.narrow.get() => View::Agenda,
+            chosen => chosen,
+        }
+    }
+
+    pub fn period(&self) -> Period {
+        Period::new(self.view(), self.inner().anchor.get(), self.inner().week_start.get(), 7)
+    }
+
+    fn set_view(&self, view: View) {
+        let inner = self.inner();
+        if inner.chosen.replace(view) != view || inner.narrow.get() {
+            self.fill_toggle();
+            self.read();
+        }
+    }
+
+    /// Shows the day `date`, in the view shown; the mini month follows.
+    pub fn go_to_date(&self, date: Date) {
+        self.inner().anchor.set(date);
+        self.inner().mini.set(date);
+        self.read();
+    }
+
+    /// Shows the day `date` in Day.
+    pub fn show_day(&self, date: Date) {
+        self.inner().chosen.set(View::Day);
+        self.fill_toggle();
+        self.go_to_date(date);
+    }
+
+    /// Draws the events read again: the month's room changed.
+    pub fn redraw(&self) {
+        self.render();
+    }
+
+    /// The window's actions and their keys, from the core's table (`cera_core::calendar_commands`).
+    fn add_actions(&self, app: &adw::Application) {
+        let plain = |name: &str, run: fn(&CalendarWindow)| {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
+            self.inner().window.add_action(&action);
+        };
+        plain("today", |this| this.go_to_date(today(&this.inner().zone)));
+        plain("next", |this| this.go_to_date(this.period().step(true)));
+        plain("previous", |this| this.go_to_date(this.period().step(false)));
+        plain("view-day", |this| this.set_view(View::Day));
+        plain("view-week", |this| this.set_view(View::Week));
+        plain("view-month", |this| this.set_view(View::Month));
+        plain("next-view", |this| {
+            let next = match this.view() {
+                View::Day => View::Week,
+                View::Week => View::Month,
+                View::Month | View::Agenda => View::Day,
+            };
+            this.set_view(next);
+        });
+        plain("previous-view", |this| {
+            let previous = match this.view() {
+                View::Day => View::Month,
+                View::Week | View::Agenda => View::Day,
+                View::Month => View::Week,
+            };
+            this.set_view(previous);
+        });
+        plain("sidebar", |this| {
+            let split = &this.inner().split;
+            split.set_show_sidebar(!split.shows_sidebar());
+        });
+        plain("show-all-calendars", |this| this.show_all_calendars());
+        plain("about", |this| crate::mail_window::about(this.window()));
+        plain("go-to", |this| {
+            if this.inner().goto.is_open() {
+                this.inner().goto.close();
+            } else {
+                this.go_to("");
+            }
+        });
+        for definition in cera_core::calendar_commands::COMMANDS {
+            if definition.linux.is_empty() {
+                continue;
+            }
+            let action = if definition.name == "mail-window" { "app.mail".to_owned() } else { format!("win.{}", definition.name) };
+            app.set_accels_for_action(&action, definition.linux);
+        }
+        app.set_accels_for_action("win.next-view", &["<Control>Page_Down"]);
+        app.set_accels_for_action("win.previous-view", &["<Control>Page_Up"]);
+        app.set_accels_for_action("win.go-to", &["<Control>k"]);
+    }
+
+    /// Shows the calendars of `model`'s open accounts: their lists asked for (kept a while by the core), then the
+    /// period read.
+    pub fn show(&self, model: Rc<Model>) {
+        let inner = self.inner();
+        inner.model.replace(Some(Rc::clone(&model)));
+        let open = model.open_accounts();
+        if open.is_empty() {
+            let page = adw::StatusPage::builder()
+                .icon_name("x-office-calendar-symbolic")
+                .title("No Accounts")
+                .description("Sign in to a Proton account from the Mail window.")
+                .build();
+            inner.content.set_content(Some(&page));
+            return;
+        }
+        let this = self.clone();
+        tasks::run(
+            async move {
+                let mut found = Vec::new();
+                let mut week_start = None;
+                for (account, open) in open {
+                    match open.calendars().await {
+                        Ok(calendars) => {
+                            week_start = week_start.or(open.week_start().await);
+                            found.push(Ok(Calendars { account, open, calendars }));
+                        }
+                        Err(error) => found.push(Err((account, error.to_string()))),
+                    }
+                }
+                (found, week_start)
+            },
+            move |(found, week_start)| this.listed(found, week_start),
+        );
+    }
+
+    fn listed(&self, found: Vec<Result<Calendars, (Account, String)>>, week_start: Option<Weekday>) {
+        let inner = self.inner();
+        if let Some(day) = week_start {
+            inner.week_start.set(day);
+        }
+        let mut accounts = Vec::new();
+        for result in found {
+            match result {
+                Ok(calendars) => accounts.push(calendars),
+                Err((account, error)) => self.toast(&format!("The calendars of {} could not be read: {error}", label(&account))),
+            }
+        }
+        self.stop_following();
+        for calendars in &accounts {
+            let ids = calendars.calendars.iter().map(|calendar| calendar.id.clone()).collect();
+            inner.followers.borrow_mut().push(Follower::start(Arc::clone(&calendars.open), ids, tasks::runtime().handle()));
+            self.watch(Arc::clone(&calendars.open));
+        }
+        inner.accounts.replace(accounts);
+        // Go To's events, read in the background, so its first opening here finds them.
+        if let Some(model) = inner.model.borrow().clone() {
+            goto::refresh(&model);
+        }
+        self.show_sidebar();
+        self.tell_followers();
+        self.read();
+    }
+
+    /// Reads the period again whenever the account's store of events changes (a poll, a change), a moment after the
+    /// last ring, so a burst reads once.
+    fn watch(&self, open: Arc<OpenAccount>) {
+        let (sender, receiver) = async_channel::unbounded::<()>();
+        let task = tasks::runtime().spawn(async move {
+            let Ok(watch) = open.watch_calendar_store().await else { return };
+            while watch.next().await.is_ok() {
+                if sender.send(()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.inner().watching.borrow_mut().push(task.abort_handle());
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(async move {
+            while receiver.recv().await.is_ok() {
+                let Some(inner) = weak.upgrade() else { break };
+                let this = CalendarWindow(inner);
+                if this.inner().ring_pending.replace(true) {
+                    continue;
+                }
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    this.inner().ring_pending.set(false);
+                    this.read();
+                });
+            }
+        });
+    }
+
+    fn stop_following(&self) {
+        self.inner().followers.borrow_mut().clear();
+        for task in self.inner().watching.borrow_mut().drain(..) {
+            task.abort();
+        }
+    }
+
+    /// Tells each account's follower which of its calendars show and whether the window is in use.
+    fn tell_followers(&self) {
+        let inner = self.inner();
+        let window = &inner.window;
+        let in_use = window.is_visible() && !window.is_suspended();
+        let shown = inner.shown.borrow();
+        for (calendars, follower) in inner.accounts.borrow().iter().zip(inner.followers.borrow().iter()) {
+            let ids = calendars
+                .calendars
+                .iter()
+                .filter(|calendar| shown.is_shown(&calendars.account.user_id, calendar))
+                .map(|calendar| calendar.id.clone())
+                .collect();
+            follower.show(ids, in_use);
+        }
+    }
+
+    fn show_sidebar(&self) {
+        let inner = self.inner();
+        let accounts = inner.accounts.borrow();
+        let shown = inner.shown.borrow();
+        let several = accounts.len() > 1;
+        let groups: Vec<sidebar::AccountGroup> = accounts
+            .iter()
+            .map(|calendars| sidebar::AccountGroup {
+                user_id: calendars.account.user_id.clone(),
+                heading: several.then(|| label(&calendars.account)),
+                calendars: calendars
+                    .calendars
+                    .iter()
+                    .map(|calendar| (calendar.clone(), shown.is_shown(&calendars.account.user_id, calendar)))
+                    .collect(),
+            })
+            .collect();
+        drop((accounts, shown));
+        let this = self.clone();
+        inner.sidebar.show_calendars(
+            groups,
+            Rc::new(move |user_id: &str, calendar_id: &str, only: bool| this.toggle_calendar(user_id, calendar_id, only)),
+        );
+    }
+
+    /// Every calendar of every account, as keys.
+    fn all_calendars(&self) -> Vec<(String, String)> {
+        self.inner()
+            .accounts
+            .borrow()
+            .iter()
+            .flat_map(|calendars| calendars.calendars.iter().map(|calendar| (calendars.account.user_id.clone(), calendar.id.clone())))
+            .collect()
+    }
+
+    /// Shows or hides a calendar, or with `only` shows it alone; kept on this computer.
+    pub fn toggle_calendar(&self, user_id: &str, calendar_id: &str, only: bool) {
+        {
+            let inner = self.inner();
+            let mut shown = inner.shown.borrow_mut();
+            if only {
+                shown.show_only(&self.all_calendars(), (user_id, calendar_id));
+            } else {
+                let calendar = inner
+                    .accounts
+                    .borrow()
+                    .iter()
+                    .filter(|calendars| calendars.account.user_id == user_id)
+                    .flat_map(|calendars| calendars.calendars.clone())
+                    .find(|calendar| calendar.id == calendar_id);
+                if let Some(calendar) = calendar {
+                    let now = !shown.is_shown(user_id, &calendar);
+                    shown.set(user_id, calendar_id, now);
+                }
+            }
+        }
+        self.calendars_changed();
+    }
+
+    fn set_calendar(&self, user_id: &str, calendar_id: &str, shown: bool) {
+        self.inner().shown.borrow_mut().set(user_id, calendar_id, shown);
+        self.calendars_changed();
+    }
+
+    fn show_all_calendars(&self) {
+        let all = self.all_calendars();
+        self.inner().shown.borrow_mut().show_all(&all);
+        self.calendars_changed();
+    }
+
+    fn calendars_changed(&self) {
+        if let Some(path) = shown_path()
+            && let Err(error) = self.inner().shown.borrow().save(&path)
+        {
+            glib::g_warning!("cera", "Cera could not keep which calendars show: {error}");
+        }
+        self.show_sidebar();
+        self.tell_followers();
+        self.read();
+    }
+
+    /// How many calendars are hidden.
+    fn hidden(&self) -> usize {
+        let inner = self.inner();
+        let shown = inner.shown.borrow();
+        inner
+            .accounts
+            .borrow()
+            .iter()
+            .map(|calendars| calendars.calendars.iter().filter(|calendar| !shown.is_shown(&calendars.account.user_id, calendar)).count())
+            .sum()
+    }
+
+    /// Reads the period shown and the mini month's weeks from each account's store (Proton asked only for weeks not
+    /// kept), then draws them. An older read's answer is dropped.
+    pub fn read(&self) {
+        let inner = self.inner();
+        let period = self.period();
+        let mini = mini_month(inner.mini.get(), inner.week_start.get());
+        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone));
+        self.render_header(&period);
+        let first = period.first.min(mini.first);
+        let last = period.last().max(mini.last());
+        let zone = inner.zone.clone();
+        let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().unwrap_or(last).to_zoned(zone.clone())) else { return };
+        let generation = inner.generation.get() + 1;
+        inner.generation.set(generation);
+        let shown = inner.shown.borrow().clone();
+        let several = inner.accounts.borrow().len() > 1;
+        let reading: Vec<(Calendars, Vec<CalendarInfo>)> = inner
+            .accounts
+            .borrow()
+            .iter()
+            .map(|calendars| {
+                let visible = calendars.calendars.iter().filter(|calendar| shown.is_shown(&calendars.account.user_id, calendar)).cloned().collect();
+                (calendars.clone(), visible)
+            })
+            .collect();
+        let this = self.clone();
+        tasks::run(
+            async move {
+                let mut items = Vec::new();
+                let mut problems = Vec::new();
+                for (calendars, visible) in reading {
+                    if visible.is_empty() {
+                        continue;
+                    }
+                    match calendars.open.period(&visible, &from, &to).await {
+                        Ok(found) => {
+                            for occurrence in found {
+                                let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
+                                let laid = event_of(&occurrence.occurrence.when, &zone);
+                                items.push(Item {
+                                    user_id: calendars.account.user_id.clone(),
+                                    calendar,
+                                    whose: several.then(|| label(&calendars.account)),
+                                    occurrence,
+                                    laid,
+                                });
+                            }
+                        }
+                        Err(error) => problems.push(format!("The calendars of {} could not be read: {error}", label(&calendars.account))),
+                    }
+                }
+                (items, problems)
+            },
+            move |(items, problems): (Vec<Item>, Vec<String>)| {
+                if this.inner().generation.get() != generation {
+                    return;
+                }
+                for problem in problems {
+                    this.toast(&problem);
+                }
+                let items: Vec<Item> = items.into_iter().filter(|item| !item.declined()).collect();
+                goto::seen(&items);
+                this.inner().items.replace(items);
+                this.inner().fresh.set(true);
+                this.render();
+            },
+        );
+    }
+
+    fn render_header(&self, period: &Period) {
+        let inner = self.inner();
+        let title = period.title();
+        inner.period_label.set_label(&title);
+        inner.title.set_title(&title);
+        let enable = |name: &str, on: bool| {
+            if let Some(action) = inner.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(on);
+            }
+        };
+        enable("today", !period.contains(today(&inner.zone)));
+        enable("show-all-calendars", self.hidden() > 0);
+    }
+
+    /// Draws the period with the events read.
+    fn render(&self) {
+        let inner = self.inner();
+        let period = self.period();
+        self.render_header(&period);
+        let items = inner.items.borrow().clone();
+        let today = today(&inner.zone);
+        // The mini month's dots: the days with an event.
+        let mini = mini_month(inner.mini.get(), inner.week_start.get());
+        let events: Vec<layout::Event> = items.iter().map(|item| item.laid).collect();
+        inner.sidebar.set_busy(&cera_calendar::view::busy_days(&events, &mini));
+        let in_period: Vec<Item> = items.into_iter().filter(|item| touches_period(item, &period)).collect();
+        // The time grid's scroll is kept while the same period is drawn again.
+        let kept = inner.shown_view.borrow().as_ref().and_then(|view| view.scroll.as_ref().map(gtk::Adjustment::value));
+        let keep = match (inner.scroll.get(), kept) {
+            (Some((before, _)), Some(value)) if before == period => Some(value),
+            _ => None,
+        };
+        let built = views::build(self, &period, &in_period, today, keep);
+        inner.scroll.set(Some((period, keep.unwrap_or(-1.0))));
+        inner.content.set_content(Some(&built.widget));
+        inner.buttons.replace(built.buttons.clone());
+        inner.shown_view.replace(Some(built));
+        // Go To's Open, once the period it asked for is read: the occurrence's popover, or in Month, where it may be
+        // among a day's "3 more", its day.
+        if !inner.fresh.replace(false) {
+            return;
+        }
+        let Some((key, date)) = inner.open_after.take() else { return };
+        let button = inner.buttons.borrow().get(&key).cloned();
+        let item = inner.items.borrow().iter().find(|item| item.key() == key).cloned();
+        match (button, item) {
+            (Some(button), Some(item)) => {
+                let this = self.clone();
+                // Once the view has its size, so the popover points at the event.
+                button.add_tick_callback(move |button, _| {
+                    button.grab_focus();
+                    popover::show(&this, &item, button);
+                    glib::ControlFlow::Break
+                });
+            }
+            (None, Some(_)) if period.view == View::Month => {
+                inner.open_after.replace(Some((key, date)));
+                self.show_day(date);
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the popover of `item` (an event's occurrence), at its widget.
+    pub fn open_item(&self, item: &Item, at: &gtk::Widget) {
+        popover::show(self, item, at);
+    }
+
+    /// Shows the occurrence `key` (an event's and its start, `Item::key`) on `date`, its popover open: Go To's Open.
+    pub fn open_occurrence(&self, key: &str, date: Date) {
+        self.present();
+        self.inner().open_after.replace(Some((key.to_owned(), date)));
+        if !self.period().contains(date) {
+            self.inner().anchor.set(date);
+            self.inner().mini.set(date);
+        }
+        if self.inner().accounts.borrow().is_empty() {
+            // Read once the calendars are listed.
+            return;
+        }
+        self.read();
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.inner().toasts.add_toast(adw::Toast::new(text));
+    }
+
+    pub fn zone_of(&self) -> TimeZone {
+        self.inner().zone.clone()
+    }
+
+    /// Go To over the window (DESIGN.md, "What Go To is for, and its rules"): the calendars, shown or hidden; the
+    /// events found by title, each opening its actions; the commands that apply.
+    pub fn go_to(&self, text: &str) {
+        if !text.is_empty() && self.inner().goto.type_in(text) {
+            return;
+        }
+        let inner = self.inner();
+        if let Some(model) = inner.model.borrow().clone() {
+            goto::refresh(&model);
+        }
+        let shown = inner.shown.borrow();
+        let several = inner.accounts.borrow().len() > 1;
+        let places: Vec<cera_core::goto::CalendarPlace> = inner
+            .accounts
+            .borrow()
+            .iter()
+            .flat_map(|calendars| {
+                calendars.calendars.iter().map(|calendar| cera_core::goto::CalendarPlace {
+                    key: format!("{}/{}", calendars.account.user_id, calendar.id),
+                    name: calendar.name.clone(),
+                    whose: several.then(|| label(&calendars.account)),
+                    shown: shown.is_shown(&calendars.account.user_id, calendar),
+                })
+            })
+            .collect();
+        drop(shown);
+        let context = cera_core::calendar_commands::Context {
+            view: self.view(),
+            narrow: inner.narrow.get(),
+            today_shown: self.period().contains(today(&inner.zone)),
+            sidebar: inner.split.shows_sidebar(),
+            hidden: self.hidden(),
+        };
+        let mut rows = cera_core::goto::calendar_rows(&places);
+        rows.extend(goto::event_rows());
+        rows.extend(cera_core::calendar_commands::rows(cera_core::commands::Platform::Linux, &context));
+        let this = self.clone();
+        let level = Level {
+            title: "Go To".to_owned(),
+            placeholder: "Go to a calendar, an event or a command".to_owned(),
+            header: None,
+            rows,
+            before: Before::Places(12),
+            create: None,
+            search: None,
+            suggest: false,
+            learned: Rc::clone(&inner.learned),
+            act: Rc::new(move |row, _| this.picked(row)),
+        };
+        inner.goto.open(&inner.window, level, text);
+    }
+
+    fn picked(&self, row: &cera_core::goto::Row) -> Option<Level> {
+        let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
+        let calendar = || rest.split_once('/').map(|(user, calendar)| (user.to_owned(), calendar.to_owned()));
+        match kind {
+            "calendar-show" | "calendar-hide" => {
+                if let Some((user, calendar)) = calendar() {
+                    self.set_calendar(&user, &calendar, kind == "calendar-show");
+                }
+            }
+            "calendar-only" => {
+                if let Some((user, calendar)) = calendar() {
+                    self.toggle_calendar(&user, &calendar, true);
+                }
+            }
+            "event" => return goto::event_level(rest, &self.inner().learned),
+            "cmd" if rest == "mail-window" => {
+                let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
+            }
+            "cmd" => {
+                let _ = WidgetExt::activate_action(&self.inner().window, &format!("win.{rest}"), None);
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Whether `item` shows in `period`.
+fn touches_period(item: &Item, period: &Period) -> bool {
+    let first = cera_calendar::view::start_of(period.first);
+    let end = cera_calendar::view::start_of(period.last()) + layout::MINUTES_PER_DAY;
+    match item.occurrence.occurrence.when {
+        When::AllDay { .. } => item.laid.start < end && item.laid.end >= first,
+        When::Timed { .. } => item.laid.start < end && (item.laid.end > first || item.laid.start >= first),
+    }
+}
+
+fn shown_path() -> Option<std::path::PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data.join(SHOWN_FILE))
+}

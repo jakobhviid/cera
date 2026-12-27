@@ -2,6 +2,7 @@
 
 mod application;
 mod body_view;
+mod calendar;
 mod clock;
 mod composer;
 mod conversation;

@@ -621,6 +621,7 @@ name = "cera"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "cera-calendar",
  "cera-core",
  "cera-linux",
  "gtk4",

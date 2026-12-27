@@ -6,6 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::calendar::CalendarWindow;
 use crate::mail_window::MailWindow;
 use crate::model::Model;
 
@@ -15,6 +16,7 @@ use crate::model::Model;
 struct Held {
     model: RefCell<Option<Rc<Model>>>,
     mail: RefCell<Option<MailWindow>>,
+    calendar: RefCell<Option<CalendarWindow>>,
 }
 
 thread_local! {
@@ -64,7 +66,15 @@ pub fn run() -> glib::ExitCode {
             move |app: &adw::Application, _, _| present_mail(app, &held)
         })
         .build();
-    app.add_action_entries([mail]);
+    let calendar = gio::ActionEntry::builder("calendar")
+        .activate({
+            let held = Rc::clone(&held);
+            move |app: &adw::Application, _, _| present_calendar(app, &held)
+        })
+        .build();
+    app.add_action_entries([mail, calendar]);
+    app.set_accels_for_action("app.mail", &["<Control><Alt>1"]);
+    app.set_accels_for_action("app.calendar", &["<Control><Alt>2"]);
     app.connect_activate(move |app| present_mail(app, &held));
     app.run()
 }
@@ -113,15 +123,47 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                         let (Some(held), Some(model)) = (showing.upgrade(), weak.upgrade()) else { return };
                         let window = held.mail.borrow().clone();
                         if let Some(window) = window {
-                            window.show(model);
+                            window.show(Rc::clone(&model));
+                        }
+                        let calendar = held.calendar.borrow().clone();
+                        if let Some(calendar) = calendar {
+                            calendar.show(model);
                         }
                     });
                     held.model.replace(Some(Rc::clone(&model)));
+                    let calendar = held.calendar.borrow().clone();
+                    if let Some(calendar) = calendar {
+                        calendar.show(Rc::clone(&model));
+                    }
                     window.show(model);
                 }
                 Err(problem) => window.cannot_open(&problem),
             });
         }
+    }
+}
+
+/// Shows the Calendar window, opening it (and the core, the first time) if it is not open: one, raised when asked
+/// for again (DESIGN.md, "The three windows").
+fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
+    if let Some(window) = held.calendar.borrow().as_ref() {
+        window.present();
+        return;
+    }
+    let window = CalendarWindow::new(app);
+    held.calendar.replace(Some(window.clone()));
+    let closing = Rc::downgrade(held);
+    window.window().connect_close_request(move |_| {
+        if let Some(held) = closing.upgrade() {
+            held.calendar.replace(None);
+        }
+        glib::Propagation::Proceed
+    });
+    window.present();
+    let known = held.model.borrow().clone();
+    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
+    if let Some(model) = known {
+        window.show(model);
     }
 }
 
@@ -179,7 +221,7 @@ list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 
 
 fn style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(STYLE);
+    provider.load_from_string(&format!("{STYLE}{}", crate::calendar::STYLE));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

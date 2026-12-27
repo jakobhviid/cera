@@ -65,7 +65,7 @@ means no key on purpose.
 | Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
-| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | unverified |
+| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail and Calendar (VM, 2026-12-27) |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified (GNOME on the VM, 2026-12-27) |
 | Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu | verified |
@@ -73,7 +73,7 @@ means no key on purpose.
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
 | Quit | Ctrl+Q | ⌘Q | both HIGs | verified |
 | Undo, Redo | Ctrl+Z, Ctrl+Shift+Z | ⌘Z, ⇧⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
-| Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed) | verified |
+| Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). In Calendar on GNOME built; Mail's sidebar toggle has no key yet | verified |
 | Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar | Mac verified |
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs | verified |
@@ -171,13 +171,13 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
 | New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app | verified |
-| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here | Mac verified |
-| Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar | GNOME verified |
-| Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app | verified |
+| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda; Ctrl+4 waits for Year | Mac verified; GNOME's Ctrl+1 to Ctrl+3 on the VM (2026-12-27) |
+| Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar | GNOME verified (built 2026-12-27) |
+| Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app. Home is the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Go to Date… | Ctrl+Shift+T | ⇧⌘T | Calendar.app; GNOME the Mac's | Mac verified |
-| Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app | verified |
+| Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app. Page Up and Down are the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Select next, previous event | Tab, Shift+Tab; arrows | Tab, ⇧Tab; arrows | Calendar.app | Mac verified |
-| Open the event's popover | Return | Return | DESIGN.md | unverified |
+| Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by Tab | GNOME verified (VM, 2026-12-27) |
 | Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's | Mac verified |
 | Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app | verified |
 | Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
@@ -193,7 +193,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key | unverified |
 | Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea | GNOME verified |
-| Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified |
+| Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified; GNOME on the VM (2026-12-27) |
 | Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger | verified |
 | Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app | verified |
 

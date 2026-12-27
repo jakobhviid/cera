@@ -16,9 +16,10 @@ with To Me and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
 attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
-settings and each account's at Proton, found by name in Go To).
+settings and each account's at Proton, found by name in Go To); the Calendar window's first part, seeing the calendars
+(below, M2).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows and packaging beyond the Linux
+Mac app, making and changing events in the Calendar window, the Contacts window and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -32,9 +33,11 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
-2. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
-   and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
-   rule 3).
+2. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
+   part, seeing the calendars, is built (below, M2); next making and changing events (DESIGN.md, "Making and changing
+   events": the popover editing in place, the form, New Event's one-line field, dragging, Delete), with them answering
+   invitations (Accept, Maybe, Decline in the popover and in an event's "›" list) and the Invitations row. With
+   Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New Event With.
 3. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
@@ -716,6 +719,29 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (General with the tray, Notifications, Calendar, Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.
+- **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,
+  "The Calendar window", "Built on GNOME"): `app.calendar` (Ctrl+Alt+2, the main menu, Go To), one window over every
+  open account's calendars; the sidebar's mini month (a dot on each day with events, a day going there, its arrows
+  moving it alone) and the calendars per account grouped as the web calendar groups them, each a check in its colour
+  that shows or hides it (a click, Space on the row; Ctrl+click and Go To's Show Only for that one alone), kept on this
+  computer (`cera_core::calendar::shown`); the header with Today, ‹ ›, the period, and Day, Week and Month in a toggle
+  group moving to a bottom bar at most 1000sp; Day and Week with the all-day row, the time grid with overlapping events
+  side by side, the now-line in the accent colour and the working day in sight; Month with each day's events and its
+  "3 more"; Agenda in Week's and Month's place at most 700sp; the popover, read only, with Join; Go To's calendars,
+  events by title from every window (Open, Join Meeting) and the window's commands. What is not GTK is the core's:
+  the period, its title and steps, the layout, the month's rows, the agenda's days and the mini month's dots
+  (`cera_calendar::view`), the meeting link (`cera_calendar::links`), a period over several calendars with who is
+  invited and what waits offline (`OpenAccount::period`), the calendars' kinds, and the timer that keeps them current
+  (`calendar::Follower`); unit-tested and tested against the fake Proton (the kinds and the list kept, the person's
+  answer by the calendar's address, the link, a long range asked in parts and once for two readers, what waits
+  marked). Checked on the GNOME VM with both lab accounts: each view, overlapping events of two accounts, a repeating
+  and an all-day event, the mini month, hiding a calendar, Space and Ctrl+click, the narrow Agenda, the popover, Go
+  To's event row and its "›" list from the Calendar and the Mail window, the keys, and an event made with `cera-dev`
+  showing within a poll and gone again when deleted. Left: making and changing events (above, "Next"); answering
+  invitations and the Invitations row; the 5-day week and Show Declined Events with Calendar's Preferences page; the
+  secondary time zone and working hours; Year; Search; a calendar row's menu (Show Only This Calendar, Calendar
+  Settings…, Share…, Export…, Delete Calendar…); one Proton refused marked; the calendars' list followed from the
+  account's event loop rather than looked at again after five minutes; hearing the grid with a screen reader; the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

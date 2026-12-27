@@ -691,6 +691,24 @@ dragging mail in.
   now-line in the accent colour. Invitations as a sidebar row under the mini month.
 - **On the Mac:** Calendar.app's toolbar (segmented control, ‹ Today ›, search field); Invitations as a toolbar button
   (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
+- **Built on GNOME (2026-12-27), reading only:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
+  section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
+  open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them ("Week 4,
+  January 2027", "Monday 25 January 2027"), Day, Week and Month as the toggle group in the centre; at most 1000sp the
+  sidebar overlays and the toggle group moves to a bottom bar with the period as the title; at most 700sp Agenda takes
+  Week's and Month's place (the month's days with events, and today), Day staying. Year waits, as above. A week has 7
+  days from the person's week start (Proton's setting, else the locale's); 5 days come with Days per Week. The mini
+  month's day goes to that day in the view shown, as Calendar.app's and GNOME Calendar's do, and its arrows move it
+  alone; a day's head in Week, a day's number in Month and "3 more" open that day in Day. The calendars' checks are
+  kept on this computer, a calendar not yet chosen showing as Proton's web calendar shows it (decided by the
+  coordinator's agent, 2026-12-27, for the maintainer to confirm: Proton keeps a `Display` per calendar, which the web
+  calendar's own checks write). Times in the desktop's clock format and the system's zone. An event is its calendar's
+  light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
+  one hidden, one waiting offline with a clock. The popover reads only; its editing comes with making and changing
+  events. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
+  is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
+  Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
+  where Preferences belongs for now.
 
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or
@@ -1032,7 +1050,7 @@ what Enter will do, without remembering anything done earlier in the list?**
 2. **A row shows what Enter does.** No mark: Enter does it now ("Archive", "Go to Inbox", "Move to Receipts"). A title
    ending in "…": Enter opens a window that asks for more ("Snooze Until Custom…", "New Folder…"). A "›" at the row's
    end: Enter opens a list in the same place ("Move to…  ›" opens the folders; a person's row opens their actions).
-   Its kind (Mailbox, Folder, Label, Person, Event, Message, Command, Setting; Search on the last row, New on a
+   Its kind (Mailbox, Folder, Label, Person, Event, Calendar, Message, Command, Setting; Search on the last row, New on a
    creation row, Filter on a search token in the search field's suggestions) is dim at the end, with its key.
 3. **An object with one act people want most acts on Enter:** a place goes there, a command does itself, a message
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
@@ -1042,8 +1060,9 @@ what Enter will do, without remembering anything done earlier in the list?**
    Copy Address (the window's own act first before anything is learned: Show Mail in Mail, Show Contact in
    Contacts). Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
    matches are few; a mail account's contacts run to thousands, so Cera keeps no verb rows on people and opens their
-   actions instead (maintainer, 2026-12-27). An event's: Open, Join (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
-   Mail, Email Attendees, Duplicate. At most about seven each; a new one is added here first.
+   actions instead (maintainer, 2026-12-27). An event's: Open, Join Meeting (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
+   Mail, Email Attendees, Duplicate; one row per event, its next occurrence (or its last, all past) with its time and
+   calendar, and Open shows it in the Calendar window with its popover. At most about seven each; a new one is added here first.
 4. **Verbs on the selection are rows.** With mail selected, typing a folder's name gives "Move to Receipts" above
    "Go to Receipts", and a label's "Label As Travel"; with an event selected in Calendar, "Accept", "Move to Work";
    with a message selected, "New Event from Message". Commands that need a selection do not show without one.
