@@ -636,6 +636,14 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   `sender-icons/` (a month, absences too) and `senders/<hash of the account>/known.json`. A look-up asks Proton at most
   twice at once, and one domain only once at a time. The window keeps what it drew for the process; "no picture" is
   asked again after ten minutes, in case Cera was offline.
+- **A lookalike is judged from the store alone** (`cera_core::senders::lookalike`, DESIGN.md, "Sender pictures",
+  rule 3; the reasons in `docs/design/review-lookalikes.md`): a pure function of the domain and the person's known
+  domains (contacts' organisations, domains found known, those with Proton's logo), never a list of popular sites, so
+  a common word is a target only where the person knows a domain by it, and its rules are kept to prior work's
+  (Chromium's lengths and keywords, UTS #39's letters). It never fetches. A sender with no domain check is judged
+  from what is kept; a suspect message (for its links) asks Proton whether the person knows the domain only after
+  the store found a lookalike, so an ordinary sender costs no request. Letters are read with accents dropped by
+  `unicode-normalization` (already in the lock, through `quickpick`), not a table of our own.
 - **Links are judged by the core** (`cera_core::links`): opening a body reads its links and their visible text from
   the cleaned HTML and gives the window a warning for each one not to open without asking, and whether the
   message itself is suspect. The window opens every other link in the person's browser on the click.

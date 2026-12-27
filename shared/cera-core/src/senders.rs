@@ -101,8 +101,9 @@ pub struct SenderPicture {
     /// The picture's bytes (PNG, JPEG, ICO and the like); none for [`Source::Initials`].
     pub image: Option<Vec<u8>>,
     pub source: Source,
-    /// The domain the sender's looks like but is not, for "This looks like paypal.com, but is not." (rule 3).
-    pub lookalike: Option<String>,
+    /// The known domain the sender's looks like but is not, and how, for "This looks like paypal.com, but is not."
+    /// (rule 3).
+    pub lookalike: Option<Lookalike>,
 }
 
 impl SenderPicture {
@@ -162,45 +163,50 @@ pub fn authenticated(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -
         || (is_proton && flags.contains(MessageFlags::PROTON))
 }
 
-/// The label an organisation's domain is named by: `paypal` of `paypal.co.uk`.
-fn name_of(org: &str) -> &str {
-    let suffix = psl::suffix_str(org).unwrap_or_default();
-    org.strip_suffix(suffix).map_or(org, |rest| rest.trim_end_matches('.'))
+/// A letter for the letter it passes for, beyond what dropping accents does: the confusables of Unicode's UTS #39
+/// (confusables.txt) that pass for a Latin letter or digit, from Cyrillic, Greek, Armenian and Latin's own odd
+/// letters, and Chromium's additions to them (`skeleton_generator.cc`, `transliterator.cc`: `ӏ`, `ı`, `ł`, `н`, `в`,
+/// `ь`). Digits read as the letters they stand for (`1` as `l` and `0` as `o`, as confusables.txt has them; `3` and
+/// `5` as `e` and `s`, as people write them).
+fn prototype(c: char) -> char {
+    match c {
+        '0' | 'о' | 'ο' | 'օ' | 'ө' | 'σ' | 'ø' => 'o',
+        '1' | '|' | 'ӏ' | 'ł' | 'ĺ' | 'ľ' | 'ŀ' => 'l',
+        'і' | 'ı' | 'ɩ' | 'ι' | 'ї' => 'i',
+        '3' | 'е' | 'ё' | 'є' | 'ε' | 'ҽ' => 'e',
+        '5' | 'ѕ' => 's',
+        'а' | 'α' => 'a',
+        'с' | 'ϲ' => 'c',
+        'р' | 'ρ' => 'p',
+        'у' | 'γ' | 'ү' => 'y',
+        'х' | 'χ' => 'x',
+        'ј' | 'ϳ' => 'j',
+        'ԁ' | 'đ' => 'd',
+        'ɡ' | 'ց' => 'g',
+        'һ' | 'н' | 'հ' | 'ħ' => 'h',
+        'ν' | 'ѵ' => 'v',
+        'к' | 'κ' => 'k',
+        'м' => 'm',
+        'т' | 'τ' => 't',
+        'в' | 'ь' | 'ъ' | 'β' => 'b',
+        'ω' | 'ш' | 'ԝ' | 'ѡ' => 'w',
+        'п' | 'η' | 'ո' => 'n',
+        'г' => 'r',
+        'ԛ' | 'զ' => 'q',
+        'υ' | 'ս' => 'u',
+        other => other,
+    }
 }
 
-/// A label as it reads: confusable letters (Cyrillic and Greek ones, digits standing for letters, `rn` for `m`) made
-/// the letters they pass for, so `paypa1` and `pаypal` read as `paypal`.
+/// A name as it reads (UTS #39's skeleton, made for domains): in its own letters, lowercased, accents dropped
+/// (Chromium's first step), each confusable letter made the one it passes for ([`prototype`]), and `rn` and `vv` read
+/// as `m` and `w`. So `paypa1`, `pаypal` and `paypál` all read as `paypal`. Only for comparing: never shown.
 fn skeleton(label: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    use unicode_normalization::char::is_combining_mark;
     let unicode = idna::domain_to_unicode(label).0.to_lowercase();
-    let mut out = String::with_capacity(unicode.len());
-    for c in unicode.chars() {
-        out.push(match c {
-            '0' | 'о' | 'ο' | 'ө' => 'o',
-            '1' | 'і' | 'ӏ' | 'ι' | 'ı' | 'ĺ' | 'ł' | 'i' | '|' => 'l',
-            '3' | 'е' | 'ё' | 'є' | 'ε' => 'e',
-            '5' | 'ѕ' => 's',
-            'а' | 'α' | 'à' | 'á' | 'â' | 'ä' | 'å' => 'a',
-            'с' | 'ϲ' | 'ç' => 'c',
-            'р' | 'ρ' => 'p',
-            'у' | 'γ' => 'y',
-            'х' | 'χ' => 'x',
-            'ј' => 'j',
-            'ԁ' => 'd',
-            'ɡ' => 'g',
-            'һ' => 'h',
-            'ν' => 'v',
-            'к' | 'κ' => 'k',
-            'м' => 'm',
-            'т' | 'τ' => 't',
-            'в' => 'b',
-            'н' => 'h',
-            'ω' | 'ш' => 'w',
-            'ò' | 'ó' | 'ô' | 'ö' => 'o',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            other => other,
-        });
-    }
-    out.replace("rn", "m").replace("vv", "w")
+    let read: String = unicode.nfd().filter(|c| !is_combining_mark(*c)).map(prototype).collect();
+    read.replace("rn", "m").replace("vv", "w")
 }
 
 /// How many single edits (a letter added, dropped, changed, or two side by side swapped) turn `a` into `b`.
@@ -226,36 +232,218 @@ fn edits(a: &str, b: &str) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// The domain among `known` (organisations' domains the person knows, or with a verified logo) that `domain`, one
-/// they do not know, passes itself off as (rule 3): its name reads the same with letters swapped for lookalikes
-/// (`paypa1.com`), is one edit from a name of five letters or more (`paypall.com`), carries the name with words added
-/// (`paypal-support.com`), or puts the name in front of another domain (`paypal.com.example.net`). The same name under
-/// another suffix (`paypal.de`) is not a lookalike: it gets no picture, being unknown, but no warning either.
-pub fn lookalike<'k>(domain: &str, known: impl IntoIterator<Item = &'k str>) -> Option<String> {
-    // A domain's case means nothing; the org is read lowercased, so the labels in front of it are too.
-    let domain = &domain.to_ascii_lowercase();
-    let org = org_domain(domain)?;
-    let name = name_of(&org);
-    let read = skeleton(name);
-    let parts: Vec<String> = name.split('-').filter(|part| !part.is_empty()).map(skeleton).collect();
-    let in_front: Vec<String> =
-        domain.strip_suffix(&org).unwrap_or_default().split('.').filter(|label| !label.is_empty()).map(skeleton).collect();
-    for other in known {
-        if other == org {
+/// The shortest known name held to one edit, to words added, or to being written with hyphens into another address
+/// (Chromium's `kMinLengthForEditDistance`, its combosquatting brands and its embedded names; Moore and Edelman, and
+/// Szurdi et al., found one edit from a shorter name too often another real name).
+const LEAST_NAME: usize = 5;
+
+/// The words a lookalike adds to a known name (`paypal-login.com`, `secure-paypal.com`): Chromium's combosquatting
+/// keywords (`kSkeletonsOfPopularKeywordsForCSQ`), and the security words Kintis et al. found most often added. Only
+/// words that ask for one's password or money: a word that names a product or a place (online, mail, shop, cloud,
+/// community, service) makes real domains of the company's own and of others (`microsoftonline.com`,
+/// `paypal-community.com`) and is left out.
+const PHISHING_WORDS: &[&str] = &[
+    "account", "activate", "admin", "auth", "billing", "coin", "confirm", "crypto", "login", "logon", "logout",
+    "password", "recover", "recovery", "refund", "secure", "security", "signin", "signon", "signout", "support",
+    "unlock", "update", "verify", "verification", "wallet",
+];
+
+/// How a domain passes itself off as one the person knows: the reason its warning gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Likeness {
+    /// Its name reads the same with letters swapped for lookalikes: `paypa1.com`, `pаypal.com`.
+    Letters,
+    /// Its name is one character from the known one: a letter added, dropped, changed, two swapped, or a hyphen or a
+    /// dot put in (`paypall.com`, `pay-pal.com`).
+    OneCharacter,
+    /// The known name with a word added that asks for one's password or money: `paypal-login.com`.
+    Word(String),
+    /// The known domain written into the address in front of the real one, `actual`: `paypal.com.example.net`.
+    Embedded { actual: String },
+}
+
+/// A domain one does not know that passes itself off as `like`, one one knows (DESIGN.md, "Sender pictures", rule 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookalike {
+    /// The known domain it passes for.
+    pub like: String,
+    pub how: Likeness,
+}
+
+impl Lookalike {
+    /// The warning beside a sender: "This looks like paypal.com, but is not.", and why.
+    pub fn words(&self) -> String {
+        format!("This looks like {}, but is not. {}", self.like, self.reason())
+    }
+
+    /// Why it was taken for a lookalike, in a sentence.
+    pub fn reason(&self) -> String {
+        match &self.how {
+            Likeness::Letters => "Some of its letters only look the same.".to_owned(),
+            Likeness::OneCharacter => "Its name differs by a single character.".to_owned(),
+            Likeness::Word(word) => format!("It adds “{word}” to the name."),
+            Likeness::Embedded { actual } => format!("Its address is at {actual}, with {} written in front.", self.like),
+        }
+    }
+}
+
+/// A domain as the rules read it.
+struct Read {
+    /// The organisation's domain, by the public list of suffixes; on a suffix not on it, the last two labels (so
+    /// `paypal.com.evil.example` is read at `evil.example`).
+    org: String,
+    /// The organisation's name, `paypal` of `paypal.co.uk`.
+    name: String,
+    /// The suffix's labels: `["co", "uk"]`.
+    suffix: Vec<String>,
+    /// The labels in front of the organisation's, as read ([`skeleton`]).
+    front: Vec<String>,
+    /// The name as read.
+    read: String,
+}
+
+impl Read {
+    fn of(domain: &str) -> Option<Self> {
+        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        let found = psl::domain(domain.as_bytes())?;
+        let org = std::str::from_utf8(found.as_bytes()).ok()?.to_owned();
+        let suffix = std::str::from_utf8(found.suffix().as_bytes()).ok()?.to_owned();
+        let name = org.strip_suffix(&suffix)?.trim_end_matches('.').to_owned();
+        if name.is_empty() {
             return None;
         }
-        let other_name = name_of(other);
-        if other_name == name || other_name.chars().count() < 4 {
-            continue;
+        let front = domain
+            .strip_suffix(&org)
+            .unwrap_or_default()
+            .split('.')
+            .filter(|label| !label.is_empty())
+            .map(skeleton)
+            .collect();
+        Some(Self { read: skeleton(&name), org, name, suffix: suffix.split('.').map(skeleton).collect(), front })
+    }
+
+    /// The name's length as read, in letters.
+    fn length(&self) -> usize {
+        self.read.chars().count()
+    }
+}
+
+/// The domain among `known` that `domain`, one the person does not know, passes itself off as, and how (rule 3).
+/// `known` are the organisations' domains the person knows (a contact is at it, they wrote to it, it mailed them
+/// outside Spam) or that have Proton's verified logo: never a list of popular sites, so the check is about what the
+/// person trusts, and a name that is only a word to them is never a target. From what prior work does (Chromium's
+/// lookalike heuristics, UTS #39, dnstwist's permutations, Kintis et al. on combosquatting), in order of certainty:
+///
+/// 1. **Letters:** its name reads the same as a known one ([`skeleton`]): `paypa1.com`, `pаypal.com`, `rnicrosoft.com`.
+///    Any length.
+/// 2. **Embedded:** the known domain written whole in front of the real one, `paypal.com.evil.net`; with hyphens,
+///    `paypal-com.evil.net` or `paypal.com-login.net`, or run together, `paypalcom.net`, for names of five letters or
+///    more.
+/// 3. **One character:** a name of five letters or more, one edit from a known name of five letters or more, or the
+///    known name with a hyphen or a dot put in at any length (`paypall.com`, `pay-pal.com`, `pay.pal.com`): dnstwist's
+///    addition, bitsquatting, insertion, omission, repetition, replacement, transposition, vowel swap, plural,
+///    hyphenation and subdomain. Not when only trailing digits differ (Chromium's `IsLikelyEditDistanceFalsePositive`).
+/// 4. **Word added:** a known name of five letters or more with a word from [`PHISHING_WORDS`], with or without a
+///    hyphen, before or after it, or the known name in front of a domain with such a word (`paypal-login.com`,
+///    `securepaypal.com`, `paypal.secure-login.net`). A name with any other word is a company of its own
+///    (`domain-name.com` is not `name.com`, `paypal-community.com` is PayPal's).
+///
+/// Never a lookalike: a known domain or one under it, a shared mail provider (`mail.com`, `ymail.com`: real
+/// providers of their own), and the same name under another suffix (`paypal.de`), which gets no picture, being
+/// unknown, but no warning either.
+pub fn lookalike<'k>(domain: &str, known: impl IntoIterator<Item = &'k str>) -> Option<Lookalike> {
+    let read = Read::of(domain)?;
+    if shared(&read.org) {
+        return None;
+    }
+    let known: Vec<Read> = known.into_iter().filter_map(Read::of).collect();
+    if known.iter().any(|other| other.org == read.org) {
+        return None;
+    }
+    // The same name under another suffix is not a target.
+    let targets: Vec<&Read> = known.iter().filter(|other| other.name != read.name).collect();
+    let found = |how: Likeness, other: &Read| Some(Lookalike { like: other.org.clone(), how });
+
+    if let Some(other) = targets.iter().find(|other| read.read == other.read) {
+        return found(Likeness::Letters, other);
+    }
+    if let Some(other) = targets.iter().find(|other| embeds(&read, other)) {
+        return found(Likeness::Embedded { actual: read.org.clone() }, other);
+    }
+    if let Some(other) = targets.iter().find(|other| one_character(&read, other)) {
+        return found(Likeness::OneCharacter, other);
+    }
+    targets.iter().find_map(|other| word_added(&read, other).map(|word| (word, *other))).and_then(|(word, other)| found(Likeness::Word(word), other))
+}
+
+/// Whether `read` writes `other`'s whole domain in front of its own (rule 2 of [`lookalike`]).
+fn embeds(read: &Read, other: &Read) -> bool {
+    let whole: Vec<&str> = std::iter::once(other.read.as_str()).chain(other.suffix.iter().map(String::as_str)).collect();
+    // As labels, dot by dot: `paypal.com.evil.net`, `x.com.evil.net`.
+    let labels: Vec<&str> = read.front.iter().map(String::as_str).chain(std::iter::once(read.read.as_str())).collect();
+    if labels.windows(whole.len()).any(|window| window == whole.as_slice()) {
+        return true;
+    }
+    if other.length() < LEAST_NAME {
+        return false;
+    }
+    // With hyphens for dots, or run together: `paypal-com.evil.net`, `paypal.com-login.net`, `paypalcom.net`.
+    let words: Vec<&str> = labels.iter().flat_map(|label| label.split('-')).filter(|word| !word.is_empty()).collect();
+    let joined = whole.concat();
+    words.windows(whole.len()).any(|window| window == whole.as_slice()) || words.contains(&joined.as_str())
+}
+
+/// Whether `read`'s name is one character from `other`'s (rule 3 of [`lookalike`]).
+fn one_character(read: &Read, other: &Read) -> bool {
+    // A hyphen or a dot put in: `pay-pal.com`, `pay.pal.com`.
+    let mut run = read.read.replace('-', "");
+    if run == other.read {
+        return true;
+    }
+    for label in read.front.iter().rev() {
+        run = format!("{}{run}", label.replace('-', ""));
+        if run == other.read {
+            return true;
         }
-        let other_read = skeleton(other_name);
-        let looks = read == other_read
-            || (other_name.chars().count() >= 5 && edits(&read, &other_read) == 1)
-            || (parts.len() > 1 && parts.contains(&other_read))
-            || in_front.contains(&other_read);
-        if looks {
-            return Some(other.to_owned());
-        }
+    }
+    if read.length() < LEAST_NAME || other.length() < LEAST_NAME || edits(&read.read, &other.read) != 1 {
+        return false;
+    }
+    // Only trailing digits differing is a series of names, not a slip: `site45` and `site35`.
+    let stem = |name: &str| name.trim_end_matches(|c: char| c.is_ascii_digit()).to_owned();
+    let trailing = |name: &str| name.ends_with(|c: char| c.is_ascii_digit());
+    !(trailing(&read.name) && trailing(&other.name) && stem(&read.name) == stem(&other.name))
+}
+
+/// The word `read` adds to `other`'s name, if it is one of [`PHISHING_WORDS`] (rule 4 of [`lookalike`]).
+fn word_added(read: &Read, other: &Read) -> Option<String> {
+    if other.length() < LEAST_NAME {
+        return None;
+    }
+    let name = read.read.replace('-', "");
+    let word_in = |text: &str, brand: Option<usize>| {
+        PHISHING_WORDS.iter().find(|word| {
+            // A word inside the known name, or the name inside the word, is not a word added.
+            if other.read.contains(*word) || word.contains(other.read.as_str()) {
+                return false;
+            }
+            text.match_indices(*word).any(|(at, _)| {
+                brand.is_none_or(|start| at + word.len() <= start || start + other.read.len() <= at)
+            })
+        })
+    };
+    // In the name: `paypal-login.com`, `securepaypal.com`.
+    if name.len() > other.read.len()
+        && let Some(start) = name.find(other.read.as_str())
+        && let Some(word) = word_in(&name, Some(start))
+    {
+        return Some((*word).to_owned());
+    }
+    // The known name in front of a domain with such a word: `paypal.secure-login.net`.
+    if read.front.contains(&other.read)
+        && let Some(word) = word_in(&name, None)
+    {
+        return Some((*word).to_owned());
     }
     None
 }
@@ -392,11 +580,25 @@ impl OpenAccount {
         let address = message.sender.address.as_clear_text_str().to_lowercase();
         let Some(domain) = domain_of(&address) else { return false };
         let Some(org) = org_domain(&domain) else { return false };
-        if shared(&org) || self.knows(&org, message.time.as_u64()).await {
+        // The store first: Proton is asked whether the person knows the domain only for a lookalike.
+        let targets = self.lookalike_targets().await;
+        if lookalike(&domain, targets.iter().map(String::as_str)).is_none() {
             return false;
         }
+        !self.knows(&org, message.time.as_u64()).await
+    }
+
+    /// The lookalike warning for a sender whose domain failed or had no check (rule 1 gives it no picture), from what
+    /// is kept alone: a domain one has never had checked mail from is never asked about at Proton, so it is held
+    /// unknown unless a contact is at it or it was found known before.
+    async fn unchecked_lookalike(&self, address: &str) -> Option<Lookalike> {
+        let domain = domain_of(address)?;
+        let org = org_domain(&domain)?;
         let targets = self.lookalike_targets().await;
-        lookalike(&domain, targets.iter().map(String::as_str)).is_some()
+        let found = lookalike(&domain, targets.iter().map(String::as_str))?;
+        let known = self.contacts_now().await.orgs.contains(&org)
+            || self.read_known(|known| known.domains.get(&org).is_some_and(|asked| asked.known));
+        (!known).then_some(found)
     }
 
     async fn message_of(&self, row: &MessageRow) -> Result<Option<Message>, MailError> {
@@ -425,7 +627,8 @@ impl OpenAccount {
         let sender = &message.sender;
         let address = sender.address.as_clear_text_str().to_lowercase();
         if !authenticated(message.flags, sender.is_proton, &message.label_ids) {
-            return Ok(SenderPicture::INITIALS);
+            let lookalike = self.unchecked_lookalike(&address).await;
+            return Ok(SenderPicture { lookalike, ..SenderPicture::INITIALS });
         }
         let Some(domain) = domain_of(&address) else { return Ok(SenderPicture::INITIALS) };
         let Some(org) = org_domain(&domain) else { return Ok(SenderPicture::INITIALS) };
@@ -714,6 +917,11 @@ struct ContactsView {
 mod tests {
     use super::*;
 
+    /// The known domain `domain` passes for, if any.
+    fn like<'k>(domain: &str, known: impl IntoIterator<Item = &'k str>) -> Option<String> {
+        lookalike(domain, known).map(|found| found.like)
+    }
+
     #[test]
     fn an_organisation_is_its_registered_domain() {
         assert_eq!(org_domain("mail.shop.dk").as_deref(), Some("shop.dk"));
@@ -748,7 +956,7 @@ mod tests {
     #[test]
     fn a_lookalike_is_told_and_its_target_named() {
         let known = ["paypal.com", "github.com", "shop.dk", "gmail.com"];
-        let looks = |domain: &str| lookalike(domain, known);
+        let looks = |domain: &str| like(domain, known);
         assert_eq!(looks("paypa1.com").as_deref(), Some("paypal.com"), "a digit for a letter");
         let cyrillic = idna::domain_to_ascii("p\u{430}ypal.com").expect("a domain");
         assert!(cyrillic.starts_with("xn--"), "{cyrillic}");
@@ -763,6 +971,33 @@ mod tests {
         assert_eq!(looks("paypal.de"), None, "the same name elsewhere: unknown, not a lookalike");
         assert_eq!(looks("shoq.dk"), None, "names under five letters are not held to one edit");
         assert_eq!(looks("example.org"), None);
+    }
+
+    /// Each warning says why, in words a person reads beside the sender.
+    #[test]
+    fn a_lookalike_says_why() {
+        let known = ["paypal.com"];
+        let how = |domain: &str| lookalike(domain, known).map(|found| found.how);
+        assert_eq!(how("paypa1.com"), Some(Likeness::Letters));
+        assert_eq!(how("paypall.com"), Some(Likeness::OneCharacter));
+        assert_eq!(how("pay-pal.com"), Some(Likeness::OneCharacter));
+        assert_eq!(how("paypal-login.com"), Some(Likeness::Word("login".into())));
+        assert_eq!(how("paypal.com.evil.net"), Some(Likeness::Embedded { actual: "evil.net".into() }));
+        let words = |domain: &str| lookalike(domain, known).expect("a lookalike").words();
+        assert_eq!(words("paypa1.com"), "This looks like paypal.com, but is not. Some of its letters only look the same.");
+        assert_eq!(words("paypall.com"), "This looks like paypal.com, but is not. Its name differs by a single character.");
+        assert_eq!(words("paypal-login.com"), "This looks like paypal.com, but is not. It adds “login” to the name.");
+        assert_eq!(
+            words("paypal.com.evil.net"),
+            "This looks like paypal.com, but is not. Its address is at evil.net, with paypal.com written in front."
+        );
+    }
+
+    /// The order of the known domains does not matter: a known domain is never a lookalike of another known one.
+    #[test]
+    fn a_known_domain_is_never_a_lookalike_whatever_the_order() {
+        assert_eq!(like("paypal.com", ["paypai.com", "paypal.com"]), None);
+        assert_eq!(like("paypal.com", ["paypal.com", "paypai.com"]), None);
     }
 
     #[test]
@@ -785,7 +1020,7 @@ mod tests {
     #[test]
     fn lookalikes_cover_swaps_doubling_digits_and_case() {
         let known = ["paypal.com", "github.com"];
-        let looks = |domain: &str| lookalike(domain, known);
+        let looks = |domain: &str| like(domain, known);
         assert_eq!(looks("paypaal.com").as_deref(), Some("paypal.com"));
         assert_eq!(looks("pyapal.com").as_deref(), Some("paypal.com"));
         assert_eq!(looks("paypa1.com").as_deref(), Some("paypal.com"));
@@ -794,23 +1029,23 @@ mod tests {
     #[test]
     fn uppercase_lookalikes_are_read() {
         let known = ["paypal.com"];
-        assert_eq!(lookalike("PAYPA1.COM", known).as_deref(), Some("paypal.com"));
-        assert_eq!(lookalike("PAYPAL.COM", known), None);
+        assert_eq!(like("PAYPA1.COM", known).as_deref(), Some("paypal.com"));
+        assert_eq!(like("PAYPAL.COM", known), None);
     }
 
     #[test]
     fn unicode_confusables_are_read() {
         let greek = idna::domain_to_ascii("pαypal.com").expect("a domain");
         assert!(greek.starts_with("xn--"), "{greek}");
-        assert_eq!(lookalike(&greek, ["paypal.com"]).as_deref(), Some("paypal.com"));
+        assert_eq!(like(&greek, ["paypal.com"]).as_deref(), Some("paypal.com"));
     }
 
     #[test]
     fn subdomains_and_known_domains_are_not_lookalikes() {
         let known = ["example.com", "shop.dk", "paypal.com"];
-        assert_eq!(lookalike("mail.example.com", known), None);
-        assert_eq!(lookalike("MAIL.EXAMPLE.COM", known), None);
-        assert_eq!(lookalike("shop.dk", known), None);
-        assert_eq!(lookalike("mail.shop.dk", known), None);
+        assert_eq!(like("mail.example.com", known), None);
+        assert_eq!(like("MAIL.EXAMPLE.COM", known), None);
+        assert_eq!(like("shop.dk", known), None);
+        assert_eq!(like("mail.shop.dk", known), None);
     }
 }

@@ -51,6 +51,7 @@ hex = { workspace = true }
 idna = { workspace = true }
 quickpick = { workspace = true }
 psl = { workspace = true }
+unicode-normalization = { workspace = true }
 mail-api = { workspace = true }
 non-empty-string = { workspace = true }
 

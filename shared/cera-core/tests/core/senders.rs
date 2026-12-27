@@ -121,8 +121,32 @@ async fn a_lookalike_of_a_verified_sender_is_told() {
     let fake_one = account.sender_picture(row_from(&rows, "service@paypa1.com"), false).await.expect("a picture").expect("the message is kept");
     assert_eq!(fake_one.source, Source::Initials);
     assert_eq!(fake_one.image, None);
-    assert_eq!(fake_one.lookalike.as_deref(), Some("paypal.com"));
+    assert_eq!(fake_one.lookalike.map(|found| found.like).as_deref(), Some("paypal.com"));
     assert!(fake.requests("GET", "/core/v4/images").await.is_empty(), "no website icon for an unknown domain");
+}
+
+/// A lookalike whose domain had no check (no DMARC record, as many a fresh lookalike domain has) gets the warning
+/// too, from what is kept alone: nothing is asked of Proton for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchecked_lookalike_is_told_with_nothing_asked() {
+    let fake = inbox_with(vec![
+        inbox_message("m-2", "service@paypa1.com", 1_700_000_200, MessageFlags::RECEIVED),
+        inbox_message("m-1", "service@paypal.com", 1_700_000_100, checked()),
+    ])
+    .await;
+    fake.proton.mock_get_images_logo("service@paypal.com", LOGO.to_vec()).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let real = account.sender_picture(row_from(&rows, "service@paypal.com"), false).await.expect("a picture").expect("the message is kept");
+    assert!(real.verified());
+
+    let before = fake.requests("GET", "").await.len();
+    let fake_one = account.sender_picture(row_from(&rows, "service@paypa1.com"), false).await.expect("a picture").expect("the message is kept");
+    assert_eq!(fake_one.source, Source::Initials);
+    let found = fake_one.lookalike.expect("a lookalike");
+    assert_eq!(found.like, "paypal.com");
+    assert_eq!(found.how, cera_core::senders::Likeness::Letters);
+    assert_eq!(fake.requests("GET", "").await.len(), before, "nothing asked for an unchecked sender");
 }
 
 /// Show Sender Images turned off at Proton takes Proton's logo away at once, though its answer was kept, and asks

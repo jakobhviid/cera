@@ -311,9 +311,26 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 2. **Website icons and the registry only for domains one knows:** someone at the domain is a contact, one has
    written to it, or it mailed one earlier (outside Spam). A company's first message shows initials, its later ones
    its icon. A new domain never gets a picture, however good the icon it copied.
-3. **A lookalike gets a warning, never a picture:** a domain one does not know that nearly matches one one knows or
-   one with a verified logo (a letter swapped or turned into a digit, a confusable character, the name with words
-   added: `paypa1.com`, `paypal-support.com`). The conversation says "This looks like paypal.com, but is not."
+3. **A lookalike gets a warning, never a picture:** a domain one does not know that passes itself off as one one
+   knows or one with a verified logo. It is held against those alone, never a list of popular sites, by four tests
+   taken from prior work (Chromium's lookalike checks, Unicode's UTS #39, dnstwist's permutations, the studies of
+   names with words added; `docs/design/review-lookalikes.md`):
+   - its name reads the same with lookalike letters (`paypa1.com`, `pаypal.com` with a Cyrillic а, `rnicrosoft.com`);
+   - it writes the known domain in front of its own (`paypal.com.evil.net`; with hyphens or run together,
+     `paypal-com.evil.net`, `paypalcom.net`, for names of five letters or more);
+   - its name is one character from a known name, both of five letters or more (`paypall.com`, `pyapal.com`), or
+     the known name with a hyphen or a dot put in (`pay-pal.com`, `pay.pal.com`);
+   - a known name of five letters or more with a word that asks for a password or money, with or without a hyphen
+     (`paypal-login.com`, `securepaypal.com`, `paypal.secure-login.net`).
+
+   A name with any other word added is a company of its own (`domain-name.com` is not `name.com`,
+   `paypal-community.com` is PayPal's), and so are the shared mail providers (`mail.com` is not `gmail.com`) and the
+   same name under another suffix (`paypal.de`: no picture, being unknown, but no warning either). Mail whose domain
+   had no check is told too, from what Cera keeps alone, with nothing asked of Proton. The conversation says "This
+   looks like paypal.com, but is not." and why, in one more sentence: "Some of its letters only look the same.",
+   "Its name differs by a single character.", "It adds “login” to the name." or "Its address is at evil.net, with
+   paypal.com written in front." (Maintainer asked for a robust check, 2026-12-27, after `domain-name.com` was taken
+   for `name.com`.)
 4. **Only the verified logo is marked.** Website icons, registry icons and contact photos show plainly. The lock and
    Proton's verdict stay the trust signals; the picture never replaces the address.
 5. **Shared mail providers never give a domain icon** (gmail.com, outlook.com, proton.me and the like): their
@@ -370,9 +387,12 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
-  paypal.com but goes to paypa1-login.net"); it goes to a lookalike of a site the person knows ("Sender
-  pictures"); its address hides where it goes (a name before `@`, a bare network address, a site name mixing
-  alphabets); it opens another app (`tel:`); or the message is suspect (Proton's phishing or spam verdict, a failed
+  paypal.com but goes to paypa1-login.net"; the text a whole site name or address on a real suffix, never a file's
+  name such as `README.md`); it goes to a lookalike of a site the person knows ("Sender pictures", rule 3, the
+  question saying why); its address hides where it goes (a name before `@`, a bare network address, a site name
+  mixing scripts as browsers refuse to show one, such as Latin with Cyrillic, Greek or Armenian, or one written
+  wholly in Cyrillic letters that pass for Latin ones under a suffix that is not Cyrillic; 2026-12-27, maintainer
+  asked for a robust check); it opens another app (`tel:`); or the message is suspect (Proton's phishing or spam verdict, a failed
   domain check, a lookalike sender). The question: Cancel the default, Copy Link, Open Anyway; the address in
   full, its site in bold; no "do not ask again", as each is about one link. A sender with no domain check at all
   is not suspect by that alone. `mailto:` opens Cera's composer. Privacy's "Ask Before Opening Links": Only When

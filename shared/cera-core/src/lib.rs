@@ -32,6 +32,8 @@ pub mod identity;
 pub mod invitations;
 pub mod keyring;
 pub mod links;
+#[cfg(test)]
+mod lookalike_corpus;
 pub mod mail;
 pub mod notify;
 pub mod pace;

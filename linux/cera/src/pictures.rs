@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::mail::MessageRow;
-use cera_core::senders::SenderPicture;
+use cera_core::senders::{Lookalike, SenderPicture};
 use gtk::{gdk, glib};
 
 use crate::tasks;
@@ -27,8 +27,8 @@ const NOTHING_LIFE: Duration = Duration::from_secs(10 * 60);
 pub struct Shown {
     pub texture: Option<gdk::Texture>,
     pub verified: bool,
-    /// The domain the sender's passes itself off as (rule 3).
-    pub lookalike: Option<String>,
+    /// The known domain the sender's passes itself off as, and how (rule 3).
+    pub lookalike: Option<Lookalike>,
 }
 
 /// What puts a picture in an avatar, once it comes.
@@ -171,9 +171,9 @@ pub fn forget() {
     KEPT.with_borrow_mut(|kept| kept.retain(|_, state| matches!(state, State::Asking(_))));
 }
 
-/// The words for a lookalike's warning.
-pub fn lookalike_words(domain: &str) -> String {
-    format!("This looks like {domain}, but is not")
+/// The words for a lookalike's warning: the core's, which say why.
+pub fn lookalike_words(found: &Lookalike) -> String {
+    found.words()
 }
 
 /// Whether two shown pictures say the same, for tests.
@@ -188,7 +188,8 @@ mod tests {
 
     #[test]
     fn a_lookalike_is_named_plainly() {
-        assert_eq!(lookalike_words("paypal.com"), "This looks like paypal.com, but is not");
+        let found = Lookalike { like: "paypal.com".into(), how: cera_core::senders::Likeness::Letters };
+        assert_eq!(lookalike_words(&found), "This looks like paypal.com, but is not. Some of its letters only look the same.");
     }
 
     #[test]

@@ -7,17 +7,17 @@ use std::sync::LazyLock;
 use kuchikiki::traits::TendrilSink;
 use regex::Regex;
 
-use crate::senders::{lookalike, org_domain};
+use crate::senders::{Likeness, lookalike, org_domain};
 
 /// Why a link is not opened without asking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Warning {
     /// The link's text names a site, and the link goes to another: "paypal.com" leading to `paypa1-login.net`.
     TextNamesOther { shown: String, actual: String },
-    /// The link goes to a site that passes itself off as one the person knows.
-    Lookalike { like: String, actual: String },
+    /// The link goes to a site that passes itself off as one the person knows, `like`, and how.
+    Lookalike { like: String, actual: String, how: Likeness },
     /// The address hides where it goes: a name before an `@` (`https://paypal.com@example.net`), a bare network
-    /// address, or a site name mixing alphabets.
+    /// address, a site name mixing alphabets, or one in Cyrillic letters that all pass for Latin ones.
     Deceptive { actual: String },
     /// The link opens another app, not a web page (`tel:`, `sms:`, and the like).
     OtherApp { scheme: String },
@@ -33,7 +33,10 @@ impl Warning {
     pub fn words(&self) -> String {
         match self {
             Self::TextNamesOther { shown, actual } => format!("The link says {shown} but goes to {actual}."),
-            Self::Lookalike { like, actual } => format!("The link goes to {actual}, which looks like {like} but is not."),
+            Self::Lookalike { like, actual, how } => {
+                let reason = crate::senders::Lookalike { like: like.clone(), how: how.clone() }.reason();
+                format!("The link goes to {actual}, which looks like {like} but is not. {reason}")
+            }
             Self::Deceptive { actual } => format!("The link's address hides where it goes. It goes to {actual}."),
             Self::OtherApp { scheme } => format!("The link opens another app ({scheme})."),
             Self::SuspectMessage => "This message may not be from who it says.".to_owned(),
@@ -66,6 +69,22 @@ static SITE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:https?://)?((?:[a-z0-9\p{L}-]+\.)+[a-z\p{L}]{2,})(?:[:/?#]\S*)?$").expect("the pattern")
 });
 
+/// Suffixes that are also common file extensions: a link's text of `README.md` or `build.sh` names a file, not a
+/// site, unless it is written as an address (with `https://` or `www.`).
+const FILE_LIKE: &[&str] = &["md", "mov", "py", "rs", "sh", "zip"];
+
+/// The site a link's text names, as its organisation's domain in ASCII, if the text is nothing but a site's name or
+/// address on a suffix of the public list (Thunderbird checks only text that is a whole address; a bare name is
+/// checked here too, but not a file's name).
+fn named_site(text: &str) -> Option<String> {
+    let captures = SITE.captures(text.trim())?;
+    let named = idna::domain_to_ascii(&captures[1]).ok()?;
+    let org = org_domain(&named)?;
+    let written_as_address = text.trim().to_ascii_lowercase().starts_with("http") || named.starts_with("www.");
+    let suffix = org.rsplit('.').next().unwrap_or_default();
+    (written_as_address || !FILE_LIKE.contains(&suffix)).then_some(org)
+}
+
 /// Why `href`, shown as `text`, is not to be opened without asking, if there is a reason. `known` are the
 /// organisations' domains the person knows, or that have Proton's verified logo (`cera_core::senders`).
 pub fn judge<'k>(href: &str, text: Option<&str>, known: impl IntoIterator<Item = &'k str>) -> Option<Warning> {
@@ -82,20 +101,19 @@ pub fn judge<'k>(href: &str, text: Option<&str>, known: impl IntoIterator<Item =
         url::Host::Ipv6(address) => return Some(Warning::Deceptive { actual: address.to_string() }),
     };
     let shown_host = unicode(&host);
-    if !url.username().is_empty() || url.password().is_some() || mixes_alphabets(&host) {
+    if !url.username().is_empty() || url.password().is_some() || mixes_scripts(&host) {
         return Some(Warning::Deceptive { actual: shown_host });
     }
     let actual = org_domain(&host).unwrap_or_else(|| host.clone());
-    if let Some(text) = text
-        && let Some(captures) = SITE.captures(text.trim())
-        && let Ok(named) = idna::domain_to_ascii(&captures[1])
+    if let Some(named) = text.and_then(named_site)
+        && named != actual
     {
-        let named_org = org_domain(&named).unwrap_or_else(|| named.clone());
-        if named_org != actual {
-            return Some(Warning::TextNamesOther { shown: unicode(&named_org), actual: unicode(&actual) });
-        }
+        return Some(Warning::TextNamesOther { shown: unicode(&named), actual: unicode(&actual) });
     }
-    lookalike(&host, known).map(|like| Warning::Lookalike { like, actual: unicode(&actual) })
+    if let Some(found) = lookalike(&host, known) {
+        return Some(Warning::Lookalike { like: found.like, actual: unicode(&actual), how: found.how });
+    }
+    whole_script_lookalike(&host).then_some(Warning::Deceptive { actual: shown_host })
 }
 
 /// What a link clicked asks before it opens, if anything: the reason found for it (`found`, from [`judge`] and the
@@ -114,13 +132,82 @@ fn unicode(domain: &str) -> String {
     idna::domain_to_unicode(domain).0
 }
 
-/// Whether a label of `domain` mixes Latin letters with Cyrillic or Greek ones, as `pаypal` with a Cyrillic а.
-fn mixes_alphabets(domain: &str) -> bool {
+/// The scripts a domain's letters are told apart by, by their Unicode blocks: enough for UTS #39's mixed-script
+/// test, which needs to know only whether two letters are of one script.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Latin,
+    Greek,
+    Cyrillic,
+    Armenian,
+    Cherokee,
+    Han,
+    Kana,
+    Hangul,
+    Bopomofo,
+    /// Another script, told by its block of 128 code points.
+    Other(u32),
+}
+
+/// The script of a letter, or None for one of no script (digits, the hyphen, marks that go with any letter).
+fn script(c: char) -> Option<Script> {
+    let code = c as u32;
+    Some(match code {
+        _ if c.is_ascii_alphabetic() => Script::Latin,
+        _ if c.is_ascii() => return None,
+        0x00C0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F => Script::Latin,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F => return None,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Script::Greek,
+        0x0400..=0x052F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => Script::Cyrillic,
+        0x0530..=0x058F | 0xFB13..=0xFB17 => Script::Armenian,
+        0x13A0..=0x13FF | 0xAB70..=0xABBF => Script::Cherokee,
+        0x2E80..=0x2FDF | 0x3005..=0x3007 | 0x3021..=0x3029 | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+        | 0x20000..=0x3FFFF => Script::Han,
+        0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => Script::Kana,
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => Script::Hangul,
+        0x3100..=0x312F | 0x31A0..=0x31BF => Script::Bopomofo,
+        _ => Script::Other(code >> 7),
+    })
+}
+
+/// Whether a label of `domain` mixes scripts beyond what UTS #39's "highly restrictive" level allows, as Chromium
+/// and Firefox hold a domain's labels to before they show them in their own letters: one script, or Latin with
+/// Chinese, Japanese or Korean writing (Han with Kana, Han with Bopomofo, Han with Hangul). So `pаypal` with a
+/// Cyrillic а, or `gօogle` with an Armenian օ, mixes; `bücher` and Latin with Chinese do not.
+fn mixes_scripts(domain: &str) -> bool {
+    use Script::{Bopomofo, Han, Hangul, Kana, Latin};
     unicode(domain).split('.').any(|label| {
-        let latin = label.chars().any(|c| c.is_ascii_alphabetic());
-        // Greek (U+0370 on) and Cyrillic (to U+052F).
-        let other = label.chars().any(|c| matches!(c as u32, 0x0370..=0x052F));
-        latin && other
+        let mut seen: Vec<Script> = Vec::new();
+        for found in label.chars().filter_map(script) {
+            if !seen.contains(&found) {
+                seen.push(found);
+            }
+        }
+        let allowed = |set: &[Script]| seen.iter().all(|found| set.contains(found));
+        seen.len() > 1 && !allowed(&[Latin, Han, Kana]) && !allowed(&[Latin, Han, Bopomofo]) && !allowed(&[Latin, Han, Hangul])
+    })
+}
+
+/// The Cyrillic letters that pass for Latin ones (Chromium's `cyrillic_letters_latin_alike_`, in
+/// `idn_spoof_checker.cc`).
+const CYRILLIC_LIKE_LATIN: &str = "асԁеһіјӏорԛѕԝхуъьҽпгѵѡ";
+
+/// The suffixes under which a Cyrillic name is at home (Chromium's and Firefox's list, besides any suffix in
+/// Cyrillic letters).
+const CYRILLIC_SUFFIXES: &[&str] = &["bg", "by", "kz", "ru", "su", "ua", "uz"];
+
+/// Whether a label of `domain` is written wholly in Cyrillic letters that pass for Latin ones, under a suffix that is
+/// not Cyrillic (`аррӏе.com`): UTS #39's whole-script confusable, which Chromium and Firefox show as `xn--` for that
+/// reason.
+fn whole_script_lookalike(domain: &str) -> bool {
+    let shown = unicode(domain);
+    let Some((labels, suffix)) = shown.rsplit_once('.') else { return false };
+    if CYRILLIC_SUFFIXES.contains(&suffix) || suffix.chars().any(|c| script(c) == Some(Script::Cyrillic)) {
+        return false;
+    }
+    labels.split('.').any(|label| {
+        let letters: Vec<char> = label.chars().filter(|c| script(*c).is_some()).collect();
+        !letters.is_empty() && letters.iter().all(|c| CYRILLIC_LIKE_LATIN.contains(*c))
     })
 }
 
@@ -168,7 +255,11 @@ mod tests {
     fn a_lookalike_of_a_known_site_asks() {
         assert_eq!(
             judged("https://paypal-support.com/", Some("Log in")),
-            Some(Warning::Lookalike { like: "paypal.com".into(), actual: "paypal-support.com".into() })
+            Some(Warning::Lookalike {
+                like: "paypal.com".into(),
+                actual: "paypal-support.com".into(),
+                how: Likeness::Word("support".into())
+            })
         );
     }
 

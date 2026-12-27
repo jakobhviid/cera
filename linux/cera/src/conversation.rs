@@ -250,8 +250,8 @@ fn card(
     warning.append(&warning_text);
     let told = warning.clone();
     let head = head(window, account, &message, account_name, move |shown| {
-        if let Some(domain) = &shown.lookalike {
-            warning_text.set_label(&crate::pictures::lookalike_words(domain));
+        if let Some(found) = &shown.lookalike {
+            warning_text.set_label(&crate::pictures::lookalike_words(found));
             told.set_visible(true);
         }
     });

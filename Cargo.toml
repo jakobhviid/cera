@@ -76,9 +76,10 @@ thiserror = "2"
 sha1 = "0.10"
 hex = "0.4"
 # Sender pictures (cera-core, "senders.rs"): a domain's organisation by the public suffix list, and a domain's
-# letters as read, for lookalikes. The lock already has idna.
+# letters as read, for lookalikes, with their accents dropped. The lock already had idna and unicode-normalization.
 psl = "2"
 idna = "1"
+unicode-normalization = "0.1"
 # The SDK's own: Cera installs its log layer (cera-core, "core.rs").
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
