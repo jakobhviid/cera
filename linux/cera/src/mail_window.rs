@@ -947,6 +947,12 @@ impl MailWindow {
         pick.append(Some("Move to…"), Some("win.move-to"));
         pick.append(Some("Label As…"), Some("win.label-as"));
         menu.append_section(None, &pick);
+        if !row_context {
+            let steps = gio::Menu::new();
+            steps.append(Some("Next Unread Message"), Some("win.next-unread"));
+            steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
+            menu.append_section(None, &steps);
+        }
         if triage::deletes_forever(self.kind()) {
             let delete = gio::Menu::new();
             delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
@@ -1610,6 +1616,19 @@ impl MailWindow {
             .tooltip_text("Message Menu")
             .build();
         reading_header.pack_end(&reading_menu_button);
+        // `pack_end` stacks from the edge inwards: the menu at the end, then Next, then Previous, so they read ↑ ↓ ….
+        for (icon, tip, action) in [
+            ("go-down-symbolic", "Next Message (Alt+Down)", "win.next-message"),
+            ("go-up-symbolic", "Previous Message (Alt+Up)", "win.previous-message"),
+        ] {
+            let button = gtk::Button::builder()
+                .icon_name(icon)
+                .tooltip_text(tip)
+                .action_name(action)
+                .css_classes(["flat"])
+                .build();
+            reading_header.pack_end(&button);
+        }
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();

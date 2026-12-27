@@ -30,9 +30,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **Every command has a place outside Go To** (maintainer, 2026-12-27): Go To is a shortcut to commands, never their
    only home. The table records each command's places (`cera_core::commands`) and a test fails a command with none,
-   except its `KNOWN_GAPS`. To build: the conversation's up and down arrows in its header bar for Next and Previous
-   Message and Unread (emptying `KNOWN_GAPS`); the sidebar's context menus; a calendar row's menu. Hover actions on
-   rows wait for the relaxed list below.
+   except its `KNOWN_GAPS`. To build: the sidebar's context menus; a calendar row's menu. Hover actions on rows
+   wait for the relaxed list below.
 2. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
    attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To

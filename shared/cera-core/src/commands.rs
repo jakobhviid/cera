@@ -312,25 +312,25 @@ pub const COMMANDS: &[Definition] = &[
     Definition {
         linux: &["<Alt>Down"],
         mac: Some("⌃⌘↓"),
-        places: &[Key],
+        places: &[HeaderBar, Key],
         ..command("next-message", "Next Message", always)
     },
     Definition {
         linux: &["<Alt>Up"],
         mac: Some("⌃⌘↑"),
-        places: &[Key],
+        places: &[HeaderBar, Key],
         ..command("previous-message", "Previous Message", always)
     },
     Definition {
         linux: &["<Alt><Shift>Down"],
         mac: Some("⌥⌘↓"),
-        places: &[Key],
+        places: &[Menu, Key],
         ..command("next-unread", "Next Unread Message", always)
     },
     Definition {
         linux: &["<Alt><Shift>Up"],
         mac: Some("⌥⌘↑"),
-        places: &[Key],
+        places: &[Menu, Key],
         ..command("previous-unread", "Previous Unread Message", always)
     },
     Definition {
@@ -452,9 +452,8 @@ mod tests {
     use super::*;
 
     /// Commands with no place outside Go To yet, each to leave this list when it gets one (ROADMAP.md, "Next": every
-    /// command has a place outside Go To). The four steps through the list want the conversation's up and down
-    /// arrows in its header bar.
-    const KNOWN_GAPS: &[&str] = &["next-message", "previous-message", "next-unread", "previous-unread"];
+    /// command has a place outside Go To). Empty now that the conversation has the four steps' visible places.
+    const KNOWN_GAPS: &[&str] = &[];
 
     fn shown(context: &Context) -> Vec<Row> {
         rows(Platform::Linux, context)

@@ -372,8 +372,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   is there when its conversation is opened again (its draft not shown a second time as a message). Pop Out moves it
   to a window of its own with everything kept. Sending or deleting it takes it out of the conversation.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
-  Label As, Snooze, the menu); at most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover
-  in a tooltip.
+  Label As, Snooze, the menu, and Next and Previous Message arrows at the end); Next and Previous Unread Message
+  are in the menu. At most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover in a tooltip.
 - **On the Mac:** the toolbar's three groups (Archive, Trash, Spam; Reply, Reply All, Forward; Snooze, Move To,
   Label As, Star), customizable; every command also in the Message menu with its key. Quick Look for attachments;
   links' hover in Safari's status bubble.
