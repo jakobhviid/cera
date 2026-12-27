@@ -28,11 +28,6 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-0. **A guard first:**
-   - **Message bodies blank in the released beta** where WebKitGTK's DMA-BUF renderer fails (NVIDIA's driver, some
-     virtual machines and remote desktops, older Mesa). Only the lab's session turns it off (`lab/gnome-vm/in-session`,
-     wrongly called "a lab artefact"); the app does nothing. The app falls back by itself where it fails, the VM shows
-     the failure without the lab's workaround, and the next beta carries the fix.
 1. **Every command has a place outside Go To** (maintainer, 2026-12-27): Go To is a shortcut to commands, never their
    only home. The table records each command's places (`cera_core::commands`) and a test fails a command with none,
    except its `KNOWN_GAPS`. To build: context menus on mail rows (right click, the Menu key, Shift+F10) with the
@@ -49,7 +44,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    row, inviting and removing attendees, the card in Mail), are built (below, M2); next New Event's one-line field,
    then the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
    Event With.
-4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+4. **The Flatpak** (beside the tarball; its first check on the VM confirms the GPU probe for message bodies answers in
+   the sandbox, ARCHITECTURE.md, "Linux"), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
@@ -620,8 +616,8 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   same row opened again; the eight conversations opened were marked unread again after. Fixed on the way: a changed
   row replaced its object, so the list lost its place and jumped to the top under the pointer (rows now change in
   place); a body measured before the page took a new width, or kept tall by WebKit's natural size, or scrolled inside
-  itself while squeezed; the lab VM's GPU (`video` group, and WebKit's DMA-BUF renderer off in `in-session`, since
-  the VM's virtio-gpu has no 3D).
+  itself while squeezed; the lab VM's GPU (`video` group; the VM's virtio-gpu has no 3D, so its bodies are drawn on
+  the CPU, as Cera decides for itself where the GPU would paint them blank, ARCHITECTURE.md, "Linux").
 - Left of step 2: the lock line and its popover, attachment cards, the invitation card, a long thread's middle folded
   ("5 more messages"), Proton's link setting and Do not ask again, the Unsubscribe button, "to me and 3
   others", Hide Quoted Text, notices and remote content seen on live mail (the lab's mail has none blocked).
@@ -871,6 +867,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 ## To check
 
 - Proton's rate limits for the event loop with several accounts.
+- Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: the probe was seen on the lab
+  VM (`kms_swrast`, bodies on the CPU, painted; blank with `CERA_WEBKIT_GPU=on`) and on an Intel GPU (`iris`, kept
+  on), not yet on NVIDIA's proprietary driver, a laptop with two GPUs (whether the boot GPU is the one WebKit takes)
+  or a remote desktop session; and the GPU path's own speed beside the CPU's, which needs a desktop with a GPU.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
 - The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
   `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`), and the alarm changes

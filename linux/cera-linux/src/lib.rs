@@ -1,7 +1,8 @@
-//! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring and the folders.
+//! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring, the folders, and whether WebKit may use the GPU.
 
 pub mod keyring;
 pub mod paths;
+pub mod webkit_gpu;
 
 /// The app's ID: GNOME groups its windows, finds its `.desktop` file and its icon by it. A build of one's own runs as
 /// `dev.hviid.Cera.Dev`, beside an installed Cera, with folders and keyring items of its own.

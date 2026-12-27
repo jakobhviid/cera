@@ -16,6 +16,7 @@ cera-linux = { workspace = true }
 gtk = { workspace = true }
 jiff = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 webkit6 = { workspace = true }
 libc = { workspace = true }
 quickpick = { workspace = true }

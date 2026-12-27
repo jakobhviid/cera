@@ -31,6 +31,9 @@ unpack it anywhere and run `cera/bin/cera`.
 Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and
 newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions. Install WebKitGTK 6.0 from your distribution
 if it is missing (`webkitgtk6.0` on Fedora, `libwebkitgtk-6.0-4` on Ubuntu and Debian); Cera says so when it starts.
+Message bodies are drawn on the GPU where it works and on the CPU where WebKit's GPU path would paint them blank
+(NVIDIA's driver, a virtual machine without 3D); if a body is ever blank, start Cera with `CERA_WEBKIT_GPU=off`
+and tell us, or force the GPU with `CERA_WEBKIT_GPU=on`.
 You sign in in your browser, on Proton's own page; Cera keeps the session in the desktop's keyring and never your
 password. The Mac app is not built yet.
 

@@ -33,6 +33,9 @@ pub fn run() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(cera_linux::APP_ID).build();
     let held = Rc::new(Held::default());
     app.connect_startup(|app| {
+        // Whether message bodies may be drawn on the GPU this run, asked on a thread of its own as the first instance
+        // starts (a second only hands its arguments to the first).
+        cera_linux::webkit_gpu::start();
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
         app.add_action_entries([quit]);
         // A message's notification's buttons (`crate::sending`), which work with no window open.

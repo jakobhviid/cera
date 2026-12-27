@@ -925,6 +925,31 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
   pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
   and served through the same scheme, so the web view itself never reaches the network.
+- **Bodies and the GPU** (`cera_linux::webkit_gpu`): WebKitGTK draws a page on the GPU in its web process and hands
+  it to the window as DMA-BUF buffers; where the GPU cannot make them the body is painted blank, with no error the app
+  can see: NVIDIA's proprietary driver, a virtual machine whose GPU has no 3D (the lab VM's virtio-gpu), remote
+  desktops, Mesa's software driver alone. A view whose `hardware-acceleration-policy` is `NEVER` draws on the CPU and
+  shares its pixels through memory, which works everywhere (and leaves the GPU path of other WebKit apps Cera opens
+  alone, which `WEBKIT_DISABLE_DMABUF_RENDERER` in Cera's environment would not). So Cera keeps the GPU only where it
+  works: as the first instance starts, a thread runs `cera --probe-gpu`, a child that does what the web process will
+  (opens the render node, makes a GBM device on it, starts EGL there) and says which driver answered, in about 60 ms;
+  a crash or a hang (3 s) takes the child, not the app. Bodies are drawn on the CPU for the run where that fails, where
+  the driver is Mesa's software one (`kms_swrast`, `swrast`, `llvmpipe`), or where it is NVIDIA's (as Debian's and
+  Gentoo's WebKit do by a patch; WebKit itself would not, bug 262607). The node is `WEBKIT_WEB_RENDER_DEVICE_FILE`'s
+  when set, else the boot GPU's (the compositor draws on it and WebKit follows it), else the first. And where a body's
+  web process crashes on the GPU anyway, the rest of the run draws on the CPU and that body is shown again; a crash on
+  the CPU is not retried. The log says which and why ("message bodies are drawn on the CPU", with the reason).
+  **A person chooses** with `CERA_WEBKIT_GPU=off` (the CPU, no probe) or `on` (the GPU whatever the probe says);
+  WebKit's own `WEBKIT_DISABLE_DMABUF_RENDERER`, when set, is left to WebKit and reported. No Preferences setting:
+  the probe decides right on every setup seen, and the variable is for the rest, with a bug report.
+  **Not chosen: the CPU for everyone,** as Geary and Evolution do (both set `NEVER` on every view; Epiphany keeps the
+  GPU, with a hidden setting). It is the simpler rule and safe, and on the CPU Cera's bodies cost little (measured on
+  the lab VM: a 3,000-pixel newsletter with 15 pictures scrolled down and back costs the web process 0.01 s of CPU,
+  since a body is as tall as its view and GTK moves a page already drawn), but the GPU draws pictures and zoom faster
+  where it works, so it is kept there. **Flatpak impact:** none to grant beyond what WebKit needs for the GPU anyway
+  (`--device=dri`); without it there is no render node and WebKit shares through memory itself. The probe finds
+  libgbm and libEGL in the runtime's GL extension, and where it cannot it draws on the CPU, so the Flatpak's first
+  check on the VM confirms the probe answers there.
 - **The composer** (`linux/cera/src/composer/`): an `AdwWindow` per draft, holding the core's `OpenDraft` and saving
   it a second and a half after the last change and on closing. The body is a `GtkTextView` over
   `cera_core::composer::lines`: the marks as tags over ranges, each line's kind and quote level in a table beside the

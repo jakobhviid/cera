@@ -1,6 +1,6 @@
 [package]
 name = "cera-linux"
-description = "What Cera's GNOME app needs from Linux, without GTK: the Secret Service and the XDG folders"
+description = "What Cera's GNOME app needs from Linux, without GTK: the Secret Service, the XDG folders, and whether WebKit may use the GPU"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,5 +9,6 @@ publish.workspace = true
 
 [dependencies]
 cera-core = { workspace = true }
+libc = { workspace = true }
 oo7 = { workspace = true }
 tokio = { workspace = true }

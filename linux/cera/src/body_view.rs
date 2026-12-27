@@ -3,7 +3,8 @@
 //! but the body itself and its pictures, which come through the schemes the SDK writes them with (`cid:` for those
 //! sent inside the message, `proton-https:` for those from the web once allowed), each asked of the core, which
 //! fetches web pictures through Proton's proxy. A link opens in the person's browser at once, unless the core gives a
-//! reason not to trust it; then the window asks, saying the reason (`cera_core::links`).
+//! reason not to trust it; then the window asks, saying the reason (`cera_core::links`). It is drawn on the GPU where
+//! that works, on the CPU where WebKit's GPU path would paint it blank (`cera_linux::webkit_gpu`).
 //!
 //! The view is as tall as its body, so a conversation stacks several in one scrolled column: Cera measures the body
 //! from outside the page (WebKit's `enable-javascript-markup` off keeps the page's own scripts from running, while
@@ -71,6 +72,9 @@ fn shared() -> Rc<Shared> {
             next: std::cell::Cell::new(0),
         });
         slot.replace(Some(Rc::clone(&shared)));
+        let gpu = cera_linux::webkit_gpu::decision();
+        let drawn = if gpu.gpu { "on the GPU" } else { "on the CPU" };
+        tracing::info!(why = %gpu.why, "message bodies are drawn {drawn}");
         register_schemes();
         compile_filter(&shared);
         shared
@@ -162,6 +166,8 @@ fn when_filtered(then: impl FnOnce(Result<(), String>) + 'static) {
 pub struct BodyView {
     view: webkit6::WebView,
     links: Rc<RefCell<Links>>,
+    /// The body shown, to show again on the CPU if its web process crashes on the GPU.
+    html: Rc<RefCell<Option<String>>>,
 }
 
 /// What the core said of a body's links: those not to open without asking, and whether the message is suspect.
@@ -204,6 +210,10 @@ impl BodyView {
             settings.set_allow_universal_access_from_file_urls(false);
             settings.set_enable_back_forward_navigation_gestures(false);
             settings.set_enable_site_specific_quirks(false);
+            // On the CPU where the GPU would paint the body blank (`cera_linux::webkit_gpu`).
+            if !cera_linux::webkit_gpu::gpu() {
+                settings.set_hardware_acceleration_policy(webkit6::HardwareAccelerationPolicy::Never);
+            }
         }
         view.set_background_color(&gtk::gdk::RGBA::TRANSPARENT);
         // The body is loaded once; anything else the page would open is a link, which goes to the browser, asking
@@ -250,7 +260,28 @@ impl BodyView {
                 }
             }
         });
-        Self { view, links }
+        // A web process that crashes leaves its body blank. On the GPU, the GPU is the likely cause: the rest of the run
+        // draws on the CPU, and this body is shown again so. On the CPU it is not shown again, so a body that crashes
+        // WebKit cannot do it over and over.
+        let html: Rc<RefCell<Option<String>>> = Rc::default();
+        let shown = Rc::clone(&html);
+        view.connect_web_process_terminated(move |view, reason| {
+            if reason != webkit6::WebProcessTerminationReason::Crashed {
+                return;
+            }
+            if cera_linux::webkit_gpu::crashed() {
+                tracing::warn!("a message body's web process crashed: bodies are drawn on the CPU for the rest of the run");
+            }
+            let Some(settings) = webkit6::prelude::WebViewExt::settings(view) else { return };
+            if settings.hardware_acceleration_policy() == webkit6::HardwareAccelerationPolicy::Never {
+                return;
+            }
+            settings.set_hardware_acceleration_policy(webkit6::HardwareAccelerationPolicy::Never);
+            if let Some(html) = shown.borrow().as_deref() {
+                view.load_html(html, None);
+            }
+        });
+        Self { view, links, html }
     }
 
     /// What the core said of the body's links ([`cera_core::bodies::Opened`]), before it is shown.
@@ -260,6 +291,7 @@ impl BodyView {
 
     /// Puts the body in, once the filter that blocks every other load is in place; `failed` is told if it never is.
     pub fn show(&self, html: String, failed: impl FnOnce(String) + 'static) {
+        self.html.replace(Some(html.clone()));
         let view = self.view.downgrade();
         when_filtered(move |ready| match ready {
             Ok(()) => {
