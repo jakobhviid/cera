@@ -310,4 +310,119 @@ mod tests {
         assert_eq!(first.open, [26, 27, 28, 29, 30]);
         assert_eq!(first.folded_unread.len(), 20);
     }
+
+    /// With no unread messages, every thread size opens only its newest row.
+    #[test]
+    fn thread_sizes_with_no_unread_open_only_the_newest() {
+        for size in [0_u64, 1, 5, 6, 30] {
+            let thread: Vec<MessageRow> = (1..=size).map(|id| message(id, false)).collect();
+            let open = if size == 0 { vec![] } else { vec![size] };
+            assert_eq!(
+                first_open(&thread),
+                FirstOpen { open, folded_unread: vec![] },
+                "thread size {size}"
+            );
+        }
+    }
+
+    /// Every row unread still opens five at most, with twenty-five folded in a thirty-row thread.
+    #[test]
+    fn an_all_unread_thread_folds_the_twenty_five_oldest_rows() {
+        let thread: Vec<MessageRow> = (1..=30).map(|id| message(id, true)).collect();
+        assert_eq!(
+            first_open(&thread),
+            FirstOpen { open: (26..=30).collect(), folded_unread: (1..=25).collect() }
+        );
+    }
+
+    /// An unread message at either end opens with the newest message.
+    #[test]
+    fn unread_at_either_end_is_opened() {
+        let only_oldest = [message(1, true), message(2, false), message(3, false)];
+        assert_eq!(first_open(&only_oldest), FirstOpen { open: vec![1, 3], folded_unread: vec![] });
+
+        let only_newest = [message(1, false), message(2, false), message(3, true)];
+        assert_eq!(first_open(&only_newest), FirstOpen { open: vec![3], folded_unread: vec![] });
+    }
+
+    /// The four unread limit counts the newest separately from the unread messages besides it.
+    #[test]
+    fn unread_counts_besides_the_newest_have_the_right_folded_count() {
+        for unread in [4_u64, 5, 25] {
+            let mut thread: Vec<MessageRow> = (1..=unread).map(|id| message(id, true)).collect();
+            thread.push(message(unread + 1, false));
+            let expected_open = ((unread - 3)..=(unread + 1)).collect();
+            let expected_folded = if unread == 4 { vec![] } else { (1..=(unread - 4)).collect() };
+            assert_eq!(
+                first_open(&thread),
+                FirstOpen { open: expected_open, folded_unread: expected_folded },
+                "{unread} unread besides the newest"
+            );
+        }
+    }
+
+    /// Equal timestamps keep the supplied oldest-first order rather than sorting the rows by ID or time.
+    #[test]
+    fn equal_times_keep_the_supplied_oldest_first_order() {
+        let mut first_row = message(20, true);
+        let mut last_row = message(10, false);
+        first_row.time = 7;
+        last_row.time = 7;
+        let thread = [first_row, last_row];
+        assert_eq!(first_open(&thread), FirstOpen { open: vec![20, 10], folded_unread: vec![] });
+    }
+
+    /// A saved draft and an inline draft are not new messages in an update.
+    #[test]
+    fn update_does_not_add_drafts() {
+        let shown = [message(1, false), message(2, false)];
+        let mut saved = message(3, true);
+        saved.draft = true;
+        let mut inline = message(4, true);
+        inline.draft = true;
+        let inline_id = inline.id;
+        let stored = [shown[0].clone(), shown[1].clone(), saved, inline];
+        assert_eq!(update(&shown, &stored, &[inline_id]), Update::default());
+    }
+
+    /// An inline draft already in the pane is removed, not changed or added.
+    #[test]
+    fn update_removes_an_inline_draft_from_the_shown_rows() {
+        let mut inline = message(2, true);
+        inline.draft = true;
+        let shown = [message(1, false), inline.clone()];
+        let stored = [shown[0].clone(), inline];
+        assert_eq!(
+            update(&shown, &stored, &[2]),
+            Update { removed: vec![2], added: vec![], changed: vec![] }
+        );
+    }
+
+    /// Adding, removing, or changing one row leaves every other row out of the update.
+    #[test]
+    fn update_only_reports_the_row_that_changed() {
+        let shown = [message(1, false), message(2, false), message(3, false)];
+        assert_eq!(update(&shown, &shown, &[]), Update::default());
+
+        let added = message(4, true);
+        let stored = [shown[0].clone(), shown[1].clone(), shown[2].clone(), added.clone()];
+        assert_eq!(
+            update(&shown, &stored, &[]),
+            Update { removed: vec![], added: vec![added], changed: vec![] }
+        );
+
+        let stored = [shown[0].clone(), shown[2].clone()];
+        assert_eq!(
+            update(&shown, &stored, &[]),
+            Update { removed: vec![2], added: vec![], changed: vec![] }
+        );
+
+        let mut changed = shown[1].clone();
+        changed.starred = true;
+        let stored = [shown[0].clone(), changed.clone(), shown[2].clone()];
+        assert_eq!(
+            update(&shown, &stored, &[]),
+            Update { removed: vec![], added: vec![], changed: vec![changed] }
+        );
+    }
 }
