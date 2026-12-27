@@ -204,14 +204,15 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| New Contact | Ctrl+N | ⌘N | GNOME Contacts; Contacts.app | verified |
+| New Contact | Ctrl+N | ⌘N | GNOME Contacts; Contacts.app. On GNOME also the list header's "+" | GNOME verified (VM, 2026-12-27) |
 | New Group | Ctrl+Shift+N | ⇧⌘N | Contacts.app's New List; GNOME the Mac's | Mac verified |
-| Edit Card | Ctrl+L | ⌘L | Contacts.app; GNOME Contacts has none, so the Mac's | Mac verified |
-| Finish editing; cancel | Ctrl+Return or Ctrl+S; Escape | ⌘S; Escape | GNOME Contacts; Contacts.app | verified |
+| Edit Card | Ctrl+L | ⌘L | Contacts.app; GNOME Contacts has none, so the Mac's. On GNOME also the card's Edit button, the menus and Go To's Edit Contact | GNOME verified (VM, 2026-12-27); Mac verified |
+| Finish editing; cancel | Ctrl+Return or Ctrl+S; Escape | ⌘S; Escape | GNOME Contacts; Contacts.app. On GNOME the list is out of reach while the form is open | GNOME verified (VM, 2026-12-27: both saving keys and Escape); Mac verified |
 | Next, previous card | Alt+Down, Alt+Up | ⌘], ⌘[ | the GNOME stepping keys (brackets need AltGr on Danish layouts); Contacts.app | Mac verified |
 | Merge Selected Cards | Ctrl+Shift+L | ⇧⌘L | Contacts.app; GNOME the Mac's | Mac verified |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app | verified |
-| Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key | unverified |
+| Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key. On GNOME the list's own key (never a field's), acting on every contact selected and asking first | GNOME verified (VM, 2026-12-27, two contacts selected with Shift+Down) |
+| Undo the last change to a contact (an edit, a new contact, a group) | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, off while a form is open or the search field has the focus (their text's undo); a deletion is not undone | GNOME verified (VM, 2026-12-27: an edit) |
 | Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`) | verified (the key on the GNOME VM not yet read) |
 | New Message, New Event with the card | none (Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | unverified |
 

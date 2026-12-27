@@ -2,7 +2,7 @@
 //! existing contact and a new one. It holds what the core's `ContactFields` holds (the name, addresses, phones, postal
 //! addresses, birthday, organisation and notes); the picture and everything else the card has stay as they were, which
 //! the core's `update_contact` keeps (it is given the fields as the card showed them). What is wrong with the fields is
-//! the core's to say (`ContactFields::problem`, `Birthday::parse`), shown under the form as it is typed.
+//! the core's to say (`ContactFields::problem`, `Birthday::parse`), shown above the form as it is typed.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -153,6 +153,9 @@ impl Form {
         });
         let loading = Rc::new(Cell::new(false));
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+        let problem = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error"]).visible(false).build();
+        problem.set_accessible_role(gtk::AccessibleRole::Alert);
+        root.append(&problem);
         let account = adw::ComboRow::builder().title("Account").model(&gtk::StringList::new(&[])).build();
         let account_group = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).visible(false).build();
         account_group.append(&account);
@@ -200,9 +203,6 @@ impl Form {
         notes_section.append(&frame);
         root.append(&notes_section);
 
-        let problem = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error"]).visible(false).build();
-        problem.set_accessible_role(gtk::AccessibleRole::Alert);
-        root.append(&problem);
 
         let this = Rc::new(Self {
             root,

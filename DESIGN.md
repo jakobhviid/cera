@@ -965,12 +965,12 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   postal addresses as five parts each, Birthday written 1815-12-10 (or 12-10 without the year; words are kept as
   words, a date that is no day is refused, the core's `Birthday::parse`), and Notes. The list is out of reach while it
   is open, as in GNOME Contacts; **Save** (Ctrl+S or Ctrl+Return) is for fields that are right and changed, Cancel
-  (Escape) leaves, and what is wrong is said under the form as it is typed in the core's words
+  (Escape) leaves, and what is wrong is said above the form as it is typed in the core's words
   (`ContactFields::problem`). Save writes through `update_contact` against Proton's fresh copy, keeping what the form
   does not show (the picture, an address's keys and preferences, a type). **New Contact** (the list's "+", Ctrl+N, Go
   To) is the same form in an account chosen, asked when there are two, the first choice the account of the group
   shown, else of the card shown; **Add to Contacts…** in a person's list in Mail's Go To (for a person who is not a
-  contact; Show Contact and Edit Contact are for one who is) opens it filled with their name and address. **Delete…**
+  contact; Show Contact and Edit Contact are for one who is) opens it filled with their name and address (Mail's Go To lists only contacts as people today, so the row waits for people who are not, such as senders; the form's filling is built and Edit Contact from Mail was tried on the VM). **Delete…**
   (Delete in the list, the card's and the row's menus) asks first and deletes every contact selected (Ctrl and Shift
   clicks select several; the card says how many) in one request per account; a deleted contact is not taken back. **The
   card's Groups** section lists the groups the contact's addresses are in, each with Remove from Group, and Add to

@@ -196,7 +196,7 @@ impl ContactsWindow {
             (Some(entry), None) => self.read_card_of(&entry),
             _ => self.show_chosen(),
         }
-        self.focus_list();
+        inner.view.grab_focus();
     }
 
     /// Save: a new contact is made in the account chosen, a changed one is written against Proton's fresh copy.
