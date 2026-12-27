@@ -314,8 +314,8 @@ command palette, and joining the next meeting from the menu bar; Amie the light 
   account where present. Ctrl+click a check button shows only that calendar (**Mac's way**: Calendar.app's
   ⌥⌘-click; GNOME has none). A row's menu: Show Only This Calendar, Colour, Rename…, Share…, Notifications…,
   Calendar Settings…, and Delete Calendar…, which opens Proton's page (a password-scoped action).
-- Content: an `AdwToolbarView`. Header: start, the sidebar toggle, Today, previous and next; title the period
-  ("December 2026", "Week 52, December 2026"); end, Search, New Event (`list-add-symbolic`), the main menu.
+- Content: an `AdwToolbarView`. Header: start, the sidebar toggle, Today, previous and next; title the period,
+  short ("21 to 27 Dec", "December 2026"), in a space of fixed width so the views' toggle keeps its place; end, Search, New Event (`list-add-symbolic`), the main menu.
   An **`AdwToggleGroup`** Day, Week, Month in the header's centre when wide (where Calendar.app has its segmented
   control; GNOME Calendar keeps its switcher in the bottom bar), moving to a bottom bar at most 1000sp, as GNOME
   Calendar moves its own.

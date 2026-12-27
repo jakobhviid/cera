@@ -134,6 +134,12 @@ pub struct Inner {
     items: RefCell<Vec<Item>>,
     /// Counts the reads, so an older one's answer is dropped.
     generation: Cell<u64>,
+    /// The last read whose answer was drawn, and the days it read (the period's and the mini month's): what
+    /// `items` holds, so a step inside them is drawn at once.
+    answered: Cell<u64>,
+    covered: Cell<Option<(Date, Date)>>,
+    /// Said in the header while a period the window holds nothing of is read, after a moment.
+    loading: adw::Spinner,
     followers: RefCell<Vec<Follower>>,
     watching: RefCell<Vec<tokio::task::AbortHandle>>,
     goto: Rc<GoTo>,
@@ -182,6 +188,42 @@ pub fn today(zone: &TimeZone) -> Date {
 /// The person's zone: the system's, as GNOME's clock shows it.
 pub fn zone() -> TimeZone {
     TimeZone::system()
+}
+
+/// How many characters wide the header's period is: "Week 53, 28 Dec to 3 Jan" and every shorter title whole.
+const PERIOD_CHARS: i32 = 24;
+
+/// The locale's month and weekday names (`LC_TIME`), which the header's title is written in; English where the C
+/// library has none.
+pub fn date_names() -> &'static cera_calendar::view::DateNames {
+    static NAMES: std::sync::OnceLock<cera_calendar::view::DateNames> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names = cera_calendar::view::DateNames::default();
+        // SAFETY: nl_langinfo reads the C library's locale data, set as GTK started; each item is a string, copied at
+        // once.
+        let read = |item: libc::nl_item| {
+            let text = unsafe { libc::nl_langinfo(item) };
+            (!text.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy().trim().to_owned()).filter(|text| !text.is_empty())
+        };
+        let months = [libc::MON_1, libc::MON_2, libc::MON_3, libc::MON_4, libc::MON_5, libc::MON_6, libc::MON_7, libc::MON_8, libc::MON_9, libc::MON_10, libc::MON_11, libc::MON_12];
+        let short = [libc::ABMON_1, libc::ABMON_2, libc::ABMON_3, libc::ABMON_4, libc::ABMON_5, libc::ABMON_6, libc::ABMON_7, libc::ABMON_8, libc::ABMON_9, libc::ABMON_10, libc::ABMON_11, libc::ABMON_12];
+        for (index, (month, short)) in months.into_iter().zip(short).enumerate() {
+            if let Some(name) = read(month) {
+                names.months[index] = name;
+            }
+            if let Some(name) = read(short) {
+                names.short_months[index] = name;
+            }
+        }
+        // The C library's days start on Sunday; the core's on Monday.
+        let days = [libc::ABDAY_2, libc::ABDAY_3, libc::ABDAY_4, libc::ABDAY_5, libc::ABDAY_6, libc::ABDAY_7, libc::ABDAY_1];
+        for (index, day) in days.into_iter().enumerate() {
+            if let Some(name) = read(day) {
+                names.short_weekdays[index] = name;
+            }
+        }
+        names
+    })
 }
 
 /// The locale's first day of the week (`LC_TIME`), as GNOME Calendar reads it; Monday where it cannot be read.
@@ -263,7 +305,15 @@ impl CalendarWindow {
             editing: Cell::new(false),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
-            period_label: gtk::Label::builder().css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).build(),
+            // As wide whatever the period, so the views' toggle beside it keeps its place; a longer title ellipsizes,
+            // whole in its tooltip.
+            period_label: gtk::Label::builder()
+                .css_classes(["heading"])
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(PERIOD_CHARS)
+                .max_width_chars(PERIOD_CHARS)
+                .xalign(0.0)
+                .build(),
             title: adw::WindowTitle::new("", ""),
             header: adw::HeaderBar::new(),
             toggle: adw::ToggleGroup::new(),
@@ -279,6 +329,9 @@ impl CalendarWindow {
             folded: Cell::new(false),
             items: RefCell::default(),
             generation: Cell::new(0),
+            answered: Cell::new(0),
+            covered: Cell::new(None),
+            loading: adw::Spinner::builder().visible(false).tooltip_text("Reading the Events").build(),
             followers: RefCell::default(),
             watching: RefCell::default(),
             goto: GoTo::new(),
@@ -296,6 +349,13 @@ impl CalendarWindow {
         }));
         this.build();
         this.add_actions(app);
+        // The period's frame, its title and the mini month at once, with no data: the events come once read.
+        {
+            let inner = this.inner();
+            let mini = mini_month(inner.mini.get(), inner.week_start.get());
+            inner.sidebar.set_month(&mini, inner.anchor.get(), today, inner.week_numbers.get());
+        }
+        this.render();
         OPEN.with(|open| open.replace(Some(this.clone())));
         {
             let this = this.clone();
@@ -373,6 +433,7 @@ impl CalendarWindow {
         arrows.append(&inner.next);
         inner.header.pack_start(&arrows);
         inner.header.pack_start(&inner.period_label);
+        inner.header.pack_start(&inner.loading);
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
         self.fill_toggle();
         inner.header.set_title_widget(Some(&inner.toggle));
@@ -396,7 +457,6 @@ impl CalendarWindow {
         search::attach(self);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
-        inner.host.set_child(Some(&crate::mail_window::waiting("Opening…")));
         inner.host.add_overlay(&inner.ghost_layer);
         inner.host.set_measure_overlay(&inner.ghost_layer, false);
         inner.host.set_clip_overlay(&inner.ghost_layer, true);
@@ -982,6 +1042,23 @@ impl CalendarWindow {
         let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().unwrap_or(last).to_zoned(zone.clone())) else { return };
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
+        // A new period is drawn at once from what the window holds, never the last period's events under its title:
+        // a step inside the days last read shows its events, one outside them its empty days, and the read fills
+        // them in place; a read of days the window does not hold shows a spinner when it takes more than a moment.
+        let drawn = inner.shown_view.borrow().as_ref().map(views::Built::period);
+        if drawn != Some(period) {
+            self.render();
+        }
+        let held = inner.covered.get().is_some_and(|(from, to)| from <= period.first && period.last() <= to);
+        if !held {
+            let this = self.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                let inner = this.inner();
+                if inner.generation.get() == generation && inner.answered.get() != generation {
+                    inner.loading.set_visible(true);
+                }
+            });
+        }
         let shown = inner.shown.borrow().clone();
         let several = inner.accounts.borrow().len() > 1;
         let reading: Vec<(Calendars, Vec<CalendarInfo>)> = inner
@@ -1062,6 +1139,9 @@ impl CalendarWindow {
                 if this.inner().generation.get() != generation {
                     return;
                 }
+                this.inner().answered.set(generation);
+                this.inner().covered.set(Some((first, last)));
+                this.inner().loading.set_visible(false);
                 for problem in problems {
                     this.toast(&problem);
                 }
@@ -1080,10 +1160,16 @@ impl CalendarWindow {
         );
     }
 
+    /// The period's short title ("7 to 13 Dec") in the header, the long one ("Week 50, December 2026") its tooltip and
+    /// what a screen reader says.
     fn render_header(&self, period: &Period) {
         let inner = self.inner();
-        let title = period.title(inner.week_numbers.get());
+        let numbers = inner.week_numbers.get();
+        let title = period.short_title(today(&inner.zone), numbers, date_names());
+        let long = period.title(numbers);
         inner.period_label.set_label(&title);
+        inner.period_label.set_tooltip_text(Some(&long));
+        inner.period_label.update_property(&[gtk::accessible::Property::Label(&long)]);
         inner.title.set_title(&title);
         let enable = |name: &str, on: bool| {
             if let Some(action) = inner.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
@@ -1122,11 +1208,16 @@ impl CalendarWindow {
             (Some((before, value)), None) if before == period && value >= 0.0 => Some(value),
             _ => None,
         };
-        let built = views::build(self, &period, &in_period, today, keep);
-        inner.scroll.set(Some((period, keep.unwrap_or(-1.0))));
         // The focus, kept where it was: the same occurrence's widget, or the grid.
         let focused = gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host));
-        inner.host.set_child(Some(&built.widget));
+        // Drawn in the view's own parts while the kind of view stays, so nothing else is painted (no frame at
+        // midnight, the scroll and focus kept); a new kind of view, or the first, is made.
+        let before = inner.shown_view.take();
+        let built = views::build(self, &period, &in_period, today, keep, before);
+        inner.scroll.set(Some((period, keep.unwrap_or(-1.0))));
+        if inner.host.child().as_ref() != Some(&built.widget) {
+            inner.host.set_child(Some(&built.widget));
+        }
         inner.buttons.replace(built.buttons.clone());
         if focused {
             let selected = inner.selected.borrow().clone();
@@ -1149,8 +1240,12 @@ impl CalendarWindow {
         match (button, item) {
             (Some(button), Some(item)) => {
                 let this = self.clone();
-                // Once the view has its size, so the popover points at the event.
+                // Once the view has its size, so the popover points at the event: a tick comes before the first
+                // layout, when the button has none yet and the popover would show at the window's corner.
                 button.add_tick_callback(move |button, _| {
+                    if !button.is_mapped() || button.width() <= 0 {
+                        return glib::ControlFlow::Continue;
+                    }
                     button.grab_focus();
                     popover::show(&this, &item, button, typing);
                     glib::ControlFlow::Break

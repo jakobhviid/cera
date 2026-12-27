@@ -14,8 +14,8 @@ use gtk::subclass::prelude::*;
 pub type Place = Box<dyn Fn(i32, i32) -> Vec<(i32, i32, i32, i32)>>;
 /// What is drawn under the children, for a width and height.
 pub type Draw = Box<dyn Fn(&gtk::Widget, &gtk::Snapshot, i32, i32)>;
-/// What is called when the size changes.
-pub type Resized = Box<dyn Fn(i32, i32)>;
+/// What is called when the size changes: shared, so what it calls may set another (a view drawn again in place).
+pub type Resized = std::rc::Rc<dyn Fn(i32, i32)>;
 
 mod imp {
     use super::*;
@@ -66,7 +66,8 @@ mod imp {
                 glib::idle_add_local_once(move || {
                     if let Some(canvas) = canvas.upgrade() {
                         let (width, height) = canvas.imp().size.get();
-                        if let Some(resized) = &*canvas.imp().resized.borrow() {
+                        let resized = canvas.imp().resized.borrow().clone();
+                        if let Some(resized) = resized {
                             resized(width, height);
                         }
                     }
@@ -97,13 +98,22 @@ impl Default for Canvas {
 }
 
 impl Canvas {
-    /// Its children go, in order, where `place` says.
+    /// Its children go, in order, where `place` says. A child it has already stays (put in its new order), so the
+    /// focus and the pointer's hover on it stay too; only those no longer among them go.
     pub fn set_children(&self, children: Vec<gtk::Widget>, place: Place) {
+        let staying: std::collections::HashSet<&gtk::Widget> = children.iter().collect();
         for child in self.imp().children.take() {
-            child.unparent();
+            if !staying.contains(&child) {
+                child.unparent();
+            }
         }
+        let canvas: &gtk::Widget = self.upcast_ref();
         for child in &children {
-            child.set_parent(self);
+            if child.parent().is_some_and(|parent| parent != *canvas) {
+                child.unparent();
+            }
+            // At the end: a child of its own is moved there, a new one added there.
+            child.insert_before(canvas, None::<&gtk::Widget>);
         }
         self.imp().children.replace(children);
         self.imp().place.replace(Some(place));
@@ -124,7 +134,7 @@ impl Canvas {
 
     /// Called, after the allocation, when its size has changed.
     pub fn on_resized(&self, resized: impl Fn(i32, i32) + 'static) {
-        self.imp().resized.replace(Some(Box::new(resized)));
+        self.imp().resized.replace(Some(std::rc::Rc::new(resized)));
     }
 
     pub fn size(&self) -> (i32, i32) {

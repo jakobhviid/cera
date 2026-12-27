@@ -132,6 +132,38 @@ impl Period {
         moved.unwrap_or(self.anchor)
     }
 
+    /// Its short title, as the header shows it, in the locale's names (`names`): "Sun 27 Dec", "21 to 27 Dec", "28 Nov
+    /// to 4 Dec", "Week 52, 21 to 27 Dec" with `week_numbers`, "December 2026", "2026". A day or week in another year
+    /// than `today`'s names its year ("4 to 10 Jan 2027"), one across two years both ("28 Dec 2026 to 3 Jan 2027"); a
+    /// month always does. Short so the header's other controls keep their place; [`Self::title`] is the long one.
+    pub fn short_title(&self, today: Date, week_numbers: bool, names: &DateNames) -> String {
+        let month = |date: Date| names.short_months[month_index(date)].as_str();
+        let year = |date: Date| if date.year() == today.year() { String::new() } else { format!(" {}", date.year()) };
+        match self.view {
+            View::Day => {
+                let weekday = &names.short_weekdays[usize::from(self.anchor.weekday().to_monday_zero_offset().unsigned_abs())];
+                format!("{weekday} {} {}{}", self.anchor.day(), month(self.anchor), year(self.anchor))
+            }
+            View::Week => {
+                let (first, last) = (self.first, self.last());
+                let days = if first.year() != last.year() {
+                    format!("{} {} {} to {} {} {}", first.day(), month(first), first.year(), last.day(), month(last), last.year())
+                } else if first.month() != last.month() {
+                    format!("{} {} to {} {}{}", first.day(), month(first), last.day(), month(last), year(last))
+                } else {
+                    format!("{} to {} {}{}", first.day(), last.day(), month(last), year(last))
+                };
+                if week_numbers {
+                    format!("Week {}, {days}", crate::editing::week_number(self.first, self.days))
+                } else {
+                    days
+                }
+            }
+            View::Month | View::Agenda => format!("{} {}", names.months[month_index(self.anchor)], self.anchor.year()),
+            View::Year => self.anchor.year().to_string(),
+        }
+    }
+
     /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026" (or with
     /// `week_numbers` off "December 2026"), "December 2026", "2026". A week over two months names both; its number is the
     /// web calendar's ([`crate::editing::week_number`]).
@@ -154,6 +186,36 @@ impl Period {
             View::Year => self.anchor.strftime("%Y").to_string(),
         }
     }
+}
+
+/// The month and weekday names a title is written with, in the person's locale: the platform gives them (GNOME from
+/// the C library's `LC_TIME`, the Mac from its date formatter), English by default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DateNames {
+    /// January first.
+    pub months: [String; 12],
+    pub short_months: [String; 12],
+    /// Monday first.
+    pub short_weekdays: [String; 7],
+}
+
+impl Default for DateNames {
+    fn default() -> Self {
+        let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let months = names(&["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]);
+        let short_months = names(&["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
+        let short_weekdays = names(&["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+        Self {
+            months: months.try_into().unwrap_or_default(),
+            short_months: short_months.try_into().unwrap_or_default(),
+            short_weekdays: short_weekdays.try_into().unwrap_or_default(),
+        }
+    }
+}
+
+/// A date's month as an index into [`DateNames`]' months, January 0.
+fn month_index(date: Date) -> usize {
+    usize::from(date.month().unsigned_abs()) - 1
 }
 
 /// The mini month's six weeks for the month holding `date`: always six, so it keeps its size.
@@ -354,6 +416,42 @@ mod tests {
 
     fn whole(first: Date, last: Date) -> Event {
         Event { start: start_of(first), end: start_of(last), all_day: true, all_part_day: false }
+    }
+
+    /// The header's short title: a week as its days and month ("5 to 11 Dec"), across months both, across years both
+    /// years, another year than today's named; in the locale's names where the platform gives them.
+    #[test]
+    fn short_titles_name_the_days_in_the_locales_months() {
+        let names = DateNames::default();
+        let today = date(2026, 12, 9);
+        let week = |day: Date, numbers: bool| Period::new(View::Week, day, Weekday::Monday, 7).short_title(today, numbers, &names);
+        assert_eq!(week(date(2026, 12, 9), false), "7 to 13 Dec");
+        assert_eq!(week(date(2026, 12, 9), true), "Week 50, 7 to 13 Dec");
+        assert_eq!(week(date(2026, 12, 1), false), "30 Nov to 6 Dec", "across two months");
+        assert_eq!(week(date(2026, 12, 30), true), "Week 53, 28 Dec 2026 to 3 Jan 2027", "across two years, both named");
+        assert_eq!(week(date(2027, 1, 6), false), "4 to 10 Jan 2027", "another year than today's");
+        let working = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 5).short_title(today, false, &names);
+        assert_eq!(working, "7 to 11 Dec", "five days");
+        let sunday = Period::new(View::Week, date(2026, 12, 9), Weekday::Sunday, 7).short_title(today, false, &names);
+        assert_eq!(sunday, "6 to 12 Dec", "a week from Sunday");
+
+        let day = |day: Date| Period::new(View::Day, day, Weekday::Monday, 7).short_title(today, true, &names);
+        assert_eq!(day(date(2026, 12, 27)), "Sun 27 Dec");
+        assert_eq!(day(date(2027, 1, 4)), "Mon 4 Jan 2027");
+        let month = Period::new(View::Month, date(2027, 1, 4), Weekday::Monday, 7);
+        assert_eq!(month.short_title(today, true, &names), "January 2027", "a month always names its year");
+        assert_eq!(Period::new(View::Agenda, today, Weekday::Monday, 7).short_title(today, false, &names), "December 2026");
+        assert_eq!(Period::new(View::Year, today, Weekday::Monday, 7).short_title(today, false, &names), "2026");
+
+        // Danish, as the C library's `da_DK` names them.
+        let mut danish = DateNames::default();
+        danish.months[11] = "december".to_owned();
+        danish.short_months[11] = "dec".to_owned();
+        danish.short_weekdays[6] = "søn".to_owned();
+        let week = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 7);
+        assert_eq!(week.short_title(today, false, &danish), "7 to 13 dec");
+        assert_eq!(Period::new(View::Day, date(2026, 12, 27), Weekday::Monday, 7).short_title(today, false, &danish), "søn 27 dec");
+        assert_eq!(Period::new(View::Month, today, Weekday::Monday, 7).short_title(today, false, &danish), "december 2026");
     }
 
     #[test]

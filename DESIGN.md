@@ -708,8 +708,9 @@ dragging mail in.
   Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
   browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings… and Delete Calendar…;
   Share… and Export… join the menu with the windows they open (ROADMAP.md).
-- **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
-  Year in the centre; Search; New Event; Invitations with a count while any wait.
+- **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
+  2026"); Day, Week, Month, Year in the centre, in the same place whatever the title; Search; New Event; Invitations
+  with a count while any wait.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
@@ -718,7 +719,12 @@ dragging mail in.
   secondary ruler is a column of hours before the main one, each hour read in the secondary zone (the time at that
   hour of the period's first day, so summer time is its first day's), with both zones' cities over the two columns;
   it shows where any open account has Show a Secondary Time Zone on (the first account's zone, by ID). Day and Week
-  open scrolled to the day's start (an hour before now, when later, on a period holding today). An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
+  open scrolled to the day's start (an hour before now, when later, on a period holding today) and keep their hours
+  from one period to the next, as GNOME Calendar does. **Drawn once, in place (2026-12-27):** a view drawn again (a
+  poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
+  the events in it, never painting another place first; a step draws the new period at once from the events the window
+  holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the
+  title when the read takes more than a moment. An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
   Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
 - **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
   1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The
@@ -727,8 +733,11 @@ dragging mail in.
   (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
-  open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them ("Week 4,
-  January 2027", "Monday 25 January 2027"), Day, Week, Month and Year as the toggle group in the centre; at most 1000sp the
+  open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them as a short title
+  in the locale's month and weekday names (`Period::short_title`: "Sun 27 Dec", "21 to 27 Dec", "30 Nov to 6 Dec",
+  "Week 50, 7 to 13 Dec", "4 to 10 Jan 2027" for another year, "December 2026" for a month; maintainer, 2026-12-27),
+  the long title ("Week 50, December 2026") its tooltip and what a screen reader says, in a space of its own width so
+  the toggle group beside it never moves, Day, Week, Month and Year as the toggle group in the centre; at most 1000sp the
   sidebar overlays and the toggle group moves to a bottom bar with the period as the title; at most 700sp Agenda takes
   Week's, Month's and Year's place (the month's days with events, and today), Day staying. A week has 7
   days from the person's week start (Proton's setting, else the locale's); 5 days come with Days per Week. The mini

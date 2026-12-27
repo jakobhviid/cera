@@ -7,13 +7,13 @@
 use adw::prelude::*;
 use cera_calendar::layout;
 use cera_calendar::view::{Period, day_counts, heat, year_months};
-use gtk::{glib, graphene};
 use jiff::civil::Date;
 
 use super::{CalendarWindow, Item};
 
-/// The year's months with `items` (those touching it) counted by day.
-pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> gtk::Widget {
+/// The year's months with `items` (those touching it) counted by day, and this month's cell where it is this year,
+/// for the view to bring into sight (`views`, as the agenda keeps today in sight).
+pub fn content(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> (gtk::Widget, Option<gtk::Widget>) {
     let events: Vec<layout::Event> = items.iter().map(|item| item.laid).collect();
     let counts = day_counts(&events, period);
     let numbers = window.week_numbers();
@@ -40,25 +40,7 @@ pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
         flow.append(&cell);
     }
     flow.update_property(&[gtk::accessible::Property::Label(&period.title(false))]);
-    let clamp = adw::Clamp::builder().maximum_size(1100).child(&flow).build();
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
-    // This year, its month in sight, as the agenda keeps today in sight.
-    if let Some(cell) = this_month {
-        let adjustment = scrolled.vadjustment();
-        let clamp = clamp.clone();
-        scrolled.add_tick_callback(move |_, _| {
-            if adjustment.page_size() <= 0.0 {
-                return glib::ControlFlow::Continue;
-            }
-            if adjustment.upper() > adjustment.page_size()
-                && let Some(point) = cell.compute_point(&clamp, &graphene::Point::new(0.0, 0.0))
-            {
-                adjustment.set_value((f64::from(point.y()) - 12.0).clamp(0.0, adjustment.upper() - adjustment.page_size()));
-            }
-            glib::ControlFlow::Break
-        });
-    }
-    scrolled.upcast()
+    (flow.upcast(), this_month)
 }
 
 /// One month: its name above its weeks, the days of other months left blank.

@@ -86,9 +86,116 @@ pub struct Built {
     areas: Vec<Area>,
     /// The scrolled time grid, which a drag near its edge scrolls.
     scrolled: Option<gtk::ScrolledWindow>,
+    /// The period drawn.
+    period: Period,
+    /// The view's parts, kept for its next drawing while the kind of view stays.
+    parts: Parts,
+    /// The events' buttons by what each shows, for the next drawing to use again.
+    made: Made,
+}
+
+/// A view's parts that outlive one drawing: drawn again, a view keeps its page, its scroll and its focus and changes
+/// only what is in them, so a read that changes nothing, or one event, paints nothing else.
+enum Parts {
+    Days(DaysParts),
+    Month(MonthParts),
+    Agenda(ListParts),
+    Year(ListParts),
+}
+
+/// Day and Week's: the days' heads, the all-day row and the scrolled hours.
+struct DaysParts {
+    page: gtk::Box,
+    head: Canvas,
+    all_day: Canvas,
+    grid: Canvas,
+    scrolled: gtk::ScrolledWindow,
+}
+
+/// Month's: the weekdays' names and the weeks.
+struct MonthParts {
+    page: gtk::Box,
+    names: Canvas,
+    grid: Canvas,
+}
+
+/// Agenda's and Year's: a scrolled list whose content is drawn anew.
+struct ListParts {
+    scrolled: gtk::ScrolledWindow,
+    clamp: adw::Clamp,
+}
+
+impl ListParts {
+    fn new(maximum: i32) -> Self {
+        let clamp = adw::Clamp::builder().maximum_size(maximum).build();
+        let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
+        Self { scrolled, clamp }
+    }
+
+    /// Scrolls to `target` (less `above`) once the list has its size, unseen until then, so it is never painted
+    /// anywhere else first: a tick comes before the frame's layout, so the first frame has no size to scroll in.
+    fn scroll_to(&self, target: Option<gtk::Widget>, above: f64) {
+        let adjustment = self.scrolled.vadjustment();
+        let Some(target) = target else {
+            adjustment.set_value(0.0);
+            return;
+        };
+        self.scrolled.set_opacity(0.0);
+        let clamp = self.clamp.clone();
+        self.scrolled.add_tick_callback(move |scrolled, _| {
+            if adjustment.page_size() <= 0.0 {
+                return glib::ControlFlow::Continue;
+            }
+            if adjustment.upper() > adjustment.page_size()
+                && let Some(point) = target.compute_point(&clamp, &graphene::Point::new(0.0, 0.0))
+            {
+                adjustment.set_value((f64::from(point.y()) - above).clamp(0.0, adjustment.upper() - adjustment.page_size()));
+            }
+            scrolled.set_opacity(1.0);
+            glib::ControlFlow::Break
+        });
+    }
+}
+
+/// The events' buttons by what each shows (`look`), several for an event drawn in several places.
+type Made = HashMap<String, Vec<gtk::Button>>;
+
+/// The buttons a drawing makes: those of the last drawing that show the same taken again, the rest made.
+struct Makes {
+    before: Made,
+    now: Made,
+}
+
+impl Makes {
+    fn button(&mut self, window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool) -> gtk::Button {
+        let look = look(window, item, area, compact, timed_prefix);
+        let button = self.before.get_mut(&look).and_then(Vec::pop).unwrap_or_else(|| event_button(window, item, compact, timed_prefix));
+        self.now.entry(look).or_default().push(button.clone());
+        button
+    }
+}
+
+/// Everything an event's button shows and holds, so a button is used again only for an event that looks the same.
+fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool) -> String {
+    let zone = window.zone_of();
+    format!(
+        "{}\u{1f}{area:?} {compact} {timed_prefix}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{} {}\u{1f}{}",
+        item.key(),
+        spoken(item, &zone),
+        when_text(&item.occurrence.occurrence.when, &zone),
+        style::class(&item.calendar.color),
+        item.laid.start,
+        item.laid.end,
+        super::edit::editable(item).is_ok(),
+    )
 }
 
 impl Built {
+    /// The period drawn.
+    pub fn period(&self) -> Period {
+        self.period
+    }
+
     /// The minute changed: the now-line moves; or the empty time chosen did.
     pub fn tick(&self) {
         for canvas in &self.ticking {
@@ -342,8 +449,12 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
         });
     }
     button.add_controller(focus);
-    let (window, item) = (window.clone(), item.clone());
-    button.connect_clicked(move |button| window.open_item(&item, button.upcast_ref()));
+    // The event as the window holds it now: a button is used again while the event looks the same.
+    let (window, key, item) = (window.clone(), item.key(), item.clone());
+    button.connect_clicked(move |button| {
+        let item = window.item(&key).unwrap_or_else(|| item.clone());
+        window.open_item(&item, button.upcast_ref());
+    });
     button
 }
 
@@ -368,13 +479,106 @@ fn outline(snapshot: &gtk::Snapshot, rect: graphene::Rect) {
     snapshot.append_border(&rounded, &[2.0; 4], &[accent; 4]);
 }
 
-/// Draws `period` with `items` (those touching it), `keep` the time grid's scroll to keep.
-pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>) -> Built {
+/// Draws `period` with `items` (those touching it), in `before`'s parts where it was the same kind of view, its
+/// buttons used again where they show the same; `keep` the time grid's scroll for a grid made anew.
+pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>, before: Option<Built>) -> Built {
+    let (parts, made, period_before) = match before {
+        Some(before) => (Some(before.parts), before.made, Some(before.period)),
+        None => (None, Made::new(), None),
+    };
+    let mut makes = Makes { before: made, now: Made::new() };
+    let same_period = period_before == Some(*period);
     match period.view {
-        View::Day | View::Week => days(window, period, items, today, keep),
-        View::Month => month(window, period, items, today),
-        View::Agenda => agenda_view(window, period, items, today),
-        View::Year => Built { widget: super::year::build(window, period, items, today), buttons: HashMap::new(), scroll: None, ticking: Vec::new(), areas: Vec::new(), scrolled: None },
+        View::Day | View::Week => days(window, period, items, today, keep, parts, &mut makes),
+        View::Month => month(window, period, items, today, parts, &mut makes),
+        View::Agenda => agenda_view(window, period, items, today, parts, same_period),
+        View::Year => year_view(window, period, items, today, parts, same_period),
+    }
+}
+
+/// Year's twelve months (`year`), this month in sight when the year is first shown.
+fn year_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, parts: Option<Parts>, same_period: bool) -> Built {
+    let (parts, kept) = match parts {
+        Some(Parts::Year(parts)) => (parts, same_period),
+        _ => (ListParts::new(1100), false),
+    };
+    let (content, this_month) = super::year::content(window, period, items, today);
+    parts.clamp.set_child(Some(&content));
+    if !kept {
+        parts.scroll_to(this_month, 12.0);
+    }
+    Built {
+        widget: parts.scrolled.clone().upcast(),
+        buttons: HashMap::new(),
+        scroll: None,
+        ticking: Vec::new(),
+        areas: Vec::new(),
+        scrolled: None,
+        period: *period,
+        parts: Parts::Year(parts),
+        made: Made::new(),
+    }
+}
+
+/// Sets the hours' scroll to `value` before the grid's first layout, so its first frame is painted there: the
+/// adjustment is given the hours' range now, and the viewport's layout only narrows it to the page. Set on a tick or
+/// on the adjustment's `changed`, the value comes after the child is placed (the viewport holds the adjustment's
+/// signals until then), and the first frame is painted at midnight.
+fn scroll_from_the_first_frame(adjustment: &gtk::Adjustment, value: f64) {
+    adjustment.configure(value, 0.0, f64::from(24 * HOUR), adjustment.step_increment(), adjustment.page_increment(), 0.0);
+}
+
+impl DaysParts {
+    /// The parts, with nothing in them: the hours' grid worked by the keys, scrolled without following the focus.
+    fn new(window: &CalendarWindow) -> Self {
+        let head = Canvas::default();
+        head.set_height(36);
+        let all_day = Canvas::default();
+        let grid = Canvas::default();
+        grid.set_height(24 * HOUR);
+        keyed(window, &grid, AreaKind::Time);
+        {
+            let focus = gtk::EventControllerFocus::new();
+            let canvas = grid.clone();
+            focus.connect_enter(move |_| canvas.queue_draw());
+            let canvas = grid.clone();
+            focus.connect_leave(move |_| canvas.queue_draw());
+            grid.add_controller(focus);
+        }
+        grid.update_property(&[gtk::accessible::Property::Label("Events by the hour; the arrows choose a time, Return makes an event")]);
+        // The grid takes the focus for the empty time chosen, which must not scroll it to its top: the hours keep
+        // their place, and what takes the focus is brought into sight on its own (`reveal`).
+        let viewport = gtk::Viewport::builder().scroll_to_focus(false).child(&grid).build();
+        let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&viewport).build();
+        let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        page.append(&head);
+        page.append(&all_day);
+        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        page.append(&scrolled);
+        Self { page, head, all_day, grid, scrolled }
+    }
+}
+
+impl MonthParts {
+    fn new(window: &CalendarWindow) -> Self {
+        let names = Canvas::default();
+        names.set_height(24);
+        let grid = Canvas::default();
+        grid.set_vexpand(true);
+        keyed(window, &grid, AreaKind::Month);
+        {
+            let focus = gtk::EventControllerFocus::new();
+            let canvas = grid.clone();
+            focus.connect_enter(move |_| canvas.queue_draw());
+            let canvas = grid.clone();
+            focus.connect_leave(move |_| canvas.queue_draw());
+            grid.add_controller(focus);
+        }
+        grid.update_property(&[gtk::accessible::Property::Label("Events by the day; the arrows choose a day, Return makes an all-day event")]);
+        let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        page.append(&names);
+        page.append(&grid);
+        Self { page, names, grid }
     }
 }
 
@@ -404,7 +608,11 @@ fn day_head(window: &CalendarWindow, date: Date, today: Date) -> gtk::Button {
     button
 }
 
-fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>) -> Built {
+fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>, parts: Option<Parts>, makes: &mut Makes) -> Built {
+    let (parts, made_anew) = match parts {
+        Some(Parts::Days(parts)) => (parts, false),
+        _ => (DaysParts::new(window), true),
+    };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
     let laid = lay_out_days(&events, period);
     let mut buttons = HashMap::new();
@@ -416,8 +624,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let (day_starts, day_ends) = (i32::from(hours.day_starts), i32::from(hours.day_ends));
 
     // The days' heads, and over the hours' column the zones' names where there are two.
-    let head = Canvas::default();
-    head.set_height(36);
+    let head = parts.head.clone();
     let mut heads: Vec<gtk::Widget> = (0..days).map(|index| day_head(window, period.day(index), today).upcast()).collect();
     if let Some((name, _)) = &secondary {
         for zone in [name.clone(), window.zone_of().iana_name().unwrap_or("").to_owned()] {
@@ -440,7 +647,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     );
 
     // The all-day row.
-    let all_day = Canvas::default();
+    let all_day = parts.all_day.clone();
     let rows = i32::try_from(laid.all_day.rows.max(1)).unwrap_or(1);
     all_day.set_height(rows * (BAR + 2) + 6);
     let mut bars: Vec<gtk::Widget> = Vec::new();
@@ -450,7 +657,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     places.push((-1, -1, 0));
     for strip in &laid.all_day.strips {
         if let Strip::Bar { event, row, first, end } = strip {
-            let button = event_button(window, &items[*event], true, false);
+            let button = makes.button(window, &items[*event], AreaKind::AllDay, true, false);
             buttons.insert(items[*event].key(), button.clone().upcast());
             bars.push(button.upcast());
             places.push((*first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
@@ -475,15 +682,13 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     );
 
     // The time grid.
-    let grid = Canvas::default();
-    grid.set_height(24 * HOUR);
-    keyed(window, &grid, AreaKind::Time);
+    let grid = parts.grid.clone();
     let mut blocks: Vec<gtk::Widget> = Vec::new();
     let mut spots: Vec<(usize, i64, i64, usize, usize)> = Vec::new();
     for block in &laid.blocks {
         let item = &items[block.event];
         let short = block.end - block.start < 45;
-        let button = event_button(window, item, short, false);
+        let button = makes.button(window, item, AreaKind::Time, short, false);
         buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
         blocks.push(button.upcast());
         spots.push((block.day, block.start, block.end, block.column, block.columns));
@@ -579,55 +784,42 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             }
         }
     }));
-    {
-        let focus = gtk::EventControllerFocus::new();
-        let canvas = grid.clone();
-        focus.connect_enter(move |_| canvas.queue_draw());
-        let canvas = grid.clone();
-        focus.connect_leave(move |_| canvas.queue_draw());
-        grid.add_controller(focus);
-    }
-    grid.update_property(&[gtk::accessible::Property::Label("Events by the hour; the arrows choose a time, Return makes an event")]);
-    // The grid takes the focus for the empty time chosen, which must not scroll it to its top: the hours keep their
-    // place, and what takes the focus is brought into sight on its own (`reveal`).
-    let viewport = gtk::Viewport::builder().scroll_to_focus(false).child(&grid).build();
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&viewport).build();
-    let adjustment = scrolled.vadjustment();
-    // Opened at the working day, or an hour before now when later; kept where it was when the same period is drawn
-    // again.
-    let start = match keep {
-        Some(value) if value >= 0.0 => value,
-        _ => {
-            let now = jiff::Timestamp::now().to_zoned(window.zone_of());
-            let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(day_starts) } else { day_starts };
-            f64::from(hour * HOUR)
-        }
-    };
-    // Once the grid has its size: the first frame it is drawn in.
-    {
-        let adjustment = adjustment.clone();
-        scrolled.add_tick_callback(move |_, _| {
-            if adjustment.page_size() <= 0.0 || adjustment.upper() <= adjustment.page_size() {
-                return glib::ControlFlow::Continue;
+    let adjustment = parts.scrolled.vadjustment();
+    // A grid made anew opens at the working day, or an hour before now when later, or where it was when the same
+    // period is drawn again; one kept keeps its hours from one period to the next, as GNOME Calendar does.
+    if made_anew {
+        let start = match keep {
+            Some(value) if value >= 0.0 => value,
+            _ => {
+                let now = jiff::Timestamp::now().to_zoned(window.zone_of());
+                let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(day_starts) } else { day_starts };
+                f64::from(hour * HOUR)
             }
-            adjustment.set_value(start.min(adjustment.upper() - adjustment.page_size()));
-            glib::ControlFlow::Break
-        });
+        };
+        scroll_from_the_first_frame(&adjustment, start);
     }
-
-    let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    page.append(&head);
-    page.append(&all_day);
-    page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    page.append(&scrolled);
     let areas = vec![
         Area { kind: AreaKind::Time, canvas: grid.clone(), period: *period, left: gutter },
         Area { kind: AreaKind::AllDay, canvas: all_day, period: *period, left: gutter },
     ];
-    Built { widget: page.upcast(), buttons, scroll: Some(adjustment), ticking: vec![grid], areas, scrolled: Some(scrolled) }
+    Built {
+        widget: parts.page.clone().upcast(),
+        buttons,
+        scroll: Some(adjustment),
+        ticking: vec![grid],
+        areas,
+        scrolled: Some(parts.scrolled.clone()),
+        period: *period,
+        parts: Parts::Days(parts),
+        made: std::mem::take(&mut makes.now),
+    }
 }
 
-fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> Built {
+fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, parts: Option<Parts>, makes: &mut Makes) -> Built {
+    let parts = match parts {
+        Some(Parts::Month(parts)) => parts,
+        _ => MonthParts::new(window),
+    };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
     let rows = MONTH_ROWS.with(Cell::get);
     let weeks_laid = lay_out_weeks(&events, period, rows.max(1));
@@ -637,8 +829,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
     let left = if window.week_numbers() { WEEK_COLUMN } else { 0 };
 
     // The weekdays' names.
-    let names = Canvas::default();
-    names.set_height(24);
+    let names = parts.names.clone();
     let labels: Vec<gtk::Widget> = (0..7)
         .map(|index| gtk::Label::builder().label(period.day(index).strftime("%a").to_string()).css_classes(["caption", "dimmed"]).build().upcast())
         .collect();
@@ -650,9 +841,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
         }),
     );
 
-    let grid = Canvas::default();
-    grid.set_vexpand(true);
-    keyed(window, &grid, AreaKind::Month);
+    let grid = parts.grid.clone();
     let mut children: Vec<gtk::Widget> = Vec::new();
     // Each child's week, first day, end day (exclusive) and row; a row of -1 is the day's number.
     let mut spots: Vec<(i64, i64, i64, i32)> = Vec::new();
@@ -678,7 +867,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
             match strip {
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[*event];
-                    let button = event_button(window, item, true, true);
+                    let button = makes.button(window, item, AreaKind::Month, true, true);
                     buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
                     children.push(button.upcast());
                     spots.push((week, *first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
@@ -762,15 +951,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
         }
         snapshot.restore();
     }));
-    {
-        let focus = gtk::EventControllerFocus::new();
-        let canvas = grid.clone();
-        focus.connect_enter(move |_| canvas.queue_draw());
-        let canvas = grid.clone();
-        focus.connect_leave(move |_| canvas.queue_draw());
-        grid.add_controller(focus);
-    }
-    // The rows a week has room for follow the window's height: drawn again when that changes.
+    // The rows a week has room for follow the window's height: drawn again when that changes, in place.
     {
         let window = window.clone();
         grid.on_resized(move |_, height| {
@@ -781,12 +962,18 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
             }
         });
     }
-    grid.update_property(&[gtk::accessible::Property::Label("Events by the day; the arrows choose a day, Return makes an all-day event")]);
-    let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    page.append(&names);
-    page.append(&grid);
     let areas = vec![Area { kind: AreaKind::Month, canvas: grid.clone(), period: *period, left }];
-    Built { widget: page.upcast(), buttons, scroll: None, ticking: vec![grid], areas, scrolled: None }
+    Built {
+        widget: parts.page.clone().upcast(),
+        buttons,
+        scroll: None,
+        ticking: vec![grid],
+        areas,
+        scrolled: None,
+        period: *period,
+        parts: Parts::Month(parts),
+        made: std::mem::take(&mut makes.now),
+    }
 }
 
 /// An event as a row of a list (the agenda, the search's finds): its title, its time and place, its calendar's dot, a
@@ -816,7 +1003,13 @@ pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow
     row
 }
 
-fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> Built {
+/// The agenda, its list drawn anew in the kept scroll: today in sight when the month is first shown, the place kept
+/// while the same month is drawn again.
+fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, parts: Option<Parts>, same_period: bool) -> Built {
+    let (parts, kept) = match parts {
+        Some(Parts::Agenda(parts)) => (parts, same_period),
+        _ => (ListParts::new(720), false),
+    };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
     let days = agenda(&events, period, today);
     let zone = window.zone_of();
@@ -852,22 +1045,19 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         }
         list.append(&rows);
     }
-    let clamp = adw::Clamp::builder().maximum_size(720).child(&list).build();
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
-    // Today in sight when it is in the month.
-    if let Some(heading) = today_heading {
-        let adjustment = scrolled.vadjustment();
-        scrolled.add_tick_callback(move |_, _| {
-            if adjustment.page_size() <= 0.0 {
-                return glib::ControlFlow::Continue;
-            }
-            if adjustment.upper() > adjustment.page_size()
-                && let Some(point) = heading.compute_point(&clamp, &graphene::Point::new(0.0, 0.0))
-            {
-                adjustment.set_value(f64::from(point.y()).min(adjustment.upper() - adjustment.page_size()));
-            }
-            glib::ControlFlow::Break
-        });
+    parts.clamp.set_child(Some(&list));
+    if !kept {
+        parts.scroll_to(today_heading, 0.0);
     }
-    Built { widget: scrolled.upcast(), buttons, scroll: None, ticking: Vec::new(), areas: Vec::new(), scrolled: None }
+    Built {
+        widget: parts.scrolled.clone().upcast(),
+        buttons,
+        scroll: None,
+        ticking: Vec::new(),
+        areas: Vec::new(),
+        scrolled: None,
+        period: *period,
+        parts: Parts::Agenda(parts),
+        made: Made::new(),
+    }
 }
