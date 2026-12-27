@@ -86,7 +86,8 @@ usage:
                                 local zone without one), or 2026-12-28 for all day; a rule as
                                 FREQ=WEEKLY (or -), reminders as minutes before, @ for by email: 15,1440@
                                 (or -), attendees as addresses, ? after one for optional: a@x,b@y?
-                                (each is mailed the invitation)
+                                (each is mailed the invitation); CERA_DEV_LOCATION=<text> gives it a
+                                place, a meeting link included (https://meet.google.com/abc-defg-hij)
   cera-dev event <account> <calendar> <event>
                                 what an event says, its calendar caught up first
   cera-dev update-event <account> <calendar> <event> <title> <start> <end> [attendees]
@@ -1108,7 +1109,8 @@ async fn create_event(
     };
     let fields = EventFields {
         title: title.to_owned(),
-        location: String::new(),
+        // A place or a meeting link for a new event, from the environment (a change keeps the event's own).
+        location: std::env::var("CERA_DEV_LOCATION").unwrap_or_default(),
         description: String::new(),
         when,
         repeat: rule.filter(|rule| *rule != "-").map(str::to_owned),

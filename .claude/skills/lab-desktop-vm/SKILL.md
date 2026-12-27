@@ -12,7 +12,7 @@ its `bin/incus` wrapper only (the scripts do), and check access with
 
 What you get: `ind-cera-gnome-1`, `-2` and `-3` in project `lab` (several agents can check at once, one per VM), each Fedora 44 with GNOME Shell 50, the portals (Nautilus for the file
 chooser, which xdg-desktop-portal-gnome hands to it), GNOME Keyring, GTK 4,
-libadwaita, WebKitGTK 6 and libspelling (the composer's spelling), the user `tester` with linger. Each has 2 vCPU and 4 GiB; Erebus
+libadwaita, WebKitGTK 6 and libspelling (the composer's spelling), GNOME's AppIndicator extension (so Cera's top bar icon shows, "The top bar" below), the user `tester` with linger. Each has 2 vCPU and 4 GiB; Erebus
 (64 GiB) is shared, so take one VM, not two, and leave the others to the next agent. A new VM is made with
 `GNOME_VM=ind-cera-gnome-4 up.sh --fresh` under a lock on it (add the name to `CERA_VMS` in `locklib.sh`).
 
@@ -67,6 +67,33 @@ accounts end as they began.
 says once a minute how many requests each account sent to Proton, by kind ("requests sent to Proton in the last
 minute"). Follow it during every check; if a count climbs with nothing being done, or one kind repeats far more than
 the action needs, stop the app at once and report it. Put the counts you saw in the check's results.
+
+## The top bar
+
+Stock GNOME shows no StatusNotifierItem, so Cera's tray icon needs the AppIndicator extension
+(`gnome-shell-extension-appindicator`). `up.sh` installs and enables it (`appindicator.sh`: the package, and a system dconf
+default of `enabled-extensions`, so no session state is needed). A running VM gets it without a rebuild, its sign-ins
+kept: `CERA_VM_HOLDER=<holder> lab/gnome-vm/appindicator.sh` then `session.sh` (a running shell reads the setting only at
+start). Check with `run-in-session.sh gnome-extensions info appindicatorsupport@rgcjonas.gmail.com` (`State: ACTIVE`) and
+`busctl --user list | grep StatusNotifierWatcher`.
+
+- The icon is at the top bar's right, left of the network icon (about x 1130, y 16 on 1280x800); a click opens the menu
+  (`input.sh click 1130 16`, then each item by its y). Zoom a crop for the icon's state:
+  `ffmpeg -i shot.png -vf "crop=200:32:1080:0,scale=iw*4:ih*4:flags=neighbor" crop.png`.
+- Clicks go through the extension, which sends an activation token: a window a click opens takes the focus
+  (`Shell.Eval 'global.display.focus_window.get_title()'` says which).
+- The item's state is on the bus: `busctl --user get-property :<unique name> /StatusNotifierItem
+  org.kde.StatusNotifierItem Status IconName ToolTip` (the unique name from the watcher's
+  `RegisteredStatusNotifierItems`). The tooltip is the status line.
+- **A state you cannot make** (an account to sign in again without signing one out; offline while mail is unread, since
+  unread comes first): serve a stand-in item with that icon name, `IconThemePath` at the app's icon folder
+  (`~/.cache/cera-dev-build/icons`), and look at the real bar.
+- **Join, the next event:** `CERA_DEV_LOCATION=https://meet.google.com/abc-defg-hij cera-dev create-event ...` makes an
+  event with a meeting link; make it a month ahead, `update-event` it to ten minutes from now, open the Calendar window
+  on the VM (the tray shows events while it is open and 30 minutes after; the menu is read once a minute), and delete it
+  after. `~tester/opened-uris` shows the link Join opened.
+- **Holding two VMs under one name** (to put the extension on each): `release NAME` gives back every VM the name holds,
+  so take the one you still need again at once, and give `GNOME_VM` to the scripts.
 
 ## Signing in
 

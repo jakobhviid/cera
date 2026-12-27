@@ -53,6 +53,8 @@ step "dnf install (${#PKGS[@]} packages + deps)"
 vm sh -c 'dnf -y install "$@" >/var/log/gnome-vm-dnf.log 2>&1 || { tail -20 /var/log/gnome-vm-dnf.log; exit 1; }' _ "${PKGS[@]}" \
   || die "dnf install failed (log: /var/log/gnome-vm-dnf.log in the VM)"
 step "packages installed"
+# GNOME shows a StatusNotifierItem (Cera's tray icon) only with the AppIndicator extension: install and enable it.
+"$here/appindicator.sh"
 
 # The test user: linger starts its systemd --user manager and session bus at boot, with no login.
 vm sh -c "id $TESTER >/dev/null 2>&1 || useradd -m $TESTER; usermod -aG video,render $TESTER; loginctl enable-linger $TESTER"
