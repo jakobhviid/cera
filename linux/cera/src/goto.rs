@@ -81,6 +81,9 @@ pub enum Before {
 /// other row it is called once the dialog has closed, and gives none.
 pub type Act = Rc<dyn Fn(&Row, &str) -> Option<Level>>;
 
+/// A creation row made from the text typed, where it reads as the thing to create.
+pub type Reads = Rc<dyn Fn(&str) -> Option<Row>>;
+
 /// One list: its rows, gathered as it opens, and what Enter does on them.
 pub struct Level {
     /// What it is, for a screen reader and the dialog's title: "Go To", "Move to…", a person's name.
@@ -92,6 +95,9 @@ pub struct Level {
     pub before: Before,
     /// The creation row (rule 9): what it makes, and the names it must not match.
     pub create: Option<(Creates, Vec<String>)>,
+    /// A creation row made from what is typed, where the text reads as the thing (the Calendar's "New Event “…”",
+    /// rule 8: it says what the text was read as; text that reads as nothing gives none), last before the search row.
+    pub reads: Option<Reads>,
     /// Go To's last row (rule 11), with the search field's key.
     pub search: Option<Option<String>>,
     /// Move to…: the first row before anything is typed, once it was used, is marked "Suggested".
@@ -258,6 +264,12 @@ impl Open {
         }
         if let Some((creates, names)) = &level.create
             && let Some(row) = creation(text, names.iter().map(String::as_str), *creates)
+        {
+            shown.push(Shown::of(row));
+        }
+        if let Some(reads) = &level.reads
+            && !query.commands_only
+            && let Some(row) = reads(text)
         {
             shown.push(Shown::of(row));
         }

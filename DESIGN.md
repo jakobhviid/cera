@@ -800,9 +800,32 @@ dragging mail in.
   day, shown at once with a ghost and said by the screen reader, a burst going to Proton as one change once the keys
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
-  (2026-12-27). Left: New Event's one-line field; dragging onto another calendar or account and out of the window;
+  (2026-12-27). Left: dragging onto another calendar or account and out of the window;
   springing over the view control; the top edge; dragging a timed event's end past midnight in the hours; Repeat's
   Custom….
+- **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button and Ctrl+N open a popover with one
+  line to type, in English or Danish ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på
+  Café Noir"). The core reads it as it is typed (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed
+  times") and the popover says what Return will make, part by part: the title, when ("Friday 1 January, 12:30 to
+  13:30"), the place, who is invited ("Invites Anna Berg"), and the calendar it goes to (the default calendar's, with
+  its account where there are several); in the line the words read as a day, time, length or place are underlined and
+  the people invited bold. What cannot be read stays in the title, and is never guessed: a date that does not exist
+  ("31 February"), a weekday that is not the date beside it, a name that is no contact, and a first name two contacts
+  share are each said under the parts, and invite no one (a name stays in the title as typed either way: "Lunch with
+  Anna"). Names are looked up among the account's contacts in the store, so no request is made as a person types.
+  Where the line gives no day or time the event goes where the grid has chosen (an empty time, in Month a day), else an
+  hour from the next whole hour; a day with no time is an all-day event; a time with no day is today while it is still
+  ahead, else tomorrow; a bare weekday is the next one from today ("next friday" the Friday of next week); the rest of
+  what is settled where a line could go either way is the parser's header and tests. **Return** makes the event in
+  the default calendar, with a toast and Undo, as any change; a line that invites people first asks "Send Invitation
+  to 1 Invitee?" with Send and Cancel (Cancel brings the line back), as saving the form does; an empty line makes
+  "New Event" over the time chosen with its popover waiting for the title, as the grid does. **Escape** leaves.
+  **Add Details…** opens the full form filled with what was read (the attendees as tokens, to be invited when it is
+  saved), which makes the event only on Save: Cancel makes nothing. Go To shows a last row "New Event “Lunch with
+  Anna”", its time, place and people under it, only where the text reads as an event with a day, a time, a length or
+  "all day" in it (rule 8: text that reads as nothing gives no row, and nothing acts on a guess the person cannot see;
+  rule 9: it is a creation row, last); Enter makes it as Return does. Left: the same row in the Mail window's Go To;
+  date ranges ("3-5 March"), "tonight", "in 2 hours"; the Mac.
 
 **Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
 Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the

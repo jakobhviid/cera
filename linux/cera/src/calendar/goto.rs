@@ -192,6 +192,7 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
         rows: event_actions(EventFacts { link: found.link.is_some(), invited: found.invited, cancelled: found.cancelled }),
         before: Before::All,
         create: None,
+        reads: None,
         search: None,
         suggest: false,
         learned: Rc::clone(learned),

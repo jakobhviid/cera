@@ -258,13 +258,22 @@ fn quoted(title: &str) -> String {
 
 /// The calendar a new event goes to: of the first account with one that shows and can be written, its default (Proton's,
 /// else the first of the person's own).
-fn new_event_calendar(window: &CalendarWindow) -> Option<(String, String)> {
+pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, String)> {
     window.accounts().into_iter().find_map(|calendars| {
         let user = calendars.account.user_id.clone();
         let shown: Vec<_> = calendars.calendars.iter().filter(|calendar| window.is_shown(&user, calendar)).cloned().collect();
         let settings = window.calendar_settings_of(&user);
         default_calendar(&shown, settings.as_ref()).map(|calendar| (user.clone(), calendar.id.clone()))
     })
+}
+
+/// What follows an event made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    /// Its popover opens on the title, selected to be typed over (a drag across empty time, Return on an empty slot).
+    Popover,
+    /// It is chosen and shown, its day brought into view where it is not (the one-line field, the full form).
+    Show,
 }
 
 /// Makes an event at `when` titled "New Event" in the default calendar, then opens its popover with the title to be
@@ -274,10 +283,6 @@ pub fn new_event(window: &CalendarWindow, when: Times) {
         window.toast("No calendar shown can take new events");
         return;
     };
-    let Some(open) = account(window, &user_id) else { return };
-    let zone = window.zone_of();
-    let start = event_of(&when, &zone).start;
-    let date = super::views::first_day(&when, &zone);
     let fields = EventFields {
         title: "New Event".to_owned(),
         location: String::new(),
@@ -287,40 +292,73 @@ pub fn new_event(window: &CalendarWindow, when: Times) {
         reminders: None,
         attendees: Vec::new(),
     };
-    let (this, window) = (window.clone(), window.clone());
-    let writing = Arc::clone(&open);
-    let calendar = calendar_id.clone();
-    queued(move || {
-        run(&window, &open, "New Event", "Made “New Event”".to_owned(), async move { writing.make(&calendar, &fields).await }, move |done| {
-            let key = format!("{user_id}/{calendar_id}/{}/{start}", done.event_id);
-            this.select(Some(key.clone()));
-            this.open_when_shown(key, date, true);
+    make_event(window, user_id, calendar_id, fields, After::Popover, || {});
+}
+
+/// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo. One that
+/// invites people asks first, as saving any change that mails them does (DESIGN.md, "Invitees told first"): `again`
+/// is called where the person cancels the question, so what was typed can be shown again.
+pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, after: After, again: impl FnOnce() + 'static) {
+    let Some(open) = account(window, &user_id) else { return };
+    let zone = window.zone_of();
+    let when: Times = fields.when.clone().into();
+    let start = event_of(&when, &zone).start;
+    let date = super::views::first_day(&when, &zone);
+    let said = format!("Made {}, {}", quoted(&fields.title), day_and_time(&when, &zone));
+    // What making it mails: the invitation to each person invited.
+    let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
+    let asked = question(
+        Asking { doing: Doing::Change, repeats: false, first: true, new_rule: false, invitees: 0, mailing: Some(mailing(&nobody, &fields)) },
+        &fields.title,
+    );
+    let window = window.clone();
+    ask(&window.clone(), asked, move |which| {
+        if which.is_none() {
+            again();
+            return;
+        }
+        let this = window.clone();
+        let writing = Arc::clone(&open);
+        let calendar = calendar_id.clone();
+        queued(move || {
+            run(&window, &open, "New Event", said, async move { writing.make(&calendar, &fields).await }, move |done| {
+                let key = format!("{user_id}/{calendar_id}/{}/{start}", done.event_id);
+                this.select(Some(key.clone()));
+                match after {
+                    After::Popover => this.open_when_shown(key, date, true),
+                    After::Show => {
+                        if !this.period().contains(date) {
+                            this.go_to_date(date);
+                        }
+                    }
+                }
+            });
         });
     });
 }
 
-/// New Event (Ctrl+N, Go To): an event over the empty time chosen, else an hour from the next whole hour on the day
-/// shown. The one-line field that reads "Lunch Friday 12:30" comes later (ROADMAP.md).
-pub fn new_event_now(window: &CalendarWindow) {
+/// What Ctrl+N and an empty grid time have chosen to make an event over: an empty time, in Month a day, else a day
+/// shown that does not hold today (its 9:00), else nothing (an hour from the next whole hour).
+pub fn chosen_time(window: &CalendarWindow) -> Option<cera_calendar::quick::Chosen> {
+    use cera_calendar::quick::Chosen;
     let zone = window.zone_of();
     if let Some((start, end)) = window.slot().get() {
         if window.period().view == View::Month {
-            let day = editing::civil(start).date();
-            new_event(window, Times::AllDay { first: day, last: day });
-            return;
+            return Some(Chosen::Day(editing::civil(start).date()));
         }
-        if let Ok(when) = editing::timed(start, end, &zone) {
-            new_event(window, when);
-            return;
+        if let (Ok(start), Ok(end)) = (editing::zoned(start, &zone), editing::zoned(end, &zone)) {
+            return Some(Chosen::Slot { start, end });
         }
     }
     let period = window.period();
     let now = jiff::Timestamp::now().to_zoned(zone.clone());
-    let day = if period.contains(now.date()) { now.date() } else { period.anchor };
-    let hour = if day == now.date() { (i64::from(now.hour()) + 1).min(23) } else { 9 };
-    let start = start_of(day) + hour * 60;
-    if let Ok(when) = editing::timed(start, start + editing::DEFAULT_LENGTH, &zone) {
-        new_event(window, when);
+    if period.contains(now.date()) {
+        return None;
+    }
+    let start = start_of(period.anchor) + 9 * 60;
+    match (editing::zoned(start, &zone), editing::zoned(start + editing::DEFAULT_LENGTH, &zone)) {
+        (Ok(start), Ok(end)) => Some(Chosen::Slot { start, end }),
+        _ => None,
     }
 }
 

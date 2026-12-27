@@ -15,7 +15,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::editing::{self, ALL_DAY_REMINDERS, Repeat, TIMED_REMINDERS, parse_clock, reminder_words};
 use cera_calendar::recurrence::When as Times;
-use cera_core::calendar::{EventFields, Invitee, Reminder};
+use cera_core::calendar::{CalendarInfo, EventFields, Invitee, Reminder};
 use gtk::glib;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -357,14 +357,55 @@ pub fn show(window: &CalendarWindow, item: &Item) {
             Ok::<_, cera_core::mail::MailError>((fields, suggestions))
         },
         move |read| match read {
-            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions),
+            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions, false),
             Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
         },
     );
 }
 
-fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>) {
-    let original = fields.clone();
+/// Opens the form for an event not made yet, filled with what the one-line field read (Add Details…): saving makes it
+/// in `calendar`, asking first where it invites people; Cancel makes nothing. `people` are the names of those
+/// invited, by address, for their tokens.
+pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, fields: EventFields, people: &[cera_calendar::quick::Contact]) {
+    let Some(open) = edit::account(window, user_id) else { return };
+    let zone = window.zone_of();
+    let when: Times = fields.when.clone().into();
+    let item = Item {
+        user_id: user_id.to_owned(),
+        calendar: calendar.clone(),
+        whose: None,
+        occurrence: cera_core::calendar::EventOccurrence {
+            calendar_id: calendar.id.clone(),
+            event_id: String::new(),
+            summary: fields.title.clone(),
+            location: None,
+            description: None,
+            recurring: false,
+            changed_occurrence: false,
+            cancelled: false,
+            occurrence: cera_calendar::recurrence::Occurrence { moment: cera_calendar::recurrence::Moment::Day(jiff::civil::Date::constant(1970, 1, 1)), when: when.clone() },
+            organizer: None,
+            attendees: people
+                .iter()
+                .map(|person| cera_core::calendar::Attendee {
+                    person: cera_core::invitations::Person { name: (!person.name.is_empty()).then(|| person.name.clone()), email: person.email.clone() },
+                    answer: None,
+                })
+                .collect(),
+            invited: None,
+            link: None,
+            waiting: false,
+        },
+        laid: cera_calendar::view::event_of(&when, &zone),
+    };
+    let window = window.clone();
+    tasks::run(async move { open.recipient_suggestions().await.unwrap_or_default() }, move |suggestions| {
+        build(&window, &item, fields, suggestions, true);
+    });
+}
+
+fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>, making: bool) {
+    let original = if making { EventFields { attendees: Vec::new(), ..fields.clone() } } else { fields.clone() };
     // The attendees' names, from the event as the calendar shows it.
     let attendee_names: std::collections::HashMap<String, String> = item
         .occurrence
@@ -507,9 +548,11 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         .title("Attendees")
         .description("Each is sent the invitation, update or cancellation by mail when the event is saved")
         .build();
+    // An event being made has no attendees yet: those read from the line are tokens to be invited when it is saved.
     let known: Vec<(cera_core::recipients::Address, String)> = fields
         .attendees
         .iter()
+        .filter(|_| !making)
         .map(|invitee| {
             let name = attendee_names.get(&invitee.email.to_lowercase()).cloned().unwrap_or_default();
             let words = answers::answer_words(invitee.answer).to_owned();
@@ -518,6 +561,12 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         .collect();
     let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
     attendees.set_suggestions(Rc::new(suggestions));
+    if making {
+        for invitee in &fields.attendees {
+            let name = attendee_names.get(&invitee.email.to_lowercase()).cloned().unwrap_or_default();
+            attendees.add_attendee(cera_core::recipients::Address { name, email: invitee.email.clone() });
+        }
+    }
     let attendees_box = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
     attendees_box.append(attendees.widget());
     let attendees_frame = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
@@ -540,7 +589,9 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let foot = adw::PreferencesGroup::new();
     let delete = adw::ButtonRow::builder().title("Delete Event").css_classes(["destructive-action"]).build();
     foot.add(&delete);
-    page.add(&foot);
+    if !making {
+        page.add(&foot);
+    }
 
     let cancel = gtk::Button::with_mnemonic("_Cancel");
     let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).tooltip_text("Save (Ctrl+S)").build();
@@ -550,7 +601,13 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&page));
-    let heading = if fields.title.trim().is_empty() { title_of(item) } else { fields.title.trim().to_owned() };
+    let heading = if making {
+        "New Event".to_owned()
+    } else if fields.title.trim().is_empty() {
+        title_of(item)
+    } else {
+        fields.title.trim().to_owned()
+    };
     let dialog = adw::Dialog::builder().title(heading).content_width(520).content_height(720).child(&toolbar).build();
     window.set_editing(true);
     {
@@ -573,6 +630,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let saving = {
         let (window, item, dialog, editor, rows, attendees) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows), attendees.clone());
         let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
+        let attendee_names = attendee_names.clone();
         Rc::new(move || {
             attendees.finish();
             let buffer = notes.buffer();
@@ -589,6 +647,23 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             };
             let to = calendars.get(calendar.selected() as usize).cloned().filter(|(to, _)| *to != item.calendar.id);
             dialog.close();
+            if making {
+                // Made in the calendar chosen, asking first where people are invited; cancelled, the form is shown again.
+                let calendar_id = to.map_or_else(|| item.calendar.id.clone(), |(to, _)| to);
+                let (again_window, again_item, again_fields) = (window.clone(), item.clone(), changed.clone());
+                let people: Vec<cera_calendar::quick::Contact> = changed
+                    .attendees
+                    .iter()
+                    .map(|invitee| cera_calendar::quick::Contact {
+                        name: attendee_names.get(&invitee.email.to_lowercase()).cloned().unwrap_or_default(),
+                        email: invitee.email.clone(),
+                    })
+                    .collect();
+                edit::make_event(&window, item.user_id.clone(), calendar_id, changed, edit::After::Show, move || {
+                    show_new(&again_window, &again_item.user_id, &again_item.calendar, again_fields, &people);
+                });
+                return;
+            }
             if changed == original {
                 if let Some((to, name)) = to {
                     edit::move_to_calendar(&window, &item, &to, &name);

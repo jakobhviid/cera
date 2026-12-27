@@ -39,8 +39,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    with Calendar, Outbox with the places.
 3. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
-   row, inviting and removing attendees, the card in Mail), are built (below, M2); next New Event's one-line field,
-   then the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
+   row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); next
+   the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
    Event With.
 4. **The Flatpak** (beside the tarball; its first check on the VM confirms the GPU probe for message bodies answers in
    the sandbox, ARCHITECTURE.md, "Linux"), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
@@ -768,7 +768,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   a deleted one-off, a deleted occurrence and a duplicate, Copy and Paste, Duplicate, Alt+Shift+Right twice as one move, week numbers off and on for both accounts (Proton's
   setting put back) and the show and hide option both ways (Proton's `Display` put back), each change looked at with
   `cera-dev`. Seen only in code: springing (the VM's synthetic drag cannot hold a second), Escape during a drag, a
-  change asking about invitees (the lab adds none). Left: New Event's one-line field; dragging onto another calendar
+  change asking about invitees (the lab adds none). Left: dragging onto another calendar
   or account and out of the window, the top edge, springing over the view control; Repeat's Custom…; a zone per end;
   Undo of a change to following events; the Mac.
 - **The Calendar window's third part, invitations,** built on 2026-12-27 (`linux/cera/src/calendar/`: `answers`,

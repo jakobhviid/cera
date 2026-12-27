@@ -552,7 +552,11 @@ opened, a week never fetched) pretends to work.
   after "at", "kl.", "from", "fra" or a day or date, a range whose end is not after its start the afternoon's or the
   next day's. The parser is the one place these rules live, so GNOME and the Mac cannot read a line differently.
   Typed times for Snooze's and Schedule Send's Custom… ("friday 9", "fredag 9") are the same reading with no title.
-  Flatpak impact: none.
+  GNOME's field and Go To's "New Event “…”" row (`linux/cera/src/calendar/quick.rs`) read a line the same way and
+  make it through the one making (`edit::make_event`: the core's `make` with its Undo, the question of mailing
+  invitees asked first as for any change); the contacts come from the SDK's store (`recipient_suggestions`) when the
+  window shows and when the field opens, never per keystroke. Flatpak impact: none (no new permission; nothing new
+  is kept).
 
 ### Settings
 

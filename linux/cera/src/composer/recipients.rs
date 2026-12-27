@@ -170,6 +170,11 @@ impl Recipients {
         this
     }
 
+    /// Adds `address` as a token the event invites when it is saved: one the one-line field read from its line.
+    pub fn add_attendee(&self, address: Address) {
+        self.insert(Wanted::Person(address), Protection::NotChecked, Vec::new());
+    }
+
     /// Makes `fields` one composer's: a token dragged between them moves, and each token's menu offers the others.
     pub fn join(fields: &[&Recipients]) {
         let family: Family = Rc::new(RefCell::new(fields.iter().map(|field| field.weak()).collect()));

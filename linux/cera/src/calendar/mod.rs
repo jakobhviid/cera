@@ -14,6 +14,7 @@ mod form;
 pub mod goto;
 mod invitations;
 mod popover;
+mod quick;
 mod sidebar;
 mod style;
 mod views;
@@ -376,6 +377,7 @@ impl CalendarWindow {
                 this.set_view(view);
             });
         }
+        quick::attach(self);
         inner.content.add_top_bar(&inner.header);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
@@ -564,7 +566,7 @@ impl CalendarWindow {
         });
         plain("show-all-calendars", |this| this.show_all_calendars());
         plain("about", |this| crate::mail_window::about(this.window()));
-        plain("new-event", edit::new_event_now);
+        plain("new-event", quick::open);
         plain("undo", edit::undo);
         plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
         plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
@@ -676,6 +678,8 @@ impl CalendarWindow {
         self.tell_followers();
         self.read();
         invitations::read(self);
+        // The names a line can invite, from the store.
+        quick::load_contacts(self);
     }
 
     /// Reads the period again whenever the account's store of events changes (a poll, a change), a moment after the
@@ -1275,15 +1279,19 @@ impl CalendarWindow {
             rows,
             before: Before::Places(12),
             create: None,
+            reads: Some({
+                let window = self.clone();
+                Rc::new(move |text: &str| quick::go_to_row(&window, text)) as crate::goto::Reads
+            }),
             search: None,
             suggest: false,
             learned: Rc::clone(&inner.learned),
-            act: Rc::new(move |row, _| this.picked(row)),
+            act: Rc::new(move |row, typed| this.picked(row, typed)),
         };
         inner.goto.open(&inner.window, level, text);
     }
 
-    fn picked(&self, row: &cera_core::goto::Row) -> Option<Level> {
+    fn picked(&self, row: &cera_core::goto::Row, typed: &str) -> Option<Level> {
         let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
         let calendar = || rest.split_once('/').map(|(user, calendar)| (user.to_owned(), calendar.to_owned()));
         match kind {
@@ -1306,6 +1314,8 @@ impl CalendarWindow {
                     }
                 }
             }
+            // New Event “…”: the line typed, read again as the row said it was, made.
+            "new" => quick::make_from_go_to(self, typed),
             "cmd" if rest == "mail-window" => {
                 let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
             }
