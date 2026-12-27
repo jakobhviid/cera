@@ -134,7 +134,7 @@ impl Period {
 
     /// Its short title, as the header shows it, in the locale's names (`names`): "Sun 27 Dec", "21 to 27 Dec", "28 Nov
     /// to 4 Dec", "Week 52, 21 to 27 Dec" with `week_numbers`, "December 2026", "2026". A day or week in another year
-    /// than `today`'s names its year ("4 to 10 Jan 2027"), one across two years both ("28 Dec 2026 to 3 Jan 2027"); a
+    /// than `today`'s names its year ("4 to 10 Jan 2027"), one across two years its last ("28 Dec to 3 Jan 2027"); a
     /// month always does. Short so the header's other controls keep their place; [`Self::title`] is the long one.
     pub fn short_title(&self, today: Date, week_numbers: bool, names: &DateNames) -> String {
         let month = |date: Date| names.short_months[month_index(date)].as_str();
@@ -147,7 +147,7 @@ impl Period {
             View::Week => {
                 let (first, last) = (self.first, self.last());
                 let days = if first.year() != last.year() {
-                    format!("{} {} {} to {} {} {}", first.day(), month(first), first.year(), last.day(), month(last), last.year())
+                    format!("{} {} to {} {} {}", first.day(), month(first), last.day(), month(last), last.year())
                 } else if first.month() != last.month() {
                     format!("{} {} to {} {}{}", first.day(), month(first), last.day(), month(last), year(last))
                 } else {
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(week(date(2026, 12, 9), false), "7 to 13 Dec");
         assert_eq!(week(date(2026, 12, 9), true), "Week 50, 7 to 13 Dec");
         assert_eq!(week(date(2026, 12, 1), false), "30 Nov to 6 Dec", "across two months");
-        assert_eq!(week(date(2026, 12, 30), true), "Week 53, 28 Dec 2026 to 3 Jan 2027", "across two years, both named");
+        assert_eq!(week(date(2026, 12, 30), true), "Week 53, 28 Dec to 3 Jan 2027", "across two years, the last named");
         assert_eq!(week(date(2027, 1, 6), false), "4 to 10 Jan 2027", "another year than today's");
         let working = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 5).short_title(today, false, &names);
         assert_eq!(working, "7 to 11 Dec", "five days");

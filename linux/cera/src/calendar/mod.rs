@@ -208,7 +208,8 @@ const RING_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500)
 /// How often a ring reads the Invitations row again at most.
 const INVITATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// How many characters wide the header's period is: "Week 53, 28 Dec to 3 Jan" and every shorter title whole.
+/// How many characters wide the header's period is, counted in the font's average character: "Week 53, 28 Dec to 3
+/// Jan 2027", the longest in English, and every shorter title show whole (GNOME 50's font, 2026-12-27).
 const PERIOD_CHARS: i32 = 24;
 
 /// The locale's month and weekday names (`LC_TIME`), which the header's title is written in; English where the C
