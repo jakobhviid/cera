@@ -17,7 +17,15 @@ most of its memory), so keep to this one VM and stop it when a long break comes 
 
 ## The loop
 
+**Take the VM's lock first, as its own command**, and go on only if it prints TAKEN: one agent on the VM at a time.
+Every script below refuses to run unless `CERA_VM_HOLDER` names the holder, so export it once taken. From a worktree,
+run the main checkout's scripts with your own build (`deploy.sh <your target>/debug/cera`) until your branch has
+`lock.sh`. Release it, and stop the VM, when done; never break another's lock.
+
 ```sh
+lab/gnome-vm/lock.sh take cera-<task>     # TAKEN, or BUSY and the holder: then do other work and try later
+export CERA_VM_HOLDER=cera-<task>
+lab/gnome-vm/lock.sh release cera-<task>  # when done, after stopping the VM
 lab/gnome-vm/up.sh                 # restore the fresh snapshot (seconds), or build it (about 90 s) the first time
 lab/gnome-vm/session.sh            # the headless shell, the portals, the keyring unlocked
 toolbox run -c cera cargo build -p cera     # with the linker environment (AGENTS.md)

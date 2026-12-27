@@ -8,6 +8,14 @@ EREBUS_DIR=${EREBUS_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)/erebus}
 # lib/erebus.sh gives inc (the bin/incus wrapper), step, die, state, wait_for, wait_cloud_init.
 . "$EREBUS_DIR/lib/erebus.sh"
 
+# The VM's lock (lock.sh): every script that sources this one runs only for the lock's holder, named in CERA_VM_HOLDER.
+CERA_VM_LOCK=${CERA_VM_LOCK:-/tmp/cera-gnome-vm-lock}
+holder=$(cut -d' ' -f1 "$CERA_VM_LOCK/owner" 2>/dev/null)
+if [ -z "$holder" ] || [ "$holder" != "${CERA_VM_HOLDER:-}" ]; then
+  echo "the GNOME VM's lock is ${holder:-free}: take it with lab/gnome-vm/lock.sh take NAME and run with CERA_VM_HOLDER=NAME" >&2
+  exit 1
+fi
+
 P=lab
 VM=${GNOME_VM:-ind-cera-gnome-1}
 TESTER=tester
