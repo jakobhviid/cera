@@ -393,7 +393,10 @@ again ("Using the SDK").
 The same-request limit is the one that catches a loop: the loop of 2026-12-27 asked about 130 a minute of one kind,
 under any kind limit normal use allows, but each of its requests again and again. The kind and total limits catch only
 a flood. Normal use was measured on the fake Proton (`tests/core/guard.rs` and every other test, `CERA_GUARD_PEAKS`: at most
-7 of the same request, 32 of one kind and 57 in all in a minute) and with the lab accounts on the GNOME VM.
+7 of the same request, 32 of one kind and 57 in all in a minute) and with the lab accounts on the GNOME VM
+(2026-12-27: both accounts started, a message opened, a search, the Calendar window and Preferences' pages): at most
+24 requests a minute for an account, in the minute it starts, no kind more than 4 a minute (the event loop's polls),
+nothing logged near a limit and no stop; a `cera-dev` command sends 1 to 15.
 
 **When a count passes its limit,** the guard stops the request's kind for that account (for the total, its busiest
 kind): it fails at once with `Problem::Stopped` ("Cera stopped asking Proton for GET /calendar/v1/{id}/events: it was
