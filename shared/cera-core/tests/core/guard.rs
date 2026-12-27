@@ -409,6 +409,42 @@ async fn a_search_of_the_loaded_weeks_asks_nothing() {
     assert_eq!(after, 0, "searching asked Proton for {after} requests");
 }
 
+/// The tray reads the store alone: the Inbox's unread count and the events and invitations of the weeks a window has
+/// read. Before any window has listed the calendars or read a week it finds nothing and asks nothing; after, it finds
+/// the week's event and still asks Proton nothing, however often it reads (a store change rings a watch, never a fetch).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trays_reading_asks_nothing() {
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [{
+            "ID": CALENDAR, "Type": 0,
+            "Members": [{ "ID": "member1", "Name": "My calendar", "Color": "#273EB2", "Email": email, "Display": 1, "Permissions": 127 }],
+        }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    an_event_always_listed(&fake, &account).await;
+    let now = at(9);
+    let before = settled_count(&fake).await;
+    let none = account.tray_reading(&now).await.expect("read");
+    assert!(none.events.is_empty() && none.invitations == 0, "no calendar listed, no week read: no events");
+    assert_eq!(settled_count(&fake).await - before, 0, "the first reading asked Proton for something");
+    // A window lists the calendars and reads the week; the tray then finds the event.
+    let calendars = account.calendars().await.expect("the list");
+    account.period(&calendars, &at(0), &at(0).checked_add(7.days()).expect("a week")).await.expect("the week");
+    let looked = settled_count(&fake).await;
+    let read = account.tray_reading(&now).await.expect("read");
+    assert!(read.events.iter().any(|event| event.title == "Lab review" && !event.all_day), "the week's event: {:?}", read.events);
+    for _ in 0..3 {
+        assert_eq!(account.tray_reading(&now).await.expect("again"), read);
+    }
+    let after = settled_count(&fake).await - looked;
+    assert_eq!(after, 0, "the tray's reading asked Proton for {after} requests");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn preferences_read_keeps_to_its_budget() {
     let fake = FakeProton::new().await;

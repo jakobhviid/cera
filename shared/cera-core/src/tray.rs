@@ -1,0 +1,521 @@
+//! What the tray and the menu bar item say (DESIGN.md, "The tray and the menu bar item"), for every platform: the menu's
+//! lines in order, the icon's state and the status line, made from a [`Summary`] the app reads from the store. No
+//! D-Bus and no toolkit here: GNOME serves the lines as a StatusNotifierItem's menu, the Mac as a `MenuBarExtra`.
+//!
+//! **Nothing here asks Proton.** The summary is made from what the core already holds (the Inbox's unread count in the
+//! SDK's store, the calendar events the store holds for the ranges a window read), and a change to the store never
+//! causes a fetch (ARCHITECTURE.md, "Using the SDK").
+
+use jiff::Zoned;
+
+use crate::calendar::{self, CalendarKind, EventOccurrence};
+use crate::core::OpenAccount;
+use crate::places::Kind;
+use crate::mail::MailError;
+
+/// How long before an event starts its Join is offered, and until it ends (DESIGN.md, "Join Meeting").
+pub const JOIN_BEFORE_MINUTES: i64 = 10;
+
+/// How many events of the rest of today the menu lists after the next.
+pub const REST_OF_TODAY: usize = 3;
+
+/// The longest status line the Background portal keeps (DESIGN.md).
+pub const STATUS_LINE_LONGEST: usize = 96;
+
+/// One event the menu says: the person's own, from the store, not cancelled and not over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub title: String,
+    pub start: Zoned,
+    pub end: Zoned,
+    /// An all-day event has no time of day to say and is never the next event.
+    pub all_day: bool,
+    /// Its meeting link, for Join (`cera_calendar::links`).
+    pub link: Option<String>,
+}
+
+/// An account that must sign in again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    /// The account's key (`Account::user_id`), what the sign-in is asked for.
+    pub key: String,
+    /// What the person calls it: its display name, or its address.
+    pub name: String,
+}
+
+/// What the item says, as the app last read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Unread messages in the Inbox, over every account that is open.
+    pub unread: u64,
+    /// Invitations waiting for an answer.
+    pub invitations: usize,
+    /// The events from now to the end of tomorrow, soonest first (the app has dropped what is over).
+    pub events: Vec<Event>,
+    /// The accounts that must sign in again, in the order they were added.
+    pub sign_in: Vec<SignIn>,
+    /// Proton cannot be reached.
+    pub offline: bool,
+    /// Whether any account is signed in or waiting to sign in again; false on a first run, where the menu offers only
+    /// the windows.
+    pub has_accounts: bool,
+}
+
+/// What the menu asks of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    Mail,
+    Calendar,
+    Contacts,
+    /// The Inbox in the Mail window.
+    Inbox,
+    /// The Calendar window's Invitations row.
+    Invitations,
+    NewMessage,
+    NewEvent,
+    NewContact,
+    /// The meeting link of an event, opened in the browser.
+    Join(String),
+    /// An event of the menu: its day in the Calendar window.
+    Event(usize),
+    /// "Tomorrow: 2 events": tomorrow in the Calendar window.
+    Tomorrow,
+    /// Sign the account with this key in again.
+    SignIn(String),
+    Preferences,
+    Quit,
+}
+
+/// One line of the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// A grey line, saying what is.
+    Text(String),
+    Separator,
+    Action(String, Command),
+}
+
+/// The state the icon shows, the most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// The plain symbolic icon.
+    None,
+    /// Unread mail that notifies: a dot.
+    Unread,
+    /// An account must sign in again: the family's exclamation mark.
+    SignIn,
+    /// Proton cannot be reached: the icon faded.
+    Offline,
+}
+
+impl Badge {
+    /// The suffix of the icon's name, none for the plain icon.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Badge::None => None,
+            Badge::Unread => Some("unread"),
+            Badge::SignIn => Some("sign-in"),
+            Badge::Offline => Some("offline"),
+        }
+    }
+}
+
+/// How a time of day is written, as the platform's clock writes it ("14:05" or "2:05 PM").
+pub type Clock<'a> = &'a dyn Fn(&Zoned) -> String;
+
+/// Whether Join is on offer for an event at `now`: from ten minutes before it starts until it ends.
+pub fn join_open(event: &Event, now: &Zoned) -> bool {
+    event.link.is_some() && !event.all_day && now.timestamp().as_second() + JOIN_BEFORE_MINUTES * 60 >= event.start.timestamp().as_second() && now.timestamp() < event.end.timestamp()
+}
+
+/// "in 12 min", "in 2 h", "in 1 h 30 min", or "now" once it has begun.
+pub fn in_words(start: &Zoned, now: &Zoned) -> String {
+    let minutes = (start.timestamp().as_second() - now.timestamp().as_second()).div_euclid(60);
+    match minutes {
+        ..=0 => "now".into(),
+        1..=59 => format!("in {minutes} min"),
+        _ if minutes % 60 == 0 => format!("in {} h", minutes / 60),
+        _ => format!("in {} h {} min", minutes / 60, minutes % 60),
+    }
+}
+
+/// "Design review, 14:00 to 15:00, in 12 min": the next event, as the menu says it. Later events of the day say no
+/// countdown.
+fn event_words(event: &Event, now: &Zoned, clock: Clock<'_>, countdown: bool) -> String {
+    if event.all_day {
+        return format!("{}, all day", event.title);
+    }
+    let times = format!("{} to {}", clock(&event.start), clock(&event.end));
+    if countdown { format!("{}, {times}, {}", event.title, in_words(&event.start, now)) } else { format!("{}, {times}", event.title) }
+}
+
+/// The events of today still to come (those of the summary that start today, or began and are not over), and how many
+/// start tomorrow.
+fn split_days<'a>(events: &'a [Event], now: &Zoned) -> (Vec<&'a Event>, usize) {
+    let today = now.date();
+    let mut later = Vec::new();
+    let mut tomorrow = 0;
+    for event in events {
+        let first_day = event.start.with_time_zone(now.time_zone().clone()).date();
+        if first_day <= today {
+            later.push(event);
+        } else if first_day == today.tomorrow().unwrap_or(today) {
+            tomorrow += 1;
+        }
+    }
+    // Timed events first, as a day's list reads, all-day ones after.
+    later.sort_by_key(|event| (event.all_day, event.start.timestamp()));
+    (later, tomorrow)
+}
+
+/// "Tomorrow: 1 event", "Tomorrow: 2 events".
+fn tomorrow_words(count: usize) -> String {
+    if count == 1 { "Tomorrow: 1 event".into() } else { format!("Tomorrow: {count} events") }
+}
+
+/// "Inbox: 12 Unread", or "Inbox" with none.
+pub fn inbox_words(unread: u64) -> String {
+    if unread == 0 { "Inbox".into() } else { format!("Inbox: {unread} Unread") }
+}
+
+/// "Invitations (2)…".
+pub fn invitations_words(count: usize) -> String {
+    format!("Invitations ({count})…")
+}
+
+/// "Jane Doe Must Sign In Again…".
+pub fn sign_in_words(name: &str) -> String {
+    format!("{name} Must Sign In Again…")
+}
+
+impl Summary {
+    /// The state the icon shows: an account to sign in again, then unread mail, then Proton out of reach.
+    pub fn badge(&self) -> Badge {
+        if !self.sign_in.is_empty() {
+            Badge::SignIn
+        } else if self.unread > 0 {
+            Badge::Unread
+        } else if self.offline {
+            Badge::Offline
+        } else {
+            Badge::None
+        }
+    }
+
+    /// The next event: the first timed event of today not over, which the menu says with a countdown.
+    fn next<'a>(&'a self, now: &Zoned) -> Option<&'a Event> {
+        split_days(&self.events, now).0.into_iter().find(|event| !event.all_day)
+    }
+
+    /// Every line of the menu, in order (DESIGN.md): the next event with its Join, the rest of today and tomorrow;
+    /// invitations and the Inbox; New Message, New Event, New Contact; each account that must sign in again; the three
+    /// windows; Preferences…, Quit Cera.
+    pub fn lines(&self, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let (today, tomorrow) = split_days(&self.events, now);
+        let next = today.iter().position(|event| !event.all_day);
+        let mut shown = 0;
+        if let Some(next) = next {
+            let event = today[next];
+            lines.push(Line::Action(event_words(event, now, clock, true), Command::Event(index_of(&self.events, event))));
+            if join_open(event, now)
+                && let Some(link) = &event.link
+            {
+                lines.push(Line::Action("Join Meeting".into(), Command::Join(link.clone())));
+            }
+            shown += 1;
+        }
+        for event in today.iter().enumerate().filter(|(index, _)| Some(*index) != next).map(|(_, event)| event).take(REST_OF_TODAY) {
+            lines.push(Line::Action(event_words(event, now, clock, false), Command::Event(index_of(&self.events, event))));
+            shown += 1;
+        }
+        if tomorrow > 0 {
+            lines.push(Line::Action(tomorrow_words(tomorrow), Command::Tomorrow));
+            shown += 1;
+        }
+        if shown > 0 {
+            lines.push(Line::Separator);
+        }
+        if self.has_accounts {
+            if self.invitations > 0 {
+                lines.push(Line::Action(invitations_words(self.invitations), Command::Invitations));
+            }
+            lines.push(Line::Action(inbox_words(self.unread), Command::Inbox));
+            lines.push(Line::Separator);
+            lines.push(Line::Action("New Message".into(), Command::NewMessage));
+            lines.push(Line::Action("New Event".into(), Command::NewEvent));
+            lines.push(Line::Action("New Contact".into(), Command::NewContact));
+            lines.push(Line::Separator);
+        }
+        if !self.sign_in.is_empty() {
+            for account in &self.sign_in {
+                lines.push(Line::Action(sign_in_words(&account.name), Command::SignIn(account.key.clone())));
+            }
+            lines.push(Line::Separator);
+        }
+        lines.push(Line::Action("Mail".into(), Command::Mail));
+        lines.push(Line::Action("Calendar".into(), Command::Calendar));
+        lines.push(Line::Action("Contacts".into(), Command::Contacts));
+        lines.push(Line::Separator);
+        lines.push(Line::Action("Preferences…".into(), Command::Preferences));
+        lines.push(Line::Action("Quit Cera".into(), Command::Quit));
+        lines
+    }
+
+    /// The status line, under the app's name in a tooltip and in quick settings (the Background portal): "3 unread ·
+    /// Next: Design review at 14:00". At most [`STATUS_LINE_LONGEST`] characters; empty when there is nothing to say.
+    pub fn status_line(&self, now: &Zoned, clock: Clock<'_>) -> String {
+        let mut parts = Vec::new();
+        if let Some(account) = self.sign_in.first() {
+            parts.push(format!("{} must sign in again", account.name));
+        }
+        if self.unread > 0 {
+            parts.push(format!("{} unread", self.unread));
+        }
+        if let Some(event) = self.next(now) {
+            parts.push(format!("Next: {} at {}", event.title, clock(&event.start)));
+        }
+        if parts.is_empty() && self.offline {
+            parts.push("Offline".into());
+        }
+        let line = parts.join(" · ");
+        if line.chars().count() <= STATUS_LINE_LONGEST {
+            return line;
+        }
+        let cut: String = line.chars().take(STATUS_LINE_LONGEST - 1).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+/// Where `event` is in `events`, by its place: the menu's `Event(n)` names it for the app.
+fn index_of(events: &[Event], event: &Event) -> usize {
+    events.iter().position(|known| std::ptr::eq(known, event)).unwrap_or(0)
+}
+
+/// What one account contributes to a [`Summary`], read from the store alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub unread: u64,
+    pub invitations: usize,
+    pub events: Vec<Event>,
+    /// The SDK's network monitor says Proton cannot be reached (the monitor's own state, no request).
+    pub offline: bool,
+}
+
+/// How far ahead the menu looks for events: to the end of tomorrow.
+const DAYS_AHEAD: i64 = 2;
+
+impl OpenAccount {
+    /// What the tray says of this account, from what the core already holds: the Inbox's unread count in the SDK's
+    /// store, and the events and invitations of the person's own calendars that the store holds for the ranges a
+    /// window has read (`loaded_occurrences`). **It sends no request to Proton** (`tests/core/guard.rs`): a change to
+    /// the store rings a watch and the tray reads again, it never fetches. A calendar no window has read says no
+    /// events, so before the Calendar window has been opened the menu has none.
+    pub async fn tray_reading(&self, now: &Zoned) -> Result<Reading, MailError> {
+        let places = self.places().await?;
+        let unread = places.system.iter().find(|place| place.kind == Kind::Inbox).map_or(0, |place| place.count);
+        let own: Vec<_> = self.kept_calendars().await.into_iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.shown_at_proton).collect();
+        let loaded = self.loaded_occurrences(&own, now.time_zone()).await?;
+        let end = now.start_of_day().and_then(|day| day.checked_add(jiff::Span::new().days(DAYS_AHEAD))).unwrap_or_else(|_| now.clone());
+        let mut invitations = std::collections::HashSet::new();
+        let mut events = Vec::new();
+        for found in loaded.occurrences {
+            if calendar::waiting(&found, now) {
+                invitations.insert((found.calendar_id.clone(), found.event_id.clone()));
+            }
+            if let Some(event) = event_of(&found, now, &end) {
+                events.push(event);
+            }
+        }
+        events.sort_by_key(|event| (event.start.timestamp(), event.title.clone()));
+        let offline = {
+            use mail_core_api::connection_status::ConnectionStatus;
+            self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
+        };
+        Ok(Reading { unread, invitations: invitations.len(), events, offline })
+    }
+}
+
+/// An occurrence as the menu says it, none when it is cancelled, over, declined or starts after `end`.
+fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned) -> Option<Event> {
+    use cera_calendar::recurrence::When;
+    use crate::invitations::Answer;
+    if found.cancelled || found.invited.is_some_and(|invited| invited.answer == Some(Answer::No)) {
+        return None;
+    }
+    let (start, stop, all_day) = match &found.occurrence.when {
+        When::Timed { start, end } => (start.clone(), end.clone(), false),
+        When::AllDay { first, last } => {
+            let zone = now.time_zone().clone();
+            let start = first.to_zoned(zone.clone()).ok()?;
+            let stop = last.tomorrow().ok()?.to_zoned(zone).ok()?;
+            (start, stop, true)
+        }
+    };
+    if stop.timestamp() <= now.timestamp() || start.timestamp() >= end.timestamp() {
+        return None;
+    }
+    Some(Event { title: found.summary.clone(), start, end: stop, all_day, link: found.link.clone() })
+}
+
+/// The icon's name for a badge: `dev.hviid.Cera-symbolic`, or with the badge `dev.hviid.Cera-unread-symbolic`.
+pub fn icon_name(app_id: &str, badge: Badge) -> String {
+    match badge.name() {
+        Some(state) => format!("{app_id}-{state}-symbolic"),
+        None => format!("{app_id}-symbolic"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(time: &str) -> Zoned {
+        format!("2027-01-12T{time}[Europe/Copenhagen]").parse().expect("a time")
+    }
+
+    fn clock(time: &Zoned) -> String {
+        format!("{:02}:{:02}", time.hour(), time.minute())
+    }
+
+    fn event(title: &str, start: &str, end: &str) -> Event {
+        Event { title: title.into(), start: at(start), end: at(end), all_day: false, link: None }
+    }
+
+    fn summary() -> Summary {
+        Summary { has_accounts: true, ..Summary::default() }
+    }
+
+    fn texts(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| match line {
+                Line::Text(text) | Line::Action(text, _) => text.clone(),
+                Line::Separator => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_is_designs_from_top_to_bottom() {
+        let now = at("13:50");
+        let mut meeting = event("Design review", "14:00:00", "15:00:00");
+        meeting.link = Some("https://meet.proton.me/join/id-a#pwd-b".into());
+        let tomorrow = Event { start: "2027-01-13T09:00:00[Europe/Copenhagen]".parse().unwrap(), end: "2027-01-13T10:00:00[Europe/Copenhagen]".parse().unwrap(), ..event("Standup", "09:00:00", "10:00:00") };
+        let all = Summary {
+            unread: 12,
+            invitations: 2,
+            events: vec![meeting, event("Dentist", "16:00:00", "16:30:00"), event("Gym", "18:00:00", "19:00:00"), tomorrow.clone(), tomorrow],
+            sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }],
+            ..summary()
+        };
+        assert_eq!(
+            texts(&all.lines(&now, &clock)),
+            [
+                "Design review, 14:00 to 15:00, in 10 min",
+                "Join Meeting",
+                "Dentist, 16:00 to 16:30",
+                "Gym, 18:00 to 19:00",
+                "Tomorrow: 2 events",
+                "-",
+                "Invitations (2)…",
+                "Inbox: 12 Unread",
+                "-",
+                "New Message",
+                "New Event",
+                "New Contact",
+                "-",
+                "Jane Doe Must Sign In Again…",
+                "-",
+                "Mail",
+                "Calendar",
+                "Contacts",
+                "-",
+                "Preferences…",
+                "Quit Cera",
+            ]
+        );
+        let lines = all.lines(&now, &clock);
+        assert_eq!(lines.last(), Some(&Line::Action("Quit Cera".into(), Command::Quit)), "Quit at the foot");
+        assert!(lines.contains(&Line::Action("Join Meeting".into(), Command::Join("https://meet.proton.me/join/id-a#pwd-b".into()))));
+        assert!(lines.contains(&Line::Action("Jane Doe Must Sign In Again…".into(), Command::SignIn("u1".into()))));
+    }
+
+    #[test]
+    fn a_quiet_day_has_only_what_is_there() {
+        let lines = texts(&summary().lines(&at("09:00"), &clock));
+        assert_eq!(lines[..2], ["Inbox", "-"], "no events, no invitations, none unread");
+        assert!(!lines.iter().any(|line| line.contains("Sign In")), "no account to sign in again");
+        let first_run = texts(&Summary::default().lines(&at("09:00"), &clock));
+        assert_eq!(first_run, ["Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"], "no account, no mail or event to make");
+    }
+
+    #[test]
+    fn join_is_offered_from_ten_minutes_before_until_the_end() {
+        let mut meeting = event("Call", "14:00:00", "15:00:00");
+        meeting.link = Some("https://meet.proton.me/x".into());
+        assert!(!join_open(&meeting, &at("13:49")));
+        assert!(join_open(&meeting, &at("13:50")));
+        assert!(join_open(&meeting, &at("14:30")));
+        assert!(!join_open(&meeting, &at("15:00")), "over");
+        meeting.link = None;
+        assert!(!join_open(&meeting, &at("14:30")), "no link, no Join");
+        let with_link = Summary { events: vec![Event { link: Some("https://meet.proton.me/x".into()), ..event("Call", "14:00:00", "15:00:00") }], ..summary() };
+        assert!(!texts(&with_link.lines(&at("13:30"), &clock)).contains(&"Join Meeting".to_string()), "too early");
+        assert!(texts(&with_link.lines(&at("13:55"), &clock)).contains(&"Join Meeting".to_string()));
+    }
+
+    #[test]
+    fn the_countdown_is_in_minutes_then_hours_and_now_once_begun() {
+        let start = at("14:00");
+        assert_eq!(in_words(&start, &at("13:48")), "in 12 min");
+        assert_eq!(in_words(&start, &at("13:59:30")), "now", "under a minute");
+        assert_eq!(in_words(&start, &at("14:10")), "now");
+        assert_eq!(in_words(&start, &at("12:00")), "in 2 h");
+        assert_eq!(in_words(&start, &at("12:30")), "in 1 h 30 min");
+    }
+
+    #[test]
+    fn the_rest_of_today_is_three_and_an_all_day_event_is_never_the_next() {
+        let all_day = Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") };
+        let events = vec![all_day, event("A", "10:00:00", "11:00:00"), event("B", "11:00:00", "12:00:00"), event("C", "12:00:00", "13:00:00"), event("D", "13:00:00", "14:00:00"), event("E", "14:00:00", "15:00:00")];
+        let lines = texts(&Summary { events, ..summary() }.lines(&at("09:00"), &clock));
+        assert_eq!(lines[..5], ["A, 10:00 to 11:00, in 1 h", "B, 11:00 to 12:00", "C, 12:00 to 13:00", "D, 13:00 to 14:00", "-"], "the next, then three, E left out");
+        assert!(!lines.contains(&"Holiday, all day".to_string()), "past the three listed");
+        let only_all_day = texts(&Summary { events: vec![Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") }], ..summary() }.lines(&at("09:00"), &clock));
+        assert_eq!(only_all_day[0], "Holiday, all day");
+    }
+
+    #[test]
+    fn the_icon_shows_the_most_pressing_state() {
+        let id = "dev.hviid.Cera";
+        assert_eq!(icon_name(id, summary().badge()), "dev.hviid.Cera-symbolic");
+        let offline = Summary { offline: true, ..summary() };
+        assert_eq!(icon_name(id, offline.badge()), "dev.hviid.Cera-offline-symbolic");
+        let unread = Summary { unread: 3, ..offline.clone() };
+        assert_eq!(icon_name(id, unread.badge()), "dev.hviid.Cera-unread-symbolic", "unread mail first, offline or not");
+        let sign_in = Summary { sign_in: vec![SignIn { key: "k".into(), name: "Jane".into() }], ..unread };
+        assert_eq!(icon_name(id, sign_in.badge()), "dev.hviid.Cera-sign-in-symbolic", "an account to sign in again before all");
+    }
+
+    #[test]
+    fn the_status_line_is_short_and_says_unread_and_next() {
+        let now = at("13:00");
+        let both = Summary { unread: 3, events: vec![event("Design review", "14:00:00", "15:00:00")], ..summary() };
+        assert_eq!(both.status_line(&now, &clock), "3 unread · Next: Design review at 14:00");
+        assert_eq!(Summary { unread: 1, ..summary() }.status_line(&now, &clock), "1 unread");
+        assert_eq!(summary().status_line(&now, &clock), "");
+        assert_eq!(Summary { offline: true, ..summary() }.status_line(&now, &clock), "Offline");
+        let long = Summary { unread: 3, events: vec![event(&"A long title ".repeat(12), "14:00:00", "15:00:00")], ..summary() };
+        let line = long.status_line(&now, &clock);
+        assert!(line.chars().count() <= STATUS_LINE_LONGEST && line.ends_with('…'), "{line}");
+    }
+
+    #[test]
+    fn a_menu_event_names_its_place_in_the_summary() {
+        let events = vec![event("Later", "16:00:00", "17:00:00"), event("Sooner", "14:00:00", "15:00:00")];
+        let lines = Summary { events, ..summary() }.lines(&at("13:00"), &clock);
+        assert_eq!(lines[0], Line::Action("Sooner, 14:00 to 15:00, in 1 h".into(), Command::Event(1)));
+        assert_eq!(lines[1], Line::Action("Later, 16:00 to 17:00".into(), Command::Event(0)));
+    }
+}

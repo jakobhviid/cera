@@ -60,12 +60,12 @@ impl Page {
         }
     }
 
-    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), Mail, Calendar and
-    /// Privacy and Security. The others wait for what they hold: General for Open at Login, Run in Background and the
-    /// top bar's icon (with the tray), Notifications for posting, Appearance for App Icon, AI Agents for the MCP
+    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), General (Run in
+    /// Background and the top bar's icon), Mail, Calendar and Privacy and Security. The others wait for what they
+    /// hold: General for Open at Login, Notifications for posting, Appearance for App Icon, AI Agents for the MCP
     /// server.
     pub fn shown_on_linux(self) -> bool {
-        matches!(self, Page::Accounts | Page::Mail | Page::Calendar | Page::Privacy)
+        matches!(self, Page::Accounts | Page::General | Page::Mail | Page::Calendar | Page::Privacy)
     }
 }
 
@@ -107,6 +107,8 @@ macro_rules! setting_ids {
 
 setting_ids! {
     GetBetaVersions = "get-beta-versions",
+    RunInBackground = "run-in-background",
+    ShowInTopBar = "show-in-top-bar",
     NewestFirst = "newest-first",
     AfterMove = "after-move",
     MarkRead = "mark-read",
@@ -169,6 +171,8 @@ pub const VIEW: &str = "View";
 pub const CALENDARS: &str = "Calendars";
 pub const TIME_ZONE: &str = "Time Zone";
 pub const INVITATIONS: &str = "Invitations";
+pub const BACKGROUND: &str = "Background";
+pub const TOP_BAR: &str = "Top Bar";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
@@ -181,6 +185,18 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "beta, prerelease, channel",
         platforms: MAC,
         ..row(SettingId::GetBetaVersions, Page::General, UPDATES, "Get Beta Versions", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Closing the last window keeps Cera running, for its notifications and the top bar icon",
+        keywords: "background, close, keep running",
+        platforms: LINUX,
+        ..row(SettingId::RunInBackground, Page::General, BACKGROUND, "Run in Background", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The icon with your next event, unread mail and the windows; the desktop needs a tray for it",
+        keywords: "tray, status icon, indicator",
+        platforms: LINUX,
+        ..row(SettingId::ShowInTopBar, Page::General, TOP_BAR, "Show in Top Bar", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",
@@ -554,6 +570,17 @@ mod tests {
             each(&[("Work", "On"), ("Private", "On"), ("Personal", "Off")]),
             "On for Work, on for Private, off for Personal"
         );
+    }
+
+    #[test]
+    fn the_tray_settings_are_found_on_general() {
+        for (id, title, group) in [(SettingId::RunInBackground, "Run in Background", BACKGROUND), (SettingId::ShowInTopBar, "Show in Top Bar", TOP_BAR)] {
+            let row = SettingRow::of(id);
+            assert_eq!((row.title, row.page, row.group), (title, Page::General, group));
+        }
+        let rows = goto_rows(Platform::Linux);
+        assert!(rows.iter().any(|row| row.id == "set:run-in-background") && rows.iter().any(|row| row.id == "set:show-in-top-bar"));
+        assert!(!goto_rows(Platform::Mac).iter().any(|row| row.id == "set:show-in-top-bar"), "the Mac's is the menu bar's, its own row");
     }
 
     #[test]

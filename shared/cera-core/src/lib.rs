@@ -49,6 +49,7 @@ pub mod settings_rows;
 pub mod sign_in;
 mod stores;
 pub mod threads;
+pub mod tray;
 pub mod views;
 
 #[cfg(test)]

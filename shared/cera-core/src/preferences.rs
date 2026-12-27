@@ -201,6 +201,22 @@ pub struct Preferences {
     /// The message bodies' text size, as a percentage. The list, headers and window never zoom with it.
     #[serde(default = "default_message_zoom")]
     pub message_zoom: i32,
+    /// Closing the last window leaves Cera running, for its notifications and the tray (DESIGN.md, "The tray and the
+    /// menu bar item"; Preferences, General). Off, closing the last window quits.
+    #[serde(default = "on")]
+    pub run_in_background: bool,
+    /// The tray's icon shows where the desktop has a tray (Preferences, General: Show in Top Bar); off, the item
+    /// says it is passive and the desktop hides it.
+    #[serde(default = "on")]
+    pub show_in_top_bar: bool,
+    /// The one notice "Cera is still running" has been given (DESIGN.md): it is said once, at the first close that
+    /// leaves Cera running with no tray to show it. Kept here so it is said once, ever, on this computer.
+    #[serde(default)]
+    pub told_running: bool,
+}
+
+const fn on() -> bool {
+    true
 }
 
 /// The hours Day starts and ends at, until the person says (a working day, 8 to 18).
@@ -223,6 +239,9 @@ impl Default for Preferences {
             day_starts: DAY_STARTS,
             day_ends: DAY_ENDS,
             message_zoom: DEFAULT_MESSAGE_ZOOM,
+            run_in_background: true,
+            show_in_top_bar: true,
+            told_running: false,
         }
     }
 }
@@ -251,6 +270,9 @@ impl Preferences {
             day_ends: field(&kept, "dayEnds", defaults.day_ends),
             message_zoom: field(&kept, "messageZoom", defaults.message_zoom)
                 .clamp(MIN_MESSAGE_ZOOM, MAX_MESSAGE_ZOOM),
+            run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
+            show_in_top_bar: field(&kept, "showInTopBar", defaults.show_in_top_bar),
+            told_running: field(&kept, "toldRunning", defaults.told_running),
         }
         .sane()
     }
@@ -303,6 +325,8 @@ mod tests {
         assert!(!defaults.calendars_on_every_device, "the checks are this computer's (maintainer, 2026-12-27)");
         assert!(!defaults.show_declined, "declined invitations hidden");
         assert_eq!((defaults.days_per_week, defaults.day_starts, defaults.day_ends), (7, 8, 18));
+        assert!(defaults.run_in_background && defaults.show_in_top_bar, "the tray on, closing the window keeps Cera running");
+        assert!(!defaults.told_running, "the one notice not yet given");
     }
 
     #[test]
@@ -333,6 +357,9 @@ mod tests {
             day_starts: 9,
             day_ends: 17,
             message_zoom: 130,
+            run_in_background: false,
+            show_in_top_bar: false,
+            told_running: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

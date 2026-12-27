@@ -357,6 +357,13 @@ impl OpenAccount {
         Ok(list)
     }
 
+    /// The calendars as last fetched, however long ago, and **no request**: empty until a window has listed them. For
+    /// what only reads (the tray's next event); [`Self::calendars`] asks Proton when its list is older than a few
+    /// minutes.
+    pub async fn kept_calendars(&self) -> Vec<CalendarInfo> {
+        self.calendar_list().list.lock().await.as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+    }
+
     /// The day the person's weeks start on, as their Proton settings say (`UserSettings.WeekStart`, which the SDK
     /// keeps: no request); none for their locale's, which the platform knows.
     pub async fn week_start(&self) -> Option<jiff::civil::Weekday> {
