@@ -1,6 +1,6 @@
 //! The application: one instance (GApplication's own), its actions, and the windows it opens by them.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
