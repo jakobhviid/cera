@@ -432,6 +432,22 @@ opened, a week never fetched) pretends to work.
   core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
   Calendar window.
 
+### Settings
+
+Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may keep itself"):
+- **Cera's own** (`cera_core::preferences`): how this computer's windows behave, each a view of mail Proton keeps
+  (the conversation's order, what is selected after a move, when a message opened is marked read, the bodies'
+  colours, the Reply button's default, replying in a window, asking before links). One file, `settings.json` in the
+  app's data folder, read once per process and written whole beside itself, then renamed into place; a value that
+  cannot be read (a newer Cera's, a file edited by hand) costs that setting alone. None speaks of an account, so one
+  file serves them all. The rules that are not drawing are the core's and unit-tested (`AfterMove::pick`,
+  `MarkRead::delay`, `links::asks`). **Flatpak impact:** none: the file sits in the app's own data folder with the
+  others (`list-views.json`, `goto.json`, `pickers.json`, `composer.json`), no permission asked.
+- **The catalog** (`cera_core::settings_rows`, Vox Nubis's of the same name): each setting a person would look for,
+  with its page, group, title, meaning, keywords, whose it is and its platforms. GNOME's window names its rows by
+  the catalog's ids and titles them from it, so the window and Go To cannot drift apart; which pages GNOME shows is
+  the catalog's too (`Page::shown_on_linux`: a page waits until it holds something built).
+
 ## Mail
 
 - **Lists come from the SDK's scrollers and live queries,** per account and folder or label. Neither says what

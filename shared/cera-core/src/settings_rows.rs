@@ -1,0 +1,391 @@
+//! The settings Go To finds by name (DESIGN.md, "Go To and the keyboard": "Settings are found by name and open their
+//! page with the row highlighted"), as Vox Nubis's catalog of the same name: one row per setting a person would look
+//! for in Preferences (GNOME) or Settings (the Mac), with its page, its group, its title as the row shows it, a few
+//! keywords, whose it is (Cera's own, kept on this computer, or Proton's, kept in each account at Proton) and the
+//! platforms it is on. Data only: each app names its window's rows by these ids and opens its window at one.
+//!
+//! Keywords follow Go To's rules for aliases: words people use for the setting, at most three, none shorter than three
+//! letters, never another row's title or keyword nor a command's title (`cera_core::commands`).
+
+use crate::commands::Platform;
+use crate::goto::{Row, RowKind};
+
+const LINUX: &[Platform] = &[Platform::Linux];
+const MAC: &[Platform] = &[Platform::Mac];
+const BOTH: &[Platform] = &[Platform::Linux, Platform::Mac];
+
+/// A page of Preferences, in the GNOME sidebar's order (DESIGN.md, "Settings and Preferences"). A page shows only
+/// once it holds something built; [`Page::shown_on_linux`] says which do now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Accounts,
+    General,
+    Mail,
+    Calendar,
+    Notifications,
+    Privacy,
+    Appearance,
+    Agents,
+}
+
+impl Page {
+    pub const ALL: [Page; 8] =
+        [Page::Accounts, Page::General, Page::Mail, Page::Calendar, Page::Notifications, Page::Privacy, Page::Appearance, Page::Agents];
+
+    /// Its stable name: the window's page, and where Go To opens it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Page::Accounts => "accounts",
+            Page::General => "general",
+            Page::Mail => "mail",
+            Page::Calendar => "calendar",
+            Page::Notifications => "notifications",
+            Page::Privacy => "privacy",
+            Page::Appearance => "appearance",
+            Page::Agents => "agents",
+        }
+    }
+
+    /// Its title in GNOME's sidebar.
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Accounts => "Accounts",
+            Page::General => "General",
+            Page::Mail => "Mail",
+            Page::Calendar => "Calendar",
+            Page::Notifications => "Notifications",
+            Page::Privacy => "Privacy and Security",
+            Page::Appearance => "Appearance",
+            Page::Agents => "AI Agents",
+        }
+    }
+
+    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), Mail and Privacy and
+    /// Security. The others wait for what they hold: General for Open at Login, Run in Background and the top bar's
+    /// icon (with the tray), Calendar and Notifications for their windows and posting, Appearance for App Icon, AI
+    /// Agents for the MCP server.
+    pub fn shown_on_linux(self) -> bool {
+        matches!(self, Page::Accounts | Page::Mail | Page::Privacy)
+    }
+}
+
+/// Whose a setting is (DESIGN.md, principle 4): Cera's own, kept on this computer (`cera_core::preferences`), or
+/// Proton's, read from and written to each account at Proton (`cera_core::settings`), the same on every device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Cera,
+    Proton,
+}
+
+macro_rules! setting_ids {
+    ($($variant:ident = $key:literal,)*) => {
+        /// A setting's stable id. Its [`key`](SettingId::key) names the row's widget and is Go To's row id
+        /// (`set:<key>`), so it never changes once released.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum SettingId {
+            $($variant,)*
+        }
+
+        impl SettingId {
+            pub const ALL: &'static [SettingId] = &[$(SettingId::$variant,)*];
+
+            pub fn key(self) -> &'static str {
+                match self {
+                    $(SettingId::$variant => $key,)*
+                }
+            }
+
+            pub fn parse(key: &str) -> Option<SettingId> {
+                match key {
+                    $($key => Some(SettingId::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+setting_ids! {
+    GetBetaVersions = "get-beta-versions",
+    NewestFirst = "newest-first",
+    AfterMove = "after-move",
+    MarkRead = "mark-read",
+    DarkBackgrounds = "dark-backgrounds",
+    Conversations = "conversations",
+    SenderImages = "sender-images",
+    DefaultReply = "default-reply",
+    ReplyInWindow = "reply-in-window",
+    UndoSend = "undo-send",
+    SignExternal = "sign-external",
+    AttachPublicKey = "attach-public-key",
+    RemoteContent = "remote-content",
+    EmbeddedImages = "embedded-images",
+    BlockTrackers = "block-trackers",
+    AskLinks = "ask-links",
+    UsageDiagnostics = "usage-diagnostics",
+    ForgetGoTo = "forget-go-to",
+}
+
+/// A setting Go To finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingRow {
+    pub id: SettingId,
+    pub page: Page,
+    /// The group on its page, as the window titles it.
+    pub group: &'static str,
+    /// The row's title, the same in the window and in Go To.
+    pub title: &'static str,
+    /// What it means, for the window's second line.
+    pub meaning: &'static str,
+    /// Words that find it, comma separated.
+    pub keywords: &'static str,
+    pub owner: Owner,
+    pub platforms: &'static [Platform],
+}
+
+/// The groups, as the window titles them.
+pub const READING: &str = "Reading";
+pub const COMPOSING: &str = "Composing";
+pub const MESSAGES: &str = "Messages";
+pub const LINKS: &str = "Links";
+pub const PROTON: &str = "Proton";
+pub const GO_TO: &str = "Go To";
+pub const UPDATES: &str = "Updates";
+
+const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
+    SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
+}
+
+/// Every setting Go To finds, page by page in GNOME's order.
+pub const ROWS: &[SettingRow] = &[
+    SettingRow {
+        meaning: "New builds before they are released, as they are tested",
+        keywords: "beta, prerelease, channel",
+        platforms: MAC,
+        ..row(SettingId::GetBetaVersions, Page::General, UPDATES, "Get Beta Versions", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Off, a conversation reads oldest first, from its first unread message",
+        keywords: "order, oldest, chronological",
+        ..row(SettingId::NewestFirst, Page::Mail, READING, "Show Newest Message at the Top", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "What is selected once messages leave the list",
+        keywords: "after move, selection",
+        ..row(SettingId::AfterMove, Page::Mail, READING, "After Archiving or Deleting", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "When a message opened is marked read",
+        keywords: "unread, opened",
+        ..row(SettingId::MarkRead, Page::Mail, READING, "Mark Messages as Read", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "In the dark style; off, messages keep their own light colours",
+        keywords: "dark mode, night, colours",
+        ..row(SettingId::DarkBackgrounds, Page::Mail, READING, "Use Dark Backgrounds for Messages", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Off, each message is its own row; Snooze needs conversations",
+        keywords: "conversation mode, threads, threading",
+        ..row(SettingId::Conversations, Page::Mail, READING, "Group Messages into Conversations", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Logos and website icons of senders checked as genuine; contacts' photos always show",
+        keywords: "avatars, logos, pictures",
+        ..row(SettingId::SenderImages, Page::Mail, READING, "Show Sender Images", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "What the conversation's Reply button does; the keys stay as they are",
+        keywords: "reply button",
+        ..row(SettingId::DefaultReply, Page::Mail, COMPOSING, "Default Reply", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Off, a reply is written at the top of its conversation",
+        keywords: "inline, pop out, separate",
+        ..row(SettingId::ReplyInWindow, Page::Mail, COMPOSING, "Reply in a New Window", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "How long Proton holds a message sent, for Undo",
+        keywords: "delay, unsend, take back",
+        ..row(SettingId::UndoSend, Page::Mail, COMPOSING, "Undo Send", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "With PGP, so recipients outside Proton can check the message is yours",
+        keywords: "pgp, signing",
+        ..row(SettingId::SignExternal, Page::Mail, COMPOSING, "Sign Messages to Outside Recipients", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "A new message begins with your public key attached",
+        keywords: "pgp key, openpgp",
+        ..row(SettingId::AttachPublicKey, Page::Mail, COMPOSING, "Attach Public Key", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Pictures and other content from the web, loaded as a message opens",
+        keywords: "remote images, external images",
+        ..row(SettingId::RemoteContent, Page::Privacy, MESSAGES, "Load Remote Content", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Pictures sent inside a message, shown as it opens",
+        keywords: "inline images, attached images",
+        ..row(SettingId::EmbeddedImages, Page::Privacy, MESSAGES, "Load Embedded Images", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Remote content comes through Proton's proxy, so senders cannot see if or when you opened their mail",
+        keywords: "tracking, spy pixels, proxy",
+        ..row(SettingId::BlockTrackers, Page::Privacy, MESSAGES, "Block Email Trackers", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "A suspicious link always asks, saying why",
+        keywords: "phishing, url, confirm",
+        ..row(SettingId::AskLinks, Page::Privacy, LINKS, "Ask Before Opening Links", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Proton's reports from its apps, Cera included",
+        keywords: "telemetry, crash reports, statistics",
+        ..row(SettingId::UsageDiagnostics, Page::Privacy, PROTON, "Collect Usage Diagnostics", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "The order Go To and Move to… learned from what you picked, kept only on this computer",
+        keywords: "history, ranking, learned",
+        platforms: LINUX,
+        ..row(SettingId::ForgetGoTo, Page::Privacy, GO_TO, "Forget What Go To Has Learned", Owner::Cera)
+    },
+];
+
+impl SettingRow {
+    pub fn of(id: SettingId) -> &'static SettingRow {
+        ROWS.iter().find(|row| row.id == id).expect("every id has a row (`every_id_has_one_row`)")
+    }
+
+    pub fn keywords(&self) -> impl Iterator<Item = &'static str> {
+        self.keywords.split(',').map(str::trim).filter(|word| !word.is_empty())
+    }
+
+    pub fn is_on(&self, platform: Platform) -> bool {
+        self.platforms.contains(&platform)
+    }
+
+    /// Its row in Go To (rule 2): kind Setting, its place in Preferences on the second line (and "Proton" for a
+    /// setting kept at Proton); Enter opens Preferences there, the row highlighted, and changes nothing.
+    pub fn goto_row(&self) -> Row {
+        let place = format!("{} · {}", self.page.title(), self.group);
+        let detail = match self.owner {
+            Owner::Cera => place,
+            Owner::Proton => format!("{place} · Proton"),
+        };
+        Row::new(format!("set:{}", self.id.key()), RowKind::Setting, self.title).detail(Some(detail)).aliases(self.keywords())
+    }
+}
+
+/// Go To's setting rows on `platform`, in the catalog's order: those on a page the platform's window shows.
+pub fn goto_rows(platform: Platform) -> Vec<Row> {
+    ROWS.iter()
+        .filter(|row| row.is_on(platform) && (platform == Platform::Mac || row.page.shown_on_linux()))
+        .map(SettingRow::goto_row)
+        .collect()
+}
+
+/// The setting a Go To row names (`set:<key>`).
+pub fn of_row(id: &str) -> Option<SettingId> {
+    id.strip_prefix("set:").and_then(SettingId::parse)
+}
+
+/// What one of Proton's settings says over several accounts, for its row's second line: "On for every account", "Off
+/// for every account", or each account's own ("On for Work, off for Private"), so a row never speaks as if there were
+/// one account. `each` is each account's label with its value's words.
+pub fn per_account(each: &[(String, String)]) -> String {
+    let Some((_, first)) = each.first() else { return String::new() };
+    if each.len() > 1 && each.iter().all(|(_, value)| value == first) {
+        return format!("{first} for every account");
+    }
+    let parts: Vec<String> = each
+        .iter()
+        .enumerate()
+        .map(|(at, (label, value))| {
+            let value = if at == 0 { value.clone() } else { lowercase_first(value) };
+            format!("{value} for {label}")
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// A value's words in the middle of a line: "On" as "on", "10 Seconds" as it is.
+fn lowercase_first(value: &str) -> String {
+    let mut letters = value.chars();
+    match letters.next() {
+        Some(first) if first.is_alphabetic() && letters.clone().all(|letter| !letter.is_uppercase()) => {
+            first.to_lowercase().chain(letters).collect()
+        }
+        _ => value.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::COMMANDS;
+
+    #[test]
+    fn every_id_has_one_row() {
+        for id in SettingId::ALL {
+            assert_eq!(ROWS.iter().filter(|row| row.id == *id).count(), 1, "{id:?}");
+            assert_eq!(SettingId::parse(id.key()), Some(*id));
+            assert_eq!(of_row(&format!("set:{}", id.key())), Some(*id));
+        }
+        assert_eq!(ROWS.len(), SettingId::ALL.len());
+        assert_eq!(of_row("cmd:archive"), None);
+    }
+
+    /// No row shares a title with another or with a command, and its keywords follow the aliases' rules.
+    #[test]
+    fn titles_and_keywords_find_one_row_each() {
+        let mut titles: Vec<&str> = ROWS.iter().map(|row| row.title).collect();
+        titles.extend(COMMANDS.iter().map(|command| command.title));
+        let count = titles.len();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), count, "a title twice");
+        let lower: Vec<String> = titles.iter().map(|title| title.to_lowercase()).collect();
+        let mut keywords: Vec<&str> = COMMANDS.iter().flat_map(|command| command.aliases.split(',').map(str::trim)).collect();
+        for row in ROWS {
+            let words: Vec<&str> = row.keywords().collect();
+            assert!(!words.is_empty() && words.len() <= 3, "{:?}: one to three keywords", row.id);
+            for word in words {
+                assert!(word.len() >= 3, "{word}");
+                assert!(!lower.contains(&word.to_lowercase()), "{word} is a title");
+                assert!(!keywords.contains(&word), "{word} twice, or a command's");
+                keywords.push(word);
+            }
+            assert!(!row.meaning.is_empty(), "{:?} says what it means", row.id);
+        }
+    }
+
+    #[test]
+    fn go_to_lists_the_settings_the_window_shows_and_says_where() {
+        let rows = goto_rows(Platform::Linux);
+        let row = |key: &str| rows.iter().find(|row| row.id == format!("set:{key}"));
+        assert!(row("get-beta-versions").is_none(), "the Mac's alone");
+        let order = row("newest-first").expect("the order");
+        assert_eq!(order.kind, RowKind::Setting);
+        assert_eq!(order.detail.as_deref(), Some("Mail · Reading"));
+        assert!(!order.opens && !order.title.ends_with('…'), "Enter opens Preferences there, nothing more to ask");
+        assert_eq!(row("sender-images").and_then(|row| row.detail.as_deref()), Some("Mail · Reading · Proton"));
+        assert_eq!(row("forget-go-to").and_then(|row| row.detail.as_deref()), Some("Privacy and Security · Go To"));
+        assert!(goto_rows(Platform::Mac).iter().any(|row| row.id == "set:get-beta-versions"));
+        assert!(ROWS.iter().filter(|row| row.is_on(Platform::Linux)).all(|row| row.page.shown_on_linux()));
+    }
+
+    /// One of Proton's settings over several accounts says each account's value, never one for all unless it is.
+    #[test]
+    fn a_proton_setting_speaks_for_each_account() {
+        let each = |values: &[(&str, &str)]| {
+            per_account(&values.iter().map(|(label, value)| ((*label).to_owned(), (*value).to_owned())).collect::<Vec<_>>())
+        };
+        assert_eq!(each(&[("Work", "On"), ("Private", "On")]), "On for every account");
+        assert_eq!(each(&[("Work", "On"), ("Private", "Off")]), "On for Work, off for Private");
+        assert_eq!(each(&[("Work", "10 Seconds"), ("Private", "Off")]), "10 Seconds for Work, off for Private");
+        assert_eq!(each(&[("Work", "Off"), ("Private", "20 Seconds")]), "Off for Work, 20 Seconds for Private");
+        assert_eq!(each(&[("Work", "On")]), "On for Work");
+        assert_eq!(each(&[]), "");
+    }
+}

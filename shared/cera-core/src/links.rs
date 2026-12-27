@@ -24,6 +24,8 @@ pub enum Warning {
     /// The message itself is suspect: Proton took it for phishing or spam, its sender's domain failed its check, or
     /// its sender passes itself off as another.
     SuspectMessage,
+    /// No reason at all: the person chose to be asked before every link ("Ask Before Opening Links", Always).
+    Asked,
 }
 
 impl Warning {
@@ -35,6 +37,7 @@ impl Warning {
             Self::Deceptive { actual } => format!("The link's address hides where it goes. It goes to {actual}."),
             Self::OtherApp { scheme } => format!("The link opens another app ({scheme})."),
             Self::SuspectMessage => "This message may not be from who it says.".to_owned(),
+            Self::Asked => "You chose to be asked before any link opens.".to_owned(),
         }
     }
 }
@@ -93,6 +96,17 @@ pub fn judge<'k>(href: &str, text: Option<&str>, known: impl IntoIterator<Item =
         }
     }
     lookalike(&host, known).map(|like| Warning::Lookalike { like, actual: unicode(&actual) })
+}
+
+/// What a link clicked asks before it opens, if anything: the reason found for it (`found`, from [`judge`] and the
+/// message), else, where the person chose to be asked always (`asking`), [`Warning::Asked`] for a web link. A
+/// `mailto:` link never asks: it opens Cera's own composer.
+pub fn asks(href: &str, found: Option<Warning>, asking: crate::preferences::AskLinks) -> Option<Warning> {
+    if found.is_some() {
+        return found;
+    }
+    let web = url::Url::parse(href.trim()).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    (asking == crate::preferences::AskLinks::Always && web).then_some(Warning::Asked)
 }
 
 /// A domain as people read it: `xn--` labels in their own letters.
@@ -156,6 +170,20 @@ mod tests {
             judged("https://paypal-support.com/", Some("Log in")),
             Some(Warning::Lookalike { like: "paypal.com".into(), actual: "paypal-support.com".into() })
         );
+    }
+
+    /// Always asks before every web link, saying it was the person's choice; a reason found comes first, and a
+    /// `mailto:` link never asks.
+    #[test]
+    fn asking_always_asks_before_every_web_link() {
+        use crate::preferences::AskLinks;
+        let reason = Warning::OtherApp { scheme: "tel".into() };
+        assert_eq!(asks("https://shop.dk/", None, AskLinks::OnlyWhenSuspicious), None);
+        assert_eq!(asks("https://shop.dk/", None, AskLinks::Always), Some(Warning::Asked));
+        assert_eq!(asks("tel:+45", Some(reason.clone()), AskLinks::Always), Some(reason.clone()));
+        assert_eq!(asks("tel:+45", Some(reason.clone()), AskLinks::OnlyWhenSuspicious), Some(reason));
+        assert_eq!(asks("mailto:ann@shop.dk", None, AskLinks::Always), None);
+        assert!(Warning::Asked.words().contains("chose"));
     }
 
     #[test]

@@ -1,7 +1,9 @@
-//! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages newest first (oldest first with the
-//! setting off), the newest and every unread one open, the read ones folded to their sender and date until clicked; each open message with its head,
-//! its notices (at most three, Proton's verdict first) and its body. Opening an unread conversation marks it read at
-//! Proton, as Proton's apps do. A message in single-message mode is shown the same way, alone.
+//! The conversation pane (DESIGN.md, "The conversation"): a conversation's messages newest first (oldest first with
+//! Preferences' Show Newest Message at the Top off), the newest and every unread one open, the read ones folded to
+//! their sender and date until clicked; each open message with its head, its notices (at most three, Proton's verdict
+//! first) and its body. Opening an unread conversation marks it read at Proton, as Proton's apps do, when Preferences'
+//! Mark Messages as Read says: as it opens, once shown for two seconds, or never by opening it. A message in
+//! single-message mode is shown the same way, alone.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -18,10 +20,6 @@ use crate::body_view::BodyView;
 use crate::mail_window::MailWindow;
 use crate::tasks;
 
-/// The newest message at the top (DESIGN.md, "The conversation", Order: Apple Mail's default); the setting that turns
-/// it off comes with the Settings window.
-const NEWEST_FIRST: bool = true;
-
 /// The pane's content; dropping it lets its views go.
 pub struct ConversationView {
     widget: gtk::Stack,
@@ -29,9 +27,12 @@ pub struct ConversationView {
     column: gtk::Box,
     /// The messages' local IDs, newest first, once read: what Reply answers.
     messages: Rc<RefCell<Vec<u64>>>,
+    /// The newest message is at the top, so an inline reply goes there; oldest first, at the foot.
+    newest_first: bool,
 }
 
 /// What the pane was opened on: a row of a place's list, and where it came from.
+#[derive(Clone)]
 pub struct Opening {
     pub account: Arc<OpenAccount>,
     /// The place the row was listed in, for marking a conversation read as shown there.
@@ -79,6 +80,10 @@ impl ConversationView {
         }
 
         let Opening { account, place, row, account_name } = opening;
+        let preferences = crate::settings::get();
+        let newest_first = preferences.newest_first;
+        // The bodies keep their own light colours in the dark style where Preferences say so.
+        let showing = Showing { light: !preferences.dark_backgrounds, ..Showing::default() };
         let (shown, window) = (widget.clone(), window.clone());
         let loading = Arc::clone(&account);
         let conversation = row.conversation;
@@ -90,25 +95,25 @@ impl ConversationView {
             move |messages| match messages {
                 Ok(mut messages) if !messages.is_empty() => {
                     // Proton gives them oldest first.
-                    if NEWEST_FIRST {
+                    if newest_first {
                         messages.reverse();
                     }
                     // A reply is to a message, never to a draft; and a draft being written inline is shown there alone.
                     let mut ids: Vec<u64> = messages.iter().filter(|message| !message.draft).map(|message| message.id).collect();
                     let writing = window.reply_drafts();
                     messages.retain(|message| !writing.contains(&message.id));
-                    let newest = if NEWEST_FIRST { 0 } else { messages.len().saturating_sub(1) };
+                    let newest = if newest_first { 0 } else { messages.len().saturating_sub(1) };
                     // Oldest first, the view goes to the first unread (or the newest) at the foot; newest first, the
                     // unread ones are at the top already, and the view starts there.
-                    let target = (!NEWEST_FIRST).then(|| messages.iter().position(|message| message.unread).unwrap_or(newest));
-                    if !NEWEST_FIRST {
+                    let target = (!newest_first).then(|| messages.iter().position(|message| message.unread).unwrap_or(newest));
+                    if !newest_first {
                         ids.reverse();
                     }
                     read_ids.replace(ids);
                     let mut target_card = None;
                     for (at, message) in messages.into_iter().enumerate() {
                         let open = at == newest || message.unread;
-                        let card = card(&window, &account, message, open, account_name.clone(), &bodies);
+                        let card = card(&window, &account, message, open, account_name.clone(), &bodies, showing);
                         column.append(&card);
                         if Some(at) == target {
                             target_card = Some(card);
@@ -118,8 +123,8 @@ impl ConversationView {
                     if let Some(card) = target_card {
                         scroll_to(&viewport, &card);
                     }
-                    if unread {
-                        mark_read(&window, account, place, id, conversation);
+                    if unread && let Some(delay) = preferences.mark_read.delay() {
+                        mark_read(&window, &shown, account, place, id, conversation, delay);
                     }
                 }
                 Ok(_) => shown.set_visible_child_name("loading"),
@@ -134,7 +139,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column: kept_column, messages }
+        Self { widget, column: kept_column, messages, newest_first }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -146,7 +151,8 @@ impl ConversationView {
         self.messages.borrow().clone()
     }
 
-    /// Puts an inline reply at the top of the conversation, above the newest message (DESIGN.md, "The conversation").
+    /// Puts an inline reply above the newest message (DESIGN.md, "The conversation"): at the top, or at the foot when
+    /// the conversation reads oldest first.
     pub fn put_reply(&self, reply: &gtk::Widget) {
         if reply.parent().is_some_and(|parent| parent == *self.column.upcast_ref::<gtk::Widget>()) {
             return;
@@ -157,7 +163,11 @@ impl ConversationView {
                 Err(_) => reply.unparent(),
             }
         }
-        self.column.prepend(reply);
+        if self.newest_first {
+            self.column.prepend(reply);
+        } else {
+            self.column.append(reply);
+        }
     }
 }
 
@@ -181,7 +191,18 @@ fn scroll_to(viewport: &gtk::Viewport, card: &gtk::Widget) {
     }
 }
 
-fn mark_read(window: &MailWindow, account: Arc<OpenAccount>, place: u64, id: u64, conversation: bool) {
+/// Marks the conversation (or message) read at Proton after `delay`, if it still shows then: one passed over on the
+/// way to another stays unread.
+fn mark_read(window: &MailWindow, shown: &gtk::Stack, account: Arc<OpenAccount>, place: u64, id: u64, conversation: bool, delay: std::time::Duration) {
+    if !delay.is_zero() {
+        let (window, shown) = (window.clone(), shown.downgrade());
+        glib::timeout_add_local_once(delay, move || {
+            if let Some(shown) = shown.upgrade().filter(|shown| shown.is_mapped()) {
+                mark_read(&window, &shown, account, place, id, conversation, std::time::Duration::ZERO);
+            }
+        });
+        return;
+    }
     let window = window.clone();
     tasks::run(
         async move {
@@ -207,6 +228,7 @@ fn card(
     open: bool,
     account_name: Option<String>,
     bodies: &Rc<RefCell<Vec<BodyView>>>,
+    showing: Showing,
 ) -> gtk::Widget {
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     card.add_css_class("card");
@@ -240,7 +262,7 @@ fn card(
                 loaded.set(true);
                 let view = BodyView::new(window.window(), Arc::clone(&account), id);
                 bodies.borrow_mut().push(view.clone());
-                load(&window, &account, id, &body, view, Showing::default());
+                load(&window, &account, id, &body, view, showing);
             }
         }
     };

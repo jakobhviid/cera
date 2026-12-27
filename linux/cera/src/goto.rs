@@ -47,6 +47,16 @@ impl Learned {
         }
     }
 
+    /// Forgets everything learned (Preferences, Privacy and Security): the lists show the first run's order again.
+    pub fn forget_all(&self) {
+        let mut store = self.store.borrow_mut();
+        let Some(store) = store.as_mut() else { return };
+        store.change(quickpick::Store::forget_all);
+        if let Err(error) = store.save() {
+            glib::g_warning!("cera", "Go To could not forget what it learned: {error}");
+        }
+    }
+
     fn used(&self, id: &str) -> bool {
         self.store.borrow().as_ref().is_some_and(|store| store.store().last_used(id).is_some())
     }

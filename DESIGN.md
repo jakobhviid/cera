@@ -311,8 +311,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 
 - **Order:** the newest at the top (maintainer, 2026-12-26; Apple Mail's default, Outlook's too), the view starting
   there; the newest and every unread message open, read ones folded to one line, a long thread's middle folded to
-  "5 more messages". Settings ▸ Viewing, "Show Newest Message at the Top", on by default; off gives Proton's order,
-  oldest at the top, the view going to the first unread.
+  "5 more messages". Reading's "Show Newest Message at the Top" ("Settings and Preferences"), on by default; off
+  gives Proton's order, oldest at the top, the view going to the first unread.
   Conversation or single-message mode follows Proton's setting (conversations by default).
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
@@ -343,14 +343,16 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   alphabets); it opens another app (`tel:`); or the message is suspect (Proton's phishing or spam verdict, a failed
   domain check, a lookalike sender). The question: Cancel the default, Copy Link, Open Anyway; the address in
   full, its site in bold; no "do not ask again", as each is about one link. A sender with no domain check at all
-  is not suspect by that alone. `mailto:` opens Cera's composer. Settings ▸ Viewing, "Ask Before Opening Links":
-  Only When Suspicious (the default) or Always. Proton's own confirmation setting is not followed, being on for
-  everyone who never chose it (`docs/parity.md`).
+  is not suspect by that alone. `mailto:` opens Cera's composer. Privacy's "Ask Before Opening Links": Only When
+  Suspicious (the default) or Always, which asks before every web link with "You chose to be asked before any link
+  opens." Proton's own confirmation setting is not followed, being on for everyone who never chose it
+  (`docs/parity.md`).
 - **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
   Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
-  Out to a window; a setting, "Reply in a New Window",
-  for Mail's habit. A new message always opens in a window.
+  Out to a window; Composing's "Reply in a New Window", for Mail's habit, opens it in a window at once. A new message
+  always opens in a window. Composing's "Default Reply" (Reply or Reply All) is what the Reply button does, the other
+  on its arrow with Forward; the keys never change with it.
 - **Reply, built on GNOME (2026-12-27):** Reply (Ctrl+R) heads the header bar as a split button with Reply All
   (Ctrl+Shift+R) and Forward (Ctrl+Shift+F) on its arrow, and the three lead the menu and Go To's commands with one
   row selected (not in Drafts or Scheduled). Each opens the composer's view as a card at the top of the conversation,
@@ -861,13 +863,13 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 
 | Group | Settings |
 |---|---|
-| General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch |
+| General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Message order · Show Sender Images (Proton's) · Categories (Proton's) · Mark as Read (at once, after 2 seconds, manually) · After Archiving or Deleting (next, previous, the list) · Hover Actions · Dark Backgrounds for Messages |
+| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
-| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Confirm Links (Proton's) · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
 
@@ -879,6 +881,19 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **On the Mac:** the `Settings` scene with Mail's tabs (General, Accounts, Notifications, Reading, Composing,
   Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App
   Icon in General; Filters as Mail's Rules pane.
+- **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
+  when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
+  so a page waiting for its feature is left out until then: **Accounts** (each account open with its address, one
+  that must sign in again marked so, and Add Account…; the rest of an account's page, and Sign Out…, later), **Mail**
+  (Reading and Composing) and **Privacy and Security**. General waits for Open at Login, Run in Background and the
+  top bar's icon (the tray's work), Calendar and Notifications for their window and posting, Appearance for App
+  Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Show Newest
+  Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
+  Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
+  To, Move to… and Label As… list their rows as on the first run). A change shows at once: the conversation shown
+  opens again in its new order or colours, the Reply button takes its new default, and the rest applies the next
+  time it is used. Get Beta Versions is the Mac's alone, with Sparkle: GNOME chooses its channel by what it installs
+  (`cera@beta` or the stable cask, later a release's Flatpak), as Vox Nubis's does.
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."
 
@@ -1061,8 +1076,9 @@ Ctrl+Z and the toast's Undo as any triage:
   label's name "Label As Travel" or "Remove Label Travel" (rule 5).
 
 **The triage flow:**
-- After Archive, Move, Trash or Spam the next message is selected (Settings: Next, Previous, or Back to the List;
-  Next by default), so a run of messages is handled without leaving the keys.
+- After Archive, Move, Trash or Spam the next message is selected (Reading's "After Archiving or Deleting": Next
+  Message, Previous Message, or Back to the List, which selects nothing and on a narrow window shows the list; Next by
+  default, the one before when none is after), so a run of messages is handled without leaving the keys.
 - ↑ and ↓ move in the list, Shift extends the selection, ⌘A or Ctrl+A selects all; Return opens, Escape goes back.
 - Every triage action is undone with ⌘Z or Ctrl+Z (on GNOME also by the toast's Undo).
 - The keyboard areas (sidebar, list, message, composer) as Vox Nubis's: one key each, the focus always visible.

@@ -419,14 +419,16 @@ fn fitting_zoom(zoom: f64, content: f64, inner: f64) -> f64 {
 }
 
 /// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
-/// core's warning for it, an address that hides where it goes, or a suspect message.
+/// core's warning for it, an address that hides where it goes, or a suspect message; or, where Preferences' Ask
+/// Before Opening Links says Always, every web link.
 fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
-    let warning = links
+    let found = links
         .warnings
         .get(&cera_core::links::normal(uri))
         .cloned()
         .or_else(|| cera_core::links::judge(uri, None, std::iter::empty::<&str>()))
         .or_else(|| links.suspect.then_some(Warning::SuspectMessage));
+    let warning = cera_core::links::asks(uri, found, crate::settings::get().ask_links);
     let parent = owner.root().and_downcast::<gtk::Window>();
     match warning {
         None => gtk::UriLauncher::new(uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),

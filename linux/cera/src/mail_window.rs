@@ -57,6 +57,8 @@ struct Reading {
     title: adw::WindowTitle,
     page: adw::NavigationPage,
     menu: gio::Menu,
+    /// Reply, with Reply All and Forward on its arrow; Reply All first where Preferences say so.
+    reply: adw::SplitButton,
 }
 
 /// How folded the window is, as its breakpoints say: the places overlaying, and one pane at a time.
@@ -83,6 +85,8 @@ pub struct MailWindow {
     /// row selected again (its look changed) does not open it anew.
     conversation: Rc<RefCell<Option<ConversationView>>>,
     showing: Rc<RefCell<Option<(usize, u64, bool)>>>,
+    /// The conversation shown, as it was opened, to open it again when Preferences change how it reads.
+    opening: Rc<RefCell<Option<(usize, Opening)>>>,
     /// The model last shown, for the window's actions.
     model: Rc<RefCell<Option<Rc<Model>>>>,
     /// The accounts shown, and the pane their lists go in.
@@ -165,6 +169,7 @@ impl MailWindow {
             reading: Rc::default(),
             conversation: Rc::default(),
             showing: Rc::default(),
+            opening: Rc::default(),
             model: Rc::default(),
             opened: Rc::default(),
             content: Rc::default(),
@@ -204,7 +209,13 @@ impl MailWindow {
                 move |_: &adw::ApplicationWindow, _, _| this.new_message()
             })
             .build();
-        this.window.add_action_entries([add_account, about, new_message]);
+        let preferences = gio::ActionEntry::builder("preferences")
+            .activate({
+                let this = this.clone();
+                move |_: &adw::ApplicationWindow, _, _| crate::preferences::show(&this)
+            })
+            .build();
+        this.window.add_action_entries([add_account, about, new_message, preferences]);
         let open_draft = gio::SimpleAction::new("open-draft", None);
         open_draft.set_enabled(false);
         {
@@ -829,7 +840,15 @@ impl MailWindow {
     fn chosen(&self, rows: &[FeedRow], accounts: &[(usize, Arc<OpenAccount>, u64, Option<String>)]) {
         self.triage_follows(rows);
         match rows {
-            [] => self.clear_reading(),
+            [] => {
+                self.clear_reading();
+                // Nothing left selected (Back to the List after a move): a narrow window shows the list.
+                if let Some(split) = &*self.split.borrow()
+                    && split.is_collapsed()
+                {
+                    split.set_show_content(false);
+                }
+            }
             [one] if self.kind() == Some(Kind::Drafts) => {
                 if let Some((account, open, _, _)) = accounts.get(one.account) {
                     self.show_draft(*account, Arc::clone(open), one.row.clone());
@@ -926,6 +945,14 @@ impl MailWindow {
     /// per conversation, so one already begun takes the focus instead.
     fn reply(&self, how: Reply) {
         let Some(key) = *self.showing.borrow() else { return };
+        if crate::settings::get().reply_in_window {
+            let newest = self.conversation.borrow().as_ref().and_then(|view| view.messages().first().copied());
+            match newest {
+                Some(newest) => Composer::reply_in_window(self, key.0, newest, how),
+                None => self.toast("The conversation is still opening"),
+            }
+            return;
+        }
         let kept = self.replies.borrow().iter().find(|(known, _)| *known == key).map(|(_, reply)| Rc::clone(reply));
         let conversation = self.conversation.borrow();
         let Some(view) = conversation.as_ref() else { return };
@@ -948,6 +975,7 @@ impl MailWindow {
     fn show_several(&self, rows: &[FeedRow]) {
         let Some(reading) = self.reading.borrow().clone() else { return };
         self.showing.replace(None);
+        self.opening.replace(None);
         self.conversation.replace(None);
         let threads = rows.iter().all(|row| row.row.conversation);
         let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
@@ -962,6 +990,7 @@ impl MailWindow {
     fn show_draft(&self, account: usize, open: Arc<OpenAccount>, row: cera_core::mail::MessageRow) {
         let Some(reading) = self.reading.borrow().clone() else { return };
         self.showing.replace(None);
+        self.opening.replace(None);
         self.conversation.replace(None);
         let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
         reading.title.set_title(&subject);
@@ -1030,6 +1059,35 @@ impl MailWindow {
 
     pub fn present(&self) {
         self.window.present();
+    }
+
+    /// The kept accounts that would not open, with why (Preferences' Accounts).
+    pub fn closed_accounts(&self) -> Vec<(Account, String)> {
+        self.model.borrow().as_ref().map(|model| model.closed_accounts()).unwrap_or_default()
+    }
+
+    /// Forgets what Go To and the pickers have learned (Preferences, Privacy and Security).
+    pub fn forget_learned(&self) {
+        self.goto_learned.forget_all();
+        self.pickers.forget_all();
+    }
+
+    /// Cera's own settings changed in Preferences: what the window shows now follows them. The conversation shown
+    /// opens again in its new order or colours; the Reply button takes its new default. The rest is read as it is
+    /// used.
+    pub fn settings_changed(&self, before: &cera_core::preferences::Preferences, after: &cera_core::preferences::Preferences) {
+        if before.default_reply != after.default_reply
+            && let Some(reading) = &*self.reading.borrow()
+        {
+            show_default_reply(&reading.reply, after.default_reply);
+        }
+        if before.newest_first != after.newest_first || before.dark_backgrounds != after.dark_backgrounds {
+            let shown = self.opening.borrow().clone();
+            if let Some((account, opening)) = shown {
+                self.showing.replace(None);
+                self.open_conversation(account, opening);
+            }
+        }
     }
 
     pub fn window(&self) -> &adw::ApplicationWindow {
@@ -1198,6 +1256,7 @@ impl MailWindow {
         let subject = if opening.row.subject.is_empty() { "(No Subject)".to_owned() } else { opening.row.subject.clone() };
         reading.title.set_title(&subject);
         reading.page.set_title(&subject);
+        self.opening.replace(Some((account, opening.clone())));
         let view = ConversationView::new(self, opening);
         reading.toolbar.set_content(Some(view.widget()));
         if let Some((_, reply)) = self.replies.borrow().iter().find(|(known, _)| *known == key) {
@@ -1212,6 +1271,7 @@ impl MailWindow {
     /// The conversation's pane with nothing in it.
     fn clear_reading(&self) {
         self.showing.replace(None);
+        self.opening.replace(None);
         self.conversation.replace(None);
         if let Some(reading) = &*self.reading.borrow() {
             reading.title.set_title("");
@@ -1330,6 +1390,7 @@ impl MailWindow {
         accounts.append(Some("Add Account…"), Some("win.add-account"));
         menu.append_section(None, &accounts);
         let about = gio::Menu::new();
+        about.append(Some("Preferences…"), Some("win.preferences"));
         about.append(Some("About Cera"), Some("win.about"));
         menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
@@ -1421,17 +1482,10 @@ impl MailWindow {
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
-        // Reply first, with Reply All and Forward on its arrow (DESIGN.md, "The conversation", on GNOME).
-        let answers = gio::Menu::new();
-        answers.append(Some("Reply All"), Some("win.reply-all"));
-        answers.append(Some("Forward"), Some("win.forward"));
-        let reply = adw::SplitButton::builder()
-            .icon_name("mail-reply-sender-symbolic")
-            .tooltip_text("Reply (Ctrl+R)")
-            .dropdown_tooltip("Reply All, Forward")
-            .action_name("win.reply")
-            .menu_model(&answers)
-            .build();
+        // Reply first, with Reply All and Forward on its arrow (DESIGN.md, "The conversation", on GNOME); Reply All
+        // first where Preferences make it the default reply.
+        let reply = adw::SplitButton::new();
+        show_default_reply(&reply, crate::settings::get().default_reply);
         reading_header.pack_start(&reply);
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
         // menu, as are Move to… and Label As…; Reply before them. Snooze comes with Snooze.
@@ -1454,7 +1508,7 @@ impl MailWindow {
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();
-        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone(), menu: reading_menu }));
+        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone(), menu: reading_menu, reply }));
         self.clear_reading();
 
         let split = adw::NavigationSplitView::builder()
@@ -1502,6 +1556,31 @@ fn action_of(name: &str) -> &str {
         "search-messages" | "search-field" => "search",
         other => other,
     }
+}
+
+/// The conversation's Reply button as Preferences' Default Reply says: that reply on the button, the other and
+/// Forward on its arrow. The keys stay as they are (`docs/shortcuts.md`).
+fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences::DefaultReply) {
+    use cera_core::preferences::DefaultReply;
+    let answers = gio::Menu::new();
+    match default {
+        DefaultReply::Reply => {
+            button.set_icon_name("mail-reply-sender-symbolic");
+            button.set_tooltip_text(Some("Reply (Ctrl+R)"));
+            button.set_dropdown_tooltip("Reply All, Forward");
+            button.set_action_name(Some("win.reply"));
+            answers.append(Some("Reply All"), Some("win.reply-all"));
+        }
+        DefaultReply::ReplyAll => {
+            button.set_icon_name("mail-reply-all-symbolic");
+            button.set_tooltip_text(Some("Reply All (Ctrl+Shift+R)"));
+            button.set_dropdown_tooltip("Reply, Forward");
+            button.set_action_name(Some("win.reply-all"));
+            answers.append(Some("Reply"), Some("win.reply"));
+        }
+    }
+    answers.append(Some("Forward"), Some("win.forward"));
+    button.set_menu_model(Some(&answers));
 }
 
 /// A page saying Cera is at work, with a spinner.

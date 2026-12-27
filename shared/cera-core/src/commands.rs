@@ -285,6 +285,12 @@ pub const COMMANDS: &[Definition] = &[
         ..command("new-message", "New Message", always)
     },
     Definition { aliases: "sign in, login", ..command("add-account", "Add Account…", always) },
+    Definition {
+        aliases: "settings, options",
+        linux: &["<Control>comma"],
+        mac: Some("⌘,"),
+        ..command("preferences", "Preferences…", always)
+    },
     command("about", "About Cera", always),
 ];
 

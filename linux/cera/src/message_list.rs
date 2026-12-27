@@ -301,14 +301,22 @@ impl MessageList {
         Rc::clone(&self.places)
     }
 
-    /// Rows `leaving` are about to go (archived, moved): once they have, the row after them is selected, or the one
-    /// before when none is after (DESIGN.md, the triage flow: Next by default).
+    /// Rows `leaving` are about to go (archived, moved): once they have, the row Preferences' After Archiving or
+    /// Deleting says is selected (DESIGN.md, the triage flow: Next by default, the one before at the list's end;
+    /// Previous; or Back to the List, nothing selected).
     pub fn select_after(&self, leaving: &[RowKey]) {
         let keys: Vec<RowKey> = (0..self.store.n_items()).filter_map(|at| self.key_at(at)).collect();
         let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
-        let (Some(&first), Some(&last)) = (positions.first(), positions.last()) else { return };
-        let staying = |at: &usize| !leaving.contains(&keys[*at]);
-        let next = (last + 1..keys.len()).find(staying).or_else(|| (0..first).rev().find(staying));
+        if positions.is_empty() {
+            return;
+        }
+        let after = crate::settings::get().after_move;
+        if after == cera_core::preferences::AfterMove::List {
+            self.follow.replace(None);
+            self.unselect();
+            return;
+        }
+        let next = after.pick(keys.len(), &positions);
         self.follow.replace(next.map(|at| Follow { next: keys[at], leaving: leaving.to_vec(), waited: 0 }));
     }
 

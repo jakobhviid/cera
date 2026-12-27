@@ -30,9 +30,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    attachments, Password, Expiration and Attach Public Key are built, below): what is left of each part below that
    needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
-   with Calendar, Outbox and Reply in a New Window with the Settings window and the places.
-2. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
-   selected after a move, sender pictures, Get Beta Versions.
+   with Calendar, Outbox with the places.
+2. **Preferences, the rest of its first part** (the window and Cera's own settings built, M2's "Preferences" below):
+   Proton's settings per account, and Go To finding settings by name.
 3. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
    and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
    rule 3).
@@ -535,8 +535,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   first needs an SDK patch, for the maintainer; the second no Proton app offers); the account's setting turned on,
   seen only on the fake (both lab accounts have it off, and changing it is a change at Proton); Insert ▸ Free Times…
   and Booking Link, with Calendar; the Mac.
-- Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
-  the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
+- Left of the inline reply: a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;
   the Mac.
 - Left of sending: Outbox in the places (queued and failed sends as rows); a send still queued when Cera quits goes
@@ -609,15 +608,13 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   toast has Undo. Archive and Trash in the conversation's header bar, the rest in its menu, worded as the selection
   stands. The core gained `OpenAccount::system_place` and `kind_of` (tested on the fake Proton). Checked on the VM:
   each command, its undo, the next selection, several selected, the confirmation, the pane emptied when the list is.
-- Left of step 3: Snooze; the setting for what is selected after a move (Previous, Back to the List); Escape to clear
+- Left of step 3: Snooze; Escape to clear
   a selection; context menus on rows; Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report
   Phishing; opening a message marks it read with no Undo (as Proton's apps); the Mac.
-- Decided with the maintainer the same day and built: a conversation shows its newest message at the top (the
-  setting for the old order comes with the Settings window); links open in the browser at once, asking only with a
+- Decided with the maintainer the same day and built: a conversation shows its newest message at the top; links open in the browser at once, asking only with a
   reason, which the dialog states (`cera_core::links`, unit-tested; a misleading link's warning tested through
   `open` on the fake Proton). Designed, not built: the list's filter and Cera's own sorting over the store
-  (DESIGN.md, "The list"), with how far the SDK's sync has come; Settings ▸ Viewing's two switches; the inline
-  reply at the top, with the composer.
+  (DESIGN.md, "The list"), with how far the SDK's sync has come; the inline reply at the top, with the composer.
 - Step 4 built the same day: **Go To** (`linux/cera/src/goto.rs`, Ctrl+K, or a letter typed in the list) over
   Vox Nubis's engine, copied whole as `shared/quickpick` (revision `ad7d15e`, its MIT notice), ranking every mailbox
   (merged and per account), the contacts of every account and the commands that apply, learning picks per typed
@@ -648,7 +645,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   so they act on nothing); what the suggestions learn of picks (they rank by what is typed alone); the offline line,
   seen only in the core's code (`Problem::Offline` before any request), not on the VM; "Search message content in
   Settings." with the local index and the Settings window.
-- Left of step 4: Go To's Settings rows and Forget (Privacy); Calendar's and Contacts' rows; the shortcuts window read
+- Left of step 4: Go To's Settings rows; Calendar's and Contacts' rows; the shortcuts window read
   from the table; the Mac.
 - **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
   To and the keyboard"): Go To's list narrowed to one verb, the most used first and "Suggested" (Ctrl+Shift+M, Return),
@@ -663,6 +660,18 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   list) and undone, Go To's rows, Escape, the header bar and menu; the lab mail put back as found after. Left:
   Favorites first (with Favorites), messages (the lab accounts list conversations, so message mode is tested only on
   the fake), the Mac.
+- **Preferences** built on 2026-12-27 (`linux/cera/src/preferences.rs`; DESIGN.md, "Settings and Preferences"): the
+  window with a sidebar of pages as Vox Nubis's (Preferences… in the main menu, Go To's Preferences… and Ctrl+comma,
+  one at a time), Accounts (the accounts, Add Account…), Mail (Reading, Composing) and Privacy and Security; the
+  other pages left out until they hold something. Cera's own settings in `settings.json` (`cera_core::preferences`:
+  the defaults, a value that cannot be read costing that setting alone, kept whole or not at all, and After
+  Archiving or Deleting's choice, unit-tested), each followed where it is used: the conversation's order (the
+  inline reply at the foot when oldest first), what is selected after a move, Mark Messages as Read's timing, the
+  bodies' dark colours, the Reply button's default, Reply in a New Window, Ask Before Opening Links' Always
+  (`links::asks`, unit-tested), and Forget What Go To Has Learned. Left: the pages waiting for their features
+  (General with the tray, Notifications, Calendar, Appearance with App Icon, AI Agents with the MCP server), an
+  account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
+  the local index, the shortcuts window's line for Ctrl+comma, the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

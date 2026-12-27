@@ -167,6 +167,9 @@ popover.cera-completion row { padding: 4px 6px; }
 .cera-drop.refused { background-color: alpha(@error_bg_color, 0.15); border-color: @error_color; color: @error_color; }
 /* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
 .cera-shaped { color: @accent_color; }
+/* A setting Go To found, lit in the accent colour for two seconds, then fading (Vox Nubis's `setting-found`). */
+.setting-found-fade { transition: background-color 600ms ease-out, box-shadow 600ms ease-out; }
+list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 0.25); transition: background-color 150ms ease-in; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;
   box-shadow: 0 0 0 2px @window_bg_color; }
 ";

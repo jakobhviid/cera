@@ -1,0 +1,42 @@
+//! Cera's own settings on this computer (`cera_core::preferences`), kept in `settings.json` in the data folder, read
+//! once and kept for the process. A change is kept at once and told to the Mail window, which follows it in what it
+//! shows (the conversation's order, the Reply button); the rest is read where it is used (what is selected after a
+//! move, when a message is marked read, whether a link asks).
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use cera_core::preferences::{FILE, Preferences};
+use gtk::glib;
+
+thread_local! {
+    static KEPT: RefCell<Option<Preferences>> = const { RefCell::new(None) };
+}
+
+fn path() -> Option<PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data.join(FILE))
+}
+
+/// The settings now.
+pub fn get() -> Preferences {
+    KEPT.with(|kept| *kept.borrow_mut().get_or_insert_with(|| path().map(|path| Preferences::load(&path)).unwrap_or_default()))
+}
+
+/// Changes the settings with `change`, keeps them, and tells the Mail window, if open, what changed.
+pub fn change(change: impl FnOnce(&mut Preferences)) {
+    let before = get();
+    let mut after = before;
+    change(&mut after);
+    if after == before {
+        return;
+    }
+    KEPT.with(|kept| kept.replace(Some(after)));
+    if let Some(path) = path()
+        && let Err(error) = after.save(&path)
+    {
+        glib::g_warning!("cera", "Cera could not keep its settings: {error}");
+    }
+    if let Some(mail) = crate::application::mail() {
+        mail.settings_changed(&before, &after);
+    }
+}

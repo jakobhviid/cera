@@ -30,14 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 20 | 0 |
-| Partly | 13 | 0 |
-| Designed | 149 | 158 |
-| Not built | 3 | 20 |
-| N/A | 8 | 15 |
+| Built | 39 | 0 |
+| Partly | 16 | 0 |
+| Designed | 132 | 164 |
+| Not built | 4 | 21 |
+| N/A | 9 | 15 |
 
-Of the 193 rows, 34 are **not yet** (built on GNOME and the Mac's in M3, or later on both), 1 **not planned**, 72 **on purpose**, 2
-wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. No gaps.
+Of the 200 rows, 56 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 17 of them
+differ **on purpose** too), 1 **not planned**, 66 more **on purpose**, 6 for another reason (a check they wait
+on, what Proton cannot give, what is left out on both), and 71 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -60,13 +61,13 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
 | Moving between the windows by key, menu, tray and dock | Designed | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
-| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); Calendar's and Contacts' rows, settings and Forget later; the Mac's in M3 |
+| Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); Calendar's and Contacts' rows and settings later, Forget in Preferences, Privacy and Security; the Mac's in M3 |
 | Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, Move to…, Label As…, filter and sort built on GNOME from the core's table (`cera_core::commands::rows`, only what would do something), with rows selected "Move to <folder>" before "Go to <folder>", "Label As <label>" and "Remove Label <label>", and Star and Unstar, Mark as Read and Unread each in its own direction, both on a mixed selection with how many each changes and the toggle key on the one it does; Reply, Reply All and Forward built on GNOME (one row selected, not in Drafts or Scheduled), opening the inline reply; snooze with Snooze |
 | Go To's message mode (search mail from any window) | Designed | Designed | |
 | A search field always shown in every window, its suggestions Go To's message mode, Return listing all results | Partly | Designed | not yet: built in Mail on GNOME (the suggestions under the field on Go To's own list, from the core's `cera_core::finding`: "Search Mail for “…”" first, people as From tokens, With Attachments, dates, accounts, the messages on this computer, Proton's below once typing rests, the states in words; Return's results with the scope "All Mailboxes" or the place shown and a switch between them, "Search All Mailboxes" from No Results, the note on what Proton searches; Escape gives the mailbox back); To, Subject, Label and Folder tokens, Calendar's and Contacts' fields later; on purpose: a `GtkSearchEntry` with chips and a popover over the list on GNOME, the scope an `AdwToggleGroup`; the toolbar's search field with Mail's tokens and scope bar on the Mac |
 | Move to… and Label As… as searchable pickers (most used first, Suggested, New Folder and New Label, Label As or Remove Label per row, a selection across accounts merged by name, Undo) | Built | Designed | not yet: the Mac (M3); the targets, the merge, the counts and the rows are the core's (`cera_core::pickers`, `cera_core::goto`), the labels counted from the store as the list opens; on purpose: Go To's list narrowed to one verb on GNOME, opened by its key or in Go To's place from "Move to…  ›" and "Label As…  ›" |
 | A person's and an event's actions in Go To, a "›" list opened with Enter | Partly | Designed | not yet: a person's in Mail on GNOME (the person at the top, Show Mail, New Message with them in To, Copy Address, most used first, filtered by typing, Escape or Backspace back); Show Contact, Edit Contact and New Event With come with the Contacts and Calendar windows, an event's actions with Calendar; the Mac (M3) |
-| The next message selected after a triage action (Next, Previous, Back to the List) | Partly | Designed | not yet: Next built on GNOME; the setting for Previous and Back to the List later; the Mac |
+| The next message selected after a triage action (Next, Previous, Back to the List) | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Mail, Reading, After Archiving or Deleting, the choice the core's (`cera_core::preferences::AfterMove`) |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
 | Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Designed | Designed | |
@@ -83,7 +84,12 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
 | Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
-| Settings or Preferences, one set of settings (DESIGN.md's table) | Designed | Designed | on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
+| Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, Add Account…), Mail (Reading, Composing) and Privacy and Security; the pages and rows still waiting for their features later (DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
+| Cera's own settings kept on this computer (`settings.json`), each applied as it changes | Built | Designed | not yet (M3); the model and its defaults are the core's (`cera_core::preferences`) |
+| Mark Messages as Read: When Opened, After 2 Seconds, Manually | Built | Designed | not yet (M3) |
+| Default Reply: Reply or Reply All on the conversation's Reply button, the keys unchanged | Built | Designed | not yet (M3); on purpose: the split button's main act on GNOME; the toolbar's Reply on the Mac |
+| Forget What Go To Has Learned (Go To, Move to…, Label As…), asking first | Built | Designed | not yet (M3) |
+| Get Beta Versions, a setting | N/A | Designed | on purpose: the Mac's in-app updates (Sparkle) need a channel; GNOME chooses by what it installs (`cera@beta` or the stable cask, a release's Flatpak), as Vox Nubis's does |
 | Proton's settings read from and written to Proton, marked so | Designed | Designed | |
 | Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
 | Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
@@ -134,7 +140,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Designed | Designed | |
-| Conversation newest at the top (Mail's default), oldest first as a setting | Partly | Designed | not yet: newest at the top built on GNOME, read ones folded; the setting with the Settings window; the Mac's in M3 |
+| Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Reply (a split button with Reply All and Forward), Archive, Trash, Move to…, Label As… and the menu (Reply, Reply All, Forward, Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Delete Forever… in Trash and Spam) built on GNOME; Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
@@ -143,17 +149,17 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Proton badge; trackers shield with its list | Designed | Designed | |
 | Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: up to three shown on GNOME, Proton's verdict first, with Load and Show; Unsubscribe's button later; not yet seen on live mail (the lab's mail has none) |
 | Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content |
-| Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Partly | Designed | not yet: built on GNOME, the reasons the core's; the "Always" setting with the Settings window; the Mac's in M3 |
+| Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's, and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always) |
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
 | Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |
-| Text zoom; dark backgrounds for messages | Designed | Designed | |
+| Text zoom; dark backgrounds for messages | Partly | Designed | not yet: on GNOME Use Dark Backgrounds for Messages (Preferences, Mail, Reading; off, every body keeps its light colours in the dark style); text zoom later; the Mac (M3) |
 | Show Headers, Show Original, Save as File, Print | Designed | Designed | |
 | Spam, Report Phishing, Block Sender, Unsubscribe | Designed | Designed | |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
 | Search: server search, filters as tokens, scope, results open at the message, the field always shown | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or the place shown); results open the message alone, not its conversation at it; the Mac in M3 |
 | Message bodies searched with the local encrypted index (opt-in) | Designed | Designed | |
-| Reply inline with Pop Out; "Reply in a New Window" setting | Partly | Designed | not yet: the setting (with the Settings window), the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation, the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows |
+| Reply inline with Pop Out; "Reply in a New Window" setting | Built | Designed | not yet: the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation (at the foot when it reads oldest first), the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows; Preferences, Mail, Composing, Reply in a New Window opens each in a window at once |
 | New message in a window of its own | Designed | Designed | |
 | From: every address and alias, grouped by account | Designed | Designed | |
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |

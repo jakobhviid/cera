@@ -1,0 +1,276 @@
+//! Cera's own settings (DESIGN.md, "Settings and Preferences"): how this computer's windows behave, kept in one file in
+//! the app's data folder (`settings.json`), never at Proton. They pass ARCHITECTURE.md's test, "What Cera may keep
+//! itself": each is a view of mail Proton keeps (the order a conversation reads in, what is selected after a move,
+//! when a message opened is marked read), so nothing is lost if the file is. A setting Proton keeps is never here:
+//! it is read from and written to the account at Proton (`cera_core::settings`), one value per account.
+//!
+//! Every account is a key (AGENTS.md): none of these speaks of an account, so one file serves them all.
+
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The file's name in the data folder.
+pub const FILE: &str = "settings.json";
+
+/// What is selected once the rows selected leave the list (archived, deleted, moved; DESIGN.md, the triage flow).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AfterMove {
+    /// The row after them, or the one before when none is after: a run of messages is worked down the list.
+    #[default]
+    Next,
+    /// The row before them, or the one after when none is before.
+    Previous,
+    /// None: the list shows, with nothing selected.
+    List,
+}
+
+impl AfterMove {
+    pub const ALL: [AfterMove; 3] = [AfterMove::Next, AfterMove::Previous, AfterMove::List];
+
+    /// Its words in Preferences.
+    pub fn title(self) -> &'static str {
+        match self {
+            AfterMove::Next => "Next Message",
+            AfterMove::Previous => "Previous Message",
+            AfterMove::List => "Back to the List",
+        }
+    }
+
+    /// Which of `count` rows to select once the rows at `leaving` (the list's places, any order) have gone: its place
+    /// in the list as it is now, none to select nothing.
+    pub fn pick(self, count: usize, leaving: &[usize]) -> Option<usize> {
+        let first = *leaving.iter().min()?;
+        let last = *leaving.iter().max()?;
+        let staying = |at: &usize| !leaving.contains(at);
+        let after = || (last + 1..count).find(staying);
+        let before = || (0..first).rev().find(staying);
+        match self {
+            AfterMove::Next => after().or_else(before),
+            AfterMove::Previous => before().or_else(after),
+            AfterMove::List => None,
+        }
+    }
+}
+
+/// When a message opened is marked read (DESIGN.md, "Reading"). Cera marks it itself, as Proton's apps do, so the
+/// timing is Cera's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkRead {
+    /// As it opens, as Proton's apps mark it.
+    #[default]
+    AtOnce,
+    /// Once it has been shown for two seconds, so a message passed over on the way to another stays unread.
+    AfterTwoSeconds,
+    /// Only with Mark as Read.
+    Manually,
+}
+
+impl MarkRead {
+    pub const ALL: [MarkRead; 3] = [MarkRead::AtOnce, MarkRead::AfterTwoSeconds, MarkRead::Manually];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            MarkRead::AtOnce => "When Opened",
+            MarkRead::AfterTwoSeconds => "After 2 Seconds",
+            MarkRead::Manually => "Manually",
+        }
+    }
+
+    /// How long a message is shown before it is marked read; none when it is not marked by opening it.
+    pub fn delay(self) -> Option<Duration> {
+        match self {
+            MarkRead::AtOnce => Some(Duration::ZERO),
+            MarkRead::AfterTwoSeconds => Some(Duration::from_secs(2)),
+            MarkRead::Manually => None,
+        }
+    }
+}
+
+/// What the conversation's Reply button does (DESIGN.md, "Composing"). The keys never change with it: Ctrl+R or ⌘R is
+/// Reply and Ctrl+Shift+R or ⇧⌘R Reply All, always.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DefaultReply {
+    #[default]
+    Reply,
+    ReplyAll,
+}
+
+impl DefaultReply {
+    pub const ALL: [DefaultReply; 2] = [DefaultReply::Reply, DefaultReply::ReplyAll];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            DefaultReply::Reply => "Reply",
+            DefaultReply::ReplyAll => "Reply All",
+        }
+    }
+}
+
+/// When a link in a message asks before it opens (DESIGN.md, "Links"; `cera_core::links`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AskLinks {
+    /// Only with a reason, which the question says: asking every time trains people to click through it.
+    #[default]
+    OnlyWhenSuspicious,
+    /// Every web link asks first.
+    Always,
+}
+
+impl AskLinks {
+    pub const ALL: [AskLinks; 2] = [AskLinks::OnlyWhenSuspicious, AskLinks::Always];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            AskLinks::OnlyWhenSuspicious => "Only When Suspicious",
+            AskLinks::Always => "Always",
+        }
+    }
+}
+
+/// Cera's own settings, each with the default DESIGN.md decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    /// A conversation reads newest first, the view starting at the top (maintainer, 2026-12-26); off gives Proton's
+    /// order, oldest first, the view going to the first unread.
+    pub newest_first: bool,
+    pub after_move: AfterMove,
+    pub mark_read: MarkRead,
+    /// Bodies take the dark style's colours when the system is dark (Mail's "Use Dark Backgrounds for Messages");
+    /// off, every body keeps its own light colours.
+    pub dark_backgrounds: bool,
+    pub default_reply: DefaultReply,
+    /// Reply, Reply All and Forward open in a window of their own, Mail's habit, rather than inline.
+    pub reply_in_window: bool,
+    pub ask_links: AskLinks,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Preferences {
+            newest_first: true,
+            after_move: AfterMove::default(),
+            mark_read: MarkRead::default(),
+            dark_backgrounds: true,
+            default_reply: DefaultReply::default(),
+            reply_in_window: false,
+            ask_links: AskLinks::default(),
+        }
+    }
+}
+
+impl Preferences {
+    /// The settings in `json`, each one that is missing or cannot be read at its default: a value from a newer Cera,
+    /// or a file edited by hand, costs that setting alone.
+    pub fn from_json(json: &[u8]) -> Self {
+        let defaults = Preferences::default();
+        let Ok(Value::Object(kept)) = serde_json::from_slice::<Value>(json) else { return defaults };
+        fn field<T: DeserializeOwned>(kept: &Map<String, Value>, name: &str, default: T) -> T {
+            kept.get(name).and_then(|value| serde_json::from_value(value.clone()).ok()).unwrap_or(default)
+        }
+        Preferences {
+            newest_first: field(&kept, "newestFirst", defaults.newest_first),
+            after_move: field(&kept, "afterMove", defaults.after_move),
+            mark_read: field(&kept, "markRead", defaults.mark_read),
+            dark_backgrounds: field(&kept, "darkBackgrounds", defaults.dark_backgrounds),
+            default_reply: field(&kept, "defaultReply", defaults.default_reply),
+            reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
+            ask_links: field(&kept, "askLinks", defaults.ask_links),
+        }
+    }
+
+    /// The settings kept at `path`; the defaults where there is no file yet.
+    pub fn load(path: &Path) -> Self {
+        std::fs::read(path).map(|json| Self::from_json(&json)).unwrap_or_default()
+    }
+
+    /// Keeps the settings at `path`, whole or not at all: written beside it, then put in its place.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        let beside = path.with_extension("json.new");
+        std::fs::write(&beside, json)?;
+        std::fs::rename(&beside, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_are_designs() {
+        let defaults = Preferences::default();
+        assert!(defaults.newest_first, "newest at the top (maintainer, 2026-12-26)");
+        assert_eq!(defaults.after_move, AfterMove::Next);
+        assert_eq!(defaults.mark_read, MarkRead::AtOnce);
+        assert!(defaults.dark_backgrounds);
+        assert_eq!(defaults.default_reply, DefaultReply::Reply);
+        assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
+        assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
+    }
+
+    #[test]
+    fn kept_and_read_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("data").join(FILE);
+        assert_eq!(Preferences::load(&path), Preferences::default(), "no file yet");
+        let changed = Preferences {
+            newest_first: false,
+            after_move: AfterMove::List,
+            mark_read: MarkRead::Manually,
+            dark_backgrounds: false,
+            default_reply: DefaultReply::ReplyAll,
+            reply_in_window: true,
+            ask_links: AskLinks::Always,
+        };
+        changed.save(&path).expect("kept");
+        assert_eq!(Preferences::load(&path), changed);
+        assert!(!path.with_extension("json.new").exists(), "nothing left beside it");
+        let text = std::fs::read_to_string(&path).expect("the file");
+        assert!(text.contains("\"afterMove\": \"list\"") && text.contains("\"markRead\": \"manually\""), "{text}");
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_costs_that_setting_alone() {
+        let read = Preferences::from_json(br#"{"newestFirst": false, "afterMove": "sideways", "askLinks": 3, "new": 1}"#);
+        assert_eq!(read, Preferences { newest_first: false, ..Preferences::default() });
+        assert_eq!(Preferences::from_json(b"not json"), Preferences::default());
+    }
+
+    /// Next works down the list and turns back at its end; Previous the other way; Back to the List selects nothing.
+    #[test]
+    fn what_is_selected_after_a_move() {
+        // Rows 0 to 4; 2 and 3 leave.
+        assert_eq!(AfterMove::Next.pick(5, &[2, 3]), Some(4));
+        assert_eq!(AfterMove::Previous.pick(5, &[3, 2]), Some(1));
+        assert_eq!(AfterMove::List.pick(5, &[2, 3]), None);
+        // At the ends each turns.
+        assert_eq!(AfterMove::Next.pick(5, &[4]), Some(3));
+        assert_eq!(AfterMove::Previous.pick(5, &[0]), Some(1));
+        // Rows apart: the next after the last, the previous before the first.
+        assert_eq!(AfterMove::Next.pick(6, &[1, 3]), Some(4));
+        assert_eq!(AfterMove::Previous.pick(6, &[1, 3]), Some(0));
+        // Everything leaves, or nothing does.
+        assert_eq!(AfterMove::Next.pick(2, &[0, 1]), None);
+        assert_eq!(AfterMove::Next.pick(2, &[]), None);
+    }
+
+    #[test]
+    fn marking_read_waits_as_chosen() {
+        assert_eq!(MarkRead::AtOnce.delay(), Some(Duration::ZERO));
+        assert_eq!(MarkRead::AfterTwoSeconds.delay(), Some(Duration::from_secs(2)));
+        assert_eq!(MarkRead::Manually.delay(), None);
+    }
+}
