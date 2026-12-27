@@ -183,7 +183,7 @@ impl Period {
         }
         if last == now.date() {
             return match self {
-                Period::ThisWeek => format!("Since {} {}", weekday(first), day(first)),
+                Period::ThisWeek => format!("Since {} {}", weekday(first), year(first)),
                 _ => format!("Since {}", year(first)),
             };
         }
@@ -858,6 +858,14 @@ mod tests {
         "2026-12-27T12:00:00+01:00[Europe/Copenhagen]".parse().expect("a time")
     }
 
+    fn zoned(text: &str) -> Zoned {
+        text.parse().expect("a time")
+    }
+
+    fn date(year: i16, month: i8, day: i8) -> Date {
+        Date::new(year, month, day).expect("a date")
+    }
+
     fn found(id: u64, subject: &str, name: &str, from: &str, time: u64, attachments: bool) -> Found {
         Found {
             row: MessageRow {
@@ -1058,5 +1066,192 @@ mod tests {
         assert!(!pacer.asking());
         assert_eq!(pacer.typed(&Query::new("invoice"), start + REST * 4), Pace::Rest(REST), "not kept: asked again");
         assert!(!pacer.failed(asked), "an old number again changes nothing");
+    }
+
+    #[test]
+    fn period_days_at_the_edges() {
+        // A Monday: this week is today alone, and last week ended on the previous Sunday.
+        let monday = zoned("2026-12-21T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::ThisWeek.days(&monday), (date(2026, 12, 21), date(2026, 12, 21)));
+        assert_eq!(Period::LastWeek.days(&monday), (date(2026, 12, 14), date(2026, 12, 20)));
+        // A Sunday: this week runs from Monday to today.
+        let sunday = now();
+        assert_eq!(Period::ThisWeek.days(&sunday), (date(2026, 12, 21), date(2026, 12, 27)));
+        assert_eq!(Period::LastWeek.days(&sunday), (date(2026, 12, 14), date(2026, 12, 20)));
+        assert_eq!(Period::ThisYear.days(&sunday), (date(2026, 1, 1), date(2026, 12, 27)));
+        // 1 January: last week and last month reach into the previous year.
+        let new_year = zoned("2027-01-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastWeek.days(&new_year), (date(2026, 12, 21), date(2026, 12, 27)));
+        assert_eq!(Period::LastMonth.days(&new_year), (date(2026, 12, 1), date(2026, 12, 31)));
+        assert_eq!(Period::ThisMonth.days(&new_year), (date(2027, 1, 1), date(2027, 1, 1)));
+        // 1 March 2028: last month is February of a leap year.
+        let leap = zoned("2028-03-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastMonth.days(&leap), (date(2028, 2, 1), date(2028, 2, 29)));
+        assert_eq!(Period::ThisMonth.days(&leap), (date(2028, 3, 1), date(2028, 3, 1)));
+        // A whole earlier year.
+        assert_eq!(Period::Year(2026).days(&sunday), (date(2026, 1, 1), date(2026, 12, 31)));
+    }
+
+    #[test]
+    fn period_span_at_the_edges() {
+        let sunday = now();
+        // A period still going on has no end; a whole year runs to the last second of 31 December.
+        assert_eq!(Period::ThisWeek.span(&sunday), (1_797_807_600, None));
+        assert_eq!(Period::Year(2026).span(&sunday), (1_767_222_000, Some(1_798_757_999)));
+        // A Monday: last week is closed, and ends where this week begins.
+        let monday = zoned("2026-12-21T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::ThisWeek.span(&monday), (1_797_807_600, None));
+        assert_eq!(Period::LastWeek.span(&monday), (1_797_202_800, Some(1_797_807_599)));
+        // 1 January: last week and last month cross the year, begin and end in Copenhagen time.
+        let new_year = zoned("2027-01-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastWeek.span(&new_year), (1_797_807_600, Some(1_798_412_399)));
+        assert_eq!(Period::LastMonth.span(&new_year), (1_796_079_600, Some(1_798_757_999)));
+        // 1 March 2028: last month is February of a leap year, 29 days.
+        let leap = zoned("2028-03-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastMonth.span(&leap), (1_832_972_400, Some(1_835_477_999)));
+        // Copenhagen's summer time begins on Sunday 29 March 2026: that day is 23 hours long,
+        // from its own midnight to the next day's, and yesterday ends where today begins.
+        let dst_monday = zoned("2026-03-30T12:00:00+02:00[Europe/Copenhagen]");
+        let (begin, end) = Period::Yesterday.span(&dst_monday);
+        assert_eq!((begin, end), (1_774_738_800, Some(1_774_821_599)));
+        assert_eq!(end.map(|e| e - begin + 1), Some(23 * 3600), "the change day is 23 hours");
+        assert_eq!(Period::Today.span(&dst_monday), (1_774_821_600, None), "today begins where yesterday ended");
+    }
+
+    #[test]
+    fn periods_are_read_in_words() {
+        let sunday = now();
+        assert_eq!(Period::Today.read(&sunday), "27 December");
+        assert_eq!(Period::Yesterday.read(&sunday), "26 December");
+        assert_eq!(Period::ThisWeek.read(&sunday), "Since Monday 21 December");
+        assert_eq!(Period::LastWeek.read(&sunday), "14 to 20 December");
+        assert_eq!(Period::ThisMonth.read(&sunday), "Since 1 December");
+        assert_eq!(Period::LastMonth.read(&sunday), "1 to 30 November");
+        assert_eq!(Period::ThisYear.read(&sunday), "Since 1 January");
+        assert_eq!(Period::Year(2026).read(&sunday), "1 January to 31 December", "this year needs no year in words");
+        assert_eq!(Period::Year(2025).read(&sunday), "1 January to 31 December 2025");
+        // A Monday: this week is today alone.
+        let monday = zoned("2026-12-21T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::ThisWeek.read(&monday), "21 December");
+        assert_eq!(Period::LastWeek.read(&monday), "14 to 20 December");
+        // 1 January: the periods reaching back are read with the year they fall in.
+        let new_year = zoned("2027-01-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::Today.read(&new_year), "1 January");
+        assert_eq!(Period::Yesterday.read(&new_year), "31 December 2026");
+        assert_eq!(Period::LastWeek.read(&new_year), "21 to 27 December 2026");
+        assert_eq!(Period::LastMonth.read(&new_year), "1 to 31 December 2026");
+        // A week across the new year, read from the Monday after it.
+        let january = zoned("2027-01-04T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastWeek.read(&january), "28 December 2026 to 3 January");
+        // 1 March 2028: last month is February of a leap year.
+        let leap = zoned("2028-03-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::LastMonth.read(&leap), "1 to 29 February");
+        assert_eq!(Period::ThisMonth.read(&leap), "1 March");
+    }
+
+    // ThisWeek's read leaves the year off when the week starts in the previous year: on 1 January 2027 it says
+    // "Since Monday 28 December", where Yesterday the same day says "31 December 2026".
+    #[test]
+    fn this_week_read_across_the_new_year_keeps_the_year() {
+        let new_year = zoned("2027-01-01T12:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(Period::ThisWeek.read(&new_year), "Since Monday 28 December 2026");
+    }
+
+    #[test]
+    fn a_query_is_searchable_with_two_letters_or_a_narrowing_token() {
+        assert!(!Query::new("").searchable(), "nothing typed");
+        assert!(!Query::new("   ").searchable(), "only spaces");
+        assert!(!Query::new("a").searchable(), "one letter");
+        assert!(Query::new("ab").searchable(), "two letters");
+        assert!(Query::new("a b").searchable(), "two letters, a space apart");
+        // Tokens alone: a narrowing one asks, an account alone would list everything.
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        let account = Token::Account { user_id: "u1".into(), name: "Work".into() };
+        assert!(Query::default().with(anna.clone()).searchable(), "a sender narrows the mail");
+        assert!(Query::default().with(Token::Attachments).searchable(), "attachments narrow the mail");
+        assert!(Query::default().with(Token::Date(Period::Today)).searchable(), "a period narrows the mail");
+        assert!(!Query::default().with(account.clone()).searchable(), "an account alone would list everything");
+        let one = Query { words: "a".into(), tokens: vec![account] };
+        assert!(!one.searchable(), "one letter and an account alone ask nothing");
+    }
+
+    #[test]
+    fn a_query_key_folds_case_spacing_and_token_order() {
+        // The same words are the same question however spaced, punctuated or cased.
+        assert_eq!(Query::new("budget").key(), Query::new("Budget").key());
+        assert_eq!(Query::new("budget").key(), Query::new("  BUDGET  ").key());
+        assert_eq!(Query::new("budget lunch").key(), Query::new("Budget   lunch").key());
+        assert_eq!(Query::new("budget!").key(), Query::new("budget").key(), "punctuation is not the question");
+        assert_ne!(Query::new("budget").key(), Query::new("lunch").key(), "different words, a different question");
+        // The tokens are part of the key, sorted, so their order does not matter.
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        let both = Query::default().with(anna.clone()).with(Token::Attachments);
+        let reversed = Query::default().with(Token::Attachments).with(anna.clone());
+        assert_eq!(both.key(), reversed.key());
+        assert_ne!(both.key(), Query::default().with(anna.clone()).key(), "a token narrows the question");
+        let upper = Token::From { name: "Anna".into(), address: "ANNA@example.org".into() };
+        assert_eq!(
+            Query::default().with(upper).key(),
+            Query::default().with(anna).key(),
+            "an address is the same whatever its case"
+        );
+        assert_ne!(
+            Query::new("budget").key(),
+            Query { words: "budget".into(), tokens: vec![Token::Attachments] }.key(),
+            "words and tokens both make the question"
+        );
+    }
+
+    #[test]
+    fn with_then_without_last_gives_back_the_first_query() {
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        let first = Query::default().with(anna.clone());
+        let second = first.with(Token::Attachments);
+        assert_eq!(second.without_last(), first, "Backspace at the field's start takes the last token off");
+        assert_eq!(first.without_last(), Query::default());
+        // The words that found a token are gone once the token is in the field.
+        let narrowed = Query::new("ann").with(anna);
+        assert_eq!(narrowed.text(), "");
+        assert_eq!(narrowed.without_last(), Query::default(), "the words stay gone with the token that replaced them");
+    }
+
+    #[test]
+    fn pacer_rests_then_asks_once_and_remembers_what_it_answered() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut pacer: Pacer<&str> = Pacer::default();
+        assert_eq!(pacer.typed(&Query::new("b"), at(0)), Pace::Short, "one letter asks nothing");
+        assert_eq!(pacer.typed(&Query::new("bu"), at(10)), Pace::Rest(REST), "two letters ask once typing rests");
+        assert_eq!(pacer.due(at(259)), None, "not rested yet");
+        let first = pacer.due(at(260)).expect("rested: asked");
+        assert_eq!(pacer.due(at(1000)), None, "one question per pause");
+        assert_eq!(pacer.due(at(5000)), None, "nothing more until the text changes");
+        // A token alone is a question too.
+        assert_eq!(pacer.typed(&Query::default().with(Token::Attachments), at(600)), Pace::Rest(REST));
+        let second = pacer.due(at(850)).expect("asked again");
+        assert_ne!(first, second);
+        assert_eq!(pacer.answered(first, "old"), None, "an older question's answer is dropped");
+        assert_eq!(pacer.answered(second, "files"), Some("files"), "the question out is kept");
+        // Back to the question answered: the answer is given, and nothing is asked again.
+        assert_eq!(pacer.typed(&Query::default().with(Token::Attachments), at(1200)), Pace::Known("files"));
+        assert_eq!(pacer.due(at(2000)), None, "no new question for an answer had");
+    }
+
+    #[test]
+    fn pacer_keeps_at_most_sixteen_answers_and_drops_the_oldest() {
+        let start = Instant::now();
+        let mut pacer: Pacer<u8> = Pacer::default();
+        for n in 0..17u8 {
+            let text = format!("word{n:02}");
+            let typed_at = start + Duration::from_millis(u64::from(n) * 1000);
+            assert_eq!(pacer.typed(&Query::new(text), typed_at), Pace::Rest(REST));
+            let number = pacer.due(typed_at + REST).expect("rested: asked");
+            assert_eq!(pacer.answered(number, n), Some(n));
+        }
+        // Seventeen answers: the oldest is dropped, and sixteen are kept.
+        let later = start + Duration::from_secs(30);
+        assert_eq!(pacer.typed(&Query::new("word00"), later), Pace::Rest(REST), "the oldest answer is dropped");
+        assert_eq!(pacer.typed(&Query::new("word01"), later), Pace::Known(1), "the next oldest is kept");
+        assert_eq!(pacer.typed(&Query::new("word16"), later), Pace::Known(16), "the newest is kept");
     }
 }
