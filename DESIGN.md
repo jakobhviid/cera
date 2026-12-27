@@ -261,8 +261,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Hover actions** (Spark, Gmail; neither GNOME nor Mail has them): Archive, Trash, Snooze, Mark as Read or Unread
   replace the time on hover and on keyboard focus, with tooltips naming their keys. A setting turns them off.
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
-- **Context menu**, grouped by meaning: Open in New Window; Reply, Reply All, Forward; Mark as Unread, Star, Snooze;
-  Move to, Label As, Archive; Move to Spam, Block Sender; Delete last.
+- **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
+  Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
+  Delete Forever… in Trash and Spam), opened by a right click, the Menu key or Shift+F10. A right click on an
+  unselected row selects it alone first. Open in New Window (first), Snooze (with the marks) and Block Sender (with
+  Spam) join it as each is built.
 - **On GNOME:** unread is bold, no dot (GNOME's mail and chat apps, Vox Nubis). Selection mode with check buttons
   and a bottom action bar for touch. No swipes: GTK lists have no swipe-action pattern.
 - **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:

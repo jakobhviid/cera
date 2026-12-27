@@ -3,7 +3,7 @@
 //! (`cera_core::views::feed`), which wakes the window once when something changed and gives the changes by place, so
 //! the list changes only what changed and keeps its scroll, focus and a screen reader's place.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -96,10 +96,17 @@ impl MessageList {
             let tell = Rc::clone(&tell);
             selection.connect_selection_changed(move |selection, _, _| tell(selection));
         }
+        let row_menus = RowMenus::new(window.clone(), selection.clone());
         let list = gtk::ListView::builder()
             .model(&selection)
-            .factory(&factory(names, accounts, recipients))
+            .factory(&factory(names, accounts, recipients, Rc::clone(&row_menus)))
             .build();
+        {
+            let row_menus = Rc::clone(&row_menus);
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, modifiers| row_menus.key(key, modifiers));
+            list.add_controller(keys);
+        }
         list.add_css_class("navigation-sidebar");
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
@@ -358,6 +365,134 @@ impl MessageList {
     }
 }
 
+/// The row context menus, their row widgets and the row last used for the keyboard's menu.
+struct RowMenus {
+    window: MailWindow,
+    selection: gtk::MultiSelection,
+    items: RefCell<HashMap<u32, glib::WeakRef<gtk::ListItem>>>,
+    focused: Cell<Option<u32>>,
+}
+
+impl RowMenus {
+    fn new(window: MailWindow, selection: gtk::MultiSelection) -> Rc<Self> {
+        let this = Rc::new(Self {
+            window,
+            selection: selection.clone(),
+            items: RefCell::new(HashMap::new()),
+            focused: Cell::new(None),
+        });
+        let weak = Rc::downgrade(&this);
+        selection.connect_selection_changed(move |selection, position, _| {
+            if let Some(this) = weak.upgrade() {
+                let selected = selection.selection();
+                let at = if selection.is_selected(position) {
+                    Some(position)
+                } else if selected.is_empty() {
+                    None
+                } else {
+                    Some(selected.minimum())
+                };
+                this.focused.set(at);
+            }
+        });
+        this
+    }
+
+    /// Registers a row widget and its pointer controller. `ListItem` is recycled, so look it up again on each event.
+    fn attach(self: &Rc<Self>, item: &gtk::ListItem, row: &gtk::Box) {
+        self.items.borrow_mut().insert(item.position(), item.downgrade());
+        let weak = Rc::downgrade(self);
+        item.connect_position_notify(move |item| {
+            if let Some(this) = weak.upgrade() {
+                this.items.borrow_mut().insert(item.position(), item.downgrade());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let item_weak = item.downgrade();
+        let click = gtk::GestureClick::builder()
+            .button(gtk::gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        click.connect_pressed(move |gesture, _, x, y| {
+            let (Some(this), Some(item)) = (weak.upgrade(), item_weak.upgrade()) else { return };
+            if this.pointer(&item, (x, y)) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        row.add_controller(click);
+    }
+
+    /// Handles the Menu key and Shift+F10 while the list has the focus.
+    fn key(&self, key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> glib::Propagation {
+        let wanted = key == gtk::gdk::Key::Menu
+            || (key == gtk::gdk::Key::F10 && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK));
+        if wanted && self.open_focused() {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    }
+
+    /// A right click selects an unselected row alone before showing the menu for the selection.
+    fn pointer(&self, item: &gtk::ListItem, at: (f64, f64)) -> bool {
+        let position = item.position();
+        if !self.selection.is_selected(position) {
+            let _ = self.selection.select_item(position, true);
+        }
+        self.focused.set(Some(position));
+        self.open(item, Some(at))
+    }
+
+    fn open_focused(&self) -> bool {
+        if selected_rows(&self.selection).is_empty() {
+            return false;
+        }
+        let Some(item) = self.focused_item() else { return false };
+        self.open(&item, None)
+    }
+
+    fn focused_item(&self) -> Option<gtk::ListItem> {
+        if let Some(item) = self.focused.get().and_then(|at| self.item_at(at)) {
+            return Some(item);
+        }
+        let selected = self.selection.selection();
+        if selected.is_empty() {
+            return None;
+        }
+        self.item_at(selected.minimum())
+    }
+
+    fn item_at(&self, at: u32) -> Option<gtk::ListItem> {
+        let item = {
+            let items = self.items.borrow();
+            items.get(&at)?.upgrade()?
+        };
+        (item.position() == at).then_some(item)
+    }
+
+    /// Shows the shared triage model at the pointer or on the focused row.
+    fn open(&self, item: &gtk::ListItem, at: Option<(f64, f64)>) -> bool {
+        let rows = selected_rows(&self.selection);
+        let Some(row) = item.child() else { return false };
+        if rows.is_empty() {
+            return false;
+        }
+        let model = self.window.row_menu(&rows);
+        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        popover.set_parent(&row);
+        popover.set_has_arrow(false);
+        if let Some((x, y)) = at {
+            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+        true
+    }
+}
+
 /// The rows selected in `selection`, in the list's order.
 fn selected_rows(selection: &gtk::MultiSelection) -> Vec<FeedRow> {
     let set = selection.selection();
@@ -423,9 +558,15 @@ fn apply(store: &gio::ListStore, taken: Taken) {
 }
 
 /// The row: the sender and the time on one line, the subject under them; unread rows in bold.
-fn factory(names: Rc<Vec<Option<String>>>, accounts: Rc<Vec<Arc<OpenAccount>>>, recipients: bool) -> gtk::SignalListItemFactory {
+fn factory(
+    names: Rc<Vec<Option<String>>>,
+    accounts: Rc<Vec<Arc<OpenAccount>>>,
+    recipients: bool,
+    row_menus: Rc<RowMenus>,
+) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
+    let menus = row_menus;
+    factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let avatar = crate::pictures::avatar(32);
         let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
@@ -464,6 +605,7 @@ fn factory(names: Rc<Vec<Option<String>>>, accounts: Rc<Vec<Arc<OpenAccount>>>, 
         row.append(&avatar);
         row.append(&column);
         item.set_child(Some(&row));
+        menus.attach(item, &row);
     });
     let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, &accounts, recipients));
     {

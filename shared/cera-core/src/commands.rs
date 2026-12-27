@@ -71,7 +71,7 @@ pub enum CommandPlace {
     Toast,
 }
 
-use CommandPlace::{HeaderBar, Key, Menu, Toast};
+use CommandPlace::{ContextMenu, HeaderBar, Key, Menu, Toast};
 
 /// A command as the table has it.
 pub struct Definition {
@@ -195,28 +195,28 @@ pub const COMMANDS: &[Definition] = &[
         aliases: "put away, done",
         linux: &["<Control>e"],
         mac: Some("⌃⌘A"),
-        places: &[HeaderBar, Key],
+        places: &[HeaderBar, ContextMenu, Key],
         ..command("archive", "Archive", |context| some(context) && !in_place(context, &[PlaceKind::Archive]))
     },
     Definition {
         aliases: "delete, bin, remove",
         linux: &["Delete", "BackSpace"],
         mac: Some("⌫"),
-        places: &[HeaderBar, Key],
+        places: &[HeaderBar, ContextMenu, Key],
         ..command("trash", "Move to Trash", |context| some(context) && !in_place(context, &[PlaceKind::Trash]))
     },
     Definition {
         aliases: "junk",
         linux: &["<Control>j"],
         mac: Some("⇧⌘J"),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("spam", "Move to Spam", |context| some(context) && !in_place(context, &[PlaceKind::Spam]))
     },
     Definition {
         aliases: "not junk, ham",
         linux: &["<Control>j"],
         mac: Some("⇧⌘J"),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
     },
     Definition {
@@ -224,7 +224,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control><Shift>m"],
         mac: Some("⇧⌘M"),
         opens: true,
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Menu, ContextMenu, Key],
         ..command("move-to", "Move to…", some)
     },
     Definition {
@@ -232,7 +232,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>b"],
         mac: Some("⌃⌘L"),
         opens: true,
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Menu, ContextMenu, Key],
         ..command("label-as", "Label As…", some)
     },
     Definition {
@@ -240,7 +240,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
         pair: pair(Way::Add, Context::reads, |count| format!("marks {count} read")),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("mark-read", "Mark as Read", |context| some(context) && context.unread > 0)
     },
     Definition {
@@ -248,7 +248,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
         pair: pair(Way::Remove, Context::reads, |count| format!("marks {count} unread")),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("mark-unread", "Mark as Unread", |context| some(context) && context.unread < context.selected)
     },
     Definition {
@@ -256,7 +256,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
         pair: pair(Way::Add, Context::stars, |count| format!("stars {count}")),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("star", "Star", |context| some(context) && context.starred < context.selected)
     },
     Definition {
@@ -264,7 +264,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
         pair: pair(Way::Remove, Context::stars, |count| format!("unstars {count}")),
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("unstar", "Unstar", |context| some(context) && context.starred > 0)
     },
     Definition {
@@ -272,7 +272,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Shift>Delete"],
         mac: Some("⌥⌘⌫"),
         destructive: true,
-        places: &[Menu, Key],
+        places: &[Menu, ContextMenu, Key],
         ..command("delete-forever", "Delete Forever…", |context| {
             some(context) && in_place(context, &[PlaceKind::Trash, PlaceKind::Spam])
         })
@@ -281,26 +281,26 @@ pub const COMMANDS: &[Definition] = &[
         aliases: "answer, respond",
         linux: &["<Control>r"],
         mac: Some("⌘R"),
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Menu, ContextMenu, Key],
         ..command("reply", "Reply", answerable)
     },
     Definition {
         aliases: "answer all, respond all",
         linux: &["<Control><Shift>r"],
         mac: Some("⇧⌘R"),
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Menu, ContextMenu, Key],
         ..command("reply-all", "Reply All", answerable)
     },
     Definition {
         aliases: "fwd, send on",
         linux: &["<Control><Shift>f"],
         mac: Some("⇧⌘F"),
-        places: &[HeaderBar, Menu, Key],
+        places: &[HeaderBar, Menu, ContextMenu, Key],
         ..command("forward", "Forward", answerable)
     },
     Definition {
         aliases: "eml, whole message",
-        places: &[HeaderBar, Menu],
+        places: &[HeaderBar, Menu, ContextMenu],
         ..command("forward-as-attachment", "Forward as Attachment", answerable)
     },
     Definition {

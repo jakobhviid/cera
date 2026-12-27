@@ -912,29 +912,47 @@ impl MailWindow {
             self.enable(name, answerable);
         }
         if let Some(reading) = &*self.reading.borrow() {
-            let [read, star, spam] = triage::menu_words(rows, self.kind());
-            reading.menu.remove_all();
-            let answer = gio::Menu::new();
-            answer.append(Some("Reply"), Some("win.reply"));
-            answer.append(Some("Reply All"), Some("win.reply-all"));
-            answer.append(Some("Forward"), Some("win.forward"));
-            answer.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
-            reading.menu.append_section(None, &answer);
-            let marks = gio::Menu::new();
-            marks.append(Some(read), Some("win.read"));
-            marks.append(Some(star), Some("win.star"));
-            marks.append(Some(spam), Some("win.spam"));
-            reading.menu.append_section(None, &marks);
-            let pick = gio::Menu::new();
-            pick.append(Some("Move to…"), Some("win.move-to"));
-            pick.append(Some("Label As…"), Some("win.label-as"));
-            reading.menu.append_section(None, &pick);
-            if triage::deletes_forever(self.kind()) {
-                let delete = gio::Menu::new();
-                delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
-                reading.menu.append_section(None, &delete);
-            }
+            self.fill_triage_menu(&reading.menu, rows, false);
         }
+    }
+
+    /// Fills the conversation's menu or a row's context menu from the same sections.
+    fn fill_triage_menu(&self, menu: &gio::Menu, rows: &[FeedRow], row_context: bool) {
+        menu.remove_all();
+        let [read, star, spam] = triage::menu_words(rows, self.kind());
+        let answer = gio::Menu::new();
+        answer.append(Some("Reply"), Some("win.reply"));
+        answer.append(Some("Reply All"), Some("win.reply-all"));
+        answer.append(Some("Forward"), Some("win.forward"));
+        answer.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
+        menu.append_section(None, &answer);
+        if row_context {
+            let moves = gio::Menu::new();
+            moves.append(Some("Archive"), Some("win.archive"));
+            moves.append(Some("Move to Trash"), Some("win.trash"));
+            menu.append_section(None, &moves);
+        }
+        let marks = gio::Menu::new();
+        marks.append(Some(read), Some("win.read"));
+        marks.append(Some(star), Some("win.star"));
+        marks.append(Some(spam), Some("win.spam"));
+        menu.append_section(None, &marks);
+        let pick = gio::Menu::new();
+        pick.append(Some("Move to…"), Some("win.move-to"));
+        pick.append(Some("Label As…"), Some("win.label-as"));
+        menu.append_section(None, &pick);
+        if triage::deletes_forever(self.kind()) {
+            let delete = gio::Menu::new();
+            delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
+            menu.append_section(None, &delete);
+        }
+    }
+
+    /// The row context menu, with Archive and Move to Trash added to the conversation's sections.
+    pub fn row_menu(&self, rows: &[FeedRow]) -> gio::Menu {
+        let menu = gio::Menu::new();
+        self.fill_triage_menu(&menu, rows, true);
+        menu
     }
 
     fn enable(&self, name: &str, enabled: bool) {

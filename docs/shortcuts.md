@@ -89,6 +89,7 @@ means no key on purpose.
 |---|---|---|---|---|
 | Next, previous row; extend | Down, Up; Shift+Down, Shift+Up | ↓, ↑; ⇧↓, ⇧↑ | both platforms' lists | GNOME verified (VM, 2026-12-26) |
 | Select all; clear selection | Ctrl+A; Escape | ⌘A; Escape | both HIGs | verified |
+| The selection's context menu | Menu, Shift+F10, right click | Control-click, right click | GNOME HIG; secondary click | GNOME: not yet checked on the VM |
 | Next, previous message, from any area | Alt+Down, Alt+Up | ⌃⌘↓, ⌃⌘↑ | Vox Nubis's on GNOME (Geary's Ctrl+period is GTK's emoji key in text); on the Mac not Vox Nubis's ⌃Tab, which is the system's Show Next Tab in Mail's tabbed viewers | GNOME verified (VM, 2026-12-26) |
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | Vox Nubis | unverified |
 | Open into the conversation | Return | Return | narrow windows push the page | unverified |
