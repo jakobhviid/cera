@@ -904,7 +904,11 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   confirm; Vox Nubis instead keeps one value for all and writes it to every account). Proton refusing a change puts
   the row back and a toast says why. The Mail window follows at once: the lists in the other mode, the pictures drawn
   again, the conversation shown loading what it now may. Categories waits for the Inbox's switcher (a switch with
-  nothing to show in Cera yet), Hover Actions for hover actions. Get Beta Versions is the Mac's alone, with Sparkle: GNOME chooses its channel by what it installs
+  nothing to show in Cera yet), Hover Actions for hover actions. **Go To finds every setting the window shows** by
+  its name and a few words people use for it ("trackers", "telemetry", "oldest"), as a row of kind Setting whose
+  second line says where it is ("Mail · Reading", and "· Proton" for one of Proton's); Enter opens Preferences on its
+  page, the row scrolled to, focused and lit in the accent colour for two seconds, a per-account row opened, and
+  changes nothing. Checked on the GNOME VM with both lab accounts (2026-12-27). Get Beta Versions is the Mac's alone, with Sparkle: GNOME chooses its channel by what it installs
   (`cera@beta` or the stable cask, later a release's Flatpak), as Vox Nubis's does.
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."

@@ -67,7 +67,7 @@ means no key on purpose.
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | unverified |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
-| Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified |
+| Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified (GNOME on the VM, 2026-12-27) |
 | Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu | verified |
 | Main menu | F10 | the menu bar | GNOME HIG | GNOME verified |
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |

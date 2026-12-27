@@ -15,7 +15,8 @@ and New Label) and finding (the search field with its suggestions, tokens and sc
 with To Me and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
-attachments, Password, Expiration and Attach Public Key.
+attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
+settings and each account's at Proton, found by name in Go To).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
 Mac app, the Calendar and Contacts windows and packaging beyond the Linux
 tarball are not built.
@@ -31,12 +32,10 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
-2. **Preferences, the rest of its first part** (the window, Cera's own settings and Proton's built, M2's
-   "Preferences" below): Go To finding settings by name.
-3. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
+2. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
    and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
    rule 3).
-4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+3. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
@@ -645,7 +644,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   so they act on nothing); what the suggestions learn of picks (they rank by what is typed alone); the offline line,
   seen only in the core's code (`Problem::Offline` before any request), not on the VM; "Search message content in
   Settings." with the local index and the Settings window.
-- Left of step 4: Go To's Settings rows; Calendar's and Contacts' rows; the shortcuts window read
+- Left of step 4: Calendar's and Contacts' rows; the shortcuts window read
   from the table; the Mac.
 - **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
   To and the keyboard"): Go To's list narrowed to one verb, the most used first and "Suggested" (Ctrl+Shift+M, Return),
@@ -673,7 +672,15 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   answer kept, nothing asked for a value already so, the trackers' two flags in turn, a refusal leaving the setting,
   a logo hidden at once), one row per account with two or more, each followed by the Mail window (the lists in the
   other mode, the pictures drawn again, the conversation shown loading what it now may); `cera-dev mail-settings`
-  reads and changes them. Left: Categories, with the Inbox's switcher; the pages waiting for their features
+  reads and changes them. Go To finds each setting shown by name (`cera_core::settings_rows::goto_rows`, the words
+  that find each unit-tested), Enter opening Preferences at the row, lit. Checked on the GNOME VM with Jane and John:
+  each page; Show Sender Images off for one account (its logo gone at once, the other's kept, `cera-dev
+  mail-settings` reading it back) and on again; Load Embedded Images off and on for the other; conversation mode off
+  for one account (its rows single messages at once) and on again; oldest first and newest first again on the
+  conversation shown; Mark Messages as Read Manually (opened mail stayed unread); dark backgrounds off and on in the
+  dark style; Reply All as the default and Reply in a New Window (no draft left on closing it empty); Back to the List
+  after Archive (then Ctrl+Z); Ask Before Opening Links Always; Forget…; Go To's "sender images" opening the row. Seen
+  only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
   (General with the tray, Notifications, Calendar, Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.

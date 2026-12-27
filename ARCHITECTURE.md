@@ -418,6 +418,9 @@ opened, a week never fetched) pretends to work.
   the pickers in one dialog, where a picker is Go To narrowed to one verb and a "›" row puts its list in the same
   place, and the search field's suggestions in a popover under the field. Flatpak impact: none (Copy Address uses the
   toolkit's clipboard, which a sandbox allows).
+- **Settings are Go To's rows too** (`cera_core::settings_rows::goto_rows`): each setting the platform's window shows,
+  kind Setting, `set:<id>`, its page and group on the second line, its keywords as aliases; Enter opens the window at
+  the row (`preferences::show_row` on GNOME), which never changes the setting. Flatpak impact: none.
 - **The search field's suggestions are the core's rows too** (`cera_core::finding`, DESIGN.md, "Search"): the search
   itself first ("Search Mail for “…”", with where it searches), then the tokens the words find (a person as "From:
   Anna Berg", With Attachments, a date read aloud, an account with several open), then the messages on this computer

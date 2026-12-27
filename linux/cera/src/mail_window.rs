@@ -533,12 +533,14 @@ impl MailWindow {
         all.extend(move_rows(&moves, Platform::Linux));
         all.extend(labels);
         all.extend(commands::rows(Platform::Linux, &context));
+        // The settings, found by name; Enter opens Preferences at the row (DESIGN.md, "Go To and the keyboard").
+        all.extend(cera_core::settings_rows::goto_rows(Platform::Linux));
         let search_key = cera_core::commands::definition("search-messages").and_then(|definition| definition.key(Platform::Linux));
         let this = self.clone();
         let read = selection.filter(|selection| selection.labels.is_some());
         Level {
             title: "Go To".to_owned(),
-            placeholder: "Go to a mailbox, a person or a command".to_owned(),
+            placeholder: "Go to a mailbox, a person, a command or a setting".to_owned(),
             header: None,
             rows: all,
             before: Before::Places(12),
@@ -567,6 +569,11 @@ impl MailWindow {
                 self.with_list(MessageList::focus);
             }
             "person" => return Some(self.person_level(&row.title, rest)),
+            "set" => {
+                if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
+                    crate::preferences::show_row(self, id);
+                }
+            }
             "move" => pickers::move_by_key(self, rest),
             "add" | "remove" => pickers::label_by_row(self, &row.id),
             "cmd" => match rest {

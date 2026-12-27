@@ -15,6 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
@@ -44,6 +45,9 @@ thread_local! {
     static TOASTS: RefCell<glib::WeakRef<adw::ToastOverlay>> = RefCell::new(glib::WeakRef::new());
     static PAGES: RefCell<glib::WeakRef<gtk::ListBox>> = RefCell::new(glib::WeakRef::new());
     static STACK: RefCell<glib::WeakRef<gtk::Stack>> = RefCell::new(glib::WeakRef::new());
+    /// The row lit last, and which lighting it was, so an older one's timers leave a newer one alone.
+    static FOUND: RefCell<glib::WeakRef<gtk::Widget>> = RefCell::new(glib::WeakRef::new());
+    static FOUND_COUNT: Cell<u64> = const { Cell::new(0) };
     /// The window is being made: its accounts' settings are being read.
     static OPENING: Cell<bool> = const { Cell::new(false) };
 }
@@ -227,6 +231,124 @@ fn build(mail: &MailWindow, accounts: Accounts) {
     PAGES.with_borrow_mut(|open| open.set(Some(&list)));
     STACK.with_borrow_mut(|open| open.set(Some(&stack)));
     preferences.present();
+}
+
+/// Preferences on a page, the window open already.
+fn show_page(page: Page) {
+    let Some(list) = PAGES.with_borrow(glib::WeakRef::upgrade) else { return };
+    let mut index = 0;
+    while let Some(row) = list.row_at_index(index) {
+        if row.widget_name() == page.key() {
+            list.select_row(Some(&row));
+            return;
+        }
+        index += 1;
+    }
+}
+
+/// Preferences open at a setting's row, as Go To opens a setting found by name: its page, scrolled to it, focused,
+/// and lit for two seconds, whether the window was open or not. The setting is never changed here.
+pub fn show_row(mail: &MailWindow, id: SettingId) {
+    show_then(mail, move || at_row(id));
+}
+
+/// The open window at `id`'s row.
+fn at_row(id: SettingId) {
+    let page = SettingRow::of(id).page;
+    show_page(page);
+    let Some(stack) = STACK.with_borrow(glib::WeakRef::upgrade) else { return };
+    let Some(target) = stack.child_by_name(page.key()).and_then(|page| named(&page, id.key())) else { return };
+    let Some(preferences) = open_window() else { return };
+    // A page just shown, or a window just opened, is laid out a frame or two later: wait for it, a second at most.
+    let frames = Cell::new(0);
+    target.add_tick_callback(move |target, _| {
+        frames.set(frames.get() + 1);
+        if !(target.is_mapped() && target.height() > 0) && frames.get() < 60 {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(expander) = target.downcast_ref::<adw::ExpanderRow>() {
+            expander.set_expanded(true);
+        }
+        gtk::prelude::GtkWindowExt::set_focus(&preferences, Some(&focus_target(target)));
+        scroll_into_view(target);
+        highlight(target);
+        glib::ControlFlow::Break
+    });
+}
+
+/// The widget inside `parent` named `name` (a row named by `searchable`).
+fn named(parent: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    first_descendant(parent, &|widget| widget.widget_name() == name)
+}
+
+/// The first widget under `parent`, depth first, that `wanted` takes.
+fn first_descendant(parent: &gtk::Widget, wanted: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    let mut child = parent.first_child();
+    while let Some(current) = child {
+        if wanted(&current) {
+            return Some(current);
+        }
+        if let Some(found) = first_descendant(&current, wanted) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
+/// What takes the focus for a found row: the row itself where it is worked with the keys (a switch, a choice, an
+/// expander), else its button (Forget…, which asks first).
+fn focus_target(target: &gtk::Widget) -> gtk::Widget {
+    if let Some(row) = target.downcast_ref::<gtk::ListBoxRow>()
+        && !row.is_activatable()
+        && !target.is::<adw::ExpanderRow>()
+    {
+        return first_descendant(target, &|widget| widget.is::<gtk::Button>()).unwrap_or_else(|| target.clone());
+    }
+    target.clone()
+}
+
+/// Scrolls the page so all of `target` shows, with a little room around it, or its top where it is taller than the
+/// page. At once, without motion.
+fn scroll_into_view(target: &gtk::Widget) {
+    let Some(scrolled) = target.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() else { return };
+    let Some(viewport) = scrolled.child() else { return };
+    let Some(bounds) = target.compute_bounds(&viewport) else { return };
+    let adjustment = scrolled.vadjustment();
+    let room = 24.0;
+    let (top, bottom, page) = (f64::from(bounds.y()), f64::from(bounds.y() + bounds.height()), adjustment.page_size());
+    let shift = if top < room || bottom - top > page - 2.0 * room {
+        top - room
+    } else if bottom > page - room {
+        bottom - page + room
+    } else {
+        0.0
+    };
+    adjustment.set_value(adjustment.value() + shift);
+}
+
+/// Lights `target` in the accent colour for two seconds, then lets it fade (`setting-found` in the app's style). A
+/// row lit before goes out at once.
+fn highlight(target: &gtk::Widget) {
+    if let Some(before) = FOUND.with_borrow(glib::WeakRef::upgrade) {
+        before.remove_css_class("setting-found");
+        before.remove_css_class("setting-found-fade");
+    }
+    let count = FOUND_COUNT.get() + 1;
+    FOUND_COUNT.set(count);
+    FOUND.with_borrow_mut(|found| found.set(Some(target)));
+    target.add_css_class("setting-found-fade");
+    target.add_css_class("setting-found");
+    let weak = target.downgrade();
+    glib::timeout_add_local_once(Duration::from_secs(2), move || {
+        let Some(target) = weak.upgrade().filter(|_| FOUND_COUNT.get() == count) else { return };
+        target.remove_css_class("setting-found");
+        glib::timeout_add_local_once(Duration::from_millis(800), move || {
+            if FOUND_COUNT.get() == count {
+                target.remove_css_class("setting-found-fade");
+            }
+        });
+    });
 }
 
 /// A switch for one of Cera's own settings: shows `get`'s value and keeps a change with `set`.

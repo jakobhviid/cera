@@ -375,6 +375,32 @@ mod tests {
         assert!(ROWS.iter().filter(|row| row.is_on(Platform::Linux)).all(|row| row.page.shown_on_linux()));
     }
 
+    /// Typed as people name them, the settings come first among Go To's rows, the commands beside them.
+    #[test]
+    fn typed_words_find_the_setting() {
+        use quickpick::{Candidate, Query, Ranker, Store};
+        let mut rows = goto_rows(Platform::Linux);
+        rows.extend(crate::commands::rows(Platform::Linux, &crate::commands::Context::default()));
+        let candidates: Vec<Candidate> = rows.iter().map(|row| Candidate::new(row.entry())).collect();
+        let store = Store::new();
+        let ranker = Ranker::new(&store, std::time::SystemTime::UNIX_EPOCH);
+        for (typed, wanted) in [
+            ("newest", "newest-first"),
+            ("oldest", "newest-first"),
+            ("trackers", "block-trackers"),
+            ("telemetry", "usage-diagnostics"),
+            ("undo send", "undo-send"),
+            ("sender images", "sender-images"),
+            ("dark", "dark-backgrounds"),
+            ("forget", "forget-go-to"),
+            ("conversation mode", "conversations"),
+            ("reply in", "reply-in-window"),
+        ] {
+            let hits = ranker.rank(&Query::parse(typed), &candidates);
+            assert_eq!(hits.first().map(|hit| hit.id()), Some(format!("set:{wanted}").as_str()), "{typed}");
+        }
+    }
+
     /// One of Proton's settings over several accounts says each account's value, never one for all unless it is.
     #[test]
     fn a_proton_setting_speaks_for_each_account() {
