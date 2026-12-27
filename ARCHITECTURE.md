@@ -479,7 +479,8 @@ opened, a week never fetched) pretends to work.
 
 - **One list of commands in the core:** each command's ID, the key its words have (each platform words it), its keys
   on GNOME and on the Mac (`docs/shortcuts.md`), and when it applies (what is selected, which window). Go To, the
-  menus, the shortcuts window and the MCP server all read it, so none drifts from another, as in Vox Nubis.
+  menus, the shortcuts window and the MCP server all read it, so none drifts from another, as in Vox Nubis. The table
+  records each command's places outside Go To, and the `every_command_has_a_place_outside_go_to` test enforces it.
 - **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
   recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
   revision it came from (`shared/quickpick/NOTICE.md`; it keeps Vox Nubis's Rust edition so the copy stays verbatim).

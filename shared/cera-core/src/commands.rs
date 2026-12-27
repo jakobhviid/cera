@@ -61,6 +61,18 @@ pub struct Pair {
     pub changes: fn(usize) -> String,
 }
 
+/// Where a command is offered outside Go To. A key counts only beside a visible place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandPlace {
+    HeaderBar,
+    Menu,
+    ContextMenu,
+    Key,
+    Toast,
+}
+
+use CommandPlace::{HeaderBar, Key, Menu, Toast};
+
 /// A command as the table has it.
 pub struct Definition {
     /// The ID's name: `cmd:<name>`.
@@ -79,6 +91,8 @@ pub struct Definition {
     pub pair: Option<Pair>,
     /// Enter opens a list in Go To's place, marked "›" (Move to…, Label As…).
     pub opens: bool,
+    /// Its header bar, menu, context menu, toast and key places outside Go To.
+    pub places: &'static [CommandPlace],
 }
 
 impl Definition {
@@ -157,7 +171,18 @@ fn listing(context: &Context) -> bool {
 }
 
 const fn command(name: &'static str, title: &'static str, applies: fn(&Context) -> bool) -> Definition {
-    Definition { name, title, aliases: "", linux: &[], mac: None, destructive: false, applies, pair: None, opens: false }
+    Definition {
+        name,
+        title,
+        aliases: "",
+        linux: &[],
+        mac: None,
+        destructive: false,
+        applies,
+        pair: None,
+        opens: false,
+        places: &[],
+    }
 }
 
 const fn pair(way: Way, held: fn(&Context) -> Held, changes: fn(usize) -> String) -> Option<Pair> {
@@ -170,24 +195,28 @@ pub const COMMANDS: &[Definition] = &[
         aliases: "put away, done",
         linux: &["<Control>e"],
         mac: Some("⌃⌘A"),
+        places: &[HeaderBar, Key],
         ..command("archive", "Archive", |context| some(context) && !in_place(context, &[PlaceKind::Archive]))
     },
     Definition {
         aliases: "delete, bin, remove",
         linux: &["Delete", "BackSpace"],
         mac: Some("⌫"),
+        places: &[HeaderBar, Key],
         ..command("trash", "Move to Trash", |context| some(context) && !in_place(context, &[PlaceKind::Trash]))
     },
     Definition {
         aliases: "junk",
         linux: &["<Control>j"],
         mac: Some("⇧⌘J"),
+        places: &[Menu, Key],
         ..command("spam", "Move to Spam", |context| some(context) && !in_place(context, &[PlaceKind::Spam]))
     },
     Definition {
         aliases: "not junk, ham",
         linux: &["<Control>j"],
         mac: Some("⇧⌘J"),
+        places: &[Menu, Key],
         ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
     },
     Definition {
@@ -195,14 +224,23 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control><Shift>m"],
         mac: Some("⇧⌘M"),
         opens: true,
+        places: &[HeaderBar, Menu, Key],
         ..command("move-to", "Move to…", some)
     },
-    Definition { aliases: "tag", linux: &["<Control>b"], mac: Some("⌃⌘L"), opens: true, ..command("label-as", "Label As…", some) },
+    Definition {
+        aliases: "tag",
+        linux: &["<Control>b"],
+        mac: Some("⌃⌘L"),
+        opens: true,
+        places: &[HeaderBar, Menu, Key],
+        ..command("label-as", "Label As…", some)
+    },
     Definition {
         aliases: "seen",
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
         pair: pair(Way::Add, Context::reads, |count| format!("marks {count} read")),
+        places: &[Menu, Key],
         ..command("mark-read", "Mark as Read", |context| some(context) && context.unread > 0)
     },
     Definition {
@@ -210,6 +248,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
         pair: pair(Way::Remove, Context::reads, |count| format!("marks {count} unread")),
+        places: &[Menu, Key],
         ..command("mark-unread", "Mark as Unread", |context| some(context) && context.unread < context.selected)
     },
     Definition {
@@ -217,6 +256,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
         pair: pair(Way::Add, Context::stars, |count| format!("stars {count}")),
+        places: &[Menu, Key],
         ..command("star", "Star", |context| some(context) && context.starred < context.selected)
     },
     Definition {
@@ -224,6 +264,7 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control>d"],
         mac: Some("⇧⌘L"),
         pair: pair(Way::Remove, Context::stars, |count| format!("unstars {count}")),
+        places: &[Menu, Key],
         ..command("unstar", "Unstar", |context| some(context) && context.starred > 0)
     },
     Definition {
@@ -231,74 +272,164 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Shift>Delete"],
         mac: Some("⌥⌘⌫"),
         destructive: true,
+        places: &[Menu, Key],
         ..command("delete-forever", "Delete Forever…", |context| {
             some(context) && in_place(context, &[PlaceKind::Trash, PlaceKind::Spam])
         })
     },
-    Definition { aliases: "answer, respond", linux: &["<Control>r"], mac: Some("⌘R"), ..command("reply", "Reply", answerable) },
+    Definition {
+        aliases: "answer, respond",
+        linux: &["<Control>r"],
+        mac: Some("⌘R"),
+        places: &[HeaderBar, Menu, Key],
+        ..command("reply", "Reply", answerable)
+    },
     Definition {
         aliases: "answer all, respond all",
         linux: &["<Control><Shift>r"],
         mac: Some("⇧⌘R"),
+        places: &[HeaderBar, Menu, Key],
         ..command("reply-all", "Reply All", answerable)
     },
-    Definition { aliases: "fwd, send on", linux: &["<Control><Shift>f"], mac: Some("⇧⌘F"), ..command("forward", "Forward", answerable) },
-    Definition { aliases: "eml, whole message", ..command("forward-as-attachment", "Forward as Attachment", answerable) },
-    Definition { linux: &["<Control>z"], mac: Some("⌘Z"), ..command("undo", "Undo", |context| context.can_undo) },
-    Definition { linux: &["<Alt>Down"], mac: Some("⌃⌘↓"), ..command("next-message", "Next Message", always) },
-    Definition { linux: &["<Alt>Up"], mac: Some("⌃⌘↑"), ..command("previous-message", "Previous Message", always) },
-    Definition { linux: &["<Alt><Shift>Down"], mac: Some("⌥⌘↓"), ..command("next-unread", "Next Unread Message", always) },
+    Definition {
+        aliases: "fwd, send on",
+        linux: &["<Control><Shift>f"],
+        mac: Some("⇧⌘F"),
+        places: &[HeaderBar, Menu, Key],
+        ..command("forward", "Forward", answerable)
+    },
+    Definition {
+        aliases: "eml, whole message",
+        places: &[HeaderBar, Menu],
+        ..command("forward-as-attachment", "Forward as Attachment", answerable)
+    },
+    Definition {
+        linux: &["<Control>z"],
+        mac: Some("⌘Z"),
+        places: &[Toast, Key],
+        ..command("undo", "Undo", |context| context.can_undo)
+    },
+    Definition {
+        linux: &["<Alt>Down"],
+        mac: Some("⌃⌘↓"),
+        places: &[Key],
+        ..command("next-message", "Next Message", always)
+    },
+    Definition {
+        linux: &["<Alt>Up"],
+        mac: Some("⌃⌘↑"),
+        places: &[Key],
+        ..command("previous-message", "Previous Message", always)
+    },
+    Definition {
+        linux: &["<Alt><Shift>Down"],
+        mac: Some("⌥⌘↓"),
+        places: &[Key],
+        ..command("next-unread", "Next Unread Message", always)
+    },
     Definition {
         linux: &["<Alt><Shift>Up"],
         mac: Some("⌥⌘↑"),
+        places: &[Key],
         ..command("previous-unread", "Previous Unread Message", always)
     },
     Definition {
         aliases: "find",
         linux: &["<Control><Shift>k"],
         mac: Some("⇧⌘K"),
+        places: &[HeaderBar, Key],
         ..command("search-messages", "Search Messages", always)
     },
     Definition {
         aliases: "search box",
         linux: &["<Control><Alt>f"],
         mac: Some("⌥⌘F"),
+        places: &[HeaderBar, Key],
         ..command("search-field", "Go to the Search Field", always)
     },
-    Definition { linux: &["<Control>l"], mac: Some("⌘L"), ..command("filter", "Filter and Sort…", listing) },
-    command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread),
-    command("show-starred", "Show Starred Only", |context| listing(context) && !context.shape.starred),
-    command("show-attachments", "Show Only With Attachments", |context| listing(context) && !context.shape.attachments),
-    Definition { aliases: "to me, mine, addressed", ..command("show-to-me", "Show Only Mail to Me", |context| listing(context) && !context.shape.to_me) },
-    Definition { aliases: "reset", ..command("clear-filter", "Show All Messages", |context| context.shaped) },
-    command("sort-date", "Sort by Date", |context| listing(context) && context.shape.sort != Sort::Date),
+    Definition {
+        linux: &["<Control>l"],
+        mac: Some("⌘L"),
+        places: &[HeaderBar, Menu, Key],
+        ..command("filter", "Filter and Sort…", listing)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("show-starred", "Show Starred Only", |context| listing(context) && !context.shape.starred)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("show-attachments", "Show Only With Attachments", |context| {
+            listing(context) && !context.shape.attachments
+        })
+    },
+    Definition {
+        aliases: "to me, mine, addressed",
+        places: &[Menu],
+        ..command("show-to-me", "Show Only Mail to Me", |context| listing(context) && !context.shape.to_me)
+    },
+    Definition {
+        aliases: "reset",
+        places: &[Menu],
+        ..command("clear-filter", "Show All Messages", |context| context.shaped)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("sort-date", "Sort by Date", |context| listing(context) && context.shape.sort != Sort::Date)
+    },
     Definition {
         aliases: "from",
+        places: &[Menu],
         ..command("sort-sender", "Sort by Sender", |context| listing(context) && context.shape.sort != Sort::Sender)
     },
-    command("sort-subject", "Sort by Subject", |context| listing(context) && context.shape.sort != Sort::Subject),
-    command("sort-size", "Sort by Size", |context| listing(context) && context.shape.sort != Sort::Size),
-    command("sort-unread", "Sort Unread First", |context| listing(context) && context.shape.sort != Sort::UnreadFirst),
+    Definition {
+        places: &[Menu],
+        ..command("sort-subject", "Sort by Subject", |context| listing(context) && context.shape.sort != Sort::Subject)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("sort-size", "Sort by Size", |context| listing(context) && context.shape.sort != Sort::Size)
+    },
+    Definition {
+        places: &[Menu],
+        ..command("sort-unread", "Sort Unread First", |context| {
+            listing(context) && context.shape.sort != Sort::UnreadFirst
+        })
+    },
     Definition {
         aliases: "compose, write, email",
         linux: &["<Control>n"],
         mac: Some("⌘N"),
+        places: &[HeaderBar, Menu, Key],
         ..command("new-message", "New Message", always)
     },
     Definition {
         aliases: "events, agenda, week",
         linux: &["<Control><Alt>2"],
         mac: Some("⌥⌘2"),
+        places: &[Menu, Key],
         ..command("calendar-window", "Go to Calendar", always)
     },
-    Definition { aliases: "sign in, login", ..command("add-account", "Add Account…", always) },
+    Definition {
+        aliases: "sign in, login",
+        places: &[Menu],
+        ..command("add-account", "Add Account…", always)
+    },
     Definition {
         aliases: "settings, options",
         linux: &["<Control>comma"],
         mac: Some("⌘,"),
+        places: &[Menu, Key],
         ..command("preferences", "Preferences…", always)
     },
-    command("about", "About Cera", always),
+    Definition {
+        places: &[Menu],
+        ..command("about", "About Cera", always)
+    },
 ];
 
 /// The definition named `name`.
@@ -319,6 +450,11 @@ pub fn registry(platform: Platform) -> Registry<Context> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Commands with no place outside Go To yet, each to leave this list when it gets one (ROADMAP.md, "Next": every
+    /// command has a place outside Go To). The four steps through the list want the conversation's up and down
+    /// arrows in its header bar.
+    const KNOWN_GAPS: &[&str] = &["next-message", "previous-message", "next-unread", "previous-unread"];
 
     fn shown(context: &Context) -> Vec<Row> {
         rows(Platform::Linux, context)
@@ -421,6 +557,18 @@ mod tests {
         assert!(registry(Platform::Linux).check(&[]).is_empty(), "{:?}", registry(Platform::Linux).check(&[]));
         assert_eq!(definition("archive").expect("archive").key(Platform::Mac).as_deref(), Some("⌃⌘A"));
         assert!(definition("delete-forever").expect("delete").destructive);
+    }
+
+    #[test]
+    fn every_command_has_a_place_outside_go_to() {
+        for command in COMMANDS {
+            let visible = command.places.iter().any(|place| !matches!(*place, CommandPlace::Key));
+            let known_gap = KNOWN_GAPS.contains(&command.name);
+            assert_eq!(visible, !known_gap, "{} has an incorrect place record", command.name);
+        }
+        for name in KNOWN_GAPS {
+            assert!(definition(name).is_some(), "unknown command in KNOWN_GAPS: {name}");
+        }
     }
 
     #[test]
