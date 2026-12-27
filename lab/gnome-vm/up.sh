@@ -45,8 +45,10 @@ vm sh -c 'grep -q "root=UUID=" /etc/kernel/cmdline && ! grep -rq loop0p2 /etc/ke
 #   adwaita-*-fonts                 so text renders in screenshots
 #   gnome-keyring                   the Secret Service, where Cera keeps its key
 #   xdg-desktop-portal(-gnome)      the portals: opening the browser, notifications, the file chooser
+#   nautilus                        the file chooser itself: xdg-desktop-portal-gnome hands it to Nautilus, so without
+#                                   it the portal's chooser fails and the composer's Attach opens nothing
 PKGS=(gnome-shell mesa-dri-drivers gtk4 libadwaita webkitgtk6.0 libspelling adwaita-sans-fonts adwaita-mono-fonts gnome-keyring
-      xdg-desktop-portal xdg-desktop-portal-gnome glib2 dbus-tools xdg-user-dirs strace)
+      xdg-desktop-portal xdg-desktop-portal-gnome nautilus glib2 dbus-tools xdg-user-dirs strace)
 step "dnf install (${#PKGS[@]} packages + deps)"
 vm sh -c 'dnf -y install "$@" >/var/log/gnome-vm-dnf.log 2>&1 || { tail -20 /var/log/gnome-vm-dnf.log; exit 1; }' _ "${PKGS[@]}" \
   || die "dnf install failed (log: /var/log/gnome-vm-dnf.log in the VM)"

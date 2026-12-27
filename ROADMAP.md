@@ -490,9 +490,9 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   with Jane and John: two files by the button, a 26 MB file refused, a picture dropped as a file and one dropped on the
   text going inline, a file and a picture pasted, chips removed by × and by Delete, the draft closed and reopened with
   its files, the message sent from Jane and opened on John's side (in Spam, Proton's filter) with both files intact
-  (the same SHA-256) and both pictures in the text, a forward of it beginning with its two files. The VM's portal file
-  chooser fails there (xdg-desktop-portal-gnome hands it to Nautilus, which the VM lacks; the composer now says so),
-  so the button was checked with GTK's own chooser (`GDK_DEBUG=no-portals`).
+  (the same SHA-256) and both pictures in the text, a forward of it beginning with its two files. Attach through the
+  portal's file chooser was checked once Nautilus was in the VM (xdg-desktop-portal-gnome hands the chooser to it; before,
+  the button was checked with GTK's own chooser, `GDK_DEBUG=no-portals`).
 - Left of attachments: the refusal as the drag enters (it comes at the drop), Alt to ask Inline or Attach, a chip
   dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
   opened again (they would be fetched from Proton); a file's size once uploaded is the one Proton answers with, the
