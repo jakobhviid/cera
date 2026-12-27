@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 66 | 0 |
+| Built | 67 | 0 |
 | Partly | 45 | 0 |
-| Designed | 90 | 177 |
+| Designed | 90 | 178 |
 | Not built | 4 | 22 |
 | N/A | 9 | 15 |
 
-Of the 214 rows, 106 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 33 of them
+Of the 215 rows, 107 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
 differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 42 are the same on both. No gaps.
 
@@ -60,9 +60,10 @@ on, what Proton cannot give, what is left out on both), and 42 are the same on b
 | Account labels in merged views (the primary address until the person names the account), optional tint per account | Partly | Designed | not yet: the primary address built on GNOME (merged lists' rows, the sidebar's sections); naming and the tint later |
 | New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
+| A window switcher in each window's sidebar header: Mail, Calendar and Contacts as three icon toggles, the current one on, the keys in the tooltips | Built (unchecked) | Designed | on purpose: GNOME's linked toggles as the header's title, with the main menu at its end (Contacts' menu moved above its sidebar, and both in the list's header with no sidebar); the Mac's segmented control in the sidebar column's toolbar. Not yet: the Mac (M3) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
 | Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
-| Moving between the windows by key, menu, tray and dock | Partly | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac. Not yet: on GNOME Mail, Calendar and Contacts by Ctrl+Alt+1, 2 and 3, each main menu's first section and Go To ("Go to Calendar", "Go to Mail", "Go to Contacts"), one window of each raised when asked for again; the tray is built (its Calendar, Contacts and Mail items); the desktop file's actions later; the Mac (M3) |
+| Moving between the windows by key, menu, tray and dock | Partly | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac. Not yet: on GNOME Mail, Calendar and Contacts by Ctrl+Alt+1, 2 and 3, each main menu's first section and Go To ("Go to Calendar", "Go to Mail", "Go to Contacts"), one window of each raised when asked for again; the tray is built (its Calendar, Contacts and Mail items); the desktop file's actions (Calendar, Contacts, New Message, New Event, as options of the one program, run by the same mechanism as the tray's items) are built; the Mac (M3) |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
 | Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); settings found by name, Enter opening Preferences at the row lit (`cera_core::settings_rows`); in the Calendar window its calendars (Hide, Show and Show Only, as each stands), events by title from every window, and its commands from the core's table (`cera_core::calendar_commands`); in the Contacts window every contact (Enter opens their actions, Show Contact first) and its commands from the core's table (`cera_core::contacts_commands`); Forget in Preferences, Privacy and Security; the Mac's in M3 |
 | Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, Move to…, Label As…, filter and sort built on GNOME from the core's table (`cera_core::commands::rows`, only what would do something), with rows selected "Move to <folder>" before "Go to <folder>", "Label As <label>" and "Remove Label <label>", and Star and Unstar, Mark as Read and Unread each in its own direction, both on a mixed selection with how many each changes and the toggle key on the one it does; Reply, Reply All, Forward and Forward as Attachment built on GNOME (one row selected, not in Drafts or Scheduled), opening the inline reply; snooze with Snooze |

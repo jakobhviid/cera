@@ -651,6 +651,7 @@ impl ContactsWindow {
                 .build();
             self.inner().stack.add_named(&page, Some("accounts"));
             self.inner().stack.set_visible_child_name("accounts");
+            crate::application::ready(crate::application::Opens::Contacts, false);
             return;
         }
         self.stop_following();
@@ -658,6 +659,21 @@ impl ContactsWindow {
             self.watch(open);
         }
         self.read();
+    }
+
+    /// Whether the window has shown what the core has, and with an account open: its contacts listed
+    /// (`application::when_open`).
+    pub fn shown(&self) -> Option<bool> {
+        let inner = self.inner();
+        let model = inner.model.borrow();
+        let model = model.as_ref()?;
+        if !inner.held.borrow().is_empty() {
+            Some(true)
+        } else if model.open_accounts().is_empty() {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// Reads every account's contacts and groups from the store (no request to Proton), then lists them.
@@ -727,6 +743,7 @@ impl ContactsWindow {
             self.read_card_of(&entry);
         }
         self.update_commands();
+        crate::application::ready(crate::application::Opens::Contacts, true);
     }
 
     /// The sidebar: All Contacts, then each account's groups (a heading per account with two or more).

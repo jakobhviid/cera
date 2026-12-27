@@ -34,11 +34,15 @@ cask "{token}" do
     artifact "cera/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg",
              target: "#{{Dir.home}}/.local/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
 
-    # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade.
+    # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade. The launcher's
+    # actions (`Exec=cera --calendar`) take it too, each keeping its option.
     preflight_steps do
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
-                /^Exec=.*$/,
+                /^Exec=cera$/,
                 "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera"
+      inreplace "cera/share/applications/dev.hviid.Cera.desktop",
+                /^Exec=cera --/,
+                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
     end
 
     postflight_steps do

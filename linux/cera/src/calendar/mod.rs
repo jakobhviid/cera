@@ -748,6 +748,7 @@ impl CalendarWindow {
         inner.model.replace(Some(Rc::clone(&model)));
         let open = model.open_accounts();
         if open.is_empty() {
+            crate::application::ready(crate::application::Opens::Calendar, false);
             let page = adw::StatusPage::builder()
                 .icon_name("x-office-calendar-symbolic")
                 .title("No Accounts")
@@ -824,6 +825,22 @@ impl CalendarWindow {
         })));
         // The names a line can invite, from the store.
         quick::load_contacts(self);
+        crate::application::ready(crate::application::Opens::Calendar, true);
+    }
+
+    /// Whether the window has shown what the core has, and with an account open: its calendars listed
+    /// (`application::when_open`).
+    pub fn shown(&self) -> Option<bool> {
+        let inner = self.inner();
+        let model = inner.model.borrow();
+        let model = model.as_ref()?;
+        if !inner.accounts.borrow().is_empty() {
+            Some(true)
+        } else if model.open_accounts().is_empty() {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// Reads the period again whenever the account's store of events changes (a poll, a change): once a burst of rings

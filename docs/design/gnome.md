@@ -158,7 +158,7 @@ build today folds at 640sp with the sidebar and list as one split; it moves to t
 
 **The sidebar** (**Mac's way** for its structure: GNOME's Geary lists each account apart, and Apple Mail's merged
 mailboxes are the better answer for several accounts):
-- Header: title "Cera Mail", the main menu at its end.
+- Header: the window switcher (section 4) as the title, the main menu at its end. The window's title stays "Cera Mail".
 - With one account: Inbox, Snoozed, Scheduled, Drafts, Sent, Starred, Archive, Spam, Trash, and All Mail or Almost
   All Mail (whichever the person's Proton setting shows), then the sections **Folders** (nested, with expanders,
   each folder's colour where Proton has one) and **Labels** (a dot in the label's colour).
@@ -306,7 +306,8 @@ natural-language entry and the list beside the grid; Notion Calendar (Cron) the 
 command palette, and joining the next meeting from the menu bar; Amie the light touch and quick drag to create.
 
 **Layout.**
-- Sidebar (`AdwOverlaySplitView`, pinned, F9): a month mini-calendar at the top (a custom grid drawn from the
+- Sidebar (`AdwOverlaySplitView`, pinned, F9), its header the window switcher (section 4) with the main menu at its
+  end (the window's title stays "Cera Calendar"): a month mini-calendar at the top (a custom grid drawn from the
   core's month layout, as GNOME Calendar draws its own; dots on days with events), then **Invitations** with a
   count when any wait, then the calendars grouped by account (headings only with two or more accounts): each row a
   check button in the calendar's colour, the name, and badges for shared ("Shared by Anna, can edit"), shared by
@@ -392,12 +393,15 @@ signed fields and per-contact keys.
 
 **Layout.** `AdwOverlaySplitView` (groups) around `AdwNavigationSplitView` (list, card). At most 860sp the groups
 overlay; at most 560sp one pane at a time (GNOME Contacts' value). Adaptive to 360sp.
+- **Sidebar header** (maintainer, 2026-12-27): the window switcher as its title and the main menu at its end, as Mail
+  and Calendar (the HIG: with a sidebar, the primary menu goes above it). With no sidebar the list's header holds
+  both, the switcher in the title's place and the main menu at its end.
 - **Groups sidebar** (**Mac's way**: Contacts.app's lists; GNOME Contacts has no groups): All Contacts, Favorites,
   then each account's groups (headings with two or more accounts), with their colour. Groups need a paid Proton
   plan; on a free account the section is not shown, and Preferences says why. A contact dropped on a group joins
   it. With one account and no groups, the sidebar is not shown at all and the window is GNOME Contacts' two panes.
-- **The list:** header with Add (`list-add-symbolic`), Search, and the main menu's list section (Sort by First
-  Name, Surname, as GNOME Contacts). Rows: avatar, name, and the account label when merged. Letter headings.
+- **The list:** header with the sidebar toggle, Add (`list-add-symbolic`), the title with the count; Sort by First
+  Name and Surname are in the main menu, as GNOME Contacts. Rows: avatar, name, and the account label when merged. Letter headings.
   Selection mode for batch actions: Add to Group…, Export…, Merge…, Delete….
 - **The card:** a large avatar and the name at the top, under them quick actions as circular buttons: New
   Message, New Event (with this person invited), Copy Address. Then boxed lists: email addresses (each row: the
@@ -450,8 +454,14 @@ StatusNotifierItem as Vox Nubis's, the same code path.
   `SetStatus` (version 2, one line, at most 96 characters) so GNOME's quick settings list shows Cera under
   Background Apps with "3 unread · Next: Design review at 14:00", updated at most once a minute.
 - **Notifications** carry mail and reminders (3.7); clicking one opens the right window.
-- **The desktop file's actions** (right click on the icon in the dash and app grid): New Message, New Event, Mail,
-  Calendar, Contacts. Launching Cera again raises the Mail window, or the window used last.
+- **The desktop file's actions** (right click on the icon in the dash and app grid; built 2026-12-27): Calendar,
+  Contacts, New Message, New Event (plain Cera is Mail). Each is a command-line option of the one program
+  (`cera --calendar`, `--contacts`, `--new-message`, `--new-event`), handled by the running instance through
+  GApplication's own forwarding (the same `app.*` actions as the menus), so the window comes forward with the
+  launch's activation token. The file's generic name is "Mail, Calendar and Contacts", its categories Network, Email,
+  Calendar and ContactManagement, so software centres and menus list Cera where a person looks for a calendar.
+  Flatpak: none needed (the Exec lines of the actions are rewritten with the file's own). Launching Cera again raises
+  the Mail window, or the window used last.
 - **GNOME Shell search provider:** contacts (name, address), events (title, date), messages (subject, sender),
   never bodies, at most five rows, contacts first; a click opens the item in its window; the app icon beside the
   results opens Go To with the words. Answered from the running app only (ARCHITECTURE.md, "Linux"). Whether Cera
@@ -551,6 +561,15 @@ and one click goes home.
   message shows "From a message" with Show Message.
 - **Contacts to Mail and Calendar:** the card's Recent Mail and Upcoming Events (3.4); New Message and New Event
   quick actions; Show All in Mail runs a Mail search for the person's addresses.
+- **The window switcher** (maintainer, 2026-12-27, after an independent review of how a person finds Calendar and
+  Contacts, `docs/design/review-finding-the-windows.md`): three linked icon toggles (Mail `mail-unread-symbolic`,
+  Calendar `x-office-calendar-symbolic`, Contacts `system-users-symbolic`), the title of the header above each
+  window's sidebar, the main menu at that header's end. The current window's toggle is on and inert; another's
+  activates `app.mail`, `app.calendar` or `app.contacts`, from the click, so GNOME raises the window. Tooltips and
+  accessible names carry the key from the core's table ("Calendar (Ctrl+Alt+2)"; the current one adds ", current
+  window"). It goes with the sidebar at narrow widths, one tap behind the sidebar toggle. One widget
+  (`window_switcher.rs`) serves the three windows; it reads nothing from Proton. Proton's own web app has its app
+  grid in the same place, and GNOME apps put a view switcher in the header's title.
 - **Between windows by key and menu:** each main menu's first section is Mail, Calendar, Contacts (the current one
   left out), with Ctrl+Alt+1, Ctrl+Alt+2, Ctrl+Alt+3 (open question 10); Go To lists them too; the tray, the dash
   icon's actions and the search provider open them from outside.
@@ -558,9 +577,11 @@ and one click goes home.
   `app.show-contact`, `app.compose` taking a `mailto:` URI, `app.new-event`), keyed by account and Proton's IDs.
   The same actions serve notifications, the tray, the search provider, Go To and the desktop file, so each place
   behaves the same. The target window is raised with the activation token of the click.
-- **Not chosen:** one window with Mail, Calendar and Contacts as tabs or a view switcher (Proton's web app and
-  Outlook). GNOME groups the windows under one app icon already, and separate windows let a week sit beside the
-  inbox; a single window would also fight GNOME's one-window-per-task model and the Mac edition's three windows.
+- **Not chosen:** one window with Mail, Calendar and Contacts as tabs (Proton's web app and Outlook). Separate
+  windows let a week sit beside the inbox; a single window would also fight GNOME's one-window-per-task model and the
+  Mac edition's three windows. A visible switcher that raises separate windows is a different thing and is chosen
+  (above): GNOME's grouping of windows under one icon shows only the windows that are open, and offers no road to a
+  Calendar that was never opened.
 
 ## 5. Where Cera takes the Mac's way, and where not
 

@@ -4,7 +4,7 @@
 #
 #   bin/cera                 the launcher (cera-launcher.sh), which says why on a system too old for the window
 #   libexec/cera             the window
-#   share/applications/      the desktop entry, `Exec=cera`, which the cask writes its own path into
+#   share/applications/      the desktop entry, `Exec=cera` and its actions' `Exec=cera --calendar`, which the cask writes its own path into
 #   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
 #   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
 #   share/doc/cera/          the license, and every crate the window links with its license
@@ -42,6 +42,8 @@ install -m 0755 "$programs/cera" "$stage/libexec/cera"
 strip "$stage/libexec/cera"
 install -D -m 0644 linux/packaging/dev.hviid.Cera.desktop "$stage/share/applications/dev.hviid.Cera.desktop"
 grep -qx 'Exec=cera' "$stage/share/applications/dev.hviid.Cera.desktop"
+# Every action's line begins `Exec=cera --`, which the cask rewrites; one that does not would stay a bare name.
+! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.desktop" | grep -qvE '^Exec=cera( --[a-z-]+)?$'
 install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/metainfo/dev.hviid.Cera.metainfo.xml"
 install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
 # The symbolic icon and the tray's three states (a dot, an exclamation mark, faded).

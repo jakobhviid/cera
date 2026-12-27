@@ -1037,8 +1037,20 @@ build of one's own (debug) runs as `dev.hviid.Cera.Dev`, with folders (`cera-dev
 own, so it never opens an installed Cera's stores or `cera-dev`'s.
 
 - GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
-  the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the `.desktop` file's actions,
-  the tray and the search provider call.
+  the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the window switcher in each
+  sidebar's header, the `.desktop` file's actions, the tray and the search provider call. The `.desktop` file's actions
+  are command-line options of the one program (`cera --calendar`, `--contacts`, `--new-message`, `--new-event`, each
+  the action of that name): the application has `HANDLES_COMMAND_LINE`, so a second `cera --calendar` is forwarded to
+  the running one, with the launch's activation token, and ends; a cold start does it itself. `DBusActivatable` stays
+  false (no D-Bus service file to install in a tarball). An action that opens a window and then acts in it, the
+  tray's items and these options alike, goes through one function, `application::when_open`: at once when the window
+  has shown what the core has, else when it says so (`application::ready`, called as its accounts are open and its
+  calendars or contacts listed, so no timer polls), and dropped when it shows no account and the action needs one
+  or when the window closes first. Asked for
+  first, Calendar opens Mail's window too, which opens the core, as Contacts does. The Homebrew cask rewrites every
+  `Exec=` line to the prefix's path, an action's keeping its option (`ci/cask.py`). **Flatpak impact:** none: Flatpak
+  rewrites each `Exec` of the file, actions included, to `flatpak run` with the option, and the one instance is the
+  app's own bus name.
 - Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
   pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
   and served through the same scheme, so the web view itself never reaches the network.

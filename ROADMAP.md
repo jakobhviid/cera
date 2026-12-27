@@ -845,11 +845,28 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    input source); if it can, the map follows it; if not, or as well, a setting in Preferences chooses the map. The
    map lives in the command tables, so menus, tooltips and the shortcuts window say the keys that work, and every
    key works on KDE Plasma as on GNOME (checked on both lab VMs).
+6. **Finding the windows, the review's later items** (maintainer, 2026-12-27, `docs/design/review-finding-the-windows.md`,
+   section 6; the switcher and the launcher's actions are built, the person popover on names in a message is
+   DESIGN.md, "Moving between the windows", item 1):
+   - **A "Next event" row in Mail's sidebar** ("Next: Design review, 14:00", a calendar icon, opening Calendar at the
+     event), which teaches Calendar through content. It reads the store only and must add no request: check it
+     against the request guard (`tests/core/guard.rs`) before it is designed further.
+   - **Separate launchers for Calendar and Contacts** (`dev.hviid.Cera.Calendar.desktop`, own icons, `Exec` with an
+     option), as an experiment on the GNOME VM: a search for "calendar" in the overview would show a calendar. On
+     Wayland all windows carry the app's one id, so a running Calendar groups under the "Cera" icon; check whether GTK 4
+     lets a window set its own id, and keep them only if grouping stays right.
+   - **Restoring the windows open at quit** on launch, so a person who keeps Calendar open finds it again (the Mac
+     does this by itself).
 
 ## M3: the Mac
 
 `cera-bridge`, the menu bar app and its three windows, notifications and reminders, signed and notarized with Sparkle.
 From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 11).
+
+- **The Mac's window switcher** (maintainer, 2026-12-27, the review `docs/design/review-finding-the-windows.md`,
+  change 5): a three-segment control (envelope, calendar, person.2) in the sidebar column's toolbar of each
+  window's `NavigationSplitView`, with the same tooltips and keys (⌥⌘1 to ⌥⌘3), beside the Window menu items and the
+  Dock menu already designed. GNOME's is built (`window_switcher.rs`); `docs/parity.md` has the row.
 
 ## Releases: build once, publish the same files (approved)
 

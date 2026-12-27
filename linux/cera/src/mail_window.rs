@@ -1384,6 +1384,7 @@ impl MailWindow {
         let closed = model.closed_accounts();
         self.list.replace(None);
         if open.is_empty() {
+            crate::application::ready(crate::application::Opens::Mail, false);
             self.set_page(&sign_in::page(self, Rc::clone(&model), &closed), None);
             return;
         }
@@ -1395,6 +1396,12 @@ impl MailWindow {
         self.sidebar.replace(Some(sidebar.clone()));
         self.follow_places(sidebar);
         self.read_people();
+        crate::application::ready(crate::application::Opens::Mail, true);
+    }
+
+    /// Whether the window has shown what the core has, and with an account open (`application::when_open`).
+    pub fn shown(&self) -> Option<bool> {
+        self.model.borrow().as_ref().map(|_| !self.opened.borrow().is_empty())
     }
 
     /// Ends what followed the mail shown before.

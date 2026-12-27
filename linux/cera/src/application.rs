@@ -31,8 +31,99 @@ pub fn mail() -> Option<MailWindow> {
     MAIL.with(|mail| mail.borrow().clone())
 }
 
+thread_local! {
+    /// What was asked of a window that was not ready yet (the tray's items, the launcher's options): run when the window
+    /// says it is ([`ready`]).
+    static AFTER: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The window an action waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+/// An action waiting for its window: whether it needs an account open (New Message does, Preferences does not), and what
+/// it does.
+struct Waiting {
+    window: Opens,
+    accounts: bool,
+    run: Box<dyn FnOnce()>,
+}
+
+/// A window has shown what the core has (`has_accounts`: with an account open, else the sign-in page or its empty page):
+/// what waited for it is done now, or dropped if it needs an account and there is none.
+pub fn ready(window: Opens, has_accounts: bool) {
+    let mine: Vec<Waiting> = AFTER.with(|after| {
+        let mut after = after.borrow_mut();
+        let (mine, rest): (Vec<_>, Vec<_>) = after.drain(..).partition(|waiting| waiting.window == window);
+        *after = rest;
+        mine
+    });
+    for waiting in mine {
+        if has_accounts || !waiting.accounts {
+            (waiting.run)();
+        }
+    }
+}
+
+/// A window closed: what waited for it is dropped, not done in the next one.
+fn forget(window: Opens) {
+    AFTER.with(|after| after.borrow_mut().retain(|waiting| waiting.window != window));
+}
+
+/// Runs `then` once `window` has shown what the core has: at once when it has, else when it says so ([`ready`], which the
+/// window calls as its accounts are listed), so New Event never finds its calendars unlisted. With `accounts`, `then`
+/// is dropped for a window that shows no account. The one way a window is opened and then acted on, for the tray's items
+/// and the launcher's options alike.
+fn when_open(held: &Rc<Held>, window: Opens, accounts: bool, then: impl FnOnce(&Rc<Held>) + 'static) {
+    let state = match window {
+        Opens::Mail => held.mail.borrow().as_ref().and_then(MailWindow::shown),
+        Opens::Calendar => held.calendar.borrow().as_ref().and_then(CalendarWindow::shown),
+        Opens::Contacts => held.contacts.borrow().as_ref().and_then(ContactsWindow::shown),
+    };
+    match state {
+        Some(has_accounts) if has_accounts || !accounts => then(held),
+        Some(_) => {}
+        None => {
+            let held = Rc::clone(held);
+            AFTER.with(|after| after.borrow_mut().push(Waiting { window, accounts, run: Box::new(move || then(&held)) }));
+        }
+    }
+}
+
+/// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name.
+const OPTIONS: [(&str, &str); 5] = [
+    ("mail", "Open the Mail window"),
+    ("calendar", "Open the Calendar window"),
+    ("contacts", "Open the Contacts window"),
+    ("new-message", "Write a new message"),
+    ("new-event", "Make a new event"),
+];
+
 pub fn run() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(cera_linux::APP_ID).build();
+    let app = adw::Application::builder().application_id(cera_linux::APP_ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    for (name, help) in OPTIONS {
+        app.add_main_option(name, glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, help, None);
+    }
+    // A second `cera --calendar` hands over to the running Cera, which does what it asks (GApplication's own forwarding;
+    // the activation token goes with it, so the window comes forward).
+    app.connect_command_line(|app, line| {
+        let options = line.options_dict();
+        let mut asked = false;
+        for (name, _) in OPTIONS {
+            if options.contains(name) {
+                gio::prelude::ActionGroupExt::activate_action(app, name, None);
+                asked = true;
+            }
+        }
+        if !asked {
+            app.activate();
+        }
+        glib::ExitCode::SUCCESS
+    });
     let held = Rc::new(Held::default());
     app.connect_startup(|app| {
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
@@ -125,7 +216,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_mail(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Mail, true, |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     let _ = WidgetExt::activate_action(mail.window(), "win.new-message", None);
                 }
@@ -136,7 +227,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_calendar(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Calendar, true, |held| {
                 if let Some(calendar) = held.calendar.borrow().as_ref() {
                     let _ = WidgetExt::activate_action(calendar.window(), "win.new-event", None);
                 }
@@ -147,7 +238,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_contacts(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Contacts, true, |held| {
                 if let Some(contacts) = held.contacts.borrow().as_ref() {
                     let _ = WidgetExt::activate_action(contacts.window(), "win.new-contact", None);
                 }
@@ -158,7 +249,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_mail(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Mail, false, |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     let _ = WidgetExt::activate_action(mail.window(), "win.preferences", None);
                 }
@@ -169,7 +260,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_mail(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Mail, true, |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     mail.show_inbox();
                 }
@@ -180,7 +271,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app| {
             present_calendar(app, &held);
-            when_open(&held, |held| {
+            when_open(&held, Opens::Calendar, true, |held| {
                 if let Some(calendar) = held.calendar.borrow().as_ref() {
                     calendar.show_invitations();
                 }
@@ -191,7 +282,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         let held = Rc::clone(held);
         move |app, user_id| {
             present_mail(app, &held);
-            when_open(&held, move |held| {
+            when_open(&held, Opens::Mail, false, move |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     mail.show_sign_in(&user_id);
                 }
@@ -201,20 +292,6 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
     with_text(app, "join", |app, link| {
         let parent = app.active_window();
         gtk::UriLauncher::new(&link).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
-    });
-}
-
-/// Runs `then` once the core is open and the windows have shown it: at once on the next turn of the loop when it is, else
-/// when it is (every quarter of a second, for half a minute at most).
-fn when_open(held: &Rc<Held>, then: impl Fn(&Rc<Held>) + 'static) {
-    let (held, tries) = (Rc::clone(held), Cell::new(0));
-    glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-        if held.model.borrow().is_some() {
-            then(&held);
-            return glib::ControlFlow::Break;
-        }
-        tries.set(tries.get() + 1);
-        if tries.get() > 120 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
     });
 }
 
@@ -245,6 +322,7 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
         if let Some(held) = closing.upgrade() {
             held.mail.replace(None);
         }
+        forget(Opens::Mail);
         MAIL.with(|mail| mail.replace(None));
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
@@ -317,14 +395,18 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
         if let Some(held) = closing.upgrade() {
             held.calendar.replace(None);
         }
+        forget(Opens::Calendar);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
     window.present();
     let known = held.model.borrow().clone();
-    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
+    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has: so a Calendar
+    // asked for first (the launcher's action, `cera --calendar`) opens Mail's window with it, as Contacts does.
     if let Some(model) = known {
         window.show(model);
+    } else if held.mail.borrow().is_none() {
+        present_mail(app, held);
     }
 }
 
@@ -342,6 +424,7 @@ fn present_contacts(app: &adw::Application, held: &Rc<Held>) {
         if let Some(held) = closing.upgrade() {
             held.contacts.replace(None);
         }
+        forget(Opens::Contacts);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
