@@ -6,11 +6,13 @@
 //! the timer that keeps them current (`calendar::Follower`). Events are made and changed in the grid (`drag`), the
 //! popover and the form (`popover`, `form`), each change through the core at once and undone with Ctrl+Z (`edit`).
 
+pub mod answers;
 mod canvas;
 mod drag;
 mod edit;
 mod form;
 pub mod goto;
+mod invitations;
 mod popover;
 mod sidebar;
 mod style;
@@ -68,8 +70,8 @@ impl Item {
         format!("{}/{}", self.event_key(), self.laid.start)
     }
 
-    /// Declined by the person: hidden (DESIGN.md, "Grid"; Show Declined Events comes with Calendar's Preferences).
-    fn declined(&self) -> bool {
+    /// Declined by the person: hidden unless Show Declined Events is on (DESIGN.md, "Grid"), then faded.
+    pub fn declined(&self) -> bool {
         self.occurrence.invited.is_some_and(|invited| invited.answer == Some(cera_core::invitations::Answer::No))
     }
 }
@@ -145,6 +147,8 @@ pub struct Inner {
     scroll: Cell<Option<(Period, f64)>>,
     /// A read waits for the store to settle after its watch rang.
     ring_pending: Cell<bool>,
+    /// The invitations waiting for an answer, which the Invitations row lists.
+    invitations: RefCell<Vec<Item>>,
 }
 
 thread_local! {
@@ -155,6 +159,11 @@ thread_local! {
 /// The Calendar window, while one is open.
 pub fn open_window() -> Option<CalendarWindow> {
     OPEN.with(|open| open.borrow().clone())
+}
+
+/// A time of day as the desktop's clock shows it ("14:30" or "2:30 PM").
+pub fn clock_text(time: jiff::civil::Time) -> String {
+    views::clock(time)
 }
 
 /// Today in the person's zone.
@@ -262,6 +271,7 @@ impl CalendarWindow {
             quiet: Cell::new(false),
             scroll: Cell::new(None),
             ring_pending: Cell::new(false),
+            invitations: RefCell::default(),
         }));
         this.build();
         this.add_actions(app);
@@ -315,6 +325,8 @@ impl CalendarWindow {
         {
             let this = self.clone();
             inner.sidebar.on_day(move |date| this.go_to_date(date));
+            let this = self.clone();
+            inner.sidebar.on_invitations(move |at| invitations::show(&this, at));
             let this = self.clone();
             inner.sidebar.on_month(move |date| {
                 this.inner().mini.set(date);
@@ -548,6 +560,17 @@ impl CalendarWindow {
         plain("event-later", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Minutes(15))));
         plain("event-day-earlier", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Days(-1))));
         plain("event-day-later", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Days(1))));
+        plain("accept-invitation", |this| this.with_selected(|this, item| this.answer_item(&item, cera_core::invitations::Answer::Yes)));
+        plain("maybe-invitation", |this| this.with_selected(|this, item| this.answer_item(&item, cera_core::invitations::Answer::Maybe)));
+        plain("decline-invitation", |this| this.with_selected(|this, item| this.answer_item(&item, cera_core::invitations::Answer::No)));
+        plain("show-invitation", |this| {
+            this.with_selected(|this, item| {
+                if let Some(open) = edit::account(this, &item.user_id) {
+                    let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.email.clone());
+                    answers::show_in_mail(open, item.user_id.clone(), item.calendar.id.clone(), item.occurrence.event_id.clone(), organizer);
+                }
+            });
+        });
         plain("go-to", |this| {
             if this.inner().goto.is_open() {
                 this.inner().goto.close();
@@ -637,6 +660,7 @@ impl CalendarWindow {
         self.show_sidebar();
         self.tell_followers();
         self.read();
+        invitations::read(self);
     }
 
     /// Reads the period again whenever the account's store of events changes (a poll, a change), a moment after the
@@ -663,6 +687,7 @@ impl CalendarWindow {
                 glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
                     this.inner().ring_pending.set(false);
                     this.read();
+                    invitations::read(&this);
                 });
             }
         });
@@ -934,7 +959,9 @@ impl CalendarWindow {
                 for problem in problems {
                     this.toast(&problem);
                 }
-                let items: Vec<Item> = items.into_iter().filter(|item| !item.declined()).collect();
+                // Declined invitations are hidden unless Show Declined Events is on (Preferences, Calendar).
+                let show_declined = crate::settings::get().show_declined;
+                let items: Vec<Item> = items.into_iter().filter(|item| show_declined || !item.declined()).collect();
                 goto::seen(&items);
                 this.inner().items.replace(items);
                 this.inner().fresh.set(true);
@@ -1029,6 +1056,16 @@ impl CalendarWindow {
         popover::show(self, item, at, false);
     }
 
+    /// Answers the invitation `item` shows as `answer`.
+    fn answer_item(&self, item: &Item, answer: cera_core::invitations::Answer) {
+        if item.occurrence.invited.is_none() {
+            self.toast("You were not invited to this event");
+            return;
+        }
+        let Some(open) = edit::account(self, &item.user_id) else { return };
+        answers::answer(open, item.calendar.clone(), item.occurrence.event_id.clone(), views::title_of(item), answer, |_| {});
+    }
+
     /// The occurrence `key` (`Item::key`) is selected: the event's commands act on it.
     pub fn select(&self, key: Option<String>) {
         self.inner().selected.replace(key);
@@ -1099,6 +1136,17 @@ impl CalendarWindow {
         if let Some(view) = &*self.inner().shown_view.borrow() {
             view.tick();
         }
+    }
+
+    /// The invitations waiting, as last read.
+    pub fn invitations(&self) -> Vec<Item> {
+        self.inner().invitations.borrow().clone()
+    }
+
+    /// Keeps the invitations waiting and shows their count.
+    pub fn set_invitations(&self, items: Vec<Item>) {
+        self.inner().sidebar.set_invitations(items.len());
+        self.inner().invitations.replace(items);
     }
 
     pub fn week_numbers(&self) -> bool {
@@ -1179,7 +1227,12 @@ impl CalendarWindow {
             })
             .collect();
         drop(shown);
-        let selected = inner.selected.borrow().clone().and_then(|key| self.item(&key)).filter(|item| edit::editable(item).is_ok());
+        let any_selected = inner.selected.borrow().clone().and_then(|key| self.item(&key));
+        let invited = any_selected
+            .as_ref()
+            .filter(|item| !item.occurrence.cancelled)
+            .and_then(|item| item.occurrence.invited.map(|invited| (views::title_of(item), invited.answer)));
+        let selected = any_selected.filter(|item| edit::editable(item).is_ok());
         let selected_title = selected.as_ref().map(views::title_of);
         let copied = inner.copied.borrow().as_ref().map(|copied| copied.title.clone());
         let undo = inner.undo.borrow().last().map(|undo| undo.what);
@@ -1193,6 +1246,7 @@ impl CalendarWindow {
             selected_repeats: selected.as_ref().is_some_and(|item| item.occurrence.recurring || item.occurrence.changed_occurrence),
             copied: copied.as_deref(),
             undo,
+            invited: invited.as_ref().map(|(title, answer)| (title.as_str(), *answer)),
         };
         let mut rows = cera_core::goto::calendar_rows(&places);
         rows.extend(goto::event_rows());

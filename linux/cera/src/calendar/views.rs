@@ -258,6 +258,9 @@ fn spoken(item: &Item, zone: &TimeZone) -> String {
     if unanswered(item) {
         parts.push("invitation not answered".to_owned());
     }
+    if item.declined() {
+        parts.push("declined".to_owned());
+    }
     if item.occurrence.waiting {
         parts.push("waiting to be sent".to_owned());
     }
@@ -318,6 +321,9 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     }
     if item.occurrence.cancelled {
         button.add_css_class("cancelled");
+    }
+    if item.declined() {
+        button.add_css_class("declined");
     }
     let spoken = spoken(item, &zone);
     button.set_tooltip_text(Some(&spoken));

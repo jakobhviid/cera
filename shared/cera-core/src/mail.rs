@@ -99,6 +99,9 @@ pub enum MailError {
     /// A password or an expiry not set, and why.
     #[error("{0}")]
     Extra(crate::extras::ExtraRefusal),
+    /// An invitation not answered, and why, said before anything was asked of Proton.
+    #[error("{0}")]
+    Invitation(&'static str),
 }
 
 impl MailError {
@@ -108,7 +111,7 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) | Self::Extra(_) => false,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) | Self::Extra(_) | Self::Invitation(_) => false,
         }
     }
 }

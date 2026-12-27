@@ -6,6 +6,7 @@
 use cera_calendar::view::View;
 
 use crate::commands::Platform;
+use crate::invitations::Answer;
 use crate::goto::{Row, RowKind};
 
 /// What the window shows, which the rows are decided over.
@@ -28,6 +29,9 @@ pub struct Context<'a> {
     pub copied: Option<&'a str>,
     /// What Undo puts back ("Move", "New Event").
     pub undo: Option<&'a str>,
+    /// The event selected is an invitation to the person (not cancelled): its title and their answer so far, which
+    /// the answers are offered against (rule 4, and rule 10: the answer given is left out).
+    pub invited: Option<(&'a str, Option<Answer>)>,
 }
 
 
@@ -60,6 +64,12 @@ fn period_word(view: View) -> &'static str {
         View::Week => "Week",
         View::Month | View::Agenda => "Month",
     }
+}
+
+/// "Accept “Design review”", unless that is the answer given already.
+fn answer_title(context: &Context<'_>, answer: Answer, verb: &str) -> Option<String> {
+    let (title, given) = context.invited?;
+    (given != Some(answer)).then(|| format!("{verb} {}", quoted(title)))
 }
 
 fn plain(title: &str) -> Option<String> {
@@ -165,6 +175,34 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Alt><Shift>Right"],
         mac: Some("⌃⌥→"),
         title: |context| context.selected.map(|title| format!("Move {} a Day Later", quoted(title))),
+    },
+    Definition {
+        name: "accept-invitation",
+        aliases: &["yes", "going", "attend"],
+        linux: &[],
+        mac: None,
+        title: |context| answer_title(context, Answer::Yes, "Accept"),
+    },
+    Definition {
+        name: "maybe-invitation",
+        aliases: &["tentative", "perhaps"],
+        linux: &[],
+        mac: None,
+        title: |context| answer_title(context, Answer::Maybe, "Maybe"),
+    },
+    Definition {
+        name: "decline-invitation",
+        aliases: &["no", "not going", "reject"],
+        linux: &[],
+        mac: None,
+        title: |context| answer_title(context, Answer::No, "Decline"),
+    },
+    Definition {
+        name: "show-invitation",
+        aliases: &["invitation mail", "message"],
+        linux: &[],
+        mac: None,
+        title: |context| context.invited.map(|_| "Show Invitation in Mail".to_owned()),
     },
     Definition {
         name: "today",
@@ -288,6 +326,11 @@ mod tests {
         let narrow = titles(&Context { view: View::Day, narrow: true, ..week });
         assert!(narrow.contains(&"Agenda View".to_owned()) && !narrow.contains(&"Month View".to_owned()));
         assert_eq!(definition("view-week").and_then(|week| week.key(Platform::Linux)).as_deref(), Some("<Control>2"));
+        let invited = titles(&Context { invited: Some(("Review", Some(Answer::Maybe))), ..week });
+        assert!(invited.contains(&"Accept “Review”".to_owned()) && invited.contains(&"Decline “Review”".to_owned()));
+        assert!(!invited.iter().any(|title| title.starts_with("Maybe")), "the answer given is left out");
+        assert!(invited.contains(&"Show Invitation in Mail".to_owned()));
+        assert!(!shown.iter().any(|title| title.starts_with("Accept") || title.starts_with("Show Invitation")), "not invited");
         let names: std::collections::HashSet<&str> = COMMANDS.iter().map(|definition| definition.name).collect();
         assert_eq!(names.len(), COMMANDS.len());
     }

@@ -121,7 +121,7 @@ pub(in crate::calendar) fn people(
 
 /// Whether two addresses are one: the same without case, or the same Proton address as Proton reads one
 /// (`canonicalizeInternalEmail`: no dots, dashes or underscores in the name, nothing after a plus).
-fn same_address(first: &str, second: &str) -> bool {
+pub(in crate::calendar) fn same_address(first: &str, second: &str) -> bool {
     let canonical = |address: &str| {
         let address = address.trim().to_lowercase();
         match address.rsplit_once('@') {
@@ -160,7 +160,7 @@ fn attendee(invitee: &Invitee, token: String) -> ical::Attendee {
 
 /// What a mail about an event is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Invitation,
     Update,
     Cancellation,
@@ -628,7 +628,7 @@ fn folded(line: &str) -> String {
 }
 
 /// The web calendar's subject (`generateEmailSubject`).
-fn subject(kind: Kind, event: &ical::VEvent) -> Result<String, MailError> {
+pub(super) fn subject(kind: Kind, event: &ical::VEvent) -> Result<String, MailError> {
     let what = match kind {
         Kind::Invitation | Kind::Reply => "Invitation for an event",
         Kind::Update => "Update for an event",

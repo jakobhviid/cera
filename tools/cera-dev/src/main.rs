@@ -105,6 +105,13 @@ usage:
                                 the invitation or event reminder a message holds, if any
   cera-dev answer-invitation <account> <message> yes|maybe|no
                                 answers the invitation in a message (mails the organizer)
+  cera-dev invitations <account>
+                                the invitations waiting for an answer, as the Invitations row lists them
+  cera-dev answer-event <account> <calendar> <event> yes|maybe|no
+                                answers an invitation in the calendar, as the popover does (mails the
+                                organizer; an answer given already sends nothing)
+  cera-dev invitation-message <account> <calendar> <event>
+                                the message an invitation came in, as Show Invitation in Mail finds it
   cera-dev alarms <account> <calendar> <from> <to>
                                 Proton's alarms of a calendar in a range, as it gives them
   cera-dev apply-reply <account> <message>
@@ -323,6 +330,18 @@ fn main() -> ExitCode {
                 Err(_) => fail(format!("not a message ID: {id}")),
             }
         }
+        ["invitations", account] => run(invitations(account)),
+        ["answer-event", account, calendar, event, answer] => {
+            use cera_core::invitations::Answer;
+            let answer = match answer {
+                "yes" => Answer::Yes,
+                "maybe" => Answer::Maybe,
+                "no" => Answer::No,
+                _ => return fail(format!("not yes, maybe or no: {answer}")),
+            };
+            run(answer_event(account, calendar, event, answer))
+        }
+        ["invitation-message", account, calendar, event] => run(invitation_message(account, calendar, event)),
         ["send", account, to, subject, body] => run(send(account, to, subject, body)),
         ["undo", account, id] => match id.parse() {
             Ok(id) => run(undo(account, id)),
@@ -711,6 +730,47 @@ async fn invitation(which: &str, id: u64, answer: Option<cera_core::invitations:
         println!("Calendar: {}", calendar.name);
     }
     println!("State: {:?}", invitation.state);
+    Ok(())
+}
+
+/// The invitations waiting for an answer, as the Calendar window's Invitations row lists them.
+async fn invitations(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let calendars = account.calendars().await.map_err(|error| error.to_string())?;
+    for calendar in &calendars {
+        account.poll_calendar(&calendar.id).await.map_err(|error| error.to_string())?;
+    }
+    let from = jiff::Zoned::now();
+    let to = from.checked_add(jiff::Span::new().days(cera_core::calendar::INVITATIONS_AHEAD_DAYS)).map_err(|error| error.to_string())?;
+    let waiting = account.waiting_invitations(&calendars, &from, &to).await.map_err(|error| error.to_string())?;
+    println!("{} waiting", waiting.len());
+    for event in waiting {
+        let organizer = event.organizer.map(|organizer| organizer.email).unwrap_or_default();
+        println!("{:?}  {}  from {organizer}  [{} {}]", event.occurrence.when, event.summary, event.calendar_id, event.event_id);
+    }
+    Ok(())
+}
+
+/// Answers an invitation in the calendar, as the popover does.
+async fn answer_event(which: &str, calendar: &str, event: &str, answer: cera_core::invitations::Answer) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let calendars = account.calendars().await.map_err(|error| error.to_string())?;
+    let info = calendars.iter().find(|info| info.id == calendar).ok_or_else(|| format!("no calendar {calendar}"))?;
+    let answered = account.answer_event(info, event, answer).await.map_err(|error| error.to_string())?;
+    println!("{answered:?}");
+    Ok(())
+}
+
+/// The message an invitation came in, as Show Invitation in Mail finds it.
+async fn invitation_message(which: &str, calendar: &str, event: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    match account.invitation_message(calendar, event, None).await.map_err(|error| error.to_string())? {
+        Some(row) => println!("{} {}", row.id, row.subject),
+        None => println!("No invitation message kept."),
+    }
     Ok(())
 }
 

@@ -768,8 +768,7 @@ dragging mail in.
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
   there; only the zones Proton keeps); Repeat (Never, Every Day, Every Week, Every Month, Every Year, and Custom for
   a rule of its own, kept as it is); Calendar; Notifications (The Calendar's Own, or the event's own reminders, each
-  a choice and Notification or Email, Remove, Add Notification); Attendees read only, saying inviting and removing
-  come later; Notes; Delete Event at the foot; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A change to a repeating
+  a choice and Notification or Email, Remove, Add Notification); Attendees (below, Invitations); Notes; Delete Event at the foot; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A change to a repeating
   event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event, All Future Events (not
   from its first event) and All Events (one giving it a new rule not for one event); one with invitees "Send Update
   to 3 Invitees?" (Send) or "Delete and Notify 3 Invitees?"; a repeating one with invitees both in one alert, changing
@@ -786,12 +785,36 @@ dragging mail in.
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
   (2026-12-27). Left: New Event's one-line field; dragging onto another calendar or account and out of the window;
-  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours; editing
-  invitees (the form shows them); Repeat's Custom…; answering invitations in the popover.
+  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours; Repeat's
+  Custom….
 
 **Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
 Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the
 invitation card in Mail and the notification. Answering one from outside Proton asks which calendar once per account.
+- **Built on GNOME (2026-12-27):** an invitation not answered is hatched and outlined in its calendar's colour; one
+  declined is hidden, or with Preferences' Show Declined Events (Cera's own, off: Proton's web calendar keeps no such
+  setting) shown faded and struck through. **The Invitations row** under the mini month shows while any wait, with
+  their count; chosen, a popover lists them, every account's, from each one's own calendars shown or not, half a year
+  ahead, soonest first: the title, the time, "From" the organiser and the calendar, Accept, Maybe and Decline, and
+  Show Invitation in Mail (the mail icon); an answer takes the row off, and a row chosen (a click, Return) shows the
+  event in the grid with its popover. **The popover** of an invitation reads only ("Only the organiser can change
+  this event") and has the person's answer in words, Accept, Maybe and Decline as one toggle group with the answer
+  given chosen (choosing another sends it and closes the popover), and Show Invitation in Mail. Each answer goes to
+  Proton at once and is said in a toast ("Answered Maybe to “Lunch”"); the organiser gets Proton's reply mail, as the
+  web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
+  Decline but the answer given, and Show Invitation in Mail; with an invitation selected in the window, Go To has
+  "Accept “Lunch”" and the others (rule 4), with no keys. **The organiser** sees each attendee and their answer in the
+  popover ("Anna: going"; counted past six), and "Invite Attendees…" or "Edit Attendees…" there opens the form. **The
+  form's Attendees** are a token field completed from the account's contacts as the composer's recipients are (rule 6),
+  each token with the attendee's answer ("Maybe going", "Invited when saved" for one added), removed as a token is.
+  Saving asks what the change mails, as the core works it out: "Send Invitation to 1 Invitee?", "Send Update to 3
+  Invitees?", "Send Cancellation to 1 Invitee?", or "Send Mail to 4 Invitees?" with each counted; a change only to the
+  reminders asks nothing and mails no one; a repeating event with invitees asks once, changing all its events. Checked
+  on the GNOME VM with lab accounts A and B (2026-12-27): A invited B from the form, B saw it hatched, in Invitations
+  and as a card in his mail (Proton filed that mail as spam), answered Maybe in the popover, Accept on the card and
+  Maybe from Go To's "›" list, A saw each answer, and A took B off, B's copy then showing cancelled. Left: a note with
+  an answer (Proton keeps one; the SDK's answering sends none); answering an invitation from outside Proton, which
+  asks which calendar; Email Attendees…; the invitation notification.
 
 **Calendars, Proton's extras:**
 - **Get Info / Calendar Settings:** name, colour, description, default reminders, default event length, and for a
@@ -858,8 +881,15 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps
    Design review"), Accept, Maybe, Decline, Show in Calendar. An update or cancellation says what changed and offers
    Update Calendar or Remove from Calendar; an outside attendee's answer is applied as the mail opens and says
-   "Anna accepted".
-3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation; Show Message on
+   "Anna accepted". Built on GNOME (2026-12-27): above the body, the title, the time in the person's zone (and how it repeats),
+   the place, "Organised by" and how many attendees, the calendar it is in, the person's answer in words with Accept,
+   Maybe and Decline as one toggle group, and Show in Calendar (the Calendar window at the event, its popover open);
+   a cancelled, outdated or reminder message says so instead of the answers. An outside attendee's answer to an event
+   the person organises is put in the event as the message opens, and a line says it ("Anna accepted “Lunch”"). Left:
+   the strip of the person's own day, the organiser's zone, the calendar chosen, Update Calendar and Remove from
+   Calendar.
+3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,
+   2026-12-27: the newest of Proton's invitation and update mails from the organiser for the event, opened in Mail); Show Message on
    an event made from a message; Email Attendees… opens a composer to every invitee, subject the event's title.
 4. **A sender becomes a contact in one step:** Add to Contacts… opens a new card filled with name and address in the
    account the message came to, offering the key the mail was signed with for pinning.
@@ -974,7 +1004,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
-| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
+| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
@@ -1105,7 +1135,7 @@ what Enter will do, without remembering anything done earlier in the list?**
    ending in "…": Enter opens a window that asks for more ("Snooze Until Custom…", "New Folder…"). A "›" at the row's
    end: Enter opens a list in the same place ("Move to…  ›" opens the folders; a person's row opens their actions).
    Its kind (Mailbox, Folder, Label, Person, Event, Calendar, Message, Command, Setting; Search on the last row, New on a
-   creation row, Filter on a search token in the search field's suggestions) is dim at the end, with its key.
+   creation row, Filter on a search token in the search field's suggestions) is dim at the end, with its key. On GNOME a row that pushes a page in place counts as the "›" case and shows GNOME's go-next arrow, even where that page asks for more (Move to…, whose title keeps the app's ellipsis); on the Mac such input is asked in a sheet, marked "…" (maintainer, 2026-12-27, as Vox Nubis's palette.md reads it).
 3. **An object with one act people want most acts on Enter:** a place goes there, a command does itself, a message
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
    shows at the top which one it is (name and address, or title and time, so the right one of three Peters is

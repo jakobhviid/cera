@@ -31,8 +31,8 @@ mod setup;
 pub mod shown;
 mod store;
 mod user_settings;
-pub use changes::{Asking, Doing, Done, Question, Target, Undo, copied, question};
-pub use edit::{EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
+pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
+pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
 pub use follow::Follower;
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
@@ -315,6 +315,27 @@ impl OpenAccount {
         Ok(found)
     }
 
+    /// The invitations waiting for the person's answer in their own calendars among `calendars`, from `from` to
+    /// `to` (as [`Self::period`] reads them, from the store): each event once, at its first occurrence not over by
+    /// `from`, soonest first, none cancelled. What the Invitations row lists, from every calendar shown or not.
+    pub async fn waiting_invitations(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<Vec<EventOccurrence>, MailError> {
+        let own: Vec<CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == CalendarKind::Mine).cloned().collect();
+        if own.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Whole days, so a second look a minute later reads what the first kept and asks Proton nothing.
+        let day = |at: &Zoned| at.start_of_day().map_err(sdk);
+        let (first, last) = (day(from)?, day(to)?.tomorrow().map_err(sdk)?);
+        let mut seen = std::collections::HashSet::new();
+        Ok(self
+            .period(&own, &first, &last)
+            .await?
+            .into_iter()
+            .filter(|occurrence| waiting(occurrence, from))
+            .filter(|occurrence| seen.insert((occurrence.calendar_id.clone(), occurrence.event_id.clone())))
+            .collect())
+    }
+
     /// [`Self::occurrences`], `email` the calendar's address, by which the person is found among an event's
     /// attendees.
     async fn occurrences_as(
@@ -402,16 +423,21 @@ impl OpenAccount {
         let _reading = lock.lock().await;
         let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
         let mut tether = self.context().user_stash().connection();
-        if !store::covers(&mut tether, calendar_id, start, end).await? {
-            if store::since(&mut tether, calendar_id).await?.is_none() {
-                // The change log is followed from before the fetch, so nothing between the two is missed.
-                let latest = self.calendar_latest(calendar_id).await?;
-                store::keep_since(&mut tether, calendar_id, &latest).await?;
-            }
-            let mut part_from = from.clone();
-            while part_from.timestamp() < to.timestamp() {
+        // Only the parts not kept are asked for: a range reaching a little past a kept one (a window's "now") asks
+        // for that little, never the whole again (ARCHITECTURE.md, "Using the SDK").
+        let missing = store::missing(&mut tether, calendar_id, start, end).await?;
+        if !missing.is_empty() && store::since(&mut tether, calendar_id).await?.is_none() {
+            // The change log is followed from before the fetch, so nothing between the two is missed.
+            let latest = self.calendar_latest(calendar_id).await?;
+            store::keep_since(&mut tether, calendar_id, &latest).await?;
+        }
+        let zone = from.time_zone().clone();
+        for (gap_start, gap_end) in missing {
+            let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|moment| moment.to_zoned(zone.clone())).map_err(sdk);
+            let (mut part_from, gap_to) = (at(gap_start)?, at(gap_end)?);
+            while part_from.timestamp() < gap_to.timestamp() {
                 let part_to = part_from.checked_add(LONGEST_FETCH).map_err(sdk)?;
-                let part_to = if part_to.timestamp() < to.timestamp() { part_to } else { to.clone() };
+                let part_to = if part_to.timestamp() < gap_to.timestamp() { part_to } else { gap_to.clone() };
                 let fetched = self.events_between(calendar_id, &part_from, &part_to).await?;
                 store::keep_range(&mut tether, calendar_id, part_from.timestamp().as_second(), part_to.timestamp().as_second(), &fetched).await?;
                 part_from = part_to;
@@ -615,6 +641,20 @@ impl OpenAccount {
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         response.ok().map_err(sdk)?.into_body_json().map_err(sdk)
     }
+}
+
+/// How far ahead the Invitations row looks for invitations waiting: half a year, read once into the store (three
+/// of Proton's ranges per calendar) and followed from its change log after.
+pub const INVITATIONS_AHEAD_DAYS: i64 = 183;
+
+/// Whether `occurrence` waits for the person's answer as of `now`: invited, not answered, not cancelled, not over.
+pub fn waiting(occurrence: &EventOccurrence, now: &Zoned) -> bool {
+    let unanswered = occurrence.invited.is_some_and(|invited| invited.answer.is_none());
+    let over = match &occurrence.occurrence.when {
+        cera_calendar::recurrence::When::AllDay { last, .. } => *last < now.date(),
+        cera_calendar::recurrence::When::Timed { end, .. } => end.timestamp() <= now.timestamp(),
+    };
+    unanswered && !occurrence.cancelled && !over
 }
 
 /// Those invited in a few words, as an event's popover says them: "Anna Berg, Bo and 3 others".

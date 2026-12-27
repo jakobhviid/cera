@@ -1,0 +1,99 @@
+//! Answering invitations and finding their mail, from wherever an invitation shows (DESIGN.md, "Invitations"): the
+//! event's popover, its "›" list in Go To, the Invitations row and the card in a message. Each answer goes through the
+//! core (`OpenAccount::answer_event`, which asks nothing of Proton for an answer given already), one at a time after
+//! the window's other changes, and is said in a toast in the window in use.
+
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::calendar::{Answered, CalendarInfo};
+use cera_core::core::OpenAccount;
+use cera_core::invitations::Answer;
+use gtk::gio;
+
+use super::edit;
+use crate::tasks;
+
+/// The three answers, in the order every place shows them, with the words their buttons and rows say.
+pub const ANSWERS: [(Answer, &str); 3] = [(Answer::Yes, "Accept"), (Answer::Maybe, "Maybe"), (Answer::No, "Decline")];
+
+/// What a toast says once Proton has the answer.
+fn answered_words(answer: Answer, title: &str) -> String {
+    match answer {
+        Answer::Yes => format!("Accepted “{title}”"),
+        Answer::Maybe => format!("Answered Maybe to “{title}”"),
+        Answer::No => format!("Declined “{title}”"),
+    }
+}
+
+/// The person's answer in a few words, as a popover or a token says it.
+pub fn answer_words(answer: Option<Answer>) -> &'static str {
+    match answer {
+        Some(Answer::Yes) => "Going",
+        Some(Answer::Maybe) => "Maybe going",
+        Some(Answer::No) => "Not going",
+        None => "Not answered yet",
+    }
+}
+
+/// Says `text` in the window in use: the Calendar window's, else the Mail window's.
+pub fn toast(text: &str) {
+    if let Some(calendar) = super::open_window()
+        && (calendar.window().is_active() || crate::application::mail().is_none())
+    {
+        calendar.toast(text);
+        return;
+    }
+    if let Some(mail) = crate::application::mail() {
+        mail.toast(text);
+    }
+}
+
+/// Answers the invitation `event_id` in `calendar` (of `open`) as `answer`, after the changes before it; `then` hears
+/// whether Proton has it.
+pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, title: String, answer: Answer, then: impl FnOnce(bool) + 'static) {
+    edit::queued(move || {
+        tasks::run(async move { open.answer_event(&calendar, &event_id, answer).await }, move |done| {
+            let ok = match done {
+                Ok(Answered::Sent) => {
+                    toast(&answered_words(answer, &title));
+                    true
+                }
+                Ok(Answered::Already) => {
+                    toast(&format!("“{title}”: {} already", answer_words(Some(answer)).to_lowercase()));
+                    true
+                }
+                Err(problem) => {
+                    toast(&format!("The answer was not sent: {problem}"));
+                    false
+                }
+            };
+            if let Some(window) = super::open_window() {
+                window.read();
+            }
+            then(ok);
+            edit::next();
+        });
+    });
+}
+
+/// Show Invitation in Mail: the message the invitation came in, found in the account's mail on this computer, opened
+/// in the Mail window; said in a toast when none is kept.
+pub fn show_in_mail(open: Arc<OpenAccount>, user_id: String, calendar_id: String, event_id: String, organizer: Option<String>) {
+    tasks::run(
+        async move { open.invitation_message(&calendar_id, &event_id, organizer.as_deref()).await },
+        move |found| match found {
+            Ok(Some(row)) => {
+                if let Some(app) = gio::Application::default() {
+                    app.activate_action("mail", None);
+                }
+                match crate::application::mail() {
+                    Some(mail) if mail.show_message(&user_id, row) => {}
+                    _ => toast("The Mail window could not show the invitation"),
+                }
+            }
+            Ok(None) => toast("The invitation’s message is not in this account’s mail"),
+            Err(problem) => toast(&format!("The invitation’s message could not be found: {problem}")),
+        },
+    );
+}

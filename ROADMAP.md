@@ -17,9 +17,9 @@ the composer's first part (a new message or a draft in its own window, From over
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
 attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
 settings and each account's at Proton, found by name in Go To); the Calendar window's first two parts, seeing the
-calendars and making and changing events, with week numbers and Preferences' Calendar page (below, M2).
+calendars, making and changing events, and invitations, with week numbers and Preferences' Calendar page (below, M2).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar window's invitations and settings, the Contacts window and packaging beyond the Linux tarball are
+Mac app, the Calendar window's settings, the Contacts window and packaging beyond the Linux tarball are
 not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -34,10 +34,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
 2. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
-   two parts, seeing the calendars and making and changing events, are built (below, M2); next answering invitations
-   (Accept, Maybe, Decline in the popover and in an event's "›" list) and the Invitations row, inviting and removing
-   attendees in the form, New Event's one-line field, then the calendars' own settings (a row's menu) and the rest of
-   Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
+   three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
+   row, inviting and removing attendees, the card in Mail), are built (below, M2); next New Event's one-line field,
+   then the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
    Event With.
 3. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
@@ -738,8 +737,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   marked). Checked on the GNOME VM with both lab accounts: each view, overlapping events of two accounts, a repeating
   and an all-day event, the mini month, hiding a calendar, Space and Ctrl+click, the narrow Agenda, the popover, Go
   To's event row and its "›" list from the Calendar and the Mail window, the keys, and an event made with `cera-dev`
-  showing within a poll and gone again when deleted. Left: making and changing events (above, "Next"); answering
-  invitations and the Invitations row; the 5-day week and Show Declined Events with Calendar's Preferences page; the
+  showing within a poll and gone again when deleted. Left: the 5-day week with Calendar's Preferences page; the
   secondary time zone and working hours; Year; Search; a calendar row's menu (Show Only This Calendar, Calendar
   Settings…, Share…, Export…, Delete Calendar…); one Proton refused marked; the calendars' list followed from the
   account's event loop rather than looked at again after five minutes; hearing the grid with a screen reader; the Mac.
@@ -767,8 +765,22 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   setting put back) and the show and hide option both ways (Proton's `Display` put back), each change looked at with
   `cera-dev`. Seen only in code: springing (the VM's synthetic drag cannot hold a second), Escape during a drag, a
   change asking about invitees (the lab adds none). Left: New Event's one-line field; dragging onto another calendar
-  or account and out of the window, the top edge, springing over the view control; inviting and removing attendees;
-  Repeat's Custom…; a zone per end; Undo of a change to following events; the Mac.
+  or account and out of the window, the top edge, springing over the view control; Repeat's Custom…; a zone per end;
+  Undo of a change to following events; the Mac.
+- **The Calendar window's third part, invitations,** built on 2026-12-27 (`linux/cera/src/calendar/`: `answers`,
+  `invitations`, the popover, the form, Go To; `linux/cera/src/invitation_card.rs`; DESIGN.md, "Invitations", "Built
+  on GNOME"): Accept, Maybe and Decline in the popover, an event's "›" list and Go To's commands, the Invitations row
+  under the mini month with every account's invitations waiting, the card in a message with Show in Calendar, Show
+  Invitation in Mail, the organiser's view of each answer, attendees as a token field in the form, saving asking what
+  it mails, Show Declined Events (Cera's own), the popover's All Day row with a calendar icon in place of the alarm
+  clock. The core: answering from the calendar through the SDK's own answering (`calendar/edit/answer.rs`), the
+  invitations waiting (`waiting_invitations`), what a change mails (`changes::mailing`), the invitation's message
+  (`invitation_message`), and only the parts of a range not kept asked of Proton (`store::missing`); tested against
+  the fake Proton (an answer sent once, mailed from the calendar's address, read again, Proton's refusal said; what a
+  change mails; a second look asking nothing). Checked on the GNOME VM with lab accounts A and B (DESIGN.md has the
+  steps). Left: a note with an answer (Proton keeps one; an SDK patch would send it); an invitation from outside
+  Proton answered with a choice of calendar; Email Attendees…; the card's day strip, Update Calendar and Remove from
+  Calendar; the invitation notification; the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

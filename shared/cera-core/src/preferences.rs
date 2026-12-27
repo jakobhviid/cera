@@ -156,6 +156,9 @@ pub struct Preferences {
     /// calendar shown or hidden here is shown or hidden at Proton (the member's `Display`), and read from there. Off
     /// (the maintainer's decision, 2026-12-27), they are this computer's, a calendar not yet chosen following Proton.
     pub calendars_on_every_device: bool,
+    /// Invitations the person declined show in the Calendar window, faded; off (as DESIGN.md has it), they are hidden.
+    /// Cera's own: Proton's web calendar keeps no such setting.
+    pub show_declined: bool,
 }
 
 impl Default for Preferences {
@@ -169,6 +172,7 @@ impl Default for Preferences {
             reply_in_window: false,
             ask_links: AskLinks::default(),
             calendars_on_every_device: false,
+            show_declined: false,
         }
     }
 }
@@ -191,6 +195,7 @@ impl Preferences {
             reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
             ask_links: field(&kept, "askLinks", defaults.ask_links),
             calendars_on_every_device: field(&kept, "calendarsOnEveryDevice", defaults.calendars_on_every_device),
+            show_declined: field(&kept, "showDeclined", defaults.show_declined),
         }
     }
 
@@ -226,6 +231,7 @@ mod tests {
         assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
         assert!(!defaults.calendars_on_every_device, "the checks are this computer's (maintainer, 2026-12-27)");
+        assert!(!defaults.show_declined, "declined invitations hidden");
     }
 
     #[test]
@@ -242,6 +248,7 @@ mod tests {
             reply_in_window: true,
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
+            show_declined: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

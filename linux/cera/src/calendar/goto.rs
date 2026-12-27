@@ -1,7 +1,8 @@
 //! Events in Go To, from every window (DESIGN.md, "What Go To is for, and its rules", rule 3): each event found by its
 //! title, one row per event with its next occurrence (or its last, when all are past), its time and calendar under
 //! it, and "›": Enter opens its actions, the event at the top, then Open (the Calendar window at the event, its
-//! popover open) and Join Meeting when it has a link. Accept, Maybe and Decline wait for answering in the window.
+//! popover open), Join Meeting when it has a link, and for an invitation Accept, Maybe and Decline (each but the
+//! answer given) and Show Invitation in Mail.
 //!
 //! What is searched is gathered before the list opens (rule 7): the events the Calendar window last read, and the
 //! weeks around today in every shown calendar, read in the background when Go To opens (from the store; Proton asked
@@ -15,7 +16,8 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use cera_calendar::view::event_of;
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
-use cera_core::goto::{Row, event_actions, event_row};
+use cera_core::goto::{EventFacts, Row, event_actions, event_row};
+use cera_core::invitations::Answer;
 use gtk::gio;
 use jiff::ToSpan as _;
 use jiff::civil::Date;
@@ -45,6 +47,14 @@ struct Found {
     /// Its start and end in the layout's minutes, which occurrence is shown being decided by them.
     start: i64,
     end: i64,
+    /// Its account, calendar and ID, which its answers go to.
+    user_id: String,
+    calendar_info: cera_core::calendar::CalendarInfo,
+    event_id: String,
+    /// The person's answer when invited (`None` when not invited), and whether it was cancelled.
+    invited: Option<Option<cera_core::invitations::Answer>>,
+    cancelled: bool,
+    organizer: Option<String>,
 }
 
 thread_local! {
@@ -81,6 +91,12 @@ fn found_of(item: &Item) -> Found {
         date: day,
         start: item.laid.start,
         end: item.laid.end,
+        user_id: item.user_id.clone(),
+        calendar_info: item.calendar.clone(),
+        event_id: item.occurrence.event_id.clone(),
+        invited: item.occurrence.invited.map(|invited| invited.answer),
+        cancelled: item.occurrence.cancelled,
+        organizer: item.occurrence.organizer.as_ref().map(|organizer| organizer.email.clone()),
     }
 }
 
@@ -173,7 +189,7 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
         title: found.title.clone(),
         placeholder: format!("Actions for {}", found.title),
         header: Some(header),
-        rows: event_actions(found.link.is_some()),
+        rows: event_actions(EventFacts { link: found.link.is_some(), invited: found.invited, cancelled: found.cancelled }),
         before: Before::All,
         create: None,
         search: None,
@@ -182,6 +198,14 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
         act: Rc::new(move |row, _| {
             match row.id.as_str() {
                 "act:open-event" => open(&found),
+                "act:accept" => answer(&found, Answer::Yes),
+                "act:maybe" => answer(&found, Answer::Maybe),
+                "act:decline" => answer(&found, Answer::No),
+                "act:show-invitation" => {
+                    if let Some(open) = account(&found.user_id) {
+                        super::answers::show_in_mail(open, found.user_id.clone(), found.calendar_info.id.clone(), found.event_id.clone(), found.organizer.clone());
+                    }
+                }
                 "act:join" => {
                     if let Some(link) = &found.link {
                         let parent = gio::Application::default().and_downcast::<gtk::Application>().and_then(|app| app.active_window());
@@ -193,6 +217,26 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
             None
         }),
     })
+}
+
+/// The open account of `user_id`.
+fn account(user_id: &str) -> Option<std::sync::Arc<cera_core::core::OpenAccount>> {
+    crate::application::mail()?.opened().into_iter().find(|(account, _)| account.user_id == user_id).map(|(_, open)| open)
+}
+
+/// Answers the invitation `found` is, from Go To; the event's row says the answer at its next opening.
+fn answer(found: &Found, answer: Answer) {
+    let Some(open) = account(&found.user_id) else { return };
+    let key = found.occurrence.rsplit_once('/').map(|(event, _)| event.to_owned()).unwrap_or_default();
+    super::answers::answer(open, found.calendar_info.clone(), found.event_id.clone(), found.title.clone(), answer, move |ok| {
+        if ok {
+            FOUND.with(|kept| {
+                if let Some(kept) = kept.borrow_mut().get_mut(&key) {
+                    kept.invited = Some(Some(answer));
+                }
+            });
+        }
+    });
 }
 
 /// Opens the Calendar window at the event, its popover open.

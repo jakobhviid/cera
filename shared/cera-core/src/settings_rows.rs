@@ -127,6 +127,7 @@ setting_ids! {
     ForgetGoTo = "forget-go-to",
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
+    ShowDeclined = "show-declined",
 }
 
 /// A setting Go To finds.
@@ -233,6 +234,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "In the mini month, at the start of each week in Month, and in Week's title",
         keywords: "iso week, week number, numbering",
         ..row(SettingId::WeekNumbers, Page::Calendar, VIEW, "Show Week Numbers", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Invitations you declined stay in the grid, faded; off, they are hidden",
+        keywords: "declined invitations, rejected, hidden events",
+        ..row(SettingId::ShowDeclined, Page::Calendar, VIEW, "Show Declined Events", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, this computer keeps its own checks; on, a calendar shown or hidden here is shown or hidden in Proton's apps too",

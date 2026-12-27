@@ -43,5 +43,9 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
         && let Some(calendar) = crate::calendar::open_window()
     {
         calendar.relist();
+    } else if before.show_declined != after.show_declined
+        && let Some(calendar) = crate::calendar::open_window()
+    {
+        calendar.read();
     }
 }

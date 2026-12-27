@@ -343,6 +343,11 @@ yet.
 | The same refused zones in an event written: an event made or changed on such a system (`Etc/UTC`) was written with `TZID=Etc/UTC`, and a zone with no name (a fixed offset) failed to write at all | Each end's zone is written as the one Proton keeps for it, at the same moment (`edit::kept_zone`: `Etc/UTC` as UTC, `Etc/GMT-1` as Paris), a nameless one in UTC; the popover and form compare zones by Proton's names, so `Etc/UTC` and UTC are not "another zone" (tested against the fake) |
 | The SDK keeps no calendar settings (`calendar/v1/user-settings`), so Show Week Numbers and the default calendar would be asked at each look | Asked as the web calendar asks and kept with the list of calendars (`calendar_settings`); a change writes the web calendar's request, keeps Proton's answer, and a value the account has already asks nothing; the same for a calendar's `Display` (tested: one read for two looks, no request for a value so already) |
 | An event made while a change waits (offline, or while the SDK's network monitor says the server cannot be reached) goes by an ID of Cera's own, which Proton's replaces once it is sent: a window holding the first ID lost the event | `event_id_now` gives the ID an event goes by now; the window looks its popover's event up by it (seen on the GNOME VM, 2026-12-27) |
+| The SDK's RSVP answer (`RsvpEvent::answer`) answers again whatever the event holds, mailing the organizer each time, so a second press of the same answer mailed them twice | `answer_event` and `answer_invitation` give `Answered::Already` (or do nothing) for the answer the event holds, asking nothing of Proton, and the event is read again into the store after an answer, so the window shows it at once (tested) |
+| The SDK answers an invitation only from its message (its `RsvpKeys`, contacts and mail are the crate's own, and its reply needs the message to answer) | `answer_event` (`calendar/edit/answer.rs`) builds the SDK's `RsvpEventId` from the event in the store, with Cera's keys, bootstrap and a reply sent through `send_ics` from the calendar's address, so the SDK's answering (single edits, reminders, the key packet's upgrade) is Proton's own (tested) |
+| Proton refusing an answer surfaced inside the SDK's `RsvpAnswerError`, and a cancelled or uninvited event was refused only after the SDK's requests | Each part of the error is classified (`MailError::Proton(Problem::Refused { code, … })` with Proton's words, tested); a cancelled event, one the person organizes or is not invited to, and offline say why first (`MailError::Invitation`) |
+| Saving an event with invitees asked "Send Update to 3 Invitees?" for a change only to its reminders, which mails no one, and named neither the added (invited) nor the removed (cancelled) | `changes::mailing` works out what the change mails as `edit::invite` sends it (an address compared as Proton reads it), and `question` asks only what is mailed, nothing when it mails no one; an attendee taken off is always asked about and sent a cancellation (tested) |
+| A range read reaching a few seconds past a kept one (a window's "now") was not "covered", so the whole range was asked of Proton again, and the store's write rang the window, which read again: a loop of requests (seen on the GNOME VM, 2026-12-27, while the Invitations row was built) | `kept_events` asks only the parts the store does not hold (`store::missing`), and `waiting_invitations` reads whole days, so a second look asks nothing (tested) |
 | *Open:* the SDK's network monitor said the server could not be reached while Mail and Calendar reads went on working (seen on the GNOME VM, 2026-12-27), so calendar changes waited for the next poll (`known_offline`) and showed "Waiting to be sent" for up to half a minute | Not found yet: which request failed and why the monitor did not come back at once |
 
 ### What Cera adds in Rust
@@ -649,6 +654,24 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   opened, as the web mail app does (`apply_reply`, `reply`): the answer put on their attendee at Proton with the
   reply's DTSTAMP, unless the event holds a later one, the reply is to another version (SEQUENCE) or to one
   occurrence, or it came from a Proton account.
+- **Answering from the calendar** (`calendar/edit/answer.rs`, `OpenAccount::answer_event`): the popover, an event's
+  "›" list and the Invitations row answer the event in the person's calendar as the SDK answers one from its message:
+  the SDK's invitation is built from the event in the store (its UID, the event standing in for the `invite.ics`),
+  fetched as from a message, and answered by the SDK (the attendee's answer and its time at Proton, the event's
+  reminders turned on or off as the answer asks, single edits brought along, the key packet upgraded), the answer
+  mailed to the organizer from the calendar's address, a new message "Re: Invitation for an event …" as the web
+  calendar sends one from the calendar. An answer the event holds asks nothing; the event is read again into the store
+  afterwards. A note with the answer, which Proton keeps (the attendee's `Comment`, encrypted with the event's session
+  key), is not sent: the SDK's request sends none, and adding it means a patch to its answering.
+- **Invitations waiting** (`OpenAccount::waiting_invitations`): the occurrences of the person's own calendars (shown
+  or not) they are invited to and have not answered, not cancelled and not over, each event once, read from the store
+  over whole days half a year ahead (`INVITATIONS_AHEAD_DAYS`; three of Proton's ranges per calendar the first time,
+  followed from the change log after).
+- **What a change mails** (`changes::mailing`): the window works out, from the event before and after, how many are
+  sent the invitation, the update and a cancellation, as `edit::invite` sends them, and the question asks exactly that.
+- **The invitation's message** (`OpenAccount::invitation_message`, Show Invitation in Mail): the mail on this computer
+  with one of Proton's invitation or update subjects from the organizer, newest first, each read as an invitation until
+  one is for the event's UID.
 - **Calendars made** as the web calendar makes them (`cera_core::calendar`, `setup`): the calendar for one of the
   person's addresses, then its key given to Proton apart (a new key locked with a random passphrase, the passphrase
   signed with the address's key and encrypted to it). A person with none gets their first as the web calendar makes
@@ -678,8 +701,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   New events go to Proton's default calendar where the person may write to it, else the first of their own
   (`default_calendar`). The GNOME window makes its changes one at a time, each read after the last is written, so two
   quick ones (a title, then a place) never cross on their way to Proton, and a burst of key moves goes as one.
-  **Flatpak impact:** none: the requests go through the session the SDK holds, and Show and Hide Calendars on Every
-  Device sits in `settings.json` with Cera's other settings.
+  **Flatpak impact:** none: the requests go through the session the SDK holds (answering, inviting and the mails
+  they send too), and Show and Hide Calendars on Every Device and Show Declined Events sit in `settings.json` with
+  Cera's other settings.
 - **What a window reads:** `OpenAccount::calendars` (each calendar's kind, Mine, Shared, Subscribed or Holidays, as
   the web calendar's `calendarTaxonomy.ts` tells them apart, whether the web calendar shows it, and whether the person
   may write to it, as `getIsCalendarWritable` says), kept five minutes for every window; the person's calendar

@@ -18,7 +18,7 @@ use cera_calendar::editing;
 use cera_calendar::layout::MINUTES_PER_DAY;
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
-use cera_core::calendar::{CalendarKind, Doing, Done, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, question};
+use cera_core::calendar::{Asking, CalendarKind, Doing, Done, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
 use cera_core::core::OpenAccount;
 use cera_core::mail::MailError;
 use gtk::{gdk, glib};
@@ -82,7 +82,7 @@ thread_local! {
 /// Runs `job` once the changes before it are done: one change at a time, each read after the last is written, so two
 /// quick changes (a title, then a place) never cross on their way to Proton. A job calls [`next`] when it is done,
 /// whatever came of it.
-fn queued(job: impl FnOnce() + 'static) {
+pub(super) fn queued(job: impl FnOnce() + 'static) {
     if BUSY.with(|busy| busy.replace(true)) {
         WAITING.with(|waiting| waiting.borrow_mut().push_back(Box::new(job)));
     } else {
@@ -91,7 +91,7 @@ fn queued(job: impl FnOnce() + 'static) {
 }
 
 /// The change on its way is done: the next one waiting starts.
-fn next() {
+pub(super) fn next() {
     match WAITING.with(|waiting| waiting.borrow_mut().pop_front()) {
         Some(job) => job(),
         None => BUSY.with(|busy| busy.set(false)),
@@ -187,8 +187,13 @@ pub fn change_then(
                 next();
             }
             Ok((asking, mut fields)) => {
+                let before = fields.clone();
                 change(&mut fields);
-                let asked = question(asking, &title);
+                // What the change mails decides what is asked: nothing for a change nobody needs to hear.
+                let asking = Asking { mailing: Some(mailing(&before, &fields)), ..asking };
+                // The title as the change leaves it, which the alert names.
+                let named = if fields.title.trim().is_empty() { title.clone() } else { fields.title.trim().to_owned() };
+                let asked = question(asking, &named);
                 let this = window.clone();
                 ask(&window, asked, move |which| {
                     let Some(which) = which else {

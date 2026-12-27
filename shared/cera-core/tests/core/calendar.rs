@@ -1592,3 +1592,119 @@ async fn week_numbers_and_shown_calendars_are_protons() {
     let default = cera_core::calendar::default_calendar(&calendars, Some(&read)).map(|calendar| calendar.id.clone());
     assert_eq!(default.as_deref(), Some("first"));
 }
+
+/// An invitation is answered from the calendar as from its message (`OpenAccount::answer_event`): the SDK's answering
+/// puts the person's answer at Proton, turns on the event's reminders, and mails the organizer, from the calendar's
+/// address, "Re: Invitation for an event …"; the event is read again so the window shows the answer. The same answer
+/// again asks nothing of Proton and mails no one (the SDK would mail again), and Proton refusing an answer says
+/// Proton's reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_is_answered_from_the_calendar_once() {
+    use cera_core::calendar::{Answered, CalendarInfo, CalendarKind, Invitee, Invited};
+    use cera_core::invitations::Answer;
+    use cera_core::mail::MailError;
+    use cera_core::problem::Problem;
+    use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
+    let fake = calendar().await;
+    let packet = invitations(&fake).await;
+    let organizer = message_body_test_addresses()[0].email.clone();
+    fake.proton.core_test_context().mock_get_keys_all(&organizer, testdata_address_keys_other_user()).await;
+    let (_core, account) = fake.sign_in().await;
+    let invited = EventFields {
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new("someone@example.com")],
+        ..fields("Cera lab test", 10, 11)
+    };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let mut stored = kept_event(&sent(&fake, 1).await["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    // As the invited one's copy: they do not organize it, and have not answered.
+    stored["IsOrganizer"] = json!(0);
+    let attendee = stored["Attendees"][0]["ID"].as_str().expect("an attendee ID").to_owned();
+    let event_path = format!("/api/calendar/v1/{CALENDAR}/events/ev1");
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [stored] })))
+        .mount(fake.server())
+        .await;
+    let attendee_path = format!("/calendar/v1/{CALENDAR}/events/ev1/attendees/{attendee}");
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/{}", attendee_path.trim_start_matches('/'))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1/personal")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    // Proton's event afterwards, as read again: the answer given.
+    let mut answered = stored.clone();
+    answered["Attendees"][0]["Status"] = json!(1);
+    Mock::given(method("GET"))
+        .and(path(&event_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": answered })))
+        .mount(fake.server())
+        .await;
+
+    let info = CalendarInfo {
+        id: CALENDAR.to_owned(),
+        name: "My calendar".to_owned(),
+        color: "#273EB2".to_owned(),
+        kind: CalendarKind::Mine,
+        email: TEST_OTHER_USER_EMAIL.to_owned(),
+        owner: TEST_OTHER_USER_EMAIL.to_owned(),
+        shown_at_proton: true,
+        member_id: "member1".to_owned(),
+        writable: true,
+    };
+    // Waiting for the answer: the Invitations row lists it.
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    listing(&fake, &stored, 4).await;
+    let waiting = account.waiting_invitations(std::slice::from_ref(&info), &week.0, &week.1).await.expect("read");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].summary, "Cera lab test");
+    // A second look a little later asks Proton nothing (whole days are read), and a range reaching a little past
+    // the kept one asks for that little alone: a window's "now" never sets off a fetch of the whole again.
+    let asked = || async { fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len() };
+    let before = asked().await;
+    let later = |at: &Zoned| at.checked_add(jiff::Span::new().seconds(30)).expect("later");
+    account.waiting_invitations(std::slice::from_ref(&info), &later(&week.0), &later(&week.1)).await.expect("read");
+    assert_eq!(asked().await, before, "kept");
+    let past = week.1.checked_add(jiff::Span::new().days(2)).expect("later");
+    listing(&fake, &stored, 4).await;
+    account.period(std::slice::from_ref(&info), &week.0, &past).await.expect("read");
+    let tail = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await;
+    assert_eq!(tail.len(), before + 4, "the four kinds, for the days not kept");
+    let query: std::collections::HashMap<String, String> = tail[before].url.query_pairs().into_owned().collect();
+    assert!(query["Start"].parse::<i64>().expect("a start") > week.0.timestamp().as_second(), "from where the kept range ends");
+
+    let mails_before = fake.requests("POST", "/mail/v4/messages/send/direct").await.len();
+    assert_eq!(account.answer_event(&info, "ev1", Answer::Maybe).await.expect("answered"), Answered::Sent);
+    let puts = fake.requests("PUT", &attendee_path).await;
+    assert_eq!(puts.len(), 1);
+    assert_eq!(puts[0].body_json::<Value>().expect("JSON")["Status"], 1, "Maybe");
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
+    assert_eq!(mails.len(), mails_before + 1, "the organizer is told");
+    let reply: Value = mails.last().expect("a reply").body_json().expect("JSON");
+    assert!(reply["Message"]["Subject"].as_str().expect("subject").starts_with("Re: Invitation for an event"));
+    assert_eq!(reply["Message"]["ToList"][0]["Address"], organizer);
+    assert_eq!(reply["Message"]["Attachments"][0]["MIMEType"], "text/calendar; method=reply");
+
+    // Read again: the window shows the answer, and the same answer again asks nothing of Proton.
+    let read = account.period(std::slice::from_ref(&info), &week.0, &week.1).await.expect("read");
+    assert_eq!(read[0].invited, Some(Invited { answer: Some(Answer::Maybe) }));
+    assert_eq!(account.answer_event(&info, "ev1", Answer::Maybe).await.expect("nothing to do"), Answered::Already);
+    assert_eq!(fake.requests("PUT", &attendee_path).await.len(), 1, "not answered twice");
+    assert_eq!(fake.requests("POST", "/mail/v4/messages/send/direct").await.len(), mails_before + 1, "not mailed twice");
+    let waiting = account.waiting_invitations(std::slice::from_ref(&info), &week.0, &week.1).await.expect("read");
+    assert!(waiting.is_empty(), "answered, it waits no more");
+
+    // Proton refusing an answer says why.
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/{}", attendee_path.trim_start_matches('/'))))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2001, "Error": "The event was changed" })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let refused = account.answer_event(&info, "ev1", Answer::Yes).await.expect_err("refused");
+    assert!(matches!(&refused, MailError::Proton(Problem::Refused { code: 2001, .. })), "{refused:?}");
+}

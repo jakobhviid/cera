@@ -8,13 +8,15 @@
 //! from its invitation (`crate::invitations`), not changed here.
 
 mod ahead;
+mod answer;
 mod invite;
 mod reply;
 mod series;
+pub use answer::Answered;
 pub use series::Occurrences;
 pub use reply::{Reply, ReplyState};
 pub use ahead::{OfflineChange, RefusedChange};
-pub(super) use invite::people;
+pub(super) use invite::{people, same_address};
 use ahead::{Offline, is_pending};
 
 use base64::Engine as _;
@@ -177,7 +179,7 @@ impl OpenAccount {
     }
 
     /// The event stored as `event_id`, as Proton gives it.
-    pub(super) async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
+    pub(crate) async fn stored_event(&self, calendar_id: &str, event_id: &str) -> Result<Value, MailError> {
         // Kept whole in the store and followed from the change log, as the web calendar reads its own cache.
         if let Some(kept) = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await? {
             return Ok(kept);

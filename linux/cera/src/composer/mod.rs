@@ -18,7 +18,7 @@
 
 mod attachments;
 mod body;
-mod recipients;
+pub(crate) mod recipients;
 mod spelling;
 mod table;
 

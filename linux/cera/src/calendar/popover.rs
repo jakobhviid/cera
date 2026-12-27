@@ -1,6 +1,7 @@
 //! An event's popover (DESIGN.md, "Making and changing events"), opened by a click or Return: its title, time (with
 //! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link, the
-//! person's answer when invited, the invitees summarised, the notes. For an event the person may change, the simple
+//! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees summarised and
+//! their answers, the notes. For an event the person may change, the simple
 //! fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
 //! notes, each saved through the core as one leaves it (Return in a line, the focus moving on). An event that
 //! repeats or has invitees asks one question, so its changes are kept until the popover closes and go then as one.
@@ -20,16 +21,8 @@ use gtk::{gio, glib};
 
 use super::form::WhenEditor;
 use super::views::{clock, short_day, title_of, when_text};
-use super::{CalendarWindow, Item, edit, style};
-
-fn answer_words(answer: Option<Answer>) -> &'static str {
-    match answer {
-        Some(Answer::Yes) => "Going",
-        Some(Answer::Maybe) => "Maybe going",
-        Some(Answer::No) => "Not going",
-        None => "Not answered yet",
-    }
-}
+use super::answers::{ANSWERS, answer_words};
+use super::{CalendarWindow, Item, answers, edit, style};
 
 /// A line of the popover: its icon, said as `spoken`, and its words, which can be selected and copied where
 /// `selectable` (the notes, the place).
@@ -108,7 +101,7 @@ fn dot(colour: &str) -> gtk::Box {
 }
 
 /// The lines every popover has after the editable ones: Join, the person's answer, the invitees, what waits.
-fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
+fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, editable: bool) {
     let occurrence = &item.occurrence;
     if let Some(link) = &occurrence.link {
         let join = gtk::Button::builder().label("Join Meeting").css_classes(["suggested-action", "pill"]).halign(gtk::Align::Start).build();
@@ -124,26 +117,110 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
     }
     if let Some(invited) = occurrence.invited {
         column.append(&line("mail-unread-symbolic", &format!("Invitation: {}", answer_words(invited.answer)), "Your answer"));
-    }
-    if !occurrence.attendees.is_empty() {
-        let names: Vec<String> = occurrence
-            .attendees
-            .iter()
-            .map(|attendee| attendee.person.name.clone().unwrap_or_else(|| attendee.person.email.clone()))
-            .collect();
-        let yes = occurrence.attendees.iter().filter(|attendee| attendee.answer == Some(Answer::Yes)).count();
-        let mut words = format!("{} invited: {}", occurrence.attendees.len(), cera_core::calendar::invitees_summary(&names));
-        if yes > 0 {
-            words = format!("{words}\n{yes} going");
+        if !occurrence.cancelled {
+            column.append(&answer_buttons(window, item, invited.answer));
         }
+        let show = gtk::Button::builder().label("Show Invitation in Mail").css_classes(["flat"]).halign(gtk::Align::Start).build();
+        let (window, item) = (window.clone(), item.clone());
+        show.connect_clicked(move |button| {
+            close_popover(button);
+            if let Some(open) = edit::account(&window, &item.user_id) {
+                let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.email.clone());
+                answers::show_in_mail(open, item.user_id.clone(), item.calendar.id.clone(), item.occurrence.event_id.clone(), organizer);
+            }
+        });
+        column.append(&show);
+    }
+    let organizing = editable && occurrence.invited.is_none();
+    if !occurrence.attendees.is_empty() {
+        let name = |attendee: &cera_core::calendar::Attendee| attendee.person.name.clone().unwrap_or_else(|| attendee.person.email.clone());
+        let mut words = if occurrence.attendees.len() <= ATTENDEES_LISTED {
+            // Each attendee with their answer, as the organiser follows them.
+            let each: Vec<String> = occurrence.attendees.iter().map(|attendee| format!("{}: {}", name(attendee), short_answer(attendee.answer))).collect();
+            format!("{} invited\n{}", occurrence.attendees.len(), each.join("\n"))
+        } else {
+            let names: Vec<String> = occurrence.attendees.iter().map(name).collect();
+            let count = |answer| occurrence.attendees.iter().filter(|attendee| attendee.answer == answer).count();
+            let mut summary = format!("{} invited: {}", occurrence.attendees.len(), cera_core::calendar::invitees_summary(&names));
+            for (answer, words) in [(Some(Answer::Yes), "going"), (Some(Answer::Maybe), "maybe"), (Some(Answer::No), "not going"), (None, "not answered")] {
+                if count(answer) > 0 {
+                    summary = format!("{summary}\n{} {words}", count(answer));
+                }
+            }
+            summary
+        };
         if let Some(organizer) = &occurrence.organizer {
             let who = organizer.name.clone().unwrap_or_else(|| organizer.email.clone());
             words = format!("{words}\nOrganised by {who}");
         }
         column.append(&line("system-users-symbolic", &words, "Attendees"));
     }
+    // The invitees summary leads to the form, where they are invited and removed.
+    if organizing {
+        let label = if occurrence.attendees.is_empty() { "Invite Attendees…" } else { "Edit Attendees…" };
+        let button = gtk::Button::builder().label(label).css_classes(["flat"]).halign(gtk::Align::Start).build();
+        let (window, item) = (window.clone(), item.clone());
+        button.connect_clicked(move |button| {
+            close_popover(button);
+            super::form::show(&window, &item);
+        });
+        column.append(&button);
+    }
     if occurrence.waiting {
         column.append(&line("document-open-recent-symbolic", "Waiting to be sent: Cera sends the change once it is online", "Waiting"));
+    }
+}
+
+/// At most this many attendees are listed each with their answer; more are counted.
+const ATTENDEES_LISTED: usize = 6;
+
+/// An attendee's answer, as the list of them says it.
+fn short_answer(answer: Option<Answer>) -> &'static str {
+    match answer {
+        Some(Answer::Yes) => "going",
+        Some(Answer::Maybe) => "maybe",
+        Some(Answer::No) => "not going",
+        None => "not answered",
+    }
+}
+
+/// The popover holding `widget`, closed.
+fn close_popover(widget: &impl IsA<gtk::Widget>) {
+    if let Some(popover) = widget.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+        popover.popdown();
+    }
+}
+
+/// Accept, Maybe and Decline as one toggle group, the answer given chosen: choosing another sends it, and the
+/// popover closes (a declined event leaves the grid unless Show Declined Events is on).
+fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>) -> gtk::Box {
+    let row = gtk::Box::builder().spacing(10).build();
+    row.append(&icon_of("object-select-symbolic", "Answer"));
+    let group = adw::ToggleGroup::builder().hexpand(true).build();
+    group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Your answer")]);
+    for (answer, words) in ANSWERS {
+        group.add(adw::Toggle::builder().name(name_of(answer)).label(words).build());
+    }
+    group.set_active_name(given.map(name_of));
+    let (window, item) = (window.clone(), item.clone());
+    group.connect_active_name_notify(move |group| {
+        let Some(chosen) = group.active_name().and_then(|name| ANSWERS.iter().map(|(answer, _)| *answer).find(|answer| name_of(*answer) == name)) else { return };
+        if Some(chosen) == item.occurrence.invited.and_then(|invited| invited.answer) {
+            return;
+        }
+        close_popover(group);
+        let Some(open) = edit::account(&window, &item.user_id) else { return };
+        answers::answer(open, item.calendar.clone(), item.occurrence.event_id.clone(), title_of(&item), chosen, |_| {});
+    });
+    row.append(&group);
+    row
+}
+
+fn name_of(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Yes => "yes",
+        Answer::Maybe => "maybe",
+        Answer::No => "no",
     }
 }
 
@@ -292,7 +369,7 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
     let editor = WhenEditor::new(&item.occurrence.occurrence.when, &zone);
     let times = gtk::Grid::builder().row_spacing(6).column_spacing(6).build();
     let all_day = gtk::Label::builder().label("All Day").xalign(0.0).hexpand(true).build();
-    times.attach(&icon_of("alarm-symbolic", "When"), 0, 0, 1, 1);
+    times.attach(&icon_of("x-office-calendar-symbolic", "When"), 0, 0, 1, 1);
     times.attach(&all_day, 1, 0, 2, 1);
     times.attach(&editor.all_day, 3, 0, 1, 1);
     let starts = gtk::Label::builder().label("Starts").xalign(0.0).css_classes(["dimmed"]).build();
@@ -359,7 +436,7 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
     place_row.append(&place);
     column.append(&place_row);
 
-    people_and_state(window, item, column);
+    people_and_state(window, item, column, true);
 
     // The notes, saved as the focus leaves them.
     let notes_row = gtk::Box::builder().spacing(10).build();
@@ -409,12 +486,12 @@ fn read_only(window: &CalendarWindow, item: &Item, column: &gtk::Box, why: &str)
     if occurrence.cancelled {
         column.append(&gtk::Label::builder().label("Cancelled by the organiser").xalign(0.0).css_classes(["dimmed"]).build());
     }
-    column.append(&line("alarm-symbolic", &when_words(item, &zone), "When"));
+    column.append(&line("x-office-calendar-symbolic", &when_words(item, &zone), "When"));
     column.append(&calendar_line(item));
     if let Some(place) = &occurrence.location {
         column.append(&line_of("mark-location-symbolic", place, "Place", true));
     }
-    people_and_state(window, item, column);
+    people_and_state(window, item, column, false);
     if let Some(notes) = &occurrence.description {
         column.append(&line_of("document-edit-symbolic", notes.trim(), "Notes", true));
     }

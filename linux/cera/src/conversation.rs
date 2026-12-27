@@ -363,6 +363,8 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
                     move || edit_scheduled(&window, &account, id)
                 };
                 fill(&area, &view, opened, showing, reload, edit);
+                // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2).
+                crate::invitation_card::add(&account, id, &area);
             }
             Err(error) => {
                 let label = gtk::Label::builder()

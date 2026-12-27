@@ -542,8 +542,8 @@ impl GoTo {
     }
 }
 
-/// A row: the title (with its second line under it), then dimly its kind and its key, and "›" where Enter opens a
-/// list in the same place (rule 2).
+/// A row: the title (with its second line under it), then dimly its kind and its key, and GNOME's go-next arrow where
+/// Enter opens a list in the same place (rule 2's "›", as GNOME reads it).
 fn factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
@@ -561,7 +561,8 @@ fn factory() -> gtk::SignalListItemFactory {
         let key = gtk::Label::new(None);
         key.add_css_class("dimmed");
         key.add_css_class("caption");
-        let opens = gtk::Label::builder().label("›").width_chars(1).build();
+        // GNOME's own mark for a page pushed in place (rule 2, as GNOME reads it).
+        let opens = gtk::Image::from_icon_name("go-next-symbolic");
         opens.add_css_class("dimmed");
         let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         row.append(&texts);
@@ -579,7 +580,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let detail = title.as_ref().and_then(|title| title.next_sibling()).and_downcast::<gtk::Label>();
         let kind = texts.as_ref().and_then(gtk::Widget::next_sibling).and_downcast::<gtk::Label>();
         let key = kind.as_ref().and_then(|kind| kind.next_sibling()).and_downcast::<gtk::Label>();
-        let opens = key.as_ref().and_then(|key| key.next_sibling()).and_downcast::<gtk::Label>();
+        let opens = key.as_ref().and_then(|key| key.next_sibling()).and_downcast::<gtk::Image>();
         let (Some(title), Some(detail), Some(kind), Some(key), Some(opens)) = (title, detail, kind, key, opens) else { return };
         let row = &shown.row;
         title.set_label(&row.title);

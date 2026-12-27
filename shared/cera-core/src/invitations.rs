@@ -15,6 +15,9 @@ use mail_ical::Role;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
+/// How many of the newest invitation mails Show Invitation in Mail looks at.
+const INVITATIONS_LOOKED_AT: i64 = 30;
+
 /// An invitation or a reminder found in a message, with what a window shows of it. Answer it with
 /// [`OpenAccount::answer_invitation`].
 #[derive(Clone, Debug)]
@@ -221,6 +224,13 @@ impl Invitation {
     pub fn your_answer(&self) -> Option<Answer> {
         self.you.and_then(|you| self.attendees.get(you)).and_then(|attendee| attendee.answer)
     }
+
+    /// The event in the person's calendar, as its calendar's ID and its own, when it is in one: what Show in
+    /// Calendar opens.
+    pub fn calendar_event(&self) -> Option<(String, String)> {
+        let raw = self.event.as_ref()?.raw.as_ref()?;
+        Some((raw.calendar_id.to_string(), raw.id.to_string()))
+    }
 }
 
 impl OpenAccount {
@@ -237,9 +247,59 @@ impl OpenAccount {
         Ok(event.map(Invitation::from))
     }
 
+    /// The message that brought the invitation to the event `event_id` in `calendar_id`: Show Invitation in Mail.
+    /// Looked for in the mail on this computer, newest first, among the messages from `organizer` (when known) whose
+    /// subject is one of Proton's for an invitation or an update, each read as an invitation until one is for the
+    /// event's UID: a message's body and its `invite.ics` are fetched once, as opening it would fetch them. None when
+    /// no such message is kept.
+    pub async fn invitation_message(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        organizer: Option<&str>,
+    ) -> Result<Option<crate::mail::MessageRow>, MailError> {
+        use mail_stash::orm::Model as _;
+        use mail_stash::rusqlite::ToSql;
+        let raw = self.stored_event(calendar_id, event_id).await?;
+        let Some(uid) = raw["UID"].as_str().map(str::to_owned) else { return Ok(None) };
+        let candidates = {
+            let tether = self.context().user_stash().connection();
+            let query = "WHERE messages.deleted = 0 AND messages.num_attachments > 0 AND \
+                         (messages.subject LIKE 'Invitation for an event%' OR messages.subject LIKE 'Update for an event%') \
+                         ORDER BY messages.time DESC LIMIT ?";
+            let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(INVITATIONS_LOOKED_AT)];
+            Message::find(query, params, &tether).await.map_err(sdk)?
+        };
+        let from = organizer.map(str::to_lowercase);
+        for message in candidates {
+            if from.as_ref().is_some_and(|from| message.sender.address.as_clear_text_str().to_lowercase() != *from) {
+                continue;
+            }
+            let Some(id) = message.local_id else { continue };
+            let context = self.context();
+            let Ok((_, body)) = Message::message_body_with_sender(context, id).await else { continue };
+            let Ok(Some(found)) = body.identify_rsvp(context).await else { continue };
+            if let cal::RsvpEventId::Invite { uid: found_uid, .. } = &*found
+                && found_uid.as_str() == uid
+            {
+                return Ok(Some(crate::mail::row(message)));
+            }
+        }
+        Ok(None)
+    }
+
     /// Answers an invitation: the person's answer goes into the event in their calendar and, as Proton's apps send
     /// it, by mail to the organizer. The invitation is brought up to date with the answer.
+    ///
+    /// An answer the person gave already asks nothing of Proton: the SDK would mail the organizer again (ARCHITECTURE.md,
+    /// "Using the SDK"). The event is read again into the calendar's store, so the Calendar window shows the answer.
     pub async fn answer_invitation(&self, invitation: &mut Invitation, answer: Answer) -> Result<(), MailError> {
+        if invitation.your_answer() == Some(answer) {
+            return Ok(());
+        }
+        if let InvitationState::Cancelled { .. } = invitation.state {
+            return Err(MailError::Invitation("The organiser cancelled this event"));
+        }
         let context = self.context();
         let mut tether = context.user_stash().connection();
         let keys = context.user_stash().connection();
@@ -248,6 +308,12 @@ impl OpenAccount {
         };
         event.answer(context, &mut tether, &keys, answer.into()).await.map_err(sdk)?;
         *invitation = Invitation::from(event);
+        if let Some((calendar_id, event_id)) = invitation.calendar_event() {
+            // The store follows Proton within a poll anyway; a window open on the calendar sees it at once.
+            if let Err(error) = self.read_again(&calendar_id, &event_id).await {
+                tracing::warn!(%error, "the answered event could not be read again");
+            }
+        }
         Ok(())
     }
 }

@@ -758,6 +758,20 @@ impl MailWindow {
         }
     }
 
+    /// Opens the message `row` of the account whose user ID is `user_id` in the conversation's pane, as a message
+    /// found opens: Show Invitation in Mail from the Calendar window and Go To. Gives whether the account is open here.
+    pub fn show_message(&self, user_id: &str, row: cera_core::mail::MessageRow) -> bool {
+        let target = {
+            let opened = self.opened.borrow();
+            let Some(at) = opened.iter().position(|(kept, _)| kept.user_id == user_id) else { return false };
+            let (kept, open) = &opened[at];
+            Target { opened: at, account: Arc::clone(open), place: None, user_id: kept.user_id.clone(), label: label(kept) }
+        };
+        self.present();
+        self.open_found(&target, row);
+        true
+    }
+
     /// Leaves search results for the mailbox they replaced.
     fn end_search(&self) {
         let searching = self.searching.borrow().is_some();

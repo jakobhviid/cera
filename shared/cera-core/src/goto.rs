@@ -398,13 +398,39 @@ pub fn event_row(key: &str, title: &str, when: &str, calendar: &str) -> Row {
     Row::new(format!("event:{key}"), RowKind::Event, title).detail(Some(format!("{when} · {calendar}"))).opens()
 }
 
-/// An event's actions as they exist today (rule 3): Open, which shows it in the Calendar window with its popover, and
-/// Join when it has a meeting link. Accept, Maybe and Decline, Show Invitation in Mail, Email Attendees and Duplicate
-/// come with answering and changing events in the window. Their IDs are `act:` and the action's name.
-pub fn event_actions(has_link: bool) -> Vec<Row> {
+/// What an event's actions are decided over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventFacts {
+    /// It has a meeting link.
+    pub link: bool,
+    /// The person was invited to it, with their answer so far; `None` when they were not.
+    pub invited: Option<Option<crate::invitations::Answer>>,
+    /// It was cancelled by its organizer: nothing is answered.
+    pub cancelled: bool,
+}
+
+/// An event's actions (rule 3): Open, which shows it in the Calendar window with its popover; Join Meeting when it
+/// has a link; for an invitation, Accept, Maybe and Decline, each but the answer given (rule 10: Enter on it would
+/// do nothing), and Show Invitation in Mail. Their IDs are `act:` and the action's name.
+pub fn event_actions(facts: EventFacts) -> Vec<Row> {
+    use crate::invitations::Answer;
     let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["show", "view", "details"])];
-    if has_link {
+    if facts.link {
         rows.push(Row::new("act:join", RowKind::Command, "Join Meeting").aliases(["call", "video", "meet", "zoom"]));
+    }
+    if let Some(given) = facts.invited {
+        if !facts.cancelled {
+            for (answer, id, title, aliases) in [
+                (Answer::Yes, "act:accept", "Accept", ["yes", "going", "attend"]),
+                (Answer::Maybe, "act:maybe", "Maybe", ["tentative", "perhaps", "might"]),
+                (Answer::No, "act:decline", "Decline", ["no", "not going", "reject"]),
+            ] {
+                if given != Some(answer) {
+                    rows.push(Row::new(id, RowKind::Command, title).aliases(aliases));
+                }
+            }
+        }
+        rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "email"]));
     }
     rows
 }
@@ -541,8 +567,14 @@ mod tests {
         assert_eq!(row.detail.as_deref(), Some("Fri 8 Jan, 12:30 · Work"));
         assert_eq!(row.spoken(None), "Lunch, Fri 8 Jan, 12:30 · Work, Event, opens a list");
         let titles = |rows: Vec<Row>| rows.into_iter().map(|row| row.title).collect::<Vec<_>>();
-        assert_eq!(titles(event_actions(false)), ["Open"]);
-        assert_eq!(titles(event_actions(true)), ["Open", "Join Meeting"]);
+        assert_eq!(titles(event_actions(EventFacts::default())), ["Open"]);
+        assert_eq!(titles(event_actions(EventFacts { link: true, ..EventFacts::default() })), ["Open", "Join Meeting"]);
+        let invited = EventFacts { invited: Some(None), ..EventFacts::default() };
+        assert_eq!(titles(event_actions(invited)), ["Open", "Accept", "Maybe", "Decline", "Show Invitation in Mail"]);
+        let accepted = EventFacts { invited: Some(Some(crate::invitations::Answer::Yes)), ..EventFacts::default() };
+        assert_eq!(titles(event_actions(accepted)), ["Open", "Maybe", "Decline", "Show Invitation in Mail"], "the answer given is not offered again");
+        let cancelled = EventFacts { cancelled: true, ..invited };
+        assert_eq!(titles(event_actions(cancelled)), ["Open", "Show Invitation in Mail"]);
     }
 
     #[test]

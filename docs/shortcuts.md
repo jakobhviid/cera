@@ -189,6 +189,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Delete Event… | Delete | ⌫ | the Delete idea. On GNOME the grid's (never from the sidebar); asks first for a repeating event or one with invitees, else Undo puts it back | GNOME verified (VM, 2026-12-27) |
 | Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces. A burst of presses goes to Proton as one change once the keys rest | Mac verified; GNOME built (2026-12-27) |
 | Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | verified (GNOME on the VM, 2026-12-27) |
+| Accept, Maybe, Decline; Show Invitation in Mail | none: Go To's "Accept “Lunch”" (with an invitation selected) and the event's "›" list, the popover, the Invitations row and the card in Mail | none | open question 10 below | GNOME built (2026-12-27; each answered on the VM) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid | unverified |
 | Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key | unverified |
@@ -371,7 +372,8 @@ Plasma's sources, and Apple's pages; links at the end.
    (Ubuntu adds Ctrl+Alt+T). Recommend: check on the Fedora GNOME and Plasma lab VMs.
 9. **GNOME Calendar's Ctrl+S** for Save in its editor is in DESIGN.md but not in its shortcuts dialog. Recommend:
    keep Ctrl+S and Ctrl+Return in both of Cera's forms regardless.
-10. **Accept, Maybe, Decline** have no keys; invitations are answered through Go To and the popover. Recommend:
+10. **Accept, Maybe, Decline** have no keys; invitations are answered through Go To (the event's "›" list, and the
+    commands with an invitation selected), the popover, the Invitations row and the card in Mail. Recommend:
     leave them so until use shows they are frequent.
 
 ## Sources

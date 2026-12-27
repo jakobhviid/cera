@@ -2,7 +2,8 @@
 //! title and place; All Day, Starts and Ends, the time zone where the event's differs from this computer's (or the
 //! person asks); Repeat in Proton's choices, a rule of its own kept as Custom; the calendar, among the account's that
 //! can be written; notifications, the calendar's own or the event's (each "10 minutes before", by notification or
-//! email); the attendees, read only in this part; notes; Delete Event at its foot. Save (Ctrl+S, Ctrl+Return) makes
+//! email); the attendees as tokens completed from the account's contacts, each with their answer, added and
+//! removed there; notes; Delete Event at its foot. Save (Ctrl+S, Ctrl+Return) makes
 //! the change through the core, asking first as any change does; Escape or Cancel leaves the event as it was.
 //!
 //! The times are edited with [`WhenEditor`], which the popover uses too: dates from a calendar, times typed as people
@@ -14,13 +15,13 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::editing::{self, ALL_DAY_REMINDERS, Repeat, TIMED_REMINDERS, parse_clock, reminder_words};
 use cera_calendar::recurrence::When as Times;
-use cera_core::calendar::{EventFields, Reminder};
+use cera_core::calendar::{EventFields, Invitee, Reminder};
 use gtk::glib;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use super::views::{clock, title_of};
-use super::{CalendarWindow, Item, edit};
+use super::{CalendarWindow, Item, answers, edit};
 use crate::tasks;
 
 type Changed = Rc<RefCell<Option<Rc<dyn Fn(&Times)>>>>;
@@ -271,6 +272,16 @@ impl WhenEditor {
     }
 }
 
+/// The attendees the token field holds, each kept as the event had them (optional, their answer) when they were
+/// invited before, else a new required one.
+fn invitees_of(field: &crate::composer::recipients::Recipients, before: &[Invitee]) -> Vec<Invitee> {
+    field
+        .addresses()
+        .into_iter()
+        .map(|email| before.iter().find(|invitee| invitee.email.eq_ignore_ascii_case(&email)).cloned().unwrap_or_else(|| Invitee::new(email)))
+        .collect()
+}
+
 /// The zones a form offers: those Proton keeps (`cera_calendar::zones`), by name.
 fn zones() -> Vec<String> {
     let mut names: Vec<String> = jiff::tz::db()
@@ -338,14 +349,31 @@ pub fn show(window: &CalendarWindow, item: &Item) {
     let Some(open) = edit::account(window, &item.user_id) else { return };
     let target = edit::target(item);
     let (window, item) = (window.clone(), item.clone());
-    tasks::run(async move { open.read_target(&target).await }, move |read| match read {
-        Ok(fields) => build(&window, &item, fields),
-        Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
-    });
+    tasks::run(
+        async move {
+            let fields = open.read_target(&target).await?;
+            // The account's contacts, for completing attendees; a form without them still opens.
+            let suggestions = open.recipient_suggestions().await.unwrap_or_default();
+            Ok::<_, cera_core::mail::MailError>((fields, suggestions))
+        },
+        move |read| match read {
+            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions),
+            Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
+        },
+    );
 }
 
-fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
+fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>) {
     let original = fields.clone();
+    // The attendees' names, from the event as the calendar shows it.
+    let attendee_names: std::collections::HashMap<String, String> = item
+        .occurrence
+        .attendees
+        .iter()
+        .filter_map(|attendee| Some((attendee.person.email.to_lowercase(), attendee.person.name.clone()?)))
+        .filter(|(email, name)| !name.eq_ignore_ascii_case(email))
+        .collect();
+    let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.name.clone().unwrap_or_else(|| organizer.email.clone()));
     let times: Times = fields.when.clone().into();
     let person = window.zone_of();
     let own = match &times {
@@ -473,23 +501,33 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
     }
     page.add(&notifications);
 
-    // The attendees, read only for now.
-    if !fields.attendees.is_empty() {
-        let attendees = adw::PreferencesGroup::builder()
-            .title("Attendees")
-            .description("Each is sent the change by mail. Inviting and removing attendees comes in a later version.")
-            .build();
-        for invitee in &fields.attendees {
-            let answer = match invitee.answer {
-                Some(cera_core::invitations::Answer::Yes) => "Going",
-                Some(cera_core::invitations::Answer::Maybe) => "Maybe",
-                Some(cera_core::invitations::Answer::No) => "Not going",
-                None => "Not answered",
-            };
-            attendees.add(&adw::ActionRow::builder().title(glib::markup_escape_text(&invitee.email)).subtitle(answer).build());
-        }
-        page.add(&attendees);
+    // The attendees as tokens, completed from the account's contacts as the composer's recipients are (DESIGN.md,
+    // rule 6), each saying their answer; saving mails each what the change makes, asking first.
+    let attendees_group = adw::PreferencesGroup::builder()
+        .title("Attendees")
+        .description("Each is sent the invitation, update or cancellation by mail when the event is saved")
+        .build();
+    let known: Vec<(cera_core::recipients::Address, String)> = fields
+        .attendees
+        .iter()
+        .map(|invitee| {
+            let name = attendee_names.get(&invitee.email.to_lowercase()).cloned().unwrap_or_default();
+            let words = answers::answer_words(invitee.answer).to_owned();
+            (cera_core::recipients::Address { name, email: invitee.email.clone() }, if invitee.optional { format!("{words}, optional") } else { words })
+        })
+        .collect();
+    let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
+    attendees.set_suggestions(Rc::new(suggestions));
+    let attendees_box = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
+    attendees_box.append(attendees.widget());
+    let attendees_frame = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
+    let attendees_row = gtk::ListBoxRow::builder().child(&attendees_box).activatable(false).build();
+    attendees_frame.append(&attendees_row);
+    attendees_group.add(&attendees_frame);
+    if let Some(organizer) = &organizer {
+        attendees_group.set_header_suffix(Some(&gtk::Label::builder().label(format!("Organised by {organizer}")).css_classes(["dimmed", "caption"]).build()));
     }
+    page.add(&attendees_group);
 
     let notes_group = adw::PreferencesGroup::builder().title("Notes").build();
     let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).bottom_margin(8).left_margin(8).right_margin(8).build();
@@ -512,7 +550,8 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&page));
-    let dialog = adw::Dialog::builder().title(title_of(item)).content_width(520).content_height(720).child(&toolbar).build();
+    let heading = if fields.title.trim().is_empty() { title_of(item) } else { fields.title.trim().to_owned() };
+    let dialog = adw::Dialog::builder().title(heading).content_width(520).content_height(720).child(&toolbar).build();
     window.set_editing(true);
     {
         let window = window.clone();
@@ -532,9 +571,10 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
         });
     }
     let saving = {
-        let (window, item, dialog, editor, rows) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows));
+        let (window, item, dialog, editor, rows, attendees) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows), attendees.clone());
         let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
         Rc::new(move || {
+            attendees.finish();
             let buffer = notes.buffer();
             let reminders = (!defaults.is_active()).then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
             let chosen = repeats.get(repeat.selected() as usize).cloned().unwrap_or(Repeat::Never);
@@ -545,7 +585,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
                 when: editor.when().into(),
                 repeat: chosen.rule(),
                 reminders,
-                attendees: original.attendees.clone(),
+                attendees: invitees_of(&attendees, &original.attendees),
             };
             let to = calendars.get(calendar.selected() as usize).cloned().filter(|(to, _)| *to != item.calendar.id);
             dialog.close();

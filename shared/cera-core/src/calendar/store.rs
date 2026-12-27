@@ -94,11 +94,36 @@ fn params(values: Vec<Box<dyn ToSql + Send>>) -> Vec<Box<dyn ToSql + Send>> {
     values
 }
 
-/// Whether the ranges fetched for `calendar_id` hold the whole of `from` to `to` (seconds).
-pub(crate) async fn covers(tether: &mut Tether, calendar_id: &str, from: i64, to: i64) -> Result<bool, MailError> {
+/// The parts of `from` to `to` (seconds) the ranges fetched for `calendar_id` do not hold, in order: what must be
+/// asked of Proton, so a range reaching a little past what is kept asks for that little alone.
+pub(crate) async fn missing(tether: &mut Tether, calendar_id: &str, from: i64, to: i64) -> Result<Vec<(i64, i64)>, MailError> {
     tables(tether).await?;
-    let ranges = ranges(tether, calendar_id).await?;
-    Ok(ranges.iter().any(|(start, end)| *start <= from && to <= *end))
+    Ok(gaps(&ranges(tether, calendar_id).await?, from, to))
+}
+
+/// The parts of `from` to `to` that none of `ranges` (in order of their start) holds.
+fn gaps(ranges: &[(i64, i64)], from: i64, to: i64) -> Vec<(i64, i64)> {
+    let mut found = Vec::new();
+    let mut at = from;
+    for &(start, end) in ranges {
+        if end <= at {
+            continue;
+        }
+        if start >= to {
+            break;
+        }
+        if start > at {
+            found.push((at, start));
+        }
+        at = at.max(end);
+        if at >= to {
+            break;
+        }
+    }
+    if at < to {
+        found.push((at, to));
+    }
+    found
 }
 
 async fn ranges(tether: &Tether, calendar_id: &str) -> Result<Vec<(i64, i64)>, MailError> {
@@ -683,4 +708,18 @@ pub(crate) async fn take_refusals(tether: &mut Tether) -> Result<Vec<Value>, Mai
         .await
         .map_err(sdk)?;
     Ok(rows.into_iter().filter_map(|row| serde_json::from_str(&row).ok()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gaps;
+
+    #[test]
+    fn only_what_is_not_kept_is_asked_for() {
+        assert_eq!(gaps(&[], 0, 100), [(0, 100)]);
+        assert_eq!(gaps(&[(0, 100)], 10, 90), Vec::<(i64, i64)>::new());
+        assert_eq!(gaps(&[(0, 100)], 10, 130), [(100, 130)], "a range a little past the kept one asks for the little");
+        assert_eq!(gaps(&[(20, 40), (60, 80)], 0, 100), [(0, 20), (40, 60), (80, 100)]);
+        assert_eq!(gaps(&[(20, 40), (60, 80)], 30, 70), [(40, 60)]);
+    }
 }

@@ -1,5 +1,6 @@
 //! The Calendar window's sidebar (DESIGN.md, "The Calendar window"; `docs/design/gnome.md`, 3.3): the mini month,
-//! its days with events dotted and a click going to the day, then each account's calendars (a heading per account
+//! its days with events dotted and a click going to the day, the Invitations row with its count while any wait,
+//! then each account's calendars (a heading per account
 //! with two or more) grouped as Proton's web calendar groups them, My Calendars, Shared with Me, Subscribed and
 //! Holidays; each row a check in the calendar's colour that shows or hides it (a click, or Space on the row), Ctrl+click
 //! showing only that one. GNOME Calendar's calendar list is a `GtkListBox` with a check per row, as this is.
@@ -27,6 +28,9 @@ pub struct AccountGroup {
 /// What a calendar's row asks: show or hide it, or (`only`) show it alone.
 pub type Toggle = Rc<dyn Fn(&str, &str, bool)>;
 
+/// What choosing the Invitations row does, given the row.
+type Opened = RefCell<Option<Rc<dyn Fn(&gtk::Widget)>>>;
+
 /// What a day or a month chosen in the mini month does.
 type Chosen = RefCell<Option<Rc<dyn Fn(Date)>>>;
 
@@ -46,6 +50,11 @@ struct Inner {
     dates: RefCell<Vec<Date>>,
     shown: RefCell<Option<Date>>,
     calendars: gtk::Box,
+    /// The Invitations row under the mini month, with its count, shown while any wait.
+    invitations: gtk::ListBox,
+    invitations_row: gtk::ListBoxRow,
+    invitations_count: gtk::Label,
+    on_invitations: Opened,
     /// The calendar whose row last asked for a change, which keeps the focus as the list is drawn again (so Space
     /// toggles it again), with its row.
     focused: Rc<RefCell<Option<String>>>,
@@ -93,9 +102,19 @@ impl Sidebar {
             })
             .collect();
         let calendars = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(12).margin_bottom(12).build();
+        // Invitations, as GNOME's sidebars put a row with its count (DESIGN.md, "The Calendar window").
+        let invitations_count = gtk::Label::builder().css_classes(["dimmed", "numeric"]).build();
+        let invitations_line = gtk::Box::builder().spacing(8).build();
+        invitations_line.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
+        invitations_line.append(&gtk::Label::builder().label("Invitations").xalign(0.0).hexpand(true).build());
+        invitations_line.append(&invitations_count);
+        let invitations_row = gtk::ListBoxRow::builder().child(&invitations_line).activatable(true).build();
+        let invitations = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).margin_top(6).visible(false).build();
+        invitations.append(&invitations_row);
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).build();
         column.append(&bar);
         column.append(&grid);
+        column.append(&invitations);
         column.append(&calendars);
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&column).build();
         let this = Self(Rc::new(Inner {
@@ -107,6 +126,10 @@ impl Sidebar {
             dates: RefCell::default(),
             shown: RefCell::default(),
             calendars,
+            invitations,
+            invitations_row,
+            invitations_count,
+            on_invitations: RefCell::default(),
             focused: Rc::default(),
             on_day: RefCell::default(),
             on_month: RefCell::default(),
@@ -133,7 +156,31 @@ impl Sidebar {
                 }
             });
         }
+        {
+            let weak = Rc::downgrade(&this.0);
+            this.0.invitations.connect_row_activated(move |_, row| {
+                let Some(inner) = weak.upgrade() else { return };
+                let opened = inner.on_invitations.borrow().clone();
+                if let Some(opened) = opened {
+                    opened(row.upcast_ref());
+                }
+            });
+        }
         this
+    }
+
+    /// What the Invitations row does when chosen, given the row to point at.
+    pub fn on_invitations(&self, opened: impl Fn(&gtk::Widget) + 'static) {
+        self.0.on_invitations.replace(Some(Rc::new(opened)));
+    }
+
+    /// Shows the Invitations row with `count`, or hides it when none wait.
+    pub fn set_invitations(&self, count: usize) {
+        let inner = &self.0;
+        inner.invitations.set_visible(count > 0);
+        inner.invitations_count.set_label(&count.to_string());
+        let spoken = if count == 1 { "Invitations, 1 waiting".to_owned() } else { format!("Invitations, {count} waiting") };
+        inner.invitations_row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     }
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {

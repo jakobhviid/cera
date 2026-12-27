@@ -448,15 +448,16 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     page
 }
 
-/// Calendar: Proton's Show Week Numbers (each account's own), and Cera's own Show and Hide Calendars on Every
-/// Device, off by default (the maintainer's decision, 2026-12-27).
+/// Calendar: Proton's Show Week Numbers (each account's own), Cera's own Show Declined Events (off), and Cera's own
+/// Show and Hide Calendars on Every Device, off by default (the maintainer's decision, 2026-12-27).
 fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
+    let view = adw::PreferencesGroup::builder().title(VIEW).build();
     if !accounts.is_empty() {
-        let view = adw::PreferencesGroup::builder().title(VIEW).build();
         add_proton(&view, mail, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
-        page.add(&view);
     }
+    view.add(&own_switch(SettingId::ShowDeclined, |kept| kept.show_declined, |kept, on| kept.show_declined = on));
+    page.add(&view);
     let calendars = adw::PreferencesGroup::builder().title(CALENDARS).build();
     calendars.add(&own_switch(SettingId::CalendarsOnEveryDevice, |kept| kept.calendars_on_every_device, |kept, on| {
         kept.calendars_on_every_device = on;

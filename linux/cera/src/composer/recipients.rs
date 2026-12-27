@@ -54,6 +54,9 @@ struct Inner {
     /// The composer's recipient fields, this one among them (`Recipients::join`): where a token dragged moves, and
     /// what its menu's Move to offers.
     family: RefCell<Family>,
+    /// An event's attendees rather than a message's recipients (`Recipients::attendees`): each token says the
+    /// attendee's answer, by address in lower case, in place of how mail to it goes; one not listed is new.
+    answers: RefCell<Option<std::collections::HashMap<String, String>>>,
 }
 
 type Family = Rc<RefCell<Vec<Weak<Inner>>>>;
@@ -141,6 +144,7 @@ impl Recipients {
             changed: RefCell::default(),
             setting: Cell::new(false),
             family: RefCell::default(),
+            answers: RefCell::default(),
         });
         let this = Self { inner };
         this.follow();
@@ -150,6 +154,20 @@ impl Recipients {
 
     pub fn widget(&self) -> &gtk::Widget {
         self.inner.root.upcast_ref()
+    }
+
+    /// An event's attendees as tokens (DESIGN.md, rule 6: a form's several people are a token field completed by the
+    /// same engine as the composer's recipients): `attendees` each with the words of their answer, as the event
+    /// holds them; a token added says it is invited when the event is saved.
+    pub fn attendees(name: &str, attendees: &[(Address, String)]) -> Self {
+        let this = Self::new(Field::To, name);
+        this.inner.entry.set_placeholder_text(Some("Add people by name or address"));
+        let answers = attendees.iter().map(|(address, answer)| (address.email.to_lowercase(), answer.clone())).collect();
+        this.inner.answers.replace(Some(answers));
+        for (address, _) in attendees {
+            this.insert(Wanted::Person(address.clone()), Protection::NotChecked, Vec::new());
+        }
+        this
     }
 
     /// Makes `fields` one composer's: a token dragged between them moves, and each token's menu offers the others.
@@ -233,7 +251,7 @@ impl Recipients {
                 if let Token::Group { members, .. } = token {
                     one.members = members.clone();
                 }
-                show_token(&one.widget, &one.wanted, &one.protection, &one.members);
+                show_token(&one.widget, &one.wanted, &one.protection, &one.members, self.note(&one.wanted).as_deref());
             }
         }
     }
@@ -558,11 +576,22 @@ impl Recipients {
         let inner = &self.inner;
         let widget = gtk::Box::builder().spacing(4).focusable(true).valign(gtk::Align::Center).build();
         widget.add_css_class("cera-token");
-        show_token(&widget, &wanted, &protection, &members);
+        show_token(&widget, &wanted, &protection, &members, self.note(&wanted).as_deref());
         let after = inner.entry.prev_sibling();
         inner.root.insert_child_after(&widget, after.as_ref());
         inner.tokens.borrow_mut().push(Shown { wanted, protection, members, widget: widget.clone() });
         self.follow_token(&widget);
+    }
+
+    /// What an attendee's token says of them: their answer, or that they are invited on saving; none for a message's
+    /// recipient.
+    fn note(&self, wanted: &Wanted) -> Option<String> {
+        let answers = self.inner.answers.borrow();
+        let answers = answers.as_ref()?;
+        Some(match wanted {
+            Wanted::Person(address) => answers.get(&address.email.to_lowercase()).cloned().unwrap_or_else(|| "Invited when saved".to_owned()),
+            Wanted::Group { .. } => "Each invited when saved".to_owned(),
+        })
     }
 
     fn index_of(&self, widget: &gtk::Box) -> Option<usize> {
@@ -794,7 +823,7 @@ impl Recipients {
                 let shown = &tokens[at];
                 let copy = gtk::Box::builder().spacing(4).build();
                 copy.add_css_class("cera-token");
-                show_token(&copy, &shown.wanted, &shown.protection, &shown.members);
+                show_token(&copy, &shown.wanted, &shown.protection, &shown.members, this.note(&shown.wanted).as_deref());
                 gtk::DragIcon::for_drag(drag).set_child(Some(&copy));
             }
             token.add_css_class("dragged");
@@ -922,9 +951,26 @@ fn split_last(text: &str) -> Option<(&str, &str)> {
 
 /// A token as it shows: the lock, the warning or the error at its start, or a spinner while being checked; the name
 /// (or the address); dimmed while being checked or not checked; the address and how mail to it goes in its tooltip.
-fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person]) {
+fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person], note: Option<&str>) {
     while let Some(child) = widget.first_child() {
         widget.remove(&child);
+    }
+    // An event's attendee: their name and answer, mail's protection not asked for.
+    if let Some(note) = note {
+        let (title, detail) = match wanted {
+            Wanted::Person(address) if address.name.is_empty() => (address.email.clone(), address.email.clone()),
+            Wanted::Person(address) => (address.name.clone(), written(address)),
+            Wanted::Group { name, members, .. } => (format!("{name} ({})", members.len()), members.iter().map(written).collect::<Vec<_>>().join("\n")),
+        };
+        widget.append(&gtk::Label::builder().label(&title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(32).build());
+        let answer = gtk::Label::builder().label(note).css_classes(["dimmed", "caption"]).build();
+        widget.append(&answer);
+        widget.set_tooltip_text(Some(&format!("{detail}\n{note}")));
+        for name in ["waiting", "invalid"] {
+            widget.remove_css_class(name);
+        }
+        widget.update_property(&[gtk::accessible::Property::Label(&format!("{title}, {note}"))]);
+        return;
     }
     let icon = match protection {
         Protection::EndToEnd { .. } | Protection::PasswordProtected => Some(("channel-secure-symbolic", "lock")),

@@ -59,6 +59,8 @@ pub const STYLE: &str = "
 .cera-event label { font-size: 0.9em; }
 .cera-event .cera-event-time { font-size: 0.8em; opacity: 0.8; }
 .cera-event.cancelled label.cera-event-title { text-decoration: line-through; }
+.cera-event.declined { opacity: 0.5; }
+.cera-event.declined label.cera-event-title { text-decoration: line-through; }
 .cera-more { padding: 0 4px; min-height: 0; font-size: 0.85em; font-weight: normal; }
 .cera-day-number { padding: 0 6px; min-height: 0; min-width: 0; font-weight: normal; }
 .cera-day-number.today { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; }
