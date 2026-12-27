@@ -902,7 +902,8 @@ dragging mail in.
   Meet and links the core recognises.
 - **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
   it"). Add Proton Meet Link, in the form under title and place and in the popover of an event the person organizes,
-  makes the meeting at once, as the person asked for it, and puts its link into the event; the form then shows the
+  makes the meeting at once, as the person asked for it (from the popover with the change itself, after "Send Update?"
+  where invitees are told, so a question cancelled makes none), and puts its link into the event; the form then shows the
   link ("Proton Meet", the link without its password) with Join Meeting, Copy Link and Remove Meet Link, and the
   popover Join and Remove Meet Link. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
   first invitees (in the form, a placeholder's Add Details… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet

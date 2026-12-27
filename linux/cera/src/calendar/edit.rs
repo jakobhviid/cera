@@ -191,6 +191,13 @@ pub fn change_then_with_meet(
     change_with(window, item, ("Change", said), new_rule, change, after, add_meet);
 }
 
+/// Adds a new Proton Meet link to `item`'s event (the popover's Add Proton Meet Link): the meeting made once the
+/// person has answered the change's question, named for the event's title as it is then, and saved with it, so a
+/// question cancelled leaves no meeting at Proton.
+pub fn add_meet_link(window: &CalendarWindow, item: &Item) {
+    change_with(window, item, ("Add Meet Link", "Added a Proton Meet link".to_owned()), false, |_| {}, |_| {}, true);
+}
+
 fn change_with(
     window: &CalendarWindow,
     item: &Item,
@@ -223,7 +230,12 @@ fn change_with(
                 let before = fields.clone();
                 change(&mut fields);
                 // What the change mails decides what is asked: nothing for a change nobody needs to hear.
-                let asking = Asking { mailing: Some(mailing(&before, &fields)), ..asking };
+                // A link made after the question is a change the invitees hear of, as any other link added.
+                let mut told = fields.clone();
+                if add_meet && told.conference.is_none() {
+                    told.conference = Some(cera_core::calendar::Conference::proton_meet("", "", ""));
+                }
+                let asking = Asking { mailing: Some(mailing(&before, &told)), ..asking };
                 // The title as the change leaves it, which the alert names.
                 let named = if fields.title.trim().is_empty() { title.clone() } else { fields.title.trim().to_owned() };
                 let asked = question(asking, &named);

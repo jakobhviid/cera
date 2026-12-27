@@ -232,20 +232,9 @@ pub fn turn_off_automatic(window: &CalendarWindow, open: Arc<OpenAccount>) {
     });
 }
 
-/// Adds a new Proton Meet link to `item`'s event from its popover: the meeting made, then the change saved as any
-/// change is, asking first where the event repeats or has attendees.
+/// Adds a new Proton Meet link to `item`'s event from its popover, made with the change (`edit::add_meet_link`).
 pub fn add_to(window: &CalendarWindow, item: &Item) {
-    let Some(open) = edit::account(window, &item.user_id) else { return };
-    let (calendar, title) = (item.calendar.id.clone(), super::views::title_of(item));
-    let (window, item) = (window.clone(), item.clone());
-    window.toast("Adding a Proton Meet link…");
-    tasks::run(async move { open.create_meet_link(&calendar, &title).await }, move |made| match made {
-        Ok(conference) => {
-            let said = format!("Added a Proton Meet link to “{}”", super::views::title_of(&item));
-            edit::change(&window, &item, "Add Meet Link", said, false, move |fields| fields.conference = Some(conference));
-        }
-        Err(problem) => window.toast(&format!("The Proton Meet link could not be made: {problem}")),
-    });
+    edit::add_meet_link(window, item);
 }
 
 /// Takes the conference out of `item`'s event from its popover; Proton deletes its meeting itself.
