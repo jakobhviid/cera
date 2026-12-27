@@ -140,13 +140,13 @@ async fn an_unchecked_lookalike_is_told_with_nothing_asked() {
     let real = account.sender_picture(row_from(&rows, "service@paypal.com"), false).await.expect("a picture").expect("the message is kept");
     assert!(real.verified());
 
-    let before = fake.requests("GET", "").await.len();
+    let before = fake.settled_count().await;
     let fake_one = account.sender_picture(row_from(&rows, "service@paypa1.com"), false).await.expect("a picture").expect("the message is kept");
     assert_eq!(fake_one.source, Source::Initials);
     let found = fake_one.lookalike.expect("a lookalike");
     assert_eq!(found.like, "paypal.com");
     assert_eq!(found.how, cera_core::senders::Likeness::Letters);
-    assert_eq!(fake.requests("GET", "").await.len(), before, "nothing asked for an unchecked sender");
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "nothing asked for an unchecked sender");
 }
 
 /// Show Sender Images turned off at Proton takes Proton's logo away at once, though its answer was kept, and asks

@@ -266,6 +266,22 @@ impl FakeProton {
             .filter(|request| request.method.as_str() == method && request.url.path().ends_with(path))
             .collect()
     }
+
+    /// How many requests the fake has had, once the SDK's own background work (its action queue's
+    /// `prefetch_message` after a list) has settled: a count to compare with after a step that must ask nothing.
+    pub async fn settled_count(&self) -> usize {
+        let count = || async { self.server().received_requests().await.expect("requests are recorded").len() };
+        let mut before = count().await;
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let now = count().await;
+            if now == before {
+                break;
+            }
+            before = now;
+        }
+        before
+    }
 }
 
 /// The connection to the fake Proton, which a test can cut to play a person going offline, and mend again.
