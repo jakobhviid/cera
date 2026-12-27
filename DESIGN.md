@@ -472,7 +472,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   A token dragged to another field of the composer moves there, its state kept (with Ctrl held at the drop it is
   copied, GNOME's copy key); dragged to another composer it is copied, being another container; dropped back on its
   own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
-  GNOME's accent outline, and the token dragged stays faint where it was; a Cc or Bcc folded away opens when a token
+  GNOME's accent outline, the token dragged stays faint where it was and a copy of it goes with the pointer; a Cc or Bcc folded away opens when a token
   is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
   from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). Show Contact waits for the Contacts window, and the person popover with
   it. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
@@ -593,7 +593,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   To plain text, Cera asks first when something would be lost, saying what: "Switch to Plain Text?", "The formatting
   is lost, and the 2 pictures in the text are removed." (or "the quoted message becomes plain text" for a quote
   written as HTML), with Cancel and Switch to Plain Text (destructive); with nothing to lose (plain words, the
-  signature) it switches at once. The text becomes what a plain message says: a line per paragraph, a list item
+  signature) it switches at once, and so does a new message with nothing written yet (Proton's "Sent from Proton
+  Mail" with its link is the account's, not the person's), which stays one with nothing written. The text becomes what a plain message says: a line per paragraph, a list item
   after "- " or its number, a quote after "> ", a link's address after its text, the quoted original by its lines
   under Proton's "Original Message" line, still kept as it was; the pictures in the text leave the draft at once, as
   Proton's web app takes them (else Proton would send them as files no one sees). To rich text nothing is asked: the
@@ -608,9 +609,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   opens a new message in a window of its own from the account's default address, its subject "Fw: …" as Proton's
   forward writes it, nothing quoted, and the conversation's newest message (the one Forward would quote) attached as
   a file named by its subject ("Budget for 2027.eml", `message/rfc822`): the message's own headers as Proton keeps
-  them, its body as it was sent (not as cleaned for showing) and its files. The file shows as a chip like any other
-  and is one the message began with, so closing with nothing written throws the message away; nothing goes to
-  Proton until the draft is first saved, and nothing is written to the disk in the clear. A message too large to send
+  them, its body as it was sent (not as cleaned for showing) and its files. The file shows as a chip like any other,
+  "attached when the draft is saved" with no spinner until then, and is one the message began with, so closing with
+  nothing written throws the message away; nothing goes to Proton until the draft is first saved (adding a recipient
+  saves it), it holds no Send, and nothing is written to the disk in the clear. A message too large to send
   attached is refused before anything is fetched, in the attachments' words. A message dragged from the list onto a
   composer waits: the list offers no message as a drag yet (`docs/design/drag-and-drop.md`, sections 3 and 8).
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps

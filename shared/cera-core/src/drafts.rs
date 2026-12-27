@@ -91,6 +91,9 @@ pub struct DraftFile {
     /// Whether it is a public key as Proton attaches one ("publickey - jane@example.com - 0x1A2B3C4D.asc"): the
     /// sender's own when it names the draft's address (`OpenDraft::attaches_public_key`), else a key forwarded.
     pub public_key: bool,
+    /// It waits for the draft's first save, which takes it to Proton (the sender's key, a message forwarded as an
+    /// attachment, before anything is saved): it holds no send, and nothing of it has gone yet.
+    pub until_saved: bool,
 }
 
 impl DraftFile {
@@ -105,11 +108,11 @@ impl DraftFile {
                 .is_some_and(|(named, rest)| named.eq_ignore_ascii_case(address) && rest.starts_with(" - "))
     }
 
-    /// Whether a send must wait for it: waiting its turn or being uploaded. Not the sender's key waiting for the
-    /// draft's first save (the SDK attaches it so, and Cera too): the send saves the draft first, which uploads it,
-    /// and the send waits for that upload.
+    /// Whether a send must wait for it: waiting its turn or being uploaded. Not a file waiting for the draft's first
+    /// save (the SDK attaches the sender's key so, and Cera a message forwarded as an attachment): the send saves the
+    /// draft first, which uploads it, and the send waits for that upload.
     pub fn on_its_way(&self) -> bool {
-        self.state.in_flight() && !(self.public_key && self.state == FileState::Waiting)
+        self.state.in_flight() && !self.until_saved
     }
 }
 
@@ -766,6 +769,7 @@ impl OpenDraft {
                         DraftAttachmentState::Error(error) => FileState::Failed(upload_failure(error)),
                     },
                     inline: file.metadata.disposition == Disposition::Inline,
+                    until_saved: matches!(file.state, DraftAttachmentState::Pending) && (public_key || !self.at_proton()),
                     public_key,
                 }
             })
@@ -854,7 +858,7 @@ mod tests {
     /// Proton's limits: 25 MB in all, the files there counted, and 100 files.
     #[test]
     fn files_fit_within_protons_limits() {
-        let file = |size| DraftFile { id: 1, name: "a".into(), size, mime: String::new(), state: FileState::Uploaded, inline: false, cid: None, public_key: false };
+        let file = |size| DraftFile { id: 1, name: "a".into(), size, mime: String::new(), state: FileState::Uploaded, inline: false, cid: None, public_key: false, until_saved: false };
         let mb = 1024 * 1024;
         assert_eq!(room_for(&[file(20 * mb)], &[("b.pdf".into(), 5 * mb)]), Ok(()));
         assert_eq!(
@@ -878,6 +882,7 @@ mod tests {
             inline: false,
             cid: None,
             public_key,
+            until_saved: false,
         };
         assert!(file("publickey - jane@example.com - 0x1A2B3C4D.asc", true).is_public_key_of("Jane@Example.com"));
         assert!(!file("publickey - jane@example.com - 0x1A2B3C4D.asc", true).is_public_key_of("jan@example.com"));

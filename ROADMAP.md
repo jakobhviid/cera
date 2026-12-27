@@ -466,7 +466,9 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 - Tokens dragged between fields built 2026-12-27 (DESIGN.md, "The composer"; `docs/design/drag-and-drop.md`, section
   3): moved to another field of the composer (Ctrl copies), copied to another composer, the field outlined while one
   hovers, "Name <address>" out of Cera, address text dropped from elsewhere as tokens; the token menu's Move to To,
-  Cc or Bcc. Left: a token dropped at a place among the others (it goes last, as a token typed does); Shift to force
+  Cc or Bcc. Checked on the VM with Jane: a token dragged from To to Cc (moved, its lock kept, the field outlined
+  while it hovered), dragged back with Ctrl (copied), Move to Bcc from its menu (Bcc opened), Proton's copy of the
+  draft with the fields so (`cera-dev draft`); the draft deleted. Left: a token dropped at a place among the others (it goes last, as a token typed does); Shift to force
   a move to another composer (it copies, another container, and Proton holds each draft apart); the Mac.
 - Step 5's sending built 2026-12-27 (DESIGN.md, "The composer", Sending and Schedule Send; `cera_core::sending`,
   `linux/cera/src/sending.rs`): Send and Ctrl+Return close the composer at once, the message through the action queue;
@@ -537,7 +539,11 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 - Step 5's Forward as Attachment built 2026-12-27 (DESIGN.md, "The composer"; `cera_core::forwarding`): on the Reply
   button's arrow, the conversation's menu and Go To's commands, a new message with the newest message attached as an
   `.eml` of its own headers, body and files, nothing quoted, waiting in the SDK's encrypted cache for the first
-  save. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK").
+  save. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK"). Checked on the VM with Jane and
+  John: Jane's sent "Cera lab test plain" forwarded as an attachment from the Reply button's arrow ("Fw: …", the
+  `.eml` chip "attached when the draft is saved", nothing quoted), uploaded as `message/rfc822` once John was added,
+  sent, and the file on John's side (in Spam, Proton's filter) the original message whole, read back with its
+  headers and its plain body (`cera-dev files`); a forward closed with nothing written left no draft.
 - Left of Forward as Attachment: a message dragged from the list onto a composer (the list offers no message as a
   drag yet; it comes with dragging messages out, `docs/design/drag-and-drop.md`, section 8); a PGP/MIME message's
   `.eml` is written from its decrypted parts, not the MIME it came as; several messages at once; the Mac.
@@ -546,7 +552,13 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   setting (Format for New Messages in Preferences, Mail, Composing, the web app's `drafttype`), the question naming
   what plain text loses, the pictures in the text taken off, the format saved with the draft and kept across a From
   change. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK"). Paste without formatting
-  needs nothing on GNOME (GTK's text view pastes text alone).
+  needs nothing on GNOME (GTK's text view pastes text alone). Checked on the VM with Jane and John: a rich message
+  with bold switched by the menu and by Ctrl+Shift+T (the question, "The formatting is lost.", Cancel keeping Rich
+  Text), Proton's copy of the draft `TextPlain`, reopened from Drafts as plain text with Plain Text marked, back to
+  rich text with the text kept and the bar as left, back to plain with no question, sent and read on John's side as
+  `TextPlain`; a new message with nothing written switched with no question and gone on closing; Format for New
+  Messages set to Plain Text for Jane (Proton took the web app's `drafttype`), a new message beginning as plain
+  text, and put back to Rich Text.
 - Left of Plain Text and Rich Text: a signature turned to text by a switch is the person's text after it, so From
   swaps it only while it reads as the SDK wrote it (the SDK finds a plain signature by its text, and a rich one by its
   block, which plain text has not); a plain text's own markdown (`*bold*`) is not made formatting going to rich text,

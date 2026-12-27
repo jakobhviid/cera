@@ -65,6 +65,7 @@ async fn a_forward_as_attachment_waits_for_its_save_and_goes_as_a_message() {
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!((files[0].name.as_str(), files[0].mime.as_str()), ("Budget for 2027.eml", "message/rfc822"));
     assert_eq!(files[0].state, FileState::Waiting);
+    assert!(files[0].until_saved && !files[0].on_its_way(), "it waits for the first save and holds no send");
     assert!(!draft.at_proton());
     assert!(fake.requests("POST", "/mail/v4/attachments").await.is_empty(), "nothing asked of Proton before a save");
 

@@ -1540,7 +1540,8 @@ impl Composer {
             return;
         }
         let loss = self.body.document().plain_loss();
-        if !plain || loss.is_none() {
+        // A new message with nothing written loses nothing of the person's (Proton's footer's link is the account's).
+        if !plain || loss.is_none() || self.nothing_written(&self.fields()) {
             self.switch_format(plain);
             return;
         }

@@ -785,10 +785,18 @@ impl Recipients {
             DRAGGED.with(|dragged| dragged.replace(Some(Dragged { from: Rc::downgrade(&this.inner), widget: token, text: text.clone() })));
             Some(gdk::ContentProvider::for_value(&text.to_value()))
         });
-        let token = widget.downgrade();
-        source.connect_drag_begin(move |source, _| {
-            let Some(token) = token.upgrade() else { return };
-            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&token))), 0, 0);
+        let (weak, token) = (self.weak(), widget.downgrade());
+        source.connect_drag_begin(move |_, drag| {
+            let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
+            // The drag's icon is a copy of the token as it shows, while the token itself stays faint where it was.
+            if let Some(at) = this.index_of(&token) {
+                let tokens = this.inner.tokens.borrow();
+                let shown = &tokens[at];
+                let copy = gtk::Box::builder().spacing(4).build();
+                copy.add_css_class("cera-token");
+                show_token(&copy, &shown.wanted, &shown.protection, &shown.members);
+                gtk::DragIcon::for_drag(drag).set_child(Some(&copy));
+            }
             token.add_css_class("dragged");
         });
         let token = widget.downgrade();
