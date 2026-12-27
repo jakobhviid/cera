@@ -288,4 +288,92 @@ mod tests {
         assert_eq!(MarkRead::AfterTwoSeconds.delay(), Some(Duration::from_secs(2)));
         assert_eq!(MarkRead::Manually.delay(), None);
     }
+
+    #[test]
+    fn after_move_pick_handles_each_choice_and_leaving_shape() {
+        let cases = [
+            (5, &[0][..], Some(1), Some(1), None),
+            (5, &[2][..], Some(3), Some(1), None),
+            (5, &[4][..], Some(3), Some(3), None),
+            (6, &[1, 2][..], Some(3), Some(0), None),
+            (6, &[1, 3][..], Some(4), Some(0), None),
+            (3, &[0, 1, 2][..], None, None, None),
+            (5, &[][..], None, None, None),
+        ];
+        for &(count, leaving, next, previous, list) in &cases {
+            assert_eq!(AfterMove::Next.pick(count, leaving), next, "Next, leaving {leaving:?}");
+            assert_eq!(
+                AfterMove::Previous.pick(count, leaving),
+                previous,
+                "Previous, leaving {leaving:?}"
+            );
+            assert_eq!(AfterMove::List.pick(count, leaving), list, "List, leaving {leaving:?}");
+        }
+    }
+
+    #[test]
+    fn from_json_uses_defaults_for_an_empty_file_or_object() {
+        assert_eq!(Preferences::from_json(b""), Preferences::default());
+        assert_eq!(Preferences::from_json(b"{}"), Preferences::default());
+    }
+
+    #[test]
+    fn from_json_ignores_unknown_keys() {
+        assert_eq!(
+            Preferences::from_json(br#"{"futureSetting": true}"#),
+            Preferences::default()
+        );
+        let read = Preferences::from_json(br#"{"newestFirst": false, "futureSetting": true}"#);
+        assert_eq!(read, Preferences { newest_first: false, ..Preferences::default() });
+    }
+
+    #[test]
+    fn from_json_defaults_only_the_setting_with_the_wrong_type() {
+        let read = Preferences::from_json(
+            br#"{
+                "newestFirst": "yes",
+                "afterMove": "previous",
+                "markRead": "manually",
+                "darkBackgrounds": false,
+                "defaultReply": "reply-all",
+                "replyInWindow": true,
+                "askLinks": "always",
+                "calendarsOnEveryDevice": true,
+                "showDeclined": true
+            }"#,
+        );
+        assert_eq!(
+            read,
+            Preferences {
+                newest_first: true,
+                after_move: AfterMove::Previous,
+                mark_read: MarkRead::Manually,
+                dark_backgrounds: false,
+                default_reply: DefaultReply::ReplyAll,
+                reply_in_window: true,
+                ask_links: AskLinks::Always,
+                calendars_on_every_device: true,
+                show_declined: true,
+            }
+        );
+    }
+
+    #[test]
+    fn save_and_load_round_trip_in_a_temporary_folder() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join(FILE);
+        let kept = Preferences {
+            newest_first: false,
+            after_move: AfterMove::List,
+            mark_read: MarkRead::AfterTwoSeconds,
+            dark_backgrounds: false,
+            default_reply: DefaultReply::ReplyAll,
+            reply_in_window: true,
+            ask_links: AskLinks::Always,
+            calendars_on_every_device: true,
+            show_declined: true,
+        };
+        kept.save(&path).expect("save settings");
+        assert_eq!(Preferences::load(&path), kept);
+    }
 }

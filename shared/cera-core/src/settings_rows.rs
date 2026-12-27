@@ -443,4 +443,54 @@ mod tests {
         assert_eq!(each(&[("Work", "On")]), "On for Work");
         assert_eq!(each(&[]), "");
     }
+
+    #[test]
+    fn setting_ids_round_trip_through_keys_and_go_to_rows() {
+        for &id in SettingId::ALL {
+            assert_eq!(SettingId::parse(id.key()), Some(id), "{id:?}");
+            let row = SettingRow::of(id).goto_row();
+            assert_eq!(of_row(&row.id), Some(id), "{id:?}");
+        }
+        assert_eq!(SettingId::parse("not-a-setting"), None);
+    }
+
+    #[test]
+    fn every_setting_has_a_title_keywords_and_a_unique_title() {
+        let mut titles = Vec::new();
+        for &id in SettingId::ALL {
+            let row = SettingRow::of(id);
+            assert!(!row.title.is_empty(), "{id:?}");
+            assert!(row.keywords().next().is_some(), "{id:?}");
+            titles.push(row.title);
+        }
+        let count = titles.len();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), count, "two settings share a title");
+    }
+
+    #[test]
+    fn per_account_describes_one_two_and_three_accounts() {
+        let each = |values: &[(&str, &str)]| {
+            per_account(
+                &values
+                    .iter()
+                    .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(each(&[("Work", "On")]), "On for Work");
+        assert_eq!(
+            each(&[("Work", "On"), ("Private", "On")]),
+            "On for every account"
+        );
+        assert_eq!(
+            each(&[("Work", "On"), ("Private", "Off")]),
+            "On for Work, off for Private"
+        );
+        assert_eq!(
+            each(&[("Work", "On"), ("Private", "On"), ("Personal", "Off")]),
+            "On for Work, on for Private, off for Personal"
+        );
+    }
 }
