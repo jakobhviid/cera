@@ -89,7 +89,7 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
 `gcc-c++`, `cmake`, `perl`, `sqlite-devel` and `openssl-devel` (the SDK's SQLite is built as SQLCipher, on the
 system's libcrypto), and for the window `gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. The window runs
-on Erebus's GNOME VM (`lab/gnome-vm/`, the `lab-desktop-vm` skill), since this machine has no desktop or Secret
+on Erebus's GNOME VMs (`lab/gnome-vm/`, the `lab-desktop-vm` skill), since this machine has no desktop or Secret
 Service. A global cargo linker the toolbox lacks is overridden with
 the environment, as in Vox Nubis:
 
@@ -141,7 +141,8 @@ code that leans on one (`ApiConfig::default`) passes the first and breaks the re
 Start with ROADMAP.md, "Where things stand, and what is next": what is built, and the next steps in order. Then:
 - **Run the app** on Erebus's GNOME VM with the `lab-desktop-vm` skill (`lab/gnome-vm/`: `deploy.sh`, then
   `run-in-session.sh -d /opt/cera/cera`, `shot.sh`, `input.sh`). Build first (`cargo build -p cera`): the gate's
-  clippy and tests leave no binary. Stop the VM when done (`incus stop --project lab ind-cera-gnome-1`).
+  clippy and tests leave no binary. There are several VMs, one agent on each: take a lock first (`lock.sh take NAME`),
+  and release it when done, leaving the VM running; a timer stops a VM free for 2 hours.
 - **Drive the core with no window** with `cera-dev` (`./target/debug/cera-dev`, `--help`), on the lab accounts' kept
   sessions ("Jane Doe", "John Smith"). Never `sign-out` them; mask their addresses in anything written down.
 - **Release** with the `release` skill (`ci/release.sh build`, then `publish BUILD beta`).

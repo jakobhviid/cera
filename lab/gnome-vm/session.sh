@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start a headless GNOME Shell for tester with one virtual monitor, and unlock its keyring (Vox Nubis's
-# lab/gnome-vm/session.sh). Idempotent: restarts the shell.
+# lab/gnome-vm/session.sh). Idempotent: restarts the shell. Starts the VM first if it is stopped (by reap.sh's
+# timeout, or its last holder), keeping its disk and its sign-ins.
 #
 #   lab/gnome-vm/session.sh [WIDTHxHEIGHT]      (default 1280x800)
 #   logs:  lab/gnome-vm/run-in-session.sh journalctl --user -u gnome-headless
@@ -8,7 +9,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/common.sh"
 size=${1:-1280x800}
+if [ "$(state "$P" "$VM")" = STOPPED ]; then
+  step "starting $VM (it was stopped; its disk and sign-ins are kept)"
+  inc start --project "$P" "$VM" </dev/null
+  wait_for "$P" "$VM" "the VM agent" true
+fi
 uid=$(vm id -u "$TESTER")
+wait_for "$P" "$VM" "user@$uid.service" systemctl is-active -q "user@$uid.service"
+wait_for "$P" "$VM" "tester's session bus" test -S "/run/user/$uid/bus"
 is() { vm /usr/local/bin/in-session "$@"; }
 
 step "session settings (no lock, no blanking, no animations, no hot corner, no welcome dialog)"

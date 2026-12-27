@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Delete the VM (GNOME_VM, default ind-cera-gnome-1). Touches nothing else.
+# Delete the lock holder's VM (GNOME_VM names it). Touches nothing else.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/common.sh"

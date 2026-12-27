@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 10 minutes, stop Cera's GNOME lab VMs that nobody holds
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

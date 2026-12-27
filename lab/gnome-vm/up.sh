@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Launch Cera's VM on Erebus (Vox Nubis's lab/gnome-vm/up.sh, scaled to one VM): Fedora 44 with a minimal GNOME
+# Launch Cera's VM on Erebus (Vox Nubis's lab/gnome-vm/up.sh, scaled down): Fedora 44 with a minimal GNOME
 # (the shell, the portals, the keyring), GTK 4, libadwaita and WebKitGTK 6 for a build to run, and an unprivileged
 # user `tester` with linger. A warm VM (with its fresh snapshot) is restored to it in seconds; --fresh, or no
 # snapshot, builds it (a few minutes).
 #
-#   lab/gnome-vm/up.sh [--fresh]
+#   lab/gnome-vm/up.sh [--fresh]      on the VM the lock's holder has (CERA_VM_HOLDER); GNOME_VM=ind-cera-gnome-2 names it
 #
 # Next: lab/gnome-vm/session.sh starts the headless GNOME Shell.
 set -euo pipefail

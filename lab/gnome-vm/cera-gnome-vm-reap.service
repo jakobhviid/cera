@@ -1,0 +1,10 @@
+[Unit]
+Description=Stop Cera's GNOME lab VMs that nobody holds (lab/gnome-vm/reap.sh)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/cera-gnome-vm/reap.sh
+Environment=EREBUS_DIR=%h/developer/Private/erebus
+StandardOutput=append:%h/.local/state/cera-gnome-vm/reap.log
+StandardError=append:%h/.local/state/cera-gnome-vm/reap.log
+TimeoutStartSec=15min

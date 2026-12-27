@@ -1,6 +1,6 @@
 ---
 name: lab-desktop-vm
-description: Use to run and look at Cera's GNOME app on a real desktop (its windows, signing in through Proton's page, the keyring) or to take screenshots. One Fedora 44 VM with a headless GNOME 50 session on the Erebus Incus host (lab/gnome-vm/), adapted from Vox Nubis's skill of the same name; covers bringing it up, putting a build in, signing the lab accounts in, driving the window and looking at it.
+description: Use to run and look at Cera's GNOME app on a real desktop (its windows, signing in through Proton's page, the keyring) or to take screenshots. Several Fedora 44 VMs with a headless GNOME 50 session on the Erebus Incus host (lab/gnome-vm/), adapted from Vox Nubis's skill of the same name; covers bringing it up, putting a build in, signing the lab accounts in, driving the window and looking at it.
 ---
 
 # Cera's GNOME VM
@@ -10,31 +10,55 @@ its `bin/incus` wrapper only (the scripts do), and check access with
 `../erebus/bin/incus info </dev/null | grep auth:` (it prints `auth: trusted`). The scripts are bash: never source
 `lib/erebus.sh` from zsh.
 
-What you get: `ind-cera-gnome-1` in project `lab`, Fedora 44 with GNOME Shell 50, the portals (Nautilus for the file
+What you get: `ind-cera-gnome-1`, `-2` and `-3` in project `lab` (several agents can check at once, one per VM), each Fedora 44 with GNOME Shell 50, the portals (Nautilus for the file
 chooser, which xdg-desktop-portal-gnome hands to it), GNOME Keyring, GTK 4,
-libadwaita, WebKitGTK 6 and libspelling (the composer's spelling), the user `tester` with linger. 2 vCPU and 4 GiB: Erebus is shared (Vox Nubis's VMs hold
-most of its memory), so keep to this one VM and stop it when a long break comes (`incus stop`).
+libadwaita, WebKitGTK 6 and libspelling (the composer's spelling), the user `tester` with linger. Each has 2 vCPU and 4 GiB; Erebus
+(64 GiB) is shared, so take one VM, not two, and leave the others to the next agent. A new VM is made with
+`GNOME_VM=ind-cera-gnome-4 up.sh --fresh` under a lock on it (add the name to `CERA_VMS` in `locklib.sh`).
 
 ## The loop
 
-**Take the VM's lock first, as its own command**, and go on only if it prints TAKEN: one agent on the VM at a time.
-Every script below refuses to run unless `CERA_VM_HOLDER` names the holder, so export it once taken. From a worktree,
-run the main checkout's scripts with your own build (`deploy.sh <your target>/debug/cera`) until your branch has
-`lock.sh`. Release it, and stop the VM, when done; never break another's lock.
+**Take a VM's lock first, as its own command**, and go on only if it prints TAKEN: one agent on a VM at a time. Every
+script below refuses to run unless `CERA_VM_HOLDER` names the holder of a VM, and works on that VM by itself (set
+`GNOME_VM` only to be sure of which). From a worktree, run the main checkout's scripts with your own build
+(`deploy.sh <your target>/debug/cera`) until your branch has `lock.sh`. Release the lock when done; never break
+another's.
 
 ```sh
-lab/gnome-vm/lock.sh take cera-<task>     # TAKEN, or BUSY and the holder: then do other work and try later
+lab/gnome-vm/lock.sh take cera-<task>     # TAKEN by cera-<task> on <vm>, or BUSY and the holders: do other work, try later
+lab/gnome-vm/lock.sh who                  # every VM and its holder
 export CERA_VM_HOLDER=cera-<task>
-lab/gnome-vm/up.sh                 # restore the fresh snapshot (seconds), or build it (about 90 s) the first time
-lab/gnome-vm/session.sh            # the headless shell, the portals, the keyring unlocked
+lab/gnome-vm/session.sh            # starts the VM if it is stopped, then the headless shell, the portals, the keyring unlocked
 toolbox run -c cera cargo build -p cera     # with the linker environment (AGENTS.md)
 lab/gnome-vm/deploy.sh             # the build, stripped, at /opt/cera/cera
 lab/gnome-vm/run-in-session.sh -d /opt/cera/cera
 lab/gnome-vm/shot.sh ~/scratch/cera-vm/shot.png      # then look at it with the Read tool
 lab/gnome-vm/input.sh click 640 571                  # synthetic input (exp/input.sh: click, type, key, combo, scroll)
-lab/gnome-vm/down.sh               # deletes the VM, when it is stale
-lab/gnome-vm/lock.sh release cera-<task>  # when done, after stopping the VM
+lab/gnome-vm/lock.sh release cera-<task>  # when done: the VM stays running and signed in, for the next agent
 ```
+
+`up.sh` (restore the fresh snapshot) and `down.sh` (delete the VM) are rare: `up.sh` signs the VM out (see Traps), so
+use it only for a clean check or the first time.
+
+## Several VMs, the lock and the timeout
+
+- **One lock per VM**, a directory under `/tmp` named for the VM (`/tmp/cera-gnome-vm-lock` is `ind-cera-gnome-1`'s,
+  as before; the others add `-<vm>`). `lock.sh take NAME` takes the first free VM, `take NAME <vm>` a given one,
+  `release NAME` gives back whichever you hold (and says so; it does not stop the VM), `who` lists every VM and its
+  holder, with a STALE mark past 4 hours. `lab/gnome-vm/locklib.sh` holds the list (`CERA_VMS`).
+- **Release and leave it running** unless you know no one will need the VM for hours: a start takes real time, and
+  the VM costs little. Do not `incus stop` it yourself otherwise.
+- **The timeout is a timer on the workstation** (`reap.sh`, every 10 minutes, a user systemd timer, no root). It stops
+  a RUNNING Cera VM that has had no lock holder for 2 hours, counted from its last release (or from when the timer
+  first saw it free), and logs a lock held for more than 4 hours as stale; it never breaks one, so release yours.
+  The log is `~/.local/state/cera-gnome-vm/reap.log`. A stopped VM keeps its disk and its sign-ins: `session.sh`
+  starts it again.
+- **Install or update the timer** on the workstation with `lab/gnome-vm/install-timer.sh` (it copies `reap.sh` and
+  `locklib.sh` to `~/.local/share/cera-gnome-vm/` and enables `cera-gnome-vm-reap.timer`; run it again after either
+  changes). Check it with `systemctl --user list-timers cera-gnome-vm-reap.timer` and
+  `lab/gnome-vm/reap.sh --dry-run` (it says what it would stop).
+- The VMs 2 and up carry `user.keep=true`, so no one's `up.sh` sweeps them for their 72-hour expiry and loses their
+  sign-ins.
 
 Look after each action, again about 40 s later (the event loop's interval), then do the reverse action so the lab
 accounts end as they began.
@@ -51,13 +75,16 @@ There is no browser in the VM: up.sh makes a handler that writes every address t
 (`run-in-session.sh sh -c 'tail -1 ~/opened-uris'`), and open it in the Paseo browser, where the lab accounts have
 web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The window then shows the account.
 
+**Sign both lab accounts in once on each VM**, and keep them signed in (the restore of `up.sh` is what signs a VM out).
+Never copy session files between VMs: a refresh token is single-use, so a copy would sign one of the two out. Never
+Sign Out of a lab account.
+
 ## Traps
 
 - **A restore signs the VM out:** the fresh snapshot has an empty keyring and no stores, so after `up.sh` the app
   needs a new sign-in, and the VM's previous session stays at Proton (it ends after 60 days unused). Keep the VM
-  signed in between checks: the everyday loop is `session.sh` (if the shell is not up), `deploy.sh` and a restart of
-  the app; `up.sh` only for a clean check. Between rounds the VM is stopped (`../erebus/bin/incus stop --project lab
-  ind-cera-gnome-1`) and started again with `incus start` and `session.sh`, which keep its disk and its sign-ins.
+  signed in between checks: the everyday loop is `session.sh` (which starts a stopped VM), `deploy.sh` and a restart
+  of the app; `up.sh` only for a clean check. A stopped VM keeps its disk and its sign-ins.
 - **The VM's GPU has no 3D** (virtio-gpu without virgl): WebKit's GPU path paints message bodies blank there, as on
   some real machines. Cera draws bodies on the CPU by default; the log says so ("message bodies are drawn on the
   CPU"). CERA_WEBKIT_GPU=off is the same as unset. To force the GPU for a check, run the app with

@@ -1,23 +1,67 @@
 #!/usr/bin/env bash
-# The GNOME lab VM's lock: one agent on the VM at a time, as the macOS VMs' locks (the mac-test-vm skill). Every other
-# script here refuses to run unless CERA_VM_HOLDER names the lock's holder, so a check that is busy cannot be broken by
-# mistake.
+# The GNOME lab VMs' locks: one agent on a VM at a time, as the macOS VMs' locks (the mac-test-vm skill). Every other
+# script here refuses to run unless CERA_VM_HOLDER names the holder of the VM it works on, so a check that is busy
+# cannot be broken by mistake. There are several VMs (ind-cera-gnome-1, -2, -3); an agent holds one at a time.
 #
-#   lab/gnome-vm/lock.sh take NAME      takes it (mkdir is atomic); prints TAKEN, or BUSY and the holder, and fails
-#   lab/gnome-vm/lock.sh release NAME   gives it back; only its holder can
-#   lab/gnome-vm/lock.sh who            the holder, or FREE
+#   lab/gnome-vm/lock.sh take NAME        takes the first free VM; prints "TAKEN by NAME on <vm>", or BUSY and the holders
+#   lab/gnome-vm/lock.sh take NAME VM     takes that VM
+#   lab/gnome-vm/lock.sh release NAME     gives back whichever VM NAME holds (it stays running, for the next agent)
+#   lab/gnome-vm/lock.sh who              every VM and its holder, or FREE
 #
-# Then run the scripts with the name: CERA_VM_HOLDER=NAME lab/gnome-vm/deploy.sh (or export it in the shell).
+# Then run the scripts with the name: CERA_VM_HOLDER=NAME lab/gnome-vm/deploy.sh (or export it in the shell). They find
+# the holder's VM by themselves; GNOME_VM names one only to be sure.
+#
+# Timeouts: reap.sh (a timer on the workstation) stops a VM free for 2 hours and notes a lock older than 4 hours as
+# stale; it never breaks one (the lab-desktop-vm skill, "Several VMs, the lock and the timeout").
 set -u
-LOCK=${CERA_VM_LOCK:-/tmp/cera-gnome-vm-lock}
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/locklib.sh"
+STALE_SECS=${CERA_VM_STALE_SECS:-14400}
+
+# try_take NAME VM: mkdir is atomic.
+try_take() {
+  local d; d=$(lock_dir "$2")
+  mkdir -p "$(dirname "$d")" && mkdir "$d" 2>/dev/null || return 1
+  echo "$1 $(date +%H:%M)" > "$d/owner"
+  echo "TAKEN by $1 on $2"
+}
+
+busy_line() { echo "$1 $(lock_holder "$1") since $(cut -d' ' -f2 "$(lock_dir "$1")/owner" 2>/dev/null)"; }
+
 case "${1:-}" in
   take)
-    [ -n "${2:-}" ] || { echo "usage: lock.sh take NAME" >&2; exit 2; }
-    if mkdir "$LOCK" 2>/dev/null; then echo "$2 $(date +%H:%M)" > "$LOCK/owner"; echo "TAKEN by $2"
-    else echo "BUSY: $(cat "$LOCK/owner" 2>/dev/null)"; exit 1; fi ;;
+    name=${2:-}; want=${3:-}
+    [ -n "$name" ] || { echo "usage: lock.sh take NAME [VM]" >&2; exit 2; }
+    case "$name" in *[!A-Za-z0-9._-]*) echo "NAME is letters, digits, . _ - only" >&2; exit 2 ;; esac
+    if [ -n "$want" ]; then
+      case " $CERA_VMS " in *" $want "*) ;; *) echo "unknown VM '$want' (one of: $CERA_VMS)" >&2; exit 2 ;; esac
+      [ "$(lock_holder "$want")" = "$name" ] && { echo "TAKEN by $name on $want"; exit 0; }
+      try_take "$name" "$want" && exit 0
+      echo "BUSY: $(busy_line "$want")"; exit 1
+    fi
+    held=$(lock_vms_of "$name" | head -1)
+    [ -n "$held" ] && { echo "TAKEN by $name on $held"; exit 0; }
+    for v in $CERA_VMS; do try_take "$name" "$v" && exit 0; done
+    echo "BUSY: every VM is held:"; for v in $CERA_VMS; do echo "  $(busy_line "$v")"; done
+    exit 1 ;;
   release)
-    if [ "$(cut -d' ' -f1 "$LOCK/owner" 2>/dev/null)" = "${2:-}" ]; then rm -f "$LOCK/owner"; rmdir "$LOCK"; echo RELEASED
-    else echo "NOT YOURS: $(cat "$LOCK/owner" 2>/dev/null || echo FREE)"; exit 1; fi ;;
-  who) cat "$LOCK/owner" 2>/dev/null || echo FREE ;;
-  *) echo "usage: lock.sh take NAME | release NAME | who" >&2; exit 2 ;;
+    name=${2:-}
+    [ -n "$name" ] || { echo "usage: lock.sh release NAME" >&2; exit 2; }
+    mine=$(lock_vms_of "$name")
+    if [ -z "$mine" ]; then echo "NOT YOURS: $name holds no VM"; exit 1; fi
+    for v in $mine; do
+      d=$(lock_dir "$v")
+      mkdir -p "$CERA_VM_LOCK-released" && touch "$CERA_VM_LOCK-released/$v"
+      rm -f "$d/owner"; rmdir "$d"
+      echo "RELEASED $v (left running; stop it only if no one will need it for hours)"
+    done ;;
+  who)
+    now=$(date +%s)
+    for v in $CERA_VMS; do
+      h=$(lock_holder "$v")
+      if [ -z "$h" ]; then echo "$v FREE"; continue; fi
+      age=$((now - $(lock_taken "$v")))
+      echo "$v held by $h since $(cut -d' ' -f2 "$(lock_dir "$v")/owner") ($(lock_age "$age"))$([ "$age" -gt "$STALE_SECS" ] && echo ' STALE')"
+    done ;;
+  *) echo "usage: lock.sh take NAME [VM] | release NAME | who" >&2; exit 2 ;;
 esac
