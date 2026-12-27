@@ -333,27 +333,32 @@ pub fn show_ghost(window: &CalendarWindow, item: &Item, when: &Times) {
 }
 
 fn place_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, words: &str, colour: &str) {
+    let label = GHOST.with(|ghost| ghost.borrow_mut().get_or_insert_with(|| ghost_label(window)).clone());
+    if label.parent().is_none() {
+        window.ghost_layer().put(&label, 0.0, 0.0);
+    }
+    if !place_label(window, &label, area, start, end, words, colour) {
+        clear_ghost(window);
+    }
+}
+
+/// A label with the ghost's look, in the ghost layer: the drag's ghost, and a new event's placeholder.
+pub fn ghost_label(window: &CalendarWindow) -> gtk::Label {
+    let label = gtk::Label::builder().xalign(0.0).yalign(0.0).wrap(true).css_classes(["cera-event", "cera-ghost"]).build();
+    label.set_overflow(gtk::Overflow::Hidden);
+    window.ghost_layer().put(&label, 0.0, 0.0);
+    label
+}
+
+/// Puts `label` (made by [`ghost_label`]) over `start` to `end` of `area`, saying `words` in `colour`'s calendar's
+/// colour; hidden, and false, where the view does not show those times.
+pub fn place_label(window: &CalendarWindow, label: &gtk::Label, area: AreaKind, start: i64, end: i64, words: &str, colour: &str) -> bool {
     let host: gtk::Widget = window.host().clone().upcast();
     let rect = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end));
     let Some(rect) = rect else {
-        clear_ghost(window);
-        return;
+        label.set_visible(false);
+        return false;
     };
-    let layer = window.ghost_layer();
-    let label = GHOST.with(|ghost| {
-        ghost
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let label = gtk::Label::builder().xalign(0.0).yalign(0.0).wrap(true).css_classes(["cera-event", "cera-ghost"]).build();
-                label.set_overflow(gtk::Overflow::Hidden);
-                layer.put(&label, 0.0, 0.0);
-                label
-            })
-            .clone()
-    });
-    if label.parent().is_none() {
-        layer.put(&label, 0.0, 0.0);
-    }
     for class in label.css_classes() {
         if class.starts_with("cera-cal-") {
             label.remove_css_class(&class);
@@ -362,8 +367,33 @@ fn place_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, wo
     label.add_css_class(&style::class(colour));
     label.set_label(words);
     label.set_size_request(rect.width() as i32, rect.height() as i32);
-    layer.move_(&label, f64::from(rect.x()), f64::from(rect.y()));
+    window.ghost_layer().move_(label, f64::from(rect.x()), f64::from(rect.y()));
     label.set_visible(true);
+    true
+}
+
+/// Where `when` shows in the view: its area, and its times (the views' minutes, never shorter than a quarter of an hour
+/// in the hours).
+pub fn area_of(window: &CalendarWindow, when: &Times) -> (AreaKind, i64, i64) {
+    let laid = event_of(when, &window.zone_of());
+    let month = window.period().view == cera_calendar::view::View::Month;
+    let area = if month {
+        AreaKind::Month
+    } else if laid.all_day || laid.all_part_day {
+        AreaKind::AllDay
+    } else {
+        AreaKind::Time
+    };
+    (area, laid.start, laid.end.max(laid.start + if area == AreaKind::Time { editing::SNAP } else { 0 }))
+}
+
+/// Shows a new event's ghost over `when` and holds it until the event shows there ([`landed`]): a placeholder just
+/// named, made at Proton, which stays in the grid until the store has it.
+pub fn show_made(window: &CalendarWindow, when: &Times, title: &str, colour: &str) {
+    forget_landing();
+    let (area, start, end) = area_of(window, when);
+    place_ghost(window, area, start, end, &format!("{title}\n{}", when_text(when, &window.zone_of())), colour);
+    hold_ghost(window, None, when);
 }
 
 /// A change dropped or nudged and on its way: its ghost stays where the event goes until a drawing shows it there, so
@@ -510,8 +540,9 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
     };
     // The ghost stays where the event goes until the change shows it there (`hold_ghost`).
     match (drag.kind, drag.item) {
+        // A new event is a placeholder of its own on this computer (`placeholder`), its popover waiting for a title.
         (Kind::Create, _) => {
-            hold_ghost(window, None, &times);
+            clear_ghost(window);
             edit::new_event(window, times);
         }
         (Kind::Move, Some(item)) if times != item.occurrence.occurrence.when || copy => {

@@ -92,7 +92,7 @@ fn fields_of(reading: &Reading) -> EventFields {
 /// Makes the event `made` reads, asking first where it invites people. Where the person cancels that question,
 /// `again` shows the line they typed again.
 pub fn make(window: &CalendarWindow, made: &Made, again: impl FnOnce() + 'static) {
-    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), edit::After::Show, again);
+    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again);
 }
 
 /// Reads the account's contacts from its store (no request) for the names a line can invite.
@@ -242,7 +242,7 @@ pub fn attach(window: &CalendarWindow) {
             let text = entry.text().to_string();
             popover.popdown();
             if text.trim().is_empty() {
-                // The grid's own: an event titled "New Event" whose popover waits for its title.
+                // The grid's own: a placeholder whose popover waits for its title.
                 edit::new_event(&window, read.reading.when.clone());
                 return;
             }

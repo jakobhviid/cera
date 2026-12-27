@@ -141,7 +141,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 
 | Drag | Does | Modifiers | Refused when | Key or menu |
 |---|---|---|---|---|
-| Across empty time | Makes an event of that length, popover open | none | A read-only calendar is the only one shown | New Event ⌘N, Ctrl+N; Return on an empty slot *new*, Shift+arrows to lengthen first *new* |
+| Across empty time | A placeholder of that length on this computer, popover open; made at Proton only once something is changed (no change, no event; DESIGN.md, 2026-12-27) | none | A read-only calendar is the only one shown | New Event ⌘N, Ctrl+N; Return on an empty slot *new*, Shift+arrows to lengthen first *new* |
 | An event, in Day or Week | Moves it, also across days | ⌥ (Mac), Ctrl (GNOME): copies | Not the organiser; read-only; offline with invitees or other occurrences | ⌃⌥ arrows; Alt+Shift+arrows (15 minutes, a day) |
 | An event's top or bottom edge | Changes start or end | none | As above | The popover's Starts and Ends (Return, then Tab) |
 | An event in Month | Moves it to that day, keeping its time | ⌥, Ctrl: copies | As above | ⌃⌥←→; Alt+Shift+Left, Right |

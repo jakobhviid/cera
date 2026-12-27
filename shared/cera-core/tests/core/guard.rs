@@ -95,6 +95,12 @@ const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
 /// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
 /// after it, Proton is asked nothing.
 const YEAR_LOOK: Budget = Budget { first: 26, again: 0 };
+/// A new event dragged out in the Calendar window and then dismissed with nothing changed (Escape, a click elsewhere, the
+/// popover closed): it lives only on this computer, so Proton is asked nothing, and nothing is left to undo.
+const NEW_EVENT_DISMISSED: Budget = Budget { first: 0, again: 0 };
+/// A new event dragged out and changed (titled, a note, a time): what making an event asks today. The first one of a
+/// run also reads the calendar's bootstrap (its keys); each one after it is the one sync that writes it.
+const NEW_EVENT_CHANGED: Budget = Budget { first: 2, again: 1 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -1882,4 +1888,46 @@ async fn a_read_no_longer_wanted_fetches_no_more() {
     // Wanted: the year's other five parts, nothing asked twice.
     account.period(&calendars, &year.0, &year.1).await.expect("the year");
     assert_eq!(events().await, 24, "six parts of four kinds, each once");
+}
+
+/// A new event made by a drag (or a double click, or Return on a chosen hour) is a draft on this computer until
+/// something is changed (no change, no event): dismissed unchanged it asks Proton 0; with only a changed time, only a
+/// note or a title it asks what an event made asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_event_dismissed_asks_nothing_and_changed_asks_one_request() {
+    use cera_core::calendar::Draft;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let when = fields("", 10, 11).when;
+
+    let before = settled_count(&fake).await;
+    // Dragged out, a title typed and taken out again, its time moved and moved back: the person gave up.
+    let mut draft = Draft::new(CALENDAR, when.clone());
+    draft.set_title("Lun");
+    draft.set_title("");
+    draft.set_when(fields("", 11, 12).when);
+    draft.set_when(when.clone());
+    assert!(account.make_draft(&draft).await.expect("nothing to make").is_none());
+    let dismissed = settled_count(&fake).await;
+    within("a new event dismissed", &NEW_EVENT_DISMISSED, dismissed - before, 0);
+
+    let changes = [
+        (|draft: &mut Draft| draft.set_title("Lunch")) as fn(&mut Draft),
+        |draft| draft.set_description("A note"),
+        |draft| draft.set_when(fields("", 12, 13).when),
+    ];
+    let mut asked = Vec::new();
+    let mut last = dismissed;
+    for change in changes {
+        let mut draft = Draft::new(CALENDAR, when.clone());
+        change(&mut draft);
+        account.make_draft(&draft).await.expect("made").expect("changed");
+        let now = settled_count(&fake).await;
+        asked.push(now - last);
+        last = now;
+    }
+    within("a new event changed", &NEW_EVENT_CHANGED, asked[0], asked[1].max(asked[2]));
+    // The same requests an event made without a draft asks.
+    account.make(CALENDAR, &fields("Lunch", 10, 11)).await.expect("made");
+    assert_eq!(settled_count(&fake).await - last, asked[1], "a draft asks what an event made asks");
 }

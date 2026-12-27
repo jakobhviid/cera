@@ -149,7 +149,7 @@ impl WhenEditor {
         }
     }
 
-    fn set(&self, when: Times) {
+    pub fn set(&self, when: Times) {
         let same = self.when() == when;
         self.when.replace(when);
         self.show();
@@ -655,7 +655,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
                         email: invitee.email.clone(),
                     })
                     .collect();
-                edit::make_event(&window, item.user_id.clone(), calendar_id, changed, edit::After::Show, move || {
+                edit::make_event(&window, item.user_id.clone(), calendar_id, changed, move || {
                     show_new(&again_window, &again_item.user_id, &again_item.calendar, again_fields, &people);
                 });
                 return;

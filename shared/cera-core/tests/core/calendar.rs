@@ -1488,6 +1488,49 @@ async fn each_change_is_undone() {
     assert!(again["Events"][0].get("ID").is_none() && again["Events"][0]["Event"]["SharedKeyPacket"].is_string(), "a new event");
 }
 
+/// No change means no event (maintainer, 2026-12-27): a new event nothing was changed in is never sent, however much it
+/// was looked at; one with only a changed time, only a note, only a place or only a title is made, once, as any event
+/// made, with Undo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_event_nothing_was_changed_in_is_never_sent() {
+    use cera_core::calendar::{Draft, Undo};
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let syncs = || async { fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len() };
+
+    // As it was made, and with changes put back: nothing to make.
+    let mut draft = Draft::new(CALENDAR, fields("", 10, 11).when);
+    assert!(account.make_draft(&draft).await.expect("nothing to make").is_none(), "as it was made");
+    draft.set_title("   ");
+    draft.set_description("  ");
+    assert!(account.make_draft(&draft).await.expect("nothing to make").is_none(), "only spaces");
+    draft.set_when(fields("", 11, 12).when);
+    draft.set_title("Lunch");
+    draft.set_when(fields("", 10, 11).when);
+    draft.set_title("");
+    assert!(account.make_draft(&draft).await.expect("nothing to make").is_none(), "every change put back");
+    assert_eq!(syncs().await, 0, "nothing sent");
+
+    // Each change alone makes it, in one request.
+    type Change = (&'static str, fn(&mut Draft), &'static str);
+    let changes: [Change; 4] = [
+        ("a title", |draft| draft.set_title("  Lunch  "), "T100000"),
+        ("a time", |draft| draft.set_when(fields("", 12, 13).when), "T120000"),
+        ("a note", |draft| draft.set_description("Bring the plans"), "T100000"),
+        ("a place", |draft| draft.set_location("Café Noir"), "T100000"),
+    ];
+    for (n, (what, change, written)) in changes.into_iter().enumerate() {
+        let mut draft = Draft::new(CALENDAR, fields("", 10, 11).when);
+        change(&mut draft);
+        let done = account.make_draft(&draft).await.expect("made").unwrap_or_else(|| panic!("{what} makes it"));
+        assert_eq!(done.undo, Some(Undo::Delete { calendar_id: CALENDAR.into(), event_id: "ev1".into() }), "{what}");
+        assert_eq!(syncs().await, n + 1, "{what}: one request");
+        // The words are encrypted; the times, signed in the clear, show which change went.
+        let clear = signed(&sent(&fake, n).await["Events"][0]["Event"]);
+        assert!(clear.contains(written), "{what}: {clear}");
+    }
+}
+
 /// An occurrence of a weekly event deleted alone is put back by Undo: its EXDATE taken off the series, the rule kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_occurrence_is_put_back() {

@@ -18,7 +18,7 @@ use cera_calendar::editing;
 use cera_calendar::layout::MINUTES_PER_DAY;
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
-use cera_core::calendar::{Asking, CalendarKind, Doing, Done, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
+use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
 use cera_core::core::OpenAccount;
 use cera_core::mail::MailError;
 use gtk::{gdk, glib};
@@ -279,48 +279,67 @@ pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, Str
     })
 }
 
-/// What follows an event made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum After {
-    /// Its popover opens on the title, selected to be typed over (a drag across empty time, Return on an empty slot).
-    Popover,
-    /// It is chosen and shown, its day brought into view where it is not (the one-line field, the full form).
-    Show,
-}
-
-/// Makes an event at `when` titled "New Event" in the default calendar, then opens its popover with the title to be
-/// typed, as Calendar.app does on a drag across empty time.
+/// Makes an event over `when` in the default calendar: a placeholder in the grid with its popover waiting for a
+/// title, on this computer only. Nothing is sent to Proton until it is named ([`make_draft`]); closed with no title it
+/// is gone, with nothing to undo (DESIGN.md, "Making and changing events"; maintainer, 2026-12-27).
 pub fn new_event(window: &CalendarWindow, when: Times) {
     let Some((user_id, calendar_id)) = new_event_calendar(window) else {
         window.toast("No calendar shown can take new events");
         super::drag::release_ghost(window);
         return;
     };
-    let fields = EventFields {
-        title: "New Event".to_owned(),
-        location: String::new(),
-        description: String::new(),
-        when: when.into(),
-        repeat: None,
-        reminders: None,
-        attendees: Vec::new(),
+    super::placeholder::open(window, user_id, Draft::new(calendar_id, when.into()));
+}
+
+/// Makes the event a placeholder named: through the core, which sends nothing for one with no title, with its Undo and
+/// toast as any event made. Its ghost stays in the grid until the store shows the event.
+pub fn make_draft(window: &CalendarWindow, user_id: String, draft: Draft) {
+    let Some(open) = account(window, &user_id) else {
+        super::drag::release_ghost(window);
+        return;
     };
-    make_event(window, user_id, calendar_id, fields, After::Popover, || {});
+    let Some(fields) = draft.fields() else {
+        super::drag::release_ghost(window);
+        return;
+    };
+    let said = made_said(window, &fields);
+    let calendar_id = draft.calendar_id().to_owned();
+    let window = window.clone();
+    queued(move || {
+        let writing = Arc::clone(&open);
+        let change = async move { writing.make_draft(&draft).await?.ok_or(MailError::Unsupported("making an event nobody named")) };
+        let this = window.clone();
+        run(&window, &open, "New Event", said, change, move |done| shown(&this, &user_id, &calendar_id, &fields, done));
+    });
+}
+
+/// "Made “Lunch”, Friday 5 February, 14:15".
+fn made_said(window: &CalendarWindow, fields: &EventFields) -> String {
+    let when: Times = fields.when.clone().into();
+    format!("Made {}, {}", quoted(&fields.title), day_and_time(&when, &window.zone_of()))
+}
+
+/// An event just made is chosen and shown, its day brought into view where it is not.
+fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &EventFields, done: &Done) {
+    let zone = window.zone_of();
+    let when: Times = fields.when.clone().into();
+    let key = format!("{user_id}/{calendar_id}/{}/{}", done.event_id, event_of(&when, &zone).start);
+    window.select(Some(key));
+    let date = super::views::first_day(&when, &zone);
+    if !window.period().contains(date) {
+        window.go_to_date(date);
+    }
 }
 
 /// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo. One that
 /// invites people asks first, as saving any change that mails them does (DESIGN.md, "Invitees told first"): `again`
 /// is called where the person cancels the question, so what was typed can be shown again.
-pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, after: After, again: impl FnOnce() + 'static) {
+pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static) {
     let Some(open) = account(window, &user_id) else {
         super::drag::release_ghost(window);
         return;
     };
-    let zone = window.zone_of();
-    let when: Times = fields.when.clone().into();
-    let start = event_of(&when, &zone).start;
-    let date = super::views::first_day(&when, &zone);
-    let said = format!("Made {}, {}", quoted(&fields.title), day_and_time(&when, &zone));
+    let said = made_said(window, &fields);
     // What making it mails: the invitation to each person invited.
     let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
     let asked = question(
@@ -338,17 +357,9 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
         let writing = Arc::clone(&open);
         let calendar = calendar_id.clone();
         queued(move || {
+            let made = fields.clone();
             run(&window, &open, "New Event", said, async move { writing.make(&calendar, &fields).await }, move |done| {
-                let key = format!("{user_id}/{calendar_id}/{}/{start}", done.event_id);
-                this.select(Some(key.clone()));
-                match after {
-                    After::Popover => this.open_when_shown(key, date, true),
-                    After::Show => {
-                        if !this.period().contains(date) {
-                            this.go_to_date(date);
-                        }
-                    }
-                }
+                shown(&this, &user_id, &calendar_id, &made, done);
             });
         });
     });

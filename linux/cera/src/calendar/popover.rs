@@ -224,8 +224,8 @@ fn name_of(answer: Answer) -> &'static str {
     }
 }
 
-/// Opens `item`'s popover pointing at `at`; with `typing` its title selected to be typed over (an event just made).
-pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget, typing: bool) {
+/// Opens `item`'s popover pointing at `at`.
+pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
@@ -281,9 +281,6 @@ pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget, typing: bool
     popover.popup();
     if let Some(focus) = focus {
         focus.grab_focus();
-        if typing {
-            focus.select_region(0, -1);
-        }
     }
 }
 

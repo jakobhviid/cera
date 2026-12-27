@@ -909,10 +909,20 @@ dragging mail in.
   all-day row or Month's days an all-day event; a double click on empty time an hour from the quarter clicked, in
   Month or the all-day row an all-day event; a click chooses that hour (in Month the day), which the arrows move
   (Up and Down half an hour, Left and Right a day; in Month a day or a week), Shift+Up and Shift+Down shorten or
-  lengthen by 15 minutes, and Return makes an event over (Ctrl+N too). A new event is made at once, titled "New
-  Event", in the default calendar (Proton's default calendar where the person may write to it and it shows, else the
-  first of their own that shows, of the first account with one), and its popover opens with the title selected to
-  be typed over. An event that can be changed drags to move it, across days and times, snapped to quarters, its
+  lengthen by 15 minutes, and Return makes an event over (Ctrl+N too). A new event is
+  first a **placeholder**, on this computer only (maintainer, 2026-12-27: "an event never named is never saved", then
+  "no changes means no event"): in the grid with the ghost's look, titled "New Event", in the default calendar
+  (Proton's default calendar where the person may write to it and it shows, else the first of their own that shows,
+  of the first account with one), and its popover opens with the title to be typed over, the times, calendar, place
+  and notes below it, and Add Details… (the full form, where invitees and a Proton Meet link are added, and Save
+  makes the event). **It becomes a real event at Proton, one request with Undo as any event made, as soon as the person
+  changes anything about it and leaves the popover** (Return in the title, Escape, a click elsewhere): a title, a
+  note, a place, the calendar, or its times after they were chosen (the popover's fields; Alt+Shift and the arrows
+  as for an event; Up and Down half an hour and Shift+Up and Shift+Down shorter or longer by 15 minutes in the title);
+  one with no title is made as "New Event". **Left as it was made** (Escape, a click elsewhere, the popover closed) it
+  is removed, with nothing sent to Proton and nothing to undo; a change put back (a title typed and deleted, a time
+  moved and moved back) is no change. Not built: dragging or resizing the placeholder itself in the grid; a new
+  drag makes a new placeholder. An event that can be changed drags to move it, across days and times, snapped to quarters, its
   ghost showing where it goes; onto the all-day row it becomes all day, an all-day one dropped in the hours an hour's
   event; in Month to another day at its time; its bottom edge (the pointer shows it) changes its end; Ctrl as it drops
   makes a copy there instead (a single event, no one invited). Held a second at the grid's side, over ‹ › or over a
@@ -963,7 +973,8 @@ dragging mail in.
   what is settled where a line could go either way is the parser's header and tests. **Return** makes the event in
   the default calendar, with a toast and Undo, as any change; a line that invites people first asks "Send Invitation
   to 1 Invitee?" with Send and Cancel (Cancel brings the line back), as saving the form does; an empty line makes
-  "New Event" over the time chosen with its popover waiting for the title, as the grid does. **Escape** leaves.
+  the placeholder "New Event" over the time chosen with its popover waiting for the title, as the grid does (made
+  at Proton only once something is changed). **Escape** leaves.
   **Add Details…** opens the full form filled with what was read (the attendees as tokens, to be invited when it is
   saved), which makes the event only on Save: Cancel makes nothing. Go To shows a last row "New Event “Lunch with
   Anna”", its time, place and people under it, only where the text reads as an event with a day, a time, a length or

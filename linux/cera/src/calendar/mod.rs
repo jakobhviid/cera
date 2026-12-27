@@ -13,6 +13,7 @@ mod edit;
 mod form;
 pub mod goto;
 mod invitations;
+mod placeholder;
 mod popover;
 mod properties;
 mod quick;
@@ -173,7 +174,7 @@ pub struct Inner {
     buttons: RefCell<HashMap<String, gtk::Widget>>,
     /// An occurrence to open the popover of once it shows (Go To's Open), and whether its title is to be typed (an
     /// event just made).
-    open_after: RefCell<Option<(String, Date, bool)>>,
+    open_after: RefCell<Option<(String, Date)>>,
     /// The next drawing follows a read just done.
     fresh: Cell<bool>,
     /// The person's zone, the system's, followed while the window is open.
@@ -1281,7 +1282,7 @@ impl CalendarWindow {
             .collect();
         // An event just made may still go by an ID of Cera's own that Proton has since replaced: the popover to open
         // finds it by Proton's.
-        let waiting_key = inner.open_after.borrow().as_ref().map(|(key, _, _)| key.clone()).filter(|key| key.contains("/cera-pending-"));
+        let waiting_key = inner.open_after.borrow().as_ref().map(|(key, _)| key.clone()).filter(|key| key.contains("/cera-pending-"));
         let this = self.clone();
         tasks::run(
             async move {
@@ -1348,7 +1349,7 @@ impl CalendarWindow {
                 }
                 if let Some((before, now)) = renamed {
                     let mut waiting = this.inner().open_after.borrow_mut();
-                    if let Some(open) = waiting.as_mut().filter(|(key, _, _)| *key == before) {
+                    if let Some(open) = waiting.as_mut().filter(|(key, _)| *key == before) {
                         open.0.clone_from(&now);
                     }
                     let mut selected = this.inner().selected.borrow_mut();
@@ -1496,7 +1497,7 @@ impl CalendarWindow {
         if !inner.fresh.replace(false) {
             return;
         }
-        let Some((key, date, typing)) = inner.open_after.take() else { return };
+        let Some((key, date)) = inner.open_after.take() else { return };
         let button = inner.buttons.borrow().get(&key).cloned();
         let item = inner.items.borrow().iter().find(|item| item.key() == key).cloned();
         match (button, item) {
@@ -1509,12 +1510,12 @@ impl CalendarWindow {
                         return glib::ControlFlow::Continue;
                     }
                     button.grab_focus();
-                    popover::show(&this, &item, button, typing);
+                    popover::show(&this, &item, button);
                     glib::ControlFlow::Break
                 });
             }
             (None, Some(_)) if period.view == View::Month => {
-                inner.open_after.replace(Some((key, date, typing)));
+                inner.open_after.replace(Some((key, date)));
                 self.show_day(date);
             }
             _ => {}
@@ -1544,7 +1545,7 @@ impl CalendarWindow {
     /// Opens the popover of `item` (an event's occurrence), at its widget.
     pub fn open_item(&self, item: &Item, at: &gtk::Widget) {
         self.select(Some(item.key()));
-        popover::show(self, item, at, false);
+        popover::show(self, item, at);
     }
 
     /// Answers the invitation `item` shows as `answer`.
@@ -1575,12 +1576,6 @@ impl CalendarWindow {
     /// The occurrence shown as `key`.
     pub fn item(&self, key: &str) -> Option<Item> {
         self.inner().items.borrow().iter().find(|item| item.key() == key).cloned()
-    }
-
-    /// Opens the popover of the occurrence `key` once the view shows it, its title to be typed where `typing`.
-    pub fn open_when_shown(&self, key: String, date: Date, typing: bool) {
-        self.inner().open_after.replace(Some((key, date, typing)));
-        self.read();
     }
 
     /// A popover or the form edits an event, or stopped: the view waits to be drawn again until it stops.
@@ -1686,7 +1681,7 @@ impl CalendarWindow {
     /// Shows the occurrence `key` (an event's and its start, `Item::key`) on `date`, its popover open: Go To's Open.
     pub fn open_occurrence(&self, key: &str, date: Date) {
         self.present();
-        self.inner().open_after.replace(Some((key.to_owned(), date, false)));
+        self.inner().open_after.replace(Some((key.to_owned(), date)));
         if !self.period().contains(date) {
             self.inner().anchor.set(date);
             self.inner().mini.set(date);
