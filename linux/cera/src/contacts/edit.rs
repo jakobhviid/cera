@@ -5,6 +5,7 @@
 //! is taken back with Ctrl+Z and the toast's Undo where Proton's cards allow (an edit, a new contact, a group): a
 //! deleted contact is not (it asked first), as Delete Forever in Mail.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,16 +13,32 @@ use adw::prelude::*;
 use cera_core::contacts::ContactFields;
 use gtk::gio;
 
-use super::{ContactsWindow, Pending};
+use super::{ContactsWindow, Pending, form};
 use crate::model::label;
 use crate::tasks;
 
 /// What the form in the card is for.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Editing {
     /// The contact changed, or none for a new one.
     pub id: Option<u64>,
     pub user_id: String,
+    /// What has happened to the contact on another device since the form was filled.
+    pub elsewhere: Elsewhere,
+    /// Save is writing: what the store rings for then is the save's own.
+    pub saving: bool,
+}
+
+/// What has happened to the contact under an open form on another device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Elsewhere {
+    #[default]
+    Nothing,
+    /// Changed: what the person changed here is kept, and a save takes the rest from the new version
+    /// (`ContactFields` `merged`, in the core).
+    Changed,
+    /// Deleted: nothing is ever written into it; the person saves what they typed as a new contact, or discards it.
+    Deleted,
 }
 
 /// A change Ctrl+Z takes back.
@@ -36,9 +53,16 @@ pub enum Undo {
 }
 
 impl Undo {
-    fn contact(&self) -> (&str, u64) {
+    pub(super) fn contact(&self) -> (&str, u64) {
         match self {
             Self::Edit { user_id, id, .. } | Self::Made { user_id, id } | Self::Group { user_id, id, .. } => (user_id, *id),
+        }
+    }
+
+    /// The contact it is for, numbered anew.
+    fn moved(&mut self, to: u64) {
+        match self {
+            Self::Edit { id, .. } | Self::Made { id, .. } | Self::Group { id, .. } => *id = to,
         }
     }
 }
@@ -110,7 +134,8 @@ impl ContactsWindow {
         let Some(account) = inner.held.borrow().iter().find(|held| held.account.user_id == entry.user_id).map(|held| label(&held.account)) else { return };
         inner.form.set_accounts(&[(entry.user_id.clone(), account)], 0);
         inner.form.fill(&ContactFields::from(card));
-        inner.editing.replace(Some(Editing { id: Some(entry.id), user_id: entry.user_id }));
+        inner.form.elsewhere(None);
+        inner.editing.replace(Some(Editing { id: Some(entry.id), user_id: entry.user_id, ..Editing::default() }));
         self.enter_editing("Edit Contact");
     }
 
@@ -141,8 +166,9 @@ impl ContactsWindow {
             ..ContactFields::default()
         };
         inner.form.fill(&fields);
+        inner.form.elsewhere(None);
         inner.form.set_accounts(&accounts, first);
-        inner.editing.replace(Some(Editing { id: None, user_id }));
+        inner.editing.replace(Some(Editing { id: None, user_id, ..Editing::default() }));
         self.enter_editing("New Contact");
     }
 
@@ -168,9 +194,15 @@ impl ContactsWindow {
     pub(super) fn form_changed(&self, touched: bool) {
         let inner = self.inner();
         let Some(editing) = inner.editing.borrow().clone() else { return };
+        self.tell_elsewhere(&editing);
         // Its account signed out under it: what was typed stays, and nothing can be saved.
         if let Some(lost) = self.account_lost(&editing) {
             inner.form.say(Some(&lost));
+            inner.buttons.save.set_sensitive(false);
+            return;
+        }
+        // Its contact was deleted elsewhere: nothing is written into it (the form's buttons are the way on).
+        if editing.elsewhere == Elsewhere::Deleted {
             inner.buttons.save.set_sensitive(false);
             return;
         }
@@ -212,6 +244,7 @@ impl ContactsWindow {
     pub(super) fn leave_editing(&self) {
         let inner = self.inner();
         inner.editing.replace(None);
+        inner.form.elsewhere(None);
         inner.card_page.set_title("Contact");
         inner.buttons.header.set_show_title(false);
         inner.buttons.edit.set_visible(true);
@@ -233,6 +266,9 @@ impl ContactsWindow {
     pub(super) fn save_contact(&self) {
         let inner = self.inner();
         let Some(editing) = inner.editing.borrow().clone() else { return };
+        if editing.elsewhere == Elsewhere::Deleted || editing.saving {
+            return;
+        }
         if let Some(lost) = self.account_lost(&editing) {
             inner.form.say(Some(&lost));
             inner.buttons.save.set_sensitive(false);
@@ -254,6 +290,9 @@ impl ContactsWindow {
         let Some(open) = self.open_of(&user_id) else { return };
         inner.form.widget().set_sensitive(false);
         inner.buttons.save.set_sensitive(false);
+        if let Some(editing) = inner.editing.borrow_mut().as_mut() {
+            editing.saving = true;
+        }
         let (this, saved) = (self.clone(), fields.clone());
         tasks::run(
             async move {
@@ -271,6 +310,10 @@ impl ContactsWindow {
                 Ok((id, before, read)) => {
                     let made = editing.id.is_none();
                     let key = format!("{user_id}/{id}");
+                    if made {
+                        // A contact made from a form whose contact was deleted elsewhere: the new one is shown, not that page.
+                        this.inner().gone.replace(None);
+                    }
                     let undo = if made {
                         Undo::Made { user_id: user_id.clone(), id }
                     } else {
@@ -283,7 +326,13 @@ impl ContactsWindow {
                     }
                     this.leave_editing();
                     this.push_undo(undo);
-                    this.toast_with_undo(if made { "Contact added" } else { "Contact saved" });
+                    // What was changed on another device and kept, said: the card drawn is the merged result.
+                    let text = match (made, editing.elsewhere) {
+                        (true, _) => "Contact added",
+                        (false, Elsewhere::Changed) => "Contact saved with the changes made on another device kept",
+                        (false, _) => "Contact saved",
+                    };
+                    this.toast_with_undo(text);
                     if made {
                         this.inner().pending.replace(Some(Pending::Key(key)));
                     }
@@ -291,11 +340,111 @@ impl ContactsWindow {
                 }
                 Err(error) => {
                     this.inner().form.widget().set_sensitive(true);
+                    if let Some(editing) = this.inner().editing.borrow_mut().as_mut() {
+                        editing.saving = false;
+                        // Deleted elsewhere before the store heard of it: Proton or the store says the contact is not there.
+                        if cera_core::contacts::is_gone(&error) && editing.id.is_some() {
+                            editing.elsewhere = Elsewhere::Deleted;
+                        }
+                    }
                     this.form_changed(true);
-                    this.toast(&format!("The contact could not be saved: {error}"));
+                    if !cera_core::contacts::is_gone(&error) {
+                        this.toast(&format!("The contact could not be saved: {error}"));
+                    }
                 }
             },
         );
+    }
+
+    /// The line above the form for what happened to its contact elsewhere, with what the person may do about it.
+    fn tell_elsewhere(&self, editing: &Editing) {
+        let inner = self.inner();
+        let name = inner.form.shown().name;
+        let name = if name.trim().is_empty() { "This contact".to_owned() } else { format!("“{}”", name.trim()) };
+        let notice = match editing.elsewhere {
+            Elsewhere::Nothing => None,
+            Elsewhere::Changed => Some(form::Elsewhere {
+                line: format!("{name} was changed on another device. What you change here is kept; what you leave alone is taken from the new version when you save."),
+                buttons: Vec::new(),
+            }),
+            Elsewhere::Deleted => {
+                let (new, discard) = (self.clone(), self.clone());
+                Some(form::Elsewhere {
+                    line: format!("{name} was deleted on another device. What you typed is kept here, and nothing more is written to it."),
+                    buttons: vec![("Save as New Contact", Rc::new(move || new.save_as_new())), ("Discard", Rc::new(move || discard.cancel_edit()))],
+                })
+            }
+        };
+        inner.form.elsewhere(notice.as_ref());
+    }
+
+    /// Save as New Contact, for a form whose contact was deleted elsewhere: what was typed is made as a new contact in
+    /// the same account, and the deleted one is left alone.
+    pub(super) fn save_as_new(&self) {
+        let inner = self.inner();
+        {
+            let mut editing = inner.editing.borrow_mut();
+            let Some(editing) = editing.as_mut().filter(|editing| editing.elsewhere == Elsewhere::Deleted) else { return };
+            editing.id = None;
+            editing.elsewhere = Elsewhere::Nothing;
+        }
+        inner.card_page.set_title("New Contact");
+        inner.form.elsewhere(None);
+        self.save_contact();
+    }
+
+    /// The store rang while the form is open for `entry`: `card` is the contact as the store has it now. If that is not
+    /// what the form was filled from, the contact changed on another device, and the form says so; the person's own
+    /// change is kept and a save takes the rest from the new version (the core's three-way merge).
+    pub(super) fn changed_elsewhere(&self, entry: &cera_core::contacts::Entry, card: &cera_core::contacts::CardRead) {
+        let inner = self.inner();
+        let changed = {
+            let editing = inner.editing.borrow();
+            let Some(editing) = editing.as_ref().filter(|editing| editing.id == Some(entry.id) && editing.user_id == entry.user_id) else { return };
+            // The save's own writes ring the store too; a card that is not whole is not one to compare.
+            if editing.saving || editing.elsewhere == Elsewhere::Deleted || !card.is_complete() {
+                return;
+            }
+            ContactFields::from(card.card.clone()) != inner.form.shown()
+        };
+        let now = if changed { Elsewhere::Changed } else { Elsewhere::Nothing };
+        let editing = inner.editing.borrow_mut().as_mut().map(|editing| {
+            editing.elsewhere = now;
+            editing.clone()
+        });
+        if let Some(editing) = editing {
+            self.tell_elsewhere(&editing);
+        }
+    }
+
+    /// The contact of the form and of what Ctrl+Z would take back was numbered anew by Proton's refresh.
+    pub(super) fn contact_renumbered(&self, user_id: &str, from: u64, to: u64) {
+        let inner = self.inner();
+        if let Some(editing) = inner.editing.borrow_mut().as_mut().filter(|editing| editing.user_id == user_id && editing.id == Some(from)) {
+            editing.id = Some(to);
+        }
+        for undo in inner.undos.borrow_mut().iter_mut().filter(|undo| undo.contact() == (user_id, from)) {
+            undo.moved(to);
+        }
+    }
+
+    /// The contact was deleted elsewhere: what Ctrl+Z would take back of it is gone with it, and a form open for it
+    /// says so and offers Save as New Contact or Discard.
+    pub(super) fn contact_deleted(&self, user_id: &str, id: u64) {
+        let inner = self.inner();
+        inner.undos.borrow_mut().retain(|undo| undo.contact() != (user_id, id));
+        let hit = match inner.editing.borrow_mut().as_mut() {
+            Some(editing) if editing.user_id == user_id && editing.id == Some(id) => {
+                editing.elsewhere = Elsewhere::Deleted;
+                Some(editing.clone())
+            }
+            _ => None,
+        };
+        if let Some(editing) = hit {
+            self.tell_elsewhere(&editing);
+            inner.buttons.save.set_sensitive(false);
+        }
+        self.update_commands();
     }
 
     /// Cancel: the form is left as it was; nothing is written.
@@ -350,6 +499,10 @@ impl ContactsWindow {
                 Some((_, ids)) => ids.push(entry.id),
                 None => by_account.push((open, vec![entry.id])),
             }
+        }
+        // The window deletes these itself: they are not "deleted elsewhere" when the store no longer has them.
+        if inner.followed.borrow().as_ref().is_some_and(|followed| entries.iter().any(|entry| entry.key() == followed.key())) {
+            inner.followed.replace(None);
         }
         // What Ctrl+Z would take back of these contacts is gone with them.
         inner.undos.borrow_mut().retain(|undo| {
@@ -448,6 +601,12 @@ impl ContactsWindow {
         self.update_commands();
         let (user_id, _) = last.contact();
         let Some(open) = self.open_of(user_id) else { return };
+        if let Undo::Made { user_id, id } = &last
+            && inner.followed.borrow().as_ref().is_some_and(|followed| followed.user_id == *user_id && followed.id == *id)
+        {
+            // Taking back a contact made deletes it here, which is not a deletion elsewhere.
+            inner.followed.replace(None);
+        }
         let this = self.clone();
         tasks::run(
             async move {

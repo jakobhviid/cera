@@ -790,3 +790,167 @@ async fn a_card_that_does_not_decrypt_is_shown_without_it_and_says_so() {
     assert_eq!(read.card.emails, ["ada@example.com"], "what did is");
     assert!(!read.is_complete() && account.contact(alice).await.is_err());
 }
+
+/// A contact group's label as Proton answers for it.
+pub(crate) fn group_label(id: &str, name: &str) -> Value {
+    json!({ "ID": id, "Name": name, "Path": name, "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 2, "Sticky": 0, "Notify": 0 })
+}
+
+/// What the fake answers when the SDK fetches the groups an event names (`POST /core/v4/labels/by-ids`).
+#[derive(Clone, Default)]
+pub(crate) struct Labels(pub(crate) std::sync::Arc<std::sync::Mutex<Value>>);
+
+impl wiremock::Respond for Labels {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Labels": [self.0.lock().expect("labels").clone()] }))
+    }
+}
+
+/// The contacts event after `from`, and the quiet one after it (the first mounted for a number is the one answered,
+/// so a step's events are mounted when its turn comes, with the priority that lets them win).
+pub(crate) async fn mount_event(fake: &FakeProton, from: usize, event: Value) {
+    let mount = |id: usize, body: Value, priority: u8| {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v6/events/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(priority)
+            .mount(fake.server())
+    };
+    mount(from, event, 1).await;
+    mount(from + 1, crate::common::quiet_event(&(from + 1).to_string()), 2).await;
+}
+
+/// A group made, renamed and deleted on another device (Proton's contacts events carry them as labels) rings the watch
+/// the Contacts window holds, as a contact's change does: the window then reads the groups again from the store, so
+/// the sidebar is never left with a group that is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_changed_elsewhere_rings_the_watch_within_a_poll() {
+    use crate::common::{mock_event, quiet_event};
+    let fake = grouped_contacts().await;
+    let labels = Labels::default();
+    Mock::given(method("POST")).and(path("/api/core/v4/labels/by-ids")).respond_with(labels.clone()).mount(fake.server()).await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let names = |groups: Vec<cera_core::contacts::ContactGroupRow>| groups.into_iter().map(|group| group.name).collect::<Vec<_>>();
+    assert_eq!(names(account.contact_groups().await.expect("the groups")), ["Friends"]);
+
+    // Made (Action 1), changed (2) and deleted (0), each its own event, mounted when its turn comes (one poll takes
+    // every event that is there).
+    let steps = [
+        (1, Some(group_label("g-work", "Work")), vec!["Friends", "Work"]),
+        (2, Some(group_label("g-work", "Close friends")), vec!["Friends", "Close friends"]),
+        (0, None, vec!["Friends"]),
+    ];
+    for (at, (action, label, wanted)) in steps.into_iter().enumerate() {
+        if let Some(label) = label {
+            *labels.0.lock().expect("labels") = label;
+        }
+        let event = json!({ "Code": 1000, "EventID": (at + 1).to_string(), "More": false, "Refresh": false, "Labels": [{ "ID": "g-work", "Action": action }] });
+        mount_event(&fake, at, event).await;
+        account.catch_up(WAIT).await.expect("caught up");
+        tokio::time::timeout(WAIT, watch.next()).await.unwrap_or_else(|_| panic!("the watch did not ring for the group event {at}"));
+        assert_eq!(names(account.contact_groups().await.expect("the groups")), wanted, "after event {at}");
+    }
+}
+
+/// A contact deleted on another device is gone from the store when the event arrives, and a window that follows it by
+/// Proton's ID learns that from the store alone; a save for it is refused in words before anything is asked or
+/// written, and so is one made while the store still has the contact and Proton says it does not exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_deleted_elsewhere_is_gone_and_is_never_written_to() {
+    use crate::common::{mock_event, quiet_event};
+    use cera_core::contacts::{ContactFields, Standing, is_gone};
+    let fake = two_contacts().await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let rows = account.contacts().await.expect("the contacts");
+    let (alice, bob) = (rows.iter().find(|row| row.name == "alice Liddell").expect("Alice").id, rows.iter().find(|row| row.name == "Bob Builder").expect("Bob").id);
+    assert_eq!(account.contact_remote_id(alice).await.as_deref(), Some("c-alice"));
+    assert_eq!(account.contact_local_id("c-bob").await, Some(bob));
+    assert_eq!(account.contact_standing(alice, "c-alice").await, Standing::Same);
+
+    // Proton says Bob does not exist when the card is asked for, before any event has said so: nothing is written.
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/c-bob"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Contact does not exist", "Details": {} })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-bob")).respond_with(ResponseTemplate::new(200)).expect(0).mount(fake.server()).await;
+    let shown = ContactFields { name: "Bob Builder".to_owned(), emails: vec!["bob@example.com".to_owned()], ..ContactFields::default() };
+    let typed = ContactFields { name: "Robert Builder".to_owned(), ..shown.clone() };
+    let refused = account.update_contact(bob, &shown, &typed).await.expect_err("Bob does not exist at Proton");
+    assert!(is_gone(&refused), "{refused:?}");
+
+    // Then the event: Bob leaves the store, the watch rings, and the standing says so.
+    let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Contacts": [{ "ID": "c-bob", "Action": 0 }] });
+    mock_event(fake.server(), "contacts", "0", event).await;
+    mock_event(fake.server(), "contacts", "1", quiet_event("1")).await;
+    account.catch_up(WAIT).await.expect("caught up");
+    tokio::time::timeout(WAIT, watch.next()).await.expect("the watch rang");
+    assert_eq!(account.contact_standing(bob, "c-bob").await, Standing::Gone);
+    assert_eq!(account.contact_standing(alice, "c-alice").await, Standing::Same, "the other contact stands");
+    let before = fake.requests("GET", "/contacts/v4/contacts/c-bob").await.len();
+    let refused = account.update_contact(bob, &shown, &typed).await.expect_err("Bob is not in the store");
+    assert!(is_gone(&refused), "{refused:?}");
+    assert_eq!(fake.requests("GET", "/contacts/v4/contacts/c-bob").await.len(), before, "nothing was asked for a contact the store lacks");
+    assert!(fake.requests("PUT", "/contacts/v4/contacts/c-bob").await.is_empty());
+}
+
+/// Proton's refresh stores every contact anew under new local IDs: a contact a window shows is found by Proton's ID
+/// under its new one, a contact the refresh no longer lists is gone, and the watch rings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_renumbers_the_contacts_and_each_is_found_by_protons_id() {
+    use crate::common::{mock_event, quiet_event};
+    use cera_core::contacts::Standing;
+    let fake = two_contacts().await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let rows = account.contacts().await.expect("the contacts");
+    let (alice, bob) = (rows.iter().find(|row| row.name == "alice Liddell").expect("Alice").id, rows.iter().find(|row| row.name == "Bob Builder").expect("Bob").id);
+
+    // After the refresh Proton lists Alice only, as the web app may have deleted Bob meanwhile.
+    let contact = json!({ "ID": "c-alice", "Name": "alice Liddell", "UID": "proton-web-c-alice", "Size": 100, "CreateTime": 1, "ModifyTime": 2, "LabelIDs": [] });
+    let email = json!({
+        "ID": "e-alice", "ContactID": "c-alice", "Email": "alice@example.com", "CanonicalEmail": "alice@example.com", "Name": "alice Liddell",
+        "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contacts": [contact], "Total": 1 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/emails"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "ContactEmails": [email], "Total": 1 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/labels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Labels": [] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": true });
+    mock_event(fake.server(), "contacts", "0", event).await;
+    mock_event(fake.server(), "contacts", "1", quiet_event("1")).await;
+    account.catch_up(WAIT).await.expect("caught up");
+    tokio::time::timeout(WAIT, watch.next()).await.expect("the watch rang");
+
+    let now = account.contacts().await.expect("the contacts");
+    assert_eq!(now.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["alice Liddell"]);
+    assert_ne!(now[0].id, alice, "the refresh numbered Alice anew");
+    assert_eq!(account.contact_standing(alice, "c-alice").await, Standing::Moved(now[0].id), "found by Proton's ID");
+    assert_eq!(account.contact_standing(now[0].id, "c-alice").await, Standing::Same);
+    assert_eq!(account.contact_standing(bob, "c-bob").await, Standing::Gone);
+}

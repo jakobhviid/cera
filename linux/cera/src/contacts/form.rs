@@ -113,8 +113,21 @@ impl AddressRows {
     }
 }
 
+/// What happened to the contact under an open form, said above its fields (DESIGN.md, "The Contacts window": changes
+/// made elsewhere): the words, and what the person may do about it, each a button.
+pub struct Elsewhere {
+    pub line: String,
+    pub buttons: Vec<Button>,
+}
+
+/// A button's label and what it does.
+pub type Button = (&'static str, Rc<dyn Fn()>);
+
 pub struct Form {
     root: gtk::Box,
+    /// The line above the fields for a contact changed or deleted elsewhere, and what it was made of.
+    elsewhere_box: gtk::Box,
+    elsewhere_sig: RefCell<Option<String>>,
     account: adw::ComboRow,
     account_group: gtk::ListBox,
     /// The accounts the combo offers, as `(user ID, label)`, in its order: the choice is read back by key, never by
@@ -158,6 +171,9 @@ impl Form {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
         let problem = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error"]).visible(false).build();
         problem.set_accessible_role(gtk::AccessibleRole::Alert);
+        let elsewhere_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["card"]).visible(false).build();
+        elsewhere_box.set_accessible_role(gtk::AccessibleRole::Alert);
+        root.append(&elsewhere_box);
         root.append(&problem);
         let account = adw::ComboRow::builder().title("Account").model(&gtk::StringList::new(&[])).build();
         let account_group = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).visible(false).build();
@@ -209,6 +225,8 @@ impl Form {
 
         let this = Rc::new(Self {
             root,
+            elsewhere_box,
+            elsewhere_sig: RefCell::default(),
             account,
             account_group,
             accounts: RefCell::default(),
@@ -381,6 +399,41 @@ impl Form {
     /// What was filled in, as the window read the card: what the core's `update_contact` is told was shown.
     pub fn shown(&self) -> ContactFields {
         self.base.borrow().clone()
+    }
+
+    /// Says what happened to the contact elsewhere above the fields, or nothing. Said again with the same words and
+    /// buttons it leaves the widgets as they are, so the focus on a button stays.
+    pub fn elsewhere(&self, notice: Option<&Elsewhere>) {
+        let sig = notice.map(|notice| format!("{}\n{}", notice.line, notice.buttons.iter().map(|(label, _)| *label).collect::<Vec<_>>().join("\n")));
+        if *self.elsewhere_sig.borrow() == sig {
+            return;
+        }
+        while let Some(child) = self.elsewhere_box.first_child() {
+            self.elsewhere_box.remove(&child);
+        }
+        self.elsewhere_box.set_visible(notice.is_some());
+        if let Some(notice) = notice {
+            let inside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(10).margin_bottom(10).margin_start(12).margin_end(12).build();
+            inside.append(&gtk::Label::builder().label(&notice.line).wrap(true).xalign(0.0).selectable(true).build());
+            if !notice.buttons.is_empty() {
+                let row = gtk::Box::builder().spacing(8).build();
+                for (label, run) in &notice.buttons {
+                    let button = gtk::Button::builder().label(*label).build();
+                    let run = Rc::clone(run);
+                    button.connect_clicked(move |_| run());
+                    row.append(&button);
+                }
+                inside.append(&row);
+            }
+            self.elsewhere_box.append(&inside);
+        }
+        self.elsewhere_sig.replace(sig);
+    }
+
+    /// Whether a line about the contact elsewhere is shown, for a test.
+    #[cfg(test)]
+    pub fn elsewhere_shown(&self) -> Option<String> {
+        self.elsewhere_sig.borrow().clone()
     }
 
     /// Shows what is wrong, or nothing; the sentence starts with a capital.

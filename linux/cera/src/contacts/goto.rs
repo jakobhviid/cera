@@ -65,7 +65,14 @@ fn picked(window: &ContactsWindow, row: &Row) -> Option<Level> {
     let inner = window.inner();
     let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
     match kind {
-        "contact" => return contact_level(window, rest),
+        "contact" => {
+            // The rows are the contacts as they were when Go To opened: one deleted elsewhere since says so.
+            let level = contact_level(window, rest);
+            if level.is_none() {
+                window.toast("That contact was deleted");
+            }
+            return level;
+        }
         "set" => {
             if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
                 let _ = inner.window.application().map(|app| app.activate_action("mail", None));

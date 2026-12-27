@@ -204,14 +204,18 @@ pub fn with_address<'a>(entries: &'a [Entry], address: &str) -> Option<&'a Entry
     entries.iter().find(|entry| entry.emails.iter().any(|email| email.trim().to_lowercase() == wanted))
 }
 
-/// The tables a contact is kept in: the SDK's list watch's two (`ContactListWatcher`) and the cards.
+/// The tables a contact and its groups are kept in: the SDK's list watch's two (`ContactListWatcher`), the cards, and
+/// the groups (the group, and the links of its addresses and of its contacts), which the SDK's watch leaves out, so a
+/// group made, renamed, recoloured or deleted on another device would show only when a contact next changed.
+const TABLES: [&str; 6] = ["contacts", "contact_emails", "contact_cards", "contact_group", "contact_email_groups", "contact_contact_groups"];
+
 struct ContactTables {
     ring: Box<dyn Fn() + Send + Sync>,
 }
 
 impl TableObserver for ContactTables {
     fn tables(&self) -> Vec<String> {
-        ["contacts", "contact_emails", "contact_cards"].map(str::to_owned).to_vec()
+        TABLES.map(str::to_owned).to_vec()
     }
 
     fn on_tables_changed(&self, _: &std::collections::BTreeSet<String>) {
@@ -219,7 +223,7 @@ impl TableObserver for ContactTables {
     }
 }
 
-/// Rings when an account's contacts change ([`OpenAccount::watch_contacts`]); a window then reads
+/// Rings when an account's contacts or groups change ([`OpenAccount::watch_contacts`]); a window then reads
 /// [`OpenAccount::contacts`] again, from the store.
 pub struct ContactsChanged(mail_stash::stash::WatcherHandle);
 
@@ -233,9 +237,10 @@ impl ContactsChanged {
 }
 
 impl OpenAccount {
-    /// Watches the account's contacts, their addresses and their cards in the SDK's store: Proton's events, Cera's
-    /// own changes, the contacts' first sync and the cards' fill ([`OpenAccount::fill_contact_cards`], so the list
-    /// shows each picture as its card arrives) all ring it. It asks Proton nothing.
+    /// Watches the account's contacts, their addresses, their cards and their groups in the SDK's store: Proton's
+    /// events (a contact or a group changed elsewhere, or Proton's refresh), Cera's own changes, the contacts' first
+    /// sync and the cards' fill ([`OpenAccount::fill_contact_cards`], so the list shows each picture as its card
+    /// arrives) all ring it. It asks Proton nothing.
     pub async fn watch_contacts(&self) -> Result<ContactsChanged, MailError> {
         let handle = self
             .context()

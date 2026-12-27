@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::contacts::{CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Style};
+use cera_core::contacts::{CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gdk, gio, glib};
 
@@ -126,6 +126,22 @@ struct Held {
     paid: bool,
 }
 
+/// The contact the window follows across the store's changes: the one selected, by Proton's ID as well as the local
+/// one. The local ID is the store's own, and Proton's refresh stores every contact again under another (R7): only
+/// Proton's ID says whether the contact moved or was deleted elsewhere (`OpenAccount::contact_standing`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Followed {
+    user_id: String,
+    id: u64,
+    remote_id: String,
+}
+
+impl Followed {
+    fn key(&self) -> String {
+        format!("{}/{}", self.user_id, self.id)
+    }
+}
+
 /// What the window selects once it has read the contacts (Go To's Show Contact before the first read is done).
 #[derive(Clone)]
 enum Pending {
@@ -181,6 +197,11 @@ pub struct Inner {
     read_card: RefCell<Option<(String, CardRead)>>,
     /// The groups of the card's account, and which the contact is in, as drawn.
     card_groups: RefCell<card::GroupsView>,
+    /// The contact selected, as the store follows it (see [`Followed`]).
+    followed: RefCell<Option<Followed>>,
+    /// The name of the contact that was shown and has been deleted elsewhere: the card page says so, with the way back,
+    /// until the person selects something else.
+    gone: RefCell<Option<String>>,
     /// The contact form and what it is for, while the card is being edited or a contact made.
     form: Rc<form::Form>,
     editing: RefCell<Option<edit::Editing>>,
@@ -356,6 +377,8 @@ impl ContactsWindow {
             chosen: RefCell::default(),
             read_card: RefCell::default(),
             card_groups: RefCell::default(),
+            followed: RefCell::default(),
+            gone: RefCell::default(),
             form: form::Form::new(),
             editing: RefCell::default(),
             undos: RefCell::default(),
@@ -832,10 +855,12 @@ impl ContactsWindow {
             Filter::Group { user_id, id, .. } => Some((user_id.clone(), id.clone())),
             Filter::All => None,
         };
+        let follow = self.inner().followed.borrow().clone();
         tasks::run(
             async move {
                 let mut held = Vec::new();
                 let mut members = None;
+                let mut standing = None;
                 for (account, open) in accounts {
                     let rows = open.contacts().await.unwrap_or_default();
                     let groups = open.contact_groups().await.unwrap_or_default();
@@ -845,16 +870,41 @@ impl ContactsWindow {
                     {
                         members = open.contact_group_members(id).await.ok().map(|ids| ids.into_iter().collect::<HashSet<u64>>());
                     }
+                    // Where the contact shown stands now: from the store, so a deletion elsewhere is told from Proton's
+                    // refresh, which numbers every contact anew.
+                    if let Some(followed) = follow.as_ref().filter(|followed| followed.user_id == account.user_id) {
+                        standing = Some((followed.clone(), open.contact_standing(followed.id, &followed.remote_id).await));
+                    }
                     held.push(Held { account, open, rows, groups, paid });
                 }
-                (held, members)
+                (held, members, standing)
             },
-            move |(held, members)| this.loaded(held, members),
+            move |(held, members, standing)| this.loaded(held, members, standing),
         );
     }
 
-    fn loaded(&self, held: Vec<Held>, members: Option<HashSet<u64>>) {
+    fn loaded(&self, held: Vec<Held>, members: Option<HashSet<u64>>, standing: Option<(Followed, Standing)>) {
         let inner = self.inner();
+        // The contact shown, deleted or numbered anew elsewhere (only if it is still the one followed: the person may
+        // have moved on while the store was read).
+        let vanished = match standing.filter(|(followed, _)| inner.followed.borrow().as_ref() == Some(followed)) {
+            Some((followed, Standing::Moved(id))) => {
+                self.renumbered(&followed, id);
+                None
+            }
+            Some((followed, Standing::Gone)) => self.deleted_elsewhere(&followed),
+            _ => None,
+        };
+        // The name of the group the list is filtered to, as it was.
+        let group_was = match &*inner.filter.borrow() {
+            Filter::Group { user_id, id, .. } => inner
+                .held
+                .borrow()
+                .iter()
+                .find(|held| held.account.user_id == *user_id)
+                .and_then(|held| held.groups.iter().find(|group| group.id == *id).map(|group| group.name.clone())),
+            Filter::All => None,
+        };
         // Each picture kept is shown as it is and checked once, when its row is next bound: the store may have a new one.
         PHOTOS.with(|photos| photos.borrow_mut().values_mut().for_each(|photo| photo.fresh = false));
         let sources: Vec<Source> =
@@ -870,7 +920,12 @@ impl ContactsWindow {
                 let exists = inner.held.borrow().iter().any(|held| held.account.user_id == *user_id && held.groups.iter().any(|group| group.id == *id));
                 match (exists, members) {
                     (true, Some(members)) => *kept = members,
-                    _ => *filter = Filter::All,
+                    (exists, _) => {
+                        *filter = Filter::All;
+                        if let Some(name) = group_was.filter(|_| !exists) {
+                            self.toast(&format!("The group “{name}” was deleted on another device"));
+                        }
+                    }
                 }
             }
         }
@@ -885,6 +940,9 @@ impl ContactsWindow {
         self.update_groups();
         self.resolve_pending();
         self.refresh();
+        if let Some(name) = vanished {
+            self.show_gone(name);
+        }
         // The card shown follows the store: it may have changed at Proton, and the store rang. Never a request.
         let selected = inner.selected.borrow().clone();
         if let Some(entry) = selected.and_then(|key| self.entry(&key)) {
@@ -1117,8 +1175,17 @@ impl ContactsWindow {
         });
         let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").build();
         if count == 0 {
-            empty.set_title(if query.trim().is_empty() { "No Contacts" } else { "No Results" });
-            empty.set_description(Some(if query.trim().is_empty() { "Contacts made in Proton appear here." } else { "Try another name or address." }));
+            let in_group = matches!(&*inner.filter.borrow(), Filter::Group { .. });
+            empty.set_title(match (query.trim().is_empty(), in_group) {
+                (false, _) => "No Results",
+                (true, true) => "No Contacts in This Group",
+                (true, false) => "No Contacts",
+            });
+            empty.set_description(Some(match (query.trim().is_empty(), in_group) {
+                (false, _) => "Try another name or address.",
+                (true, true) => "Add a contact to it from the contact's card.",
+                (true, false) => "Contacts made in Proton appear here.",
+            }));
             if let Some(old) = inner.stack.child_by_name("empty") {
                 inner.stack.remove(&old);
             }
@@ -1140,7 +1207,7 @@ impl ContactsWindow {
                 self.show_chosen();
             }
         }
-        if inner.chosen.borrow().is_empty() && !self.is_editing() {
+        if inner.chosen.borrow().is_empty() && !self.is_editing() && inner.gone.borrow().is_none() {
             inner.card.show_none(&match total {
                 0 => String::new(),
                 1 => "1 contact".to_owned(),
@@ -1156,14 +1223,81 @@ impl ContactsWindow {
             [one] => Some(one.clone()),
             _ => None,
         });
+        // Another selection lets go of the contact deleted elsewhere, and of the one followed.
+        inner.gone.replace(None);
+        if inner.followed.borrow().as_ref().map(Followed::key) != *inner.selected.borrow() {
+            inner.followed.replace(None);
+        }
         inner.chosen.replace(keys);
+    }
+
+    /// Proton's refresh stored the contacts again: the contact `followed` is the same one under the local ID `id`. What
+    /// the window holds by the old ID follows it: the selection, the card read, an open form, what Ctrl+Z would take back.
+    fn renumbered(&self, followed: &Followed, id: u64) {
+        let inner = self.inner();
+        let (old, new) = (followed.key(), format!("{}/{id}", followed.user_id));
+        if inner.selected.borrow().as_deref() == Some(old.as_str()) {
+            inner.selected.replace(Some(new.clone()));
+        }
+        for key in inner.chosen.borrow_mut().iter_mut().filter(|key| **key == old) {
+            *key = new.clone();
+        }
+        if let Some((key, read)) = inner.read_card.borrow_mut().as_mut().filter(|(key, _)| *key == old) {
+            *key = new.clone();
+            read.card.id = id;
+        }
+        inner.followed.replace(Some(Followed { id, ..followed.clone() }));
+        self.contact_renumbered(&followed.user_id, followed.id, id);
+    }
+
+    /// The contact `followed` is not in the store any more: it was deleted on another device. Nothing more is written to
+    /// it, what Ctrl+Z would take back of it is gone, and its name is given for the page that says so (`show_gone`)
+    /// once the list has been drawn without it.
+    fn deleted_elsewhere(&self, followed: &Followed) -> Option<String> {
+        let inner = self.inner();
+        let name = self
+            .entry(&followed.key())
+            .map(|entry| entry.title(inner.style.get()))
+            .or_else(|| inner.read_card.borrow().as_ref().map(|(_, read)| read.card.name.clone()))
+            .unwrap_or_default();
+        inner.followed.replace(None);
+        self.contact_deleted(&followed.user_id, followed.id);
+        Some(name)
+    }
+
+    /// The card page for a contact deleted elsewhere: says so in words, with the way back to the list; with a form open
+    /// for it the form says so instead (`edit.rs`).
+    fn show_gone(&self, name: String) {
+        let inner = self.inner();
+        inner.gone.replace(Some(name.clone()));
+        inner.read_card.replace(None);
+        if self.is_editing() {
+            return;
+        }
+        self.enable_card_actions(false);
+        let this = self.clone();
+        inner.card.show_gone(&name, Rc::new(move || this.back_from_gone()));
+    }
+
+    /// Back to Contacts, from the page of a contact deleted elsewhere.
+    fn back_from_gone(&self) {
+        let inner = self.inner();
+        inner.gone.replace(None);
+        inner.nav.set_show_content(false);
+        self.show_chosen();
+        inner.view.grab_focus();
     }
 
     /// The card page as the selection stands, with a card read for one contact kept.
     fn show_chosen(&self) {
         let inner = self.inner();
         let total = inner.entries.borrow().len();
+        let gone = inner.gone.borrow().clone();
         match inner.chosen.borrow().len() {
+            0 if gone.is_some() => {
+                let this = self.clone();
+                inner.card.show_gone(&gone.unwrap_or_default(), Rc::new(move || this.back_from_gone()));
+            }
             0 => inner.card.show_none(&match total {
                 0 => String::new(),
                 1 => "1 contact".to_owned(),
@@ -1271,6 +1405,7 @@ impl ContactsWindow {
         const BLINK: std::time::Duration = std::time::Duration::from_millis(100);
         let inner = self.inner();
         let generation = inner.reads.begin();
+        self.follow(entry);
         if card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none() {
             inner.read_card.replace(None);
             inner.card_groups.replace(card::GroupsView::default());
@@ -1304,6 +1439,28 @@ impl ContactsWindow {
                 }
             },
         );
+    }
+
+    /// The contact selected is followed by Proton's ID from now on, so a ring that renumbers or removes it is told from
+    /// one that changed nothing (`Followed`). A store read, never a request.
+    fn follow(&self, entry: &Entry) {
+        let inner = self.inner();
+        if inner.followed.borrow().as_ref().is_some_and(|followed| followed.user_id == entry.user_id && followed.id == entry.id) {
+            return;
+        }
+        inner.followed.replace(None);
+        let Some(open) = self.open_of(&entry.user_id) else { return };
+        let (this, entry) = (self.clone(), entry.clone());
+        let id = entry.id;
+        tasks::run(async move { open.contact_remote_id(id).await }, move |remote| {
+            let inner = this.inner();
+            if inner.selected.borrow().as_deref() != Some(entry.key().as_str()) {
+                return;
+            }
+            if let Some(remote_id) = remote {
+                inner.followed.replace(Some(Followed { user_id: entry.user_id.clone(), id: entry.id, remote_id }));
+            }
+        });
     }
 
     /// Asks Proton for the card of `entry`, if it is still the contact selected and no other read has begun since:
@@ -1386,8 +1543,10 @@ impl ContactsWindow {
                 let Some(entry) = this.entry(&key) else { return };
                 let same = card_for(inner.read_card.borrow().as_ref(), &key) == Some(&card) && *inner.card_groups.borrow() == groups;
                 if !same {
-                    this.card_read(&entry, card, groups);
+                    this.card_read(&entry, card.clone(), groups);
                 }
+                // A form open for this contact: told whether it changed elsewhere since the form was filled.
+                this.changed_elsewhere(&entry, &card);
             },
         );
     }
@@ -1800,6 +1959,163 @@ mod tests {
             window.apply_groups(&renamed, &[("group:u/g".to_owned(), "3".to_owned())]);
             assert_ne!(window.inner().sidebar.borrow().rows["group:u/g"], row, "a renamed group is built again");
             assert_eq!(window.inner().groups.selected_row().map(|row| row.widget_name().to_string()).as_deref(), Some("all"));
+        });
+    }
+    fn quiet_window(name: &str) -> ContactsWindow {
+        let app = adw::Application::builder().application_id(format!("dk.hviid.cera.test.contacts.{name}")).build();
+        let _ = app.register(gio::Cancellable::NONE);
+        ContactsWindow::new(&app)
+    }
+
+    fn followed(id: u64) -> Followed {
+        Followed { user_id: "u".to_owned(), id, remote_id: format!("remote-{id}") }
+    }
+
+    fn page_of(window: &ContactsWindow) -> Option<String> {
+        window.inner().stack.child_by_name("empty").and_downcast::<adw::StatusPage>().map(|page| page.title().to_string())
+    }
+
+    /// A contact deleted elsewhere while it is shown: the card page says so in words with the way back, and a ring
+    /// that draws the list again leaves the page as it is until the person goes back.
+    #[test]
+    fn a_contact_deleted_elsewhere_is_said_on_the_card_with_the_way_back() {
+        crate::gtk_test::run("a_contact_deleted_elsewhere_is_said_on_the_card_with_the_way_back", || {
+            let window = quiet_window("gone");
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")]);
+            window.refresh();
+            window.choose(vec!["u/1".to_owned()]);
+            inner.followed.replace(Some(followed(1)));
+            assert_eq!(inner.selected.borrow().as_deref(), Some("u/1"));
+
+            // The store rang without Anna: the window lets go of her, and says so.
+            inner.entries.replace(vec![contact("u", 2, "Carl")]);
+            let name = window.deleted_elsewhere(&followed(1));
+            assert_eq!(name.as_deref(), Some("Anna"), "named as the list called her");
+            assert!(inner.followed.borrow().is_none());
+            window.refresh();
+            window.show_gone(name.unwrap_or_default());
+            assert!(inner.card.shows_gone());
+            assert!(inner.selected.borrow().is_none() && inner.chosen.borrow().is_empty());
+            window.refresh();
+            assert!(inner.card.shows_gone(), "a ring does not take the page away");
+
+            window.back_from_gone();
+            assert!(inner.gone.borrow().is_none());
+            assert!(!inner.card.shows_gone(), "back to the list's own page");
+        });
+    }
+
+    /// Proton's refresh numbers every contact anew: the selection, the card read, a form's contact and what Ctrl+Z
+    /// would take back follow the contact by the new local ID.
+    #[test]
+    fn a_contact_numbered_anew_by_protons_refresh_is_followed_to_its_new_id() {
+        crate::gtk_test::run("a_contact_numbered_anew_by_protons_refresh_is_followed_to_its_new_id", || {
+            let window = quiet_window("renumbered");
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")]);
+            window.refresh();
+            window.choose(vec!["u/1".to_owned()]);
+            inner.followed.replace(Some(followed(1)));
+            let card = ContactCard { id: 1, name: "Anna".to_owned(), ..ContactCard::default() };
+            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, problems: Vec::new() })));
+            inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
+            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 1 });
+            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 2 });
+
+            window.renumbered(&followed(1), 7);
+            inner.entries.replace(vec![contact("u", 7, "Anna"), contact("u", 8, "Carl")]);
+            window.refresh();
+            assert_eq!(inner.selected.borrow().as_deref(), Some("u/7"));
+            assert_eq!(*inner.chosen.borrow(), ["u/7"]);
+            assert_eq!(inner.followed.borrow().as_ref().map(Followed::key).as_deref(), Some("u/7"));
+            assert_eq!(inner.followed.borrow().as_ref().map(|followed| followed.remote_id.as_str()), Some("remote-1"), "Proton's ID is the same");
+            let read = inner.read_card.borrow();
+            assert!(matches!(&*read, Some((key, read)) if key == "u/7" && read.card.id == 7), "the card read follows");
+            assert_eq!(inner.editing.borrow().as_ref().and_then(|editing| editing.id), Some(7), "the form saves into the contact's new ID");
+            let moved: Vec<u64> = inner.undos.borrow().iter().map(|undo| undo.contact().1).collect();
+            assert_eq!(moved, [7, 2], "only the followed contact's undo moves");
+            assert!(inner.selection.is_selected(0) && inner.selection.selection().size() == 1, "still selected in the list");
+        });
+    }
+
+    /// A form whose contact was deleted elsewhere says so above the fields, keeps what was typed, offers Save as New
+    /// Contact and Discard, and cannot save into the contact; Save as New Contact makes the form a new contact's.
+    #[test]
+    fn a_form_whose_contact_was_deleted_elsewhere_says_so_and_keeps_what_was_typed() {
+        crate::gtk_test::run("a_form_whose_contact_was_deleted_elsewhere_says_so_and_keeps_what_was_typed", || {
+            let window = quiet_window("form-gone");
+            let inner = window.inner();
+            inner.form.set_accounts(&[("u".to_owned(), "Jane".to_owned())], 0);
+            inner.form.fill(&cera_core::contacts::ContactFields { name: "Anna".to_owned(), ..Default::default() });
+            inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
+            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 1 });
+
+            window.contact_deleted("u", 1);
+            let said = inner.form.elsewhere_shown().expect("the form says so");
+            assert!(said.contains("“Anna” was deleted on another device") && said.contains("Save as New Contact") && said.contains("Discard"), "{said}");
+            assert!(inner.undos.borrow().is_empty(), "what Ctrl+Z would take back of it is gone");
+            assert!(!inner.buttons.save.is_sensitive(), "nothing is saved into it");
+            assert_eq!(inner.form.fields().map(|fields| fields.name).as_deref(), Ok("Anna"), "what was typed stays");
+            window.save_contact();
+            assert!(window.is_editing(), "Save does nothing for a contact that is gone");
+
+            window.save_as_new();
+            let editing = inner.editing.borrow().clone().expect("still editing");
+            assert_eq!(editing.id, None, "a new contact's form now");
+            assert_eq!(editing.elsewhere, edit::Elsewhere::Nothing);
+            assert!(inner.form.elsewhere_shown().is_none());
+            assert_eq!(inner.card_page.title(), "New Contact");
+        });
+    }
+
+    /// A form whose contact changed elsewhere says so, and stops saying so when the store is as the form was filled.
+    #[test]
+    fn a_form_whose_contact_changed_elsewhere_says_so_and_the_card_it_was_filled_from_does_not() {
+        crate::gtk_test::run("a_form_whose_contact_changed_elsewhere_says_so_and_the_card_it_was_filled_from_does_not", || {
+            let window = quiet_window("form-changed");
+            let inner = window.inner();
+            let card = ContactCard { id: 1, name: "Anna".to_owned(), phones: vec!["+45 1234".to_owned()], ..ContactCard::default() };
+            inner.form.fill(&cera_core::contacts::ContactFields::from(card.clone()));
+            inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
+            let entry = contact("u", 1, "Anna");
+            let read = |card: &ContactCard| CardRead { card: card.clone(), problems: Vec::new() };
+
+            window.changed_elsewhere(&entry, &read(&card));
+            assert!(inner.form.elsewhere_shown().is_none(), "the card the form was filled from changes nothing");
+            let other = ContactCard { phones: vec!["+45 9999".to_owned()], ..card.clone() };
+            window.changed_elsewhere(&entry, &read(&other));
+            let said = inner.form.elsewhere_shown().expect("the form says so");
+            assert!(said.contains("“Anna” was changed on another device") && !said.contains("Discard"), "{said}");
+            assert_eq!(inner.editing.borrow().as_ref().map(|editing| editing.elsewhere), Some(edit::Elsewhere::Changed));
+            assert_eq!(inner.form.shown().phones, ["+45 1234"], "the form's base is what the person was shown: the merge needs it");
+
+            // The save's own writes ring the store too, and are not "elsewhere".
+            inner.editing.borrow_mut().as_mut().expect("editing").saving = true;
+            window.changed_elsewhere(&entry, &read(&card));
+            assert_eq!(inner.editing.borrow().as_ref().map(|editing| editing.elsewhere), Some(edit::Elsewhere::Changed));
+            inner.editing.borrow_mut().as_mut().expect("editing").saving = false;
+            window.changed_elsewhere(&entry, &read(&card));
+            assert!(inner.form.elsewhere_shown().is_none(), "changed back, nothing to say");
+        });
+    }
+
+    /// A group with no contacts says so in its own words, not the account's.
+    #[test]
+    fn a_group_with_no_contacts_says_so() {
+        crate::gtk_test::run("a_group_with_no_contacts_says_so", || {
+            let window = quiet_window("empty-group");
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna")]);
+            window.refresh();
+            assert_eq!(page_of(&window), None, "a list, not the empty page");
+            inner.filter.replace(Filter::Group { user_id: "u".to_owned(), id: "g".to_owned(), members: HashSet::new() });
+            window.refresh();
+            assert_eq!(page_of(&window).as_deref(), Some("No Contacts in This Group"));
+            inner.filter.replace(Filter::All);
+            inner.entries.replace(Vec::new());
+            window.refresh();
+            assert_eq!(page_of(&window).as_deref(), Some("No Contacts"));
         });
     }
 }

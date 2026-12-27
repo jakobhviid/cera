@@ -1178,6 +1178,20 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   (a card whose first fetch failed is not fetched again by a ring; it is fetched when the person opens the contact). A
   card the store holds opens in one paint, the name and addresses drawn first only if the store takes more than a
   blink or has no card to give; after Save the card shows the values saved as the form closes.
+- **Changes made elsewhere (GNOME, 2026-12-27).** The window shows what another device or the web did, within a poll and
+  without asking Proton. A **contact deleted** while its card is shown: the card page says "“Anna Berg” Was Deleted" and
+  that it was deleted on another device or on the web, with **Back to Contacts**, and stays until the person selects
+  something else or goes back (a list drawn again does not take it away); what Ctrl+Z would take back of it is gone. A
+  **form open for it** says so above the fields (“Anna Berg” was deleted on another device; what you typed is kept) and
+  offers **Save as New Contact** (what was typed is made as a new contact in the same account) or **Discard**; Save is off,
+  and nothing is ever written into a contact that is gone. A **contact changed** while its form is open: the line above
+  the fields says it changed on another device, what the person changes is kept and what they leave alone is taken from
+  the new version when they save, and the toast after Save says the changes made on another device were kept; the card
+  then drawn is the merged result. **Proton's refresh** numbers every contact anew: the window keeps the contact shown, its
+  open form and the changes Ctrl+Z would take back of it by Proton's ID, so nothing is lost or written into another. A
+  **group** made, renamed, recoloured or deleted elsewhere changes the sidebar within a poll; with its list open the list
+  goes back to All Contacts and a toast says “Work” was deleted on another device; a group with no contacts says "No
+  Contacts in This Group". Go To's row for a contact deleted since it opened says "That contact was deleted".
 
 ## Moving between the windows
 

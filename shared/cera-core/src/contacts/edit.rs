@@ -84,6 +84,11 @@ impl OpenAccount {
         let local = LocalContactId::from(id);
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
+        // A contact deleted elsewhere is gone from the store once the event arrives: nothing is asked or written for it
+        // (the SDK's own answer, `ContactDoesNotHaveRemoteId`, would not say why).
+        if self.contact_remote_id(id).await.is_none() {
+            return Err(Self::contact_not_there(id));
+        }
         Contact::force_sync_with_card(local, user.session(), &mut tether).await.map_err(sdk)?;
         let fields = &merged(shown, fields, self.contact(id).await?.into());
         check(fields)?;

@@ -49,6 +49,8 @@ pub struct Card {
     /// The form's page, which holds whatever form it is given.
     editing: gtk::ScrolledWindow,
     many: adw::StatusPage,
+    /// A contact deleted elsewhere while it was shown.
+    gone: adw::StatusPage,
     /// What the card page shows now, so a card drawn again changes only what changed.
     drawn: RefCell<Drawn>,
 }
@@ -66,7 +68,9 @@ impl Card {
         stack.add_named(&editing, Some("edit"));
         let many = adw::StatusPage::builder().icon_name("system-users-symbolic").build();
         stack.add_named(&many, Some("many"));
-        Self { stack, body, status, scrolled, editing, many, drawn: RefCell::default() }
+        let gone = adw::StatusPage::builder().icon_name("user-trash-symbolic").build();
+        stack.add_named(&gone, Some("gone"));
+        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default() }
     }
 
     /// The form, in place of the card.
@@ -89,6 +93,24 @@ impl Card {
         self.many.set_child(Some(&button));
         self.stack.set_visible_child_name("many");
         self.drawn.borrow_mut().key = None;
+    }
+
+    /// The contact shown was deleted elsewhere (on another device, or on the web): says so in words, with the way back
+    /// to the list.
+    pub fn show_gone(&self, name: &str, back: Rc<dyn Fn()>) {
+        self.gone.set_title(&format!("“{name}” Was Deleted"));
+        self.gone.set_description(Some("It was deleted on another device or on the web, so there is nothing more to show."));
+        let button = gtk::Button::builder().label("Back to Contacts").css_classes(["pill", "suggested-action"]).halign(gtk::Align::Center).build();
+        button.connect_clicked(move |_| back());
+        self.gone.set_child(Some(&button));
+        self.stack.set_visible_child_name("gone");
+        self.drawn.borrow_mut().key = None;
+    }
+
+    /// Whether the card page shows the deleted contact's page, for a test.
+    #[cfg(test)]
+    pub fn shows_gone(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("gone")
     }
 
     pub fn widget(&self) -> &gtk::Stack {

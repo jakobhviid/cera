@@ -133,6 +133,10 @@ const GROUP_JOINED: Budget = Budget { first: 1, again: 1 };
 const GROUP_CHANGED: Budget = Budget { first: 3, again: 0 };
 /// A contact changed elsewhere: the SDK fetches that contact once, and the window's read after the ring asks nothing.
 const A_CONTACT_CHANGED_ELSEWHERE: Budget = Budget { first: 1, again: 0 };
+/// What the Contacts window reads after a ring to follow the contact shown and the groups when a group is made, a
+/// contact deleted or Proton's refresh renumbers every contact (the events' own fetches are not the window's): the
+/// store only, nothing asked.
+const FOLLOWING_CHANGES_ELSEWHERE: Budget = Budget { first: 0, again: 0 };
 
 /// Every contact's card filled in the background, 120 contacts: Proton's export, three pages of fifty, never more
 /// than one request for each fifty contacts and one more; filled again with nothing missing, nothing. After it, every
@@ -2613,4 +2617,90 @@ async fn a_page_that_brings_nothing_asks_a_fixed_number_of_pages() {
     }
     assert_eq!(settled_count(&fake).await, now, "asked again after the cap");
     assert_eq!(view.rows().len(), 5, "the five Proton lists");
+}
+
+/// A group made, a contact deleted and Proton's refresh each ring the watch, and what the Contacts window then reads to
+/// follow the contact it shows (by Proton's ID) and the groups asks Proton nothing, however often it reads again. The
+/// events' own requests (the label fetched, the refresh's lists) are Proton's and not counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_changes_made_elsewhere_keeps_to_its_budget() {
+    use crate::common::{mock_event, quiet_event};
+    use cera_core::contacts::Standing;
+    let fake = crate::contacts::grouped_contacts().await;
+    let labels = crate::contacts::Labels::default();
+    *labels.0.lock().expect("labels") = crate::contacts::group_label("g-work", "Work");
+    Mock::given(method("POST")).and(path("/api/core/v4/labels/by-ids")).respond_with(labels).mount(fake.server()).await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let rows = account.contacts().await.expect("the contacts");
+    let id = |name: &str| rows.iter().find(|row| row.name == name).expect("the contact").id;
+    let (mut alice, bob) = (id("Alice"), id("Bob"));
+
+    // What the window reads on a ring: the lists, the groups and, for the contacts it follows, where they stand.
+    let read = |alice: u64| {
+        let account = &account;
+        async move {
+            account.contacts().await.expect("the contacts");
+            for group in account.contact_groups().await.expect("the groups") {
+                account.contact_group_members(&group.id).await.expect("the members");
+            }
+            account.can_edit_contact_groups().await.expect("the plan");
+            (account.contact_standing(alice, "c-alice").await, account.contact_standing(bob, "c-bob").await)
+        }
+    };
+    let (mut first, mut again) = (0, 0);
+    for step in 0..3 {
+        match step {
+            0 => {
+                let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Labels": [{ "ID": "g-work", "Action": 1 }] });
+                crate::contacts::mount_event(&fake, 0, event).await;
+            }
+            1 => {
+                let event = json!({ "Code": 1000, "EventID": "2", "More": false, "Refresh": false, "Contacts": [{ "ID": "c-bob", "Action": 0 }] });
+                crate::contacts::mount_event(&fake, 1, event).await;
+            }
+            _ => {
+                let contact = json!({ "ID": "c-alice", "Name": "Alice", "UID": "proton-web-c-alice", "Size": 100, "CreateTime": 1, "ModifyTime": 2, "LabelIDs": [] });
+                let email = json!({
+                    "ID": "e-alice", "ContactID": "c-alice", "Email": "alice@example.com", "CanonicalEmail": "alice@example.com", "Name": "",
+                    "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+                });
+                for (what, body) in [("", json!({ "Contacts": [contact], "Total": 1 })), ("/emails", json!({ "ContactEmails": [email], "Total": 1 }))] {
+                    let mut body = body;
+                    body["Code"] = json!(1000);
+                    Mock::given(method("GET"))
+                        .and(path(format!("/api/contacts/v4/contacts{what}")))
+                        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                        .with_priority(1)
+                        .mount(fake.server())
+                        .await;
+                }
+                Mock::given(method("GET"))
+                    .and(path("/api/core/v4/labels"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Labels": [] })))
+                    .with_priority(1)
+                    .mount(fake.server())
+                    .await;
+                let event = json!({ "Code": 1000, "EventID": "3", "More": false, "Refresh": true });
+                crate::contacts::mount_event(&fake, 2, event).await;
+            }
+        }
+        account.catch_up(WAIT).await.expect("caught up");
+        tokio::time::timeout(WAIT, watch.next()).await.unwrap_or_else(|_| panic!("the store did not ring at step {step}"));
+        let before = settled_count(&fake).await;
+        let standing = read(alice).await;
+        first += settled_count(&fake).await - before;
+        let before = settled_count(&fake).await;
+        read(alice).await;
+        again += settled_count(&fake).await - before;
+        match (step, standing) {
+            (0, (Standing::Same, Standing::Same)) | (1, (Standing::Same, Standing::Gone)) => {}
+            (2, (Standing::Moved(moved), Standing::Gone)) => alice = moved,
+            (step, standing) => panic!("step {step}: {standing:?}"),
+        }
+    }
+    within("following changes made elsewhere", &FOLLOWING_CHANGES_ELSEWHERE, first, again);
 }

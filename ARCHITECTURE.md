@@ -304,6 +304,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Opening a draft Proton has wipes its expiry as it does its password | Kept across the opening with the password (tested) |
 | Opening a contact's card (`InspectableContactDetails::get_from_contact`) fetches its cards from Proton when the store has none, one request each, so drawing a picture on each row of a list would ask once per contact | The list never opens a card: `OpenAccount::stored_contact_picture` reads a card only when the store holds it already (a count of `contact_cards`), and a picture on the web is never loaded for a row (tested: `the_contacts_window_keeps_to_its_budget`). The cards are filled once in the background, fifty to a request ("Contacts"), so a card opens with no request and each row has its picture (tested: `filling_the_contacts_cards_keeps_to_its_budget`) A ring reads the card shown with `OpenAccount::stored_contact`, which never fetches and says `None` when the store has none, so a store change never causes a fetch (tested: `a_ring_with_a_card_open_asks_nothing`, `a_ring_never_fetches_a_card_the_store_lacks`) |
 | The SDK fetches no contact's cards until it is opened, has no request for many at once, and a Refresh from Proton empties every card kept (`SyncedContacts::store`) | `OpenAccount::fill_contact_cards` asks Proton's export (`contacts/v4/contacts/export`, fifty to a page, as the web app exports) for the cards the store lacks, or each missing contact by itself when that asks less, and the next start fills again after a Refresh (tested; the answer's shape recorded from a lab account, `tests/contract/contacts-export.json`) |
+| The SDK's list watch rings on `contacts` and `contact_emails` only, so a group changed on another device shows when a contact next changes; Proton's refresh stores every contact again under a new local ID, so a window holding the old one finds nothing; a save into a contact deleted elsewhere fails in the SDK's words (`ContactDoesNotHaveRemoteId`), or after a request | `watch_contacts` also watches the groups' tables; a window follows its contact by Proton's ID (`contact_standing`: same, moved or gone, from the store); `update_contact` says "the contact no longer exists" (`is_gone`) before any request for a contact the store lacks and for one Proton says is not there (tested: events for a group, a deletion and a refresh; the budget in `guard.rs` is 0) |
 | A password under eight characters is refused by the SDK as a `PasswordError` deep in `MailContextError` | `OpenDraft::set_password` refuses it first, in words (`ExtraRefusal::PasswordTooShort`, tested) |
 | The SDK attaches the sender's public key only as the account's setting says (`MailSettings::attach_public_key`), as a draft begins: it offers no choice for one draft | `OpenDraft::set_public_key` takes the SDK's own steps for one draft (`Attachment::gen_public_key`, the file kept waiting for the draft's save as the SDK keeps it, uploaded at once when Proton has the draft), and `attaches_public_key` reads the draft's own key by its name, never a key forwarded with a message (tested: the account's setting as the default, off and on again with nothing asked of Proton before a save, uploaded with the save, taken off at Proton) |
 | The sender's key waits, unuploaded (`Pending`), for the draft's first save, and a check for files on their way took it for one: a new message with the account's setting on could not be sent until it had been saved | `DraftFile::on_its_way` leaves out the sender's key waiting for a save: the send saves the draft first, which uploads it, and the send waits for that upload (tested) |
@@ -1019,6 +1020,22 @@ the person is doing in the card. The person's own opening of a contact reads the
 Proton only for a card the store lacks, and for a selection that is moving through the list only once it has rested
 (`Reads::SETTLE`, 250 ms). A card that is not whole says what it lacks (`CardRead`, "Using the SDK"): the window shows the
 reason in a line at the top, and a card that is not whole is never offered for Edit.
+
+**Changes made elsewhere** (DESIGN.md, "Changes made elsewhere"). The watch rings on the groups' tables as well as the
+contacts' (`contact_group`, `contact_email_groups`, `contact_contact_groups`: the SDK's own list watch leaves them
+out), so a group made, renamed, recoloured or deleted on another device shows within a poll. The contact the window
+shows is followed by Proton's ID beside the local one (`OpenAccount::contact_remote_id`, `contact_local_id`,
+`contact_standing`: store reads, no request), because the local ID is the store's own: Proton's refresh deletes every
+contact and stores them again under new IDs (`SyncedContacts::store`), and SQLite never reuses an AUTOINCREMENT ID, so
+an old ID that vanished is either the same contact under a new one (`Standing::Moved`, and the window moves its
+selection, the card read, an open form's contact and that contact's undo entries to it) or a contact deleted elsewhere
+(`Standing::Gone`). `update_contact` refuses a contact the store lacks, and one Proton says does not exist (2501, on
+its fresh read), in words (`is_gone`) before any write, so nothing is ever written into a contact that is gone. What a
+ring asks Proton for these is nothing (`guard.rs`, `following_changes_made_elsewhere_keeps_to_its_budget`: a group
+made, a contact deleted and a refresh, read after each ring and again). A form open for a contact that changed
+elsewhere is told by comparing the store's card on each ring with the fields it was filled from; its base is left as
+it was, since `update_contact`'s three-way merge (`merged`: the person's change where they changed a field, Proton's
+current value for every field they left alone) needs what the person was shown.
 
 The Contacts window changes contacts only through the core (`create_contact`, `update_contact`, `delete_contacts`,
 `set_contact_group`), each of which leaves the store current, so the window reads the store again and shows the change
