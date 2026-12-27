@@ -251,3 +251,42 @@ impl Reads {
         self.latest.get() == ticket
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_selections_in_quick_succession_leave_only_the_second_current() {
+        let reads = Reads::default();
+        let first = reads.begin();
+        let second = reads.begin();
+
+        assert_eq!(reads.current(), second);
+        assert!(!reads.is_latest(first), "the first read is stale");
+        assert!(reads.is_latest(second), "the second read is current");
+    }
+
+    #[test]
+    fn many_selections_in_a_row_leave_only_the_last_current() {
+        let reads = Reads::default();
+        let tickets: Vec<u64> = (0..64).map(|_| reads.begin()).collect();
+        let last = tickets.last().copied().expect("selections began");
+
+        assert_eq!(reads.current(), last);
+        assert!(tickets[..tickets.len() - 1].iter().all(|ticket| !reads.is_latest(*ticket)));
+        assert!(reads.is_latest(last));
+    }
+
+    #[test]
+    fn selecting_the_same_contact_twice_begins_a_fresh_read() {
+        let reads = Reads::default();
+        let first = reads.begin();
+        let second = reads.begin();
+
+        assert_ne!(first, second, "reselecting does not reuse a read ticket");
+        assert!(!reads.is_latest(first));
+        assert!(reads.is_latest(second));
+    }
+
+}

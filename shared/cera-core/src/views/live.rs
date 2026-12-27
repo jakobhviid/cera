@@ -577,3 +577,110 @@ impl Drop for MergedView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn stored_view(context: Weak<mail_common::MailUserContext>, held: Option<(Held, Instant)>) -> PlaceView {
+        let (_sender, updates) = mpsc::unbounded_channel();
+        let forwarder = tokio::spawn(async { std::future::pending::<()>().await }).abort_handle();
+        let mut view = PlaceView::new(Scroller::Stored, updates, forwarder, context);
+        view.held = held;
+        view
+    }
+
+    fn stopped() -> MailError {
+        MailError::Proton(Problem::Stopped(crate::guard::Stopped {
+            kind: "GET /mail/v4/messages".into(),
+            asked: 31,
+            seconds: 12,
+        }))
+    }
+
+    #[tokio::test]
+    async fn offline_and_guard_failures_hold_a_list() {
+        let mut offline = stored_view(Weak::new(), None);
+        offline.take(Change::Failed(MailError::Proton(Problem::Offline))).await.expect("offline is a hold");
+        assert_eq!(offline.held(), Some(Held::Offline));
+
+        let mut stopped = stored_view(Weak::new(), None);
+        stopped.take(Change::Failed(self::stopped())).await.expect("the guard is a hold");
+        assert_eq!(stopped.held(), Some(Held::Stopped));
+    }
+
+    #[tokio::test]
+    async fn a_guard_hold_asks_nothing_and_releases_after_the_cool_down() {
+        let mut view = stored_view(Weak::new(), Some((Held::Stopped, Instant::now())));
+        view.complete = false;
+        view.stalled = false;
+        view.asking = false;
+
+        assert!(!view.load_more().await.expect("still held"), "asked while the guard held the list");
+        assert!(!view.release().await.expect("still held"), "released before the cool-down");
+        assert_eq!(view.held(), Some(Held::Stopped));
+        assert!(!view.asking, "no fetch was started");
+
+        let since = Instant::now().checked_sub(crate::guard::LIMITS.cool_down).expect("a representable timestamp");
+        view.held = Some((Held::Stopped, since));
+        assert!(view.release().await.expect("cool-down passed"), "did not release");
+        assert_eq!(view.held(), None);
+        assert!(!view.release().await.expect("already released"), "released twice");
+    }
+
+    #[tokio::test]
+    async fn a_merged_list_can_be_held_for_both_reasons_at_once() {
+        let offline = stored_view(Weak::new(), Some((Held::Offline, Instant::now())));
+        let stopped = stored_view(Weak::new(), Some((Held::Stopped, Instant::now())));
+        let merged = MergedView::new(vec![offline, stopped]);
+
+        assert!(merged.waiting());
+        assert_eq!(merged.held(), Some(Held::Offline), "offline is the banner's first reason");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offline_hold_asks_nothing_and_releases_when_back_online() {
+        use mail_common::test_utils::message_body::{
+            TEST_USER_ID, message_body_test_params, message_body_test_user_secret,
+        };
+        use mail_common::test_utils::test_context::MailTestContext;
+        use mail_core_api::connection_status::ConnectionStatus;
+        use mail_core_api::services::proton::UserId;
+
+        let proton = MailTestContext::with_user_secret_and_user_id(
+            message_body_test_user_secret(),
+            UserId::from(TEST_USER_ID),
+        )
+        .await;
+        proton.setup_user(message_body_test_params()).await;
+        let context = proton.mail_user_context().await;
+        proton.set_network_offline();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while context.network_monitor_service().combined_status() == ConnectionStatus::Online {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the test context went offline");
+
+        let mut view = stored_view(Arc::downgrade(&context), Some((Held::Offline, Instant::now())));
+        for _ in 0..3 {
+            assert!(!view.load_more().await.expect("still offline"), "asked while offline");
+            assert!(!view.release().await.expect("still offline"), "released while offline");
+        }
+        assert_eq!(view.held(), Some(Held::Offline));
+
+        proton.set_network_online();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while context.network_monitor_service().combined_status() != ConnectionStatus::Online {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the test context came back online");
+        assert!(view.release().await.expect("online"), "did not release");
+        assert_eq!(view.held(), None);
+        assert!(!view.release().await.expect("already released"), "released twice");
+    }
+}
