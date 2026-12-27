@@ -117,6 +117,9 @@ pub struct Form {
     root: gtk::Box,
     account: adw::ComboRow,
     account_group: gtk::ListBox,
+    /// The accounts the combo offers, as `(user ID, label)`, in its order: the choice is read back by key, never by
+    /// a place in a list that may have changed since.
+    accounts: RefCell<Vec<(String, String)>>,
     name: adw::EntryRow,
     emails: Rows,
     phones: Rows,
@@ -208,6 +211,7 @@ impl Form {
             root,
             account,
             account_group,
+            accounts: RefCell::default(),
             name,
             emails,
             phones,
@@ -231,6 +235,10 @@ impl Form {
             }
         };
         this.name.connect_changed({
+            let hear = hear(&this);
+            move |_| hear()
+        });
+        this.account.connect_selected_notify({
             let hear = hear(&this);
             move |_| hear()
         });
@@ -264,18 +272,20 @@ impl Form {
         self.name.grab_focus();
     }
 
-    /// Offers the accounts a new contact can be made in, `selected` the one chosen first; with one the choice is not
-    /// shown.
-    pub fn set_accounts(&self, labels: &[String], selected: usize) {
-        let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+    /// Offers the accounts a new contact can be made in, `(user ID, label)` each, `selected` the one chosen first; with
+    /// one the choice is not shown.
+    pub fn set_accounts(&self, accounts: &[(String, String)], selected: usize) {
+        let model = gtk::StringList::new(&accounts.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>());
+        self.accounts.replace(accounts.to_vec());
         self.account.set_model(Some(&model));
         self.account.set_selected(u32::try_from(selected).unwrap_or(0));
-        self.account_group.set_visible(labels.len() > 1);
+        self.account_group.set_visible(accounts.len() > 1);
     }
 
-    /// The account chosen, by its place in what [`Form::set_accounts`] was given.
-    pub fn account(&self) -> usize {
-        self.account.selected() as usize
+    /// The account chosen, `(user ID, label)`, by what [`Form::set_accounts`] was given, not by a place in the
+    /// accounts open now.
+    pub fn account(&self) -> Option<(String, String)> {
+        self.accounts.borrow().get(self.account.selected() as usize).cloned()
     }
 
     /// Fills the form with `fields`, which a change is held against and whose picture is kept.

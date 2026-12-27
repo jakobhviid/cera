@@ -93,7 +93,7 @@ impl ContactsWindow {
             }
         };
         set("new-contact", !editing && inner.model.borrow().is_some());
-        set("edit-contact", !editing && one && inner.read_card.borrow().is_some());
+        set("edit-contact", !editing && one && self.shown_card().is_some());
         set("delete-contacts", !editing && !inner.chosen.borrow().is_empty());
         set("undo", !editing && !typing && !inner.undos.borrow().is_empty());
         set("save-contact", editing);
@@ -106,8 +106,9 @@ impl ContactsWindow {
         if self.is_editing() {
             return;
         }
-        let (Some(entry), Some(card)) = (self.selected_entry(), inner.read_card.borrow().clone()) else { return };
-        inner.form.set_accounts(&[], 0);
+        let (Some(entry), Some(card)) = (self.selected_entry(), self.shown_card()) else { return };
+        let Some(account) = inner.held.borrow().iter().find(|held| held.account.user_id == entry.user_id).map(|held| label(&held.account)) else { return };
+        inner.form.set_accounts(&[(entry.user_id.clone(), account)], 0);
         inner.form.fill(&ContactFields::from(card));
         inner.editing.replace(Some(Editing { id: Some(entry.id), user_id: entry.user_id }));
         self.enter_editing("Edit Contact");
@@ -124,7 +125,7 @@ impl ContactsWindow {
         if held.is_empty() {
             return;
         }
-        let labels: Vec<String> = held.iter().map(|held| label(&held.account)).collect();
+        let accounts: Vec<(String, String)> = held.iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
         // The account asked for (the one a message came to), else the group shown's, else the card shown's.
         let preferred = account.map(str::to_owned).or_else(|| match &*inner.filter.borrow() {
             super::Filter::Group { user_id, .. } => Some(user_id.clone()),
@@ -140,7 +141,7 @@ impl ContactsWindow {
             ..ContactFields::default()
         };
         inner.form.fill(&fields);
-        inner.form.set_accounts(&labels, first);
+        inner.form.set_accounts(&accounts, first);
         inner.editing.replace(Some(Editing { id: None, user_id }));
         self.enter_editing("New Contact");
     }
@@ -167,6 +168,12 @@ impl ContactsWindow {
     pub(super) fn form_changed(&self, touched: bool) {
         let inner = self.inner();
         let Some(editing) = inner.editing.borrow().clone() else { return };
+        // Its account signed out under it: what was typed stays, and nothing can be saved.
+        if let Some(lost) = self.account_lost(&editing) {
+            inner.form.say(Some(&lost));
+            inner.buttons.save.set_sensitive(false);
+            return;
+        }
         match inner.form.fields() {
             Ok(_) => {
                 inner.form.say(None);
@@ -177,6 +184,28 @@ impl ContactsWindow {
                 inner.buttons.save.set_sensitive(false);
             }
         }
+    }
+
+    /// The account the form saves into: the contact's own for an edit, else the one chosen, by key.
+    fn form_account(&self, editing: &Editing) -> Option<String> {
+        match editing.id {
+            Some(_) => Some(editing.user_id.clone()),
+            None => self.inner().form.account().map(|(user_id, _)| user_id),
+        }
+    }
+
+    /// Why the form cannot save when its account is no longer open, in words.
+    fn account_lost(&self, editing: &Editing) -> Option<String> {
+        let inner = self.inner();
+        let user_id = self.form_account(editing)?;
+        if self.open_of(&user_id).is_some() {
+            return None;
+        }
+        let label = inner.form.account().map(|(_, label)| label).unwrap_or_default();
+        Some(match editing.id {
+            Some(_) => format!("{label} was signed out, so this change cannot be saved"),
+            None => format!("{label} was signed out, so the contact cannot be made there; choose another account, or Cancel"),
+        })
     }
 
     /// The form closed, saved or not: the card is back.
@@ -192,7 +221,7 @@ impl ContactsWindow {
         inner.form.widget().set_sensitive(true);
         inner.list_page.set_sensitive(true);
         self.update_commands();
-        match (self.selected_entry(), inner.read_card.borrow().clone()) {
+        match (self.selected_entry(), self.shown_card()) {
             (Some(entry), Some(card)) => self.show_card(&entry, Some(&card)),
             (Some(entry), None) => self.read_card_of(&entry),
             _ => self.show_chosen(),
@@ -204,6 +233,11 @@ impl ContactsWindow {
     pub(super) fn save_contact(&self) {
         let inner = self.inner();
         let Some(editing) = inner.editing.borrow().clone() else { return };
+        if let Some(lost) = self.account_lost(&editing) {
+            inner.form.say(Some(&lost));
+            inner.buttons.save.set_sensitive(false);
+            return;
+        }
         let fields = match inner.form.fields() {
             Ok(fields) => fields,
             Err(problem) => {
@@ -216,10 +250,7 @@ impl ContactsWindow {
             self.leave_editing();
             return;
         }
-        let user_id = match editing.id {
-            Some(_) => editing.user_id.clone(),
-            None => inner.held.borrow().get(inner.form.account()).map(|held| held.account.user_id.clone()).unwrap_or(editing.user_id.clone()),
-        };
+        let Some(user_id) = self.form_account(&editing) else { return };
         let Some(open) = self.open_of(&user_id) else { return };
         inner.form.widget().set_sensitive(false);
         inner.buttons.save.set_sensitive(false);
@@ -361,7 +392,7 @@ impl ContactsWindow {
     /// Puts the contact shown in the group, or takes it out, in all its addresses.
     pub(super) fn set_group(&self, group: &str, member: bool) {
         let inner = self.inner();
-        let (Some(entry), Some(card)) = (self.selected_entry(), inner.read_card.borrow().clone()) else { return };
+        let (Some(entry), Some(card)) = (self.selected_entry(), self.shown_card()) else { return };
         let Some(open) = self.open_of(&entry.user_id) else { return };
         let name = inner.card_groups.borrow().all.iter().find(|candidate| candidate.id == group).map(|found| found.name.clone()).unwrap_or_default();
         let (this, asked, addresses) = (self.clone(), group.to_owned(), card.emails.clone());

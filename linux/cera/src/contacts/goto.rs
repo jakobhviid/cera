@@ -32,7 +32,7 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
         selected: title.as_deref(),
         has_address: selected.as_ref().is_some_and(|entry| !entry.emails.is_empty()),
         selected_count: chosen.len(),
-        can_edit: !window.is_editing() && selected.is_some() && inner.read_card.borrow().is_some(),
+        can_edit: !window.is_editing() && selected.is_some() && window.shown_card().is_some(),
         can_undo: !window.is_editing() && !inner.undos.borrow().is_empty(),
         order: inner.order.get(),
         style: inner.style.get(),

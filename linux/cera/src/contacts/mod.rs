@@ -27,6 +27,11 @@ use crate::goto::{GoTo, Learned};
 use crate::model::{Model, label};
 use crate::tasks;
 
+/// The card read, if it is the one read for `key` (the account and the contact).
+fn card_for<'a>(read: Option<&'a (String, ContactCard)>, key: &str) -> Option<&'a ContactCard> {
+    read.filter(|(kept, _)| kept == key).map(|(_, card)| card)
+}
+
 /// What a contact's row in the list holds: the contact, how the list calls it, and where it sits.
 #[derive(Clone)]
 struct Item {
@@ -103,7 +108,9 @@ pub struct Inner {
     selected: RefCell<Option<String>>,
     /// Every contact selected (the one selected, or several), by `Entry::key`.
     chosen: RefCell<Vec<String>>,
-    read_card: RefCell<Option<ContactCard>>,
+    /// The card read, with the key of the contact it was read for: two accounts number their contacts alike, so the
+    /// ID alone is not a key (`card_for`).
+    read_card: RefCell<Option<(String, ContactCard)>>,
     /// The groups of the card's account, and which the contact is in, as drawn.
     card_groups: RefCell<card::GroupsView>,
     /// The contact form and what it is for, while the card is being edited or a contact made.
@@ -644,13 +651,7 @@ impl ContactsWindow {
     pub fn show(&self, model: Rc<Model>) {
         self.inner().model.replace(Some(Rc::clone(&model)));
         if model.open_accounts().is_empty() {
-            let page = adw::StatusPage::builder()
-                .icon_name("system-users-symbolic")
-                .title("No Accounts")
-                .description("Sign in to a Proton account from the Mail window.")
-                .build();
-            self.inner().stack.add_named(&page, Some("accounts"));
-            self.inner().stack.set_visible_child_name("accounts");
+            self.clear();
             crate::application::ready(crate::application::Opens::Contacts, false);
             return;
         }
@@ -659,6 +660,43 @@ impl ContactsWindow {
             self.watch(open);
         }
         self.read();
+    }
+
+    /// No account is open: nothing of a signed-out account stays on screen (its list, its card, what was selected,
+    /// what Ctrl+Z would take back), its stores are no longer watched, and a form for it says so and cannot save.
+    fn clear(&self) {
+        let inner = self.inner();
+        self.stop_following();
+        inner.held.replace(Vec::new());
+        inner.entries.replace(Vec::new());
+        inner.chosen.replace(Vec::new());
+        inner.selected.replace(None);
+        inner.read_card.replace(None);
+        inner.card_groups.replace(card::GroupsView::default());
+        inner.undos.replace(Vec::new());
+        inner.filter.replace(Filter::All);
+        inner.quiet.set(true);
+        inner.store.remove_all();
+        inner.quiet.set(false);
+        inner.title.set_subtitle("");
+        self.enable_card_actions(false);
+        self.fill_groups();
+        if let Some(old) = inner.stack.child_by_name("accounts") {
+            inner.stack.remove(&old);
+        }
+        let page = adw::StatusPage::builder()
+            .icon_name("system-users-symbolic")
+            .title("No Accounts")
+            .description("Sign in to a Proton account from the Mail window.")
+            .build();
+        inner.stack.add_named(&page, Some("accounts"));
+        inner.stack.set_visible_child_name("accounts");
+        if self.is_editing() {
+            self.form_changed(true);
+        } else {
+            inner.card.show_none("");
+        }
+        self.update_commands();
     }
 
     /// Whether the window has shown what the core has, and with an account open: its contacts listed
@@ -741,6 +779,10 @@ impl ContactsWindow {
         let selected = inner.selected.borrow().clone();
         if let Some(entry) = selected.and_then(|key| self.entry(&key)) {
             self.read_card_of(&entry);
+        }
+        // A form open for an account that is gone says so.
+        if self.is_editing() {
+            self.form_changed(true);
         }
         self.update_commands();
         crate::application::ready(crate::application::Opens::Contacts, true);
@@ -953,7 +995,7 @@ impl ContactsWindow {
             }),
             1 => {
                 if let Some(entry) = self.selected_entry() {
-                    let card = inner.read_card.borrow().clone();
+                    let card = self.shown_card();
                     self.show_card(&entry, card.as_ref());
                 }
             }
@@ -981,6 +1023,14 @@ impl ContactsWindow {
     /// The contact `key` as the window has it.
     fn entry(&self, key: &str) -> Option<Entry> {
         self.inner().entries.borrow().iter().find(|entry| entry.key() == key).cloned()
+    }
+
+    /// The card read for the contact selected, and for no other: a card of another account's contact with the same
+    /// local ID is not it.
+    fn shown_card(&self) -> Option<ContactCard> {
+        let inner = self.inner();
+        let key = inner.selected.borrow().clone()?;
+        card_for(inner.read_card.borrow().as_ref(), &key).cloned()
     }
 
     fn selected_entry(&self) -> Option<Entry> {
@@ -1031,7 +1081,7 @@ impl ContactsWindow {
         let inner = self.inner();
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
-        if inner.read_card.borrow().as_ref().is_none_or(|card| card.id != entry.id) {
+        if card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none() {
             inner.read_card.replace(None);
             inner.card_groups.replace(card::GroupsView::default());
             if !self.is_editing() {
@@ -1061,7 +1111,7 @@ impl ContactsWindow {
                 }
                 match card {
                     Ok(card) => {
-                        this.inner().read_card.replace(Some(card.clone()));
+                        this.inner().read_card.replace(Some((shown.key(), card.clone())));
                         this.inner().card_groups.replace(groups);
                         this.update_commands();
                         if !this.is_editing() {
@@ -1343,5 +1393,23 @@ impl ContactsWindow {
     /// the commands that apply; the settings.
     pub fn go_to(&self, text: &str) {
         goto::open(self, text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two accounts number their contacts from 1: a card read for one is never taken for the other's.
+    #[test]
+    fn a_card_is_kept_with_its_account_and_its_id() {
+        let card = ContactCard { id: 1, name: "Jane".to_owned(), ..ContactCard::default() };
+        let read = Some(("user-a/1".to_owned(), card));
+        let entry = |user: &str| Entry { user_id: user.to_owned(), id: 1, name: String::new(), emails: Vec::new(), whose: None };
+        assert_eq!(entry("user-a").key(), "user-a/1");
+        assert_ne!(entry("user-a").key(), entry("user-b").key());
+        assert!(card_for(read.as_ref(), &entry("user-a").key()).is_some());
+        assert!(card_for(read.as_ref(), &entry("user-b").key()).is_none());
+        assert!(card_for(None, &entry("user-a").key()).is_none());
     }
 }

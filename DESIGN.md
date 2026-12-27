@@ -1049,6 +1049,13 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   parts, each address's and number's type, Add Field…, New Contact from pasted text, New Group, photos, Recent Mail
   and Upcoming Events, the Encryption section, duplicates, import and export, drags, Add to Group… for several and
   groups as Go To rows.
+- **Accounts and the card (GNOME, 2026-12-27).** Two accounts number their contacts alike, so a card is kept with the
+  account and the contact it was read for, never the number alone: moving from one account's contact to another's
+  clears the card at once, and Edit, Add to Group and Go To's Edit Contact act only on the card read for the contact
+  selected. A form holds its account by key, not by place in the list: when that account is signed out while the form
+  is open, the line above the form says so, Save is off, what was typed stays, and Save is never made into another
+  account (a new contact's choice can be moved to an account still open). When the last account is signed out the
+  window clears: the list, the card, the selection, Ctrl+Z's changes and the watchers go, and "No Accounts" shows once.
 
 ## Moving between the windows
 
