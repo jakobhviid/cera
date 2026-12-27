@@ -447,6 +447,46 @@ async fn an_edit_is_taken_back_by_writing_the_card_as_it_was() {
     assert_eq!(ContactFields::from(card), grace);
 }
 
+/// Undo is offered only while the contact is as the change left it: a field the change set, set again elsewhere since,
+/// says so, a field it did not set does not, and a contact deleted since is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_taken_back_only_while_the_contact_is_as_it_was_left() {
+    use cera_core::contacts::{ContactFields, UndoStanding};
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "ID": "c-new", "Response": { "Code": 1000 } }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let nothing = ContactFields::default();
+    let grace = ContactFields { name: "Grace Hopper".to_owned(), emails: vec!["grace@example.com".to_owned()], ..nothing.clone() };
+    let id = account.create_contact(&grace).await.expect("made");
+    assert_eq!(account.standing(id, &grace, &nothing).await.expect("standing"), UndoStanding::AsLeft, "a contact as it was made");
+
+    let renamed = ContactFields { name: "Rear Admiral Hopper".to_owned(), ..grace.clone() };
+    account.update_contact(id, &grace, &renamed).await.expect("renamed");
+    assert_eq!(account.standing(id, &renamed, &grace).await.expect("standing"), UndoStanding::AsLeft, "as the edit left it");
+
+    // Another device sets a field the edit did not set: Undo loses nothing of it.
+    let with_phone = ContactFields { phones: vec!["+1 202 555 0100".to_owned()], ..renamed.clone() };
+    account.update_contact(id, &renamed, &with_phone).await.expect("a number, elsewhere");
+    assert_eq!(account.standing(id, &renamed, &grace).await.expect("standing"), UndoStanding::AsLeft, "another field changed");
+    assert_eq!(account.standing(id, &grace, &nothing).await.expect("standing"), UndoStanding::Changed, "made as Grace Hopper, since renamed");
+
+    // Another device sets the field the edit set.
+    let again = ContactFields { name: "Grace Brewster Hopper".to_owned(), ..with_phone.clone() };
+    account.update_contact(id, &with_phone, &again).await.expect("renamed elsewhere");
+    assert_eq!(account.standing(id, &renamed, &grace).await.expect("standing"), UndoStanding::Changed, "the name changed since");
+
+    account.delete_contacts(&[id]).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    assert_eq!(account.standing(id, &renamed, &grace).await.expect("standing"), UndoStanding::Gone, "deleted elsewhere");
+}
+
 /// An account with `count` contacts, each with one address and a card in the clear (a name, a telephone number and
 /// a picture), which Proton serves fifty to a page from its export (`contacts/v4/contacts/export`) and one at a time
 /// by ID, as Proton's server does.
@@ -643,9 +683,9 @@ fn the_fakes_page_of_cards_fits_protons() {
 
 /// Proton's answer for the contact `c-alice`: the cards `kept` holds (made by Cera for another contact, so they
 /// decrypt and verify), `change`d as a test needs them wrong.
-struct AliceWith {
-    kept: Kept,
-    change: fn(&mut Vec<Value>),
+pub(crate) struct AliceWith {
+    pub(crate) kept: Kept,
+    pub(crate) change: fn(&mut Vec<Value>),
 }
 
 impl wiremock::Respond for AliceWith {
@@ -746,7 +786,15 @@ async fn a_card_read_offline_says_so_and_reads_whole_when_back() {
     assert_eq!(read.card.emails, ["alice@example.com"]);
     assert!(account.stored_contact(alice).await.expect("the store").is_none());
 
+    // Back: once the SDK's network monitor knows it (a card is not asked for while the account is known offline).
     line.mend();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was back");
     let read = account.read_contact(alice).await.expect("read");
     assert!(read.is_complete(), "{:?}", read.problems);
 }

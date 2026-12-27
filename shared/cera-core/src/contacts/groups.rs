@@ -85,6 +85,7 @@ impl OpenAccount {
 
     /// Makes a contact group (one of Proton's colours, as for labels: `places::palette`) and gives its ID.
     pub async fn create_contact_group(&self, name: &str, color: &str) -> Result<String, MailError> {
+        self.needs_the_line()?;
         let body = json!({ "Name": name.trim(), "Color": color, "Type": CONTACT_GROUP });
         let request = HttpReq::new(Method::POST, "/core/v4/labels").body_json(body).map_err(sdk)?;
         let label = self.labelled(request).await?;
@@ -124,6 +125,7 @@ impl OpenAccount {
         addresses: &[String],
         member: bool,
     ) -> Result<(), MailError> {
+        self.needs_the_line()?;
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         let mut changed: Vec<ContactEmail> = self
             .contact_emails(contact)

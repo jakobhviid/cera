@@ -148,6 +148,28 @@ impl Pending {
     }
 }
 
+/// How a change Cera queued stands once its wait is over ([`Pending::done_or_waiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// Proton has it.
+    Done,
+    /// Proton has not answered: the SDK's queue still holds the change, sends it when it can (once the account is back
+    /// online) and puts the store back as it was if Proton refuses it.
+    Waiting,
+}
+
+impl Pending {
+    /// [`Self::done`], where no answer in time is `Waiting`, not a failure: the change is in the store and in the
+    /// SDK's queue (offline, or Proton slow), and a window says it will be at Proton when it can.
+    pub async fn done_or_waiting(self, wait: Duration) -> Result<Waited, MailError> {
+        match self.done(wait).await {
+            Ok(()) => Ok(Waited::Done),
+            Err(MailError::Timeout(_)) => Ok(Waited::Waiting),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 impl OpenAccount {
     /// Does `act` to the messages `ids` ([`crate::mail::MessageRow::id`]): returns once the store has the change,
     /// with what waits for Proton's answer.

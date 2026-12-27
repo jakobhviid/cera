@@ -3,15 +3,20 @@
 //! Proton's cards and keeps the store current at once, so the list shows the change as it is made; Delete asks first,
 //! for one contact or every one selected; the card's groups are joined and left on a plan that has them. A change
 //! is taken back with Ctrl+Z and the toast's Undo where Proton's cards allow (an edit, a new contact, a group): a
-//! deleted contact is not (it asked first), as Delete Forever in Mail.
+//! deleted contact is not (it asked first), as Delete Forever in Mail. A change that cannot be sent says why in words
+//! (`why`), keeps what was typed, and offers Try Again; Undo is offered for ten minutes (`UNDO_LIFE`), and a contact
+//! changed elsewhere since is asked about first (R9 and R10 of the Contacts robustness review).
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use cera_core::contacts::ContactFields;
-use gtk::gio;
+use cera_core::actions::Waited;
+use cera_core::contacts::{ContactFields, UndoStanding};
+use cera_core::mail::MailError;
+use cera_core::problem::Problem;
+use gtk::{gio, glib};
 
 use super::{ContactsWindow, Pending, form};
 use crate::model::label;
@@ -46,8 +51,8 @@ pub enum Elsewhere {
 pub enum Undo {
     /// A contact changed from `before` to `after`.
     Edit { user_id: String, id: u64, before: Box<ContactFields>, after: Box<ContactFields> },
-    /// A contact made.
-    Made { user_id: String, id: u64 },
+    /// A contact made, with the fields it was made with.
+    Made { user_id: String, id: u64, fields: Box<ContactFields> },
     /// A contact's addresses put in the group (`joined`) or taken out of it.
     Group { user_id: String, id: u64, group: String, addresses: Vec<String>, joined: bool },
 }
@@ -55,7 +60,7 @@ pub enum Undo {
 impl Undo {
     pub(super) fn contact(&self) -> (&str, u64) {
         match self {
-            Self::Edit { user_id, id, .. } | Self::Made { user_id, id } | Self::Group { user_id, id, .. } => (user_id, *id),
+            Self::Edit { user_id, id, .. } | Self::Made { user_id, id, .. } | Self::Group { user_id, id, .. } => (user_id, *id),
         }
     }
 
@@ -67,10 +72,44 @@ impl Undo {
     }
 }
 
+/// A change Ctrl+Z can take back, and when it was made.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub undo: Undo,
+    pub at: Instant,
+}
+
 /// How many changes Ctrl+Z goes back through.
 const KEPT: usize = 10;
+/// How long a change can be taken back: a day later, Ctrl+Z would write over what has changed since without the
+/// person remembering what it was (as Mail's, in its review, R12).
+pub const UNDO_LIFE: Duration = Duration::from_secs(600);
 /// How long a change waits for Proton before it is said to be slow (the store has it already).
 const PROTON_WAITS: Duration = Duration::from_secs(60);
+/// What a deletion made offline says: the SDK's queue holds it and sends it once the account is back online.
+const WAITING_OFFLINE: &str = "Proton will have it when Cera is back online";
+/// What a deletion Proton has not answered in time says: it is queued, and sent as soon as Proton can be reached.
+const WAITING_SLOW: &str = "Proton will have it as soon as it can be reached";
+
+/// What is left to take back at `now`: the changes within [`UNDO_LIFE`], of accounts `open` still has.
+fn fresh(undos: &mut Vec<Kept>, now: Instant, open: impl Fn(&str) -> bool) {
+    undos.retain(|kept| now.saturating_duration_since(kept.at) < UNDO_LIFE && open(kept.undo.contact().0));
+}
+
+/// Why a change could not be sent, in words: never the SDK's own "No connection".
+pub(super) fn why(error: &MailError) -> String {
+    match error {
+        MailError::Proton(Problem::Offline) => "Cera is offline".to_owned(),
+        MailError::Proton(Problem::Stopped(_)) => "Cera stopped asking Proton for a while".to_owned(),
+        other => crate::sending::words(other),
+    }
+}
+
+/// Whether trying again as it is may help: Proton out of reach, busy or slowing Cera down, or Cera's request guard
+/// having stopped the kind for a while.
+fn retry_helps(error: &MailError) -> bool {
+    cera_core::calendar::out_of_reach(error)
+}
 
 /// The header bars' buttons that editing turns around.
 pub struct Buttons {
@@ -119,8 +158,10 @@ impl ContactsWindow {
         set("new-contact", !editing && inner.model.borrow().is_some());
         set("edit-contact", !editing && one && self.editable_card().is_some());
         set("delete-contacts", !editing && !inner.chosen.borrow().is_empty());
-        set("undo", !editing && !typing && !inner.undos.borrow().is_empty());
-        set("save-contact", editing);
+        set("undo", !editing && !typing && self.has_undo());
+        // Save is off for a form whose contact was deleted elsewhere or whose account went: the button follows the action.
+        let can_save = inner.editing.borrow().as_ref().is_some_and(|editing| editing.elsewhere != Elsewhere::Deleted && self.account_lost(editing).is_none());
+        set("save-contact", editing && can_save);
         set("cancel-edit", editing);
     }
 
@@ -315,7 +356,7 @@ impl ContactsWindow {
                         this.inner().gone.replace(None);
                     }
                     let undo = if made {
-                        Undo::Made { user_id: user_id.clone(), id }
+                        Undo::Made { user_id: user_id.clone(), id, fields: Box::new(saved) }
                     } else {
                         Undo::Edit { user_id: user_id.clone(), id, before: Box::new(before), after: Box::new(saved) }
                     };
@@ -339,6 +380,7 @@ impl ContactsWindow {
                     this.read();
                 }
                 Err(error) => {
+                    // What was typed stays; the line above the form says why, and Save is Try Again.
                     this.inner().form.widget().set_sensitive(true);
                     if let Some(editing) = this.inner().editing.borrow_mut().as_mut() {
                         editing.saving = false;
@@ -349,7 +391,14 @@ impl ContactsWindow {
                     }
                     this.form_changed(true);
                     if !cera_core::contacts::is_gone(&error) {
-                        this.toast(&format!("The contact could not be saved: {error}"));
+                        let said = format!("The contact could not be saved: {}", why(&error));
+                        this.inner().form.say(Some(&said));
+                        if retry_helps(&error) {
+                            let again = this.clone();
+                            this.toast_retry(&said, move || again.save_contact());
+                        } else {
+                            this.toast(&said);
+                        }
                     }
                 }
             },
@@ -423,8 +472,8 @@ impl ContactsWindow {
         if let Some(editing) = inner.editing.borrow_mut().as_mut().filter(|editing| editing.user_id == user_id && editing.id == Some(from)) {
             editing.id = Some(to);
         }
-        for undo in inner.undos.borrow_mut().iter_mut().filter(|undo| undo.contact() == (user_id, from)) {
-            undo.moved(to);
+        for undo in inner.undos.borrow_mut().iter_mut().filter(|undo| undo.undo.contact() == (user_id, from)) {
+            undo.undo.moved(to);
         }
     }
 
@@ -432,7 +481,7 @@ impl ContactsWindow {
     /// says so and offers Save as New Contact or Discard.
     pub(super) fn contact_deleted(&self, user_id: &str, id: u64) {
         let inner = self.inner();
-        inner.undos.borrow_mut().retain(|undo| undo.contact() != (user_id, id));
+        inner.undos.borrow_mut().retain(|undo| undo.undo.contact() != (user_id, id));
         let hit = match inner.editing.borrow_mut().as_mut() {
             Some(editing) if editing.user_id == user_id && editing.id == Some(id) => {
                 editing.elsewhere = Elsewhere::Deleted;
@@ -505,47 +554,63 @@ impl ContactsWindow {
             inner.followed.replace(None);
         }
         // What Ctrl+Z would take back of these contacts is gone with them.
-        inner.undos.borrow_mut().retain(|undo| {
-            let (user, id) = undo.contact();
+        inner.undos.borrow_mut().retain(|kept| {
+            let (user, id) = kept.undo.contact();
             !entries.iter().any(|entry| entry.user_id == user && entry.id == id)
         });
-        let (this, done) = (self.clone(), done.to_owned());
+        let (this, done, again) = (self.clone(), done.to_owned(), entries.to_vec());
         tasks::run(
             async move {
                 let mut pending = Vec::new();
                 let mut failed = None;
                 for (open, ids) in by_account {
                     match open.delete_contacts(&ids).await {
-                        Ok(queued) => pending.push(queued),
-                        Err(error) => failed = Some(error.to_string()),
+                        Ok(queued) => pending.push((open.offline(), queued)),
+                        Err(error) => failed = Some(error),
                     }
                 }
                 (pending, failed)
             },
             move |(pending, failed)| {
+                let offline = pending.iter().any(|(offline, _)| *offline);
                 match failed {
-                    Some(problem) => this.toast(&format!("The contacts could not be deleted: {problem}")),
+                    Some(error) => {
+                        let (retry, said) = (this.clone(), format!("The contacts could not be deleted: {}", why(&error)));
+                        let (entries, done) = (again.clone(), done.clone());
+                        this.toast_retry(&said, move || retry.delete(&entries, &done));
+                    }
+                    None if offline => this.toast(&format!("{done} here; {WAITING_OFFLINE}")),
                     None => this.toast(&done),
                 }
                 this.update_commands();
                 // The store has the change: the list shows it now.
                 this.read();
-                let again = this.clone();
+                let (again, done) = (this.clone(), done.clone());
                 tasks::run(
                     async move {
+                        let mut waiting = false;
                         let mut failed = None;
-                        for queued in pending {
-                            if let Err(error) = queued.done(PROTON_WAITS).await {
-                                failed = Some(error.to_string());
+                        for (offline, queued) in pending {
+                            // Offline, the SDK's queue holds the deletion and sends it once the account is back:
+                            // nothing to wait for here, and the toast above has said so.
+                            if offline {
+                                continue;
+                            }
+                            match queued.done_or_waiting(PROTON_WAITS).await {
+                                Ok(Waited::Done) => {}
+                                Ok(Waited::Waiting) => waiting = true,
+                                Err(error) => failed = Some(why(&error)),
                             }
                         }
-                        failed
+                        (waiting, failed)
                     },
-                    move |failed| {
+                    move |(waiting, failed)| {
                         if let Some(problem) = failed {
                             // The SDK puts the contacts back in the store when Proton refuses.
                             again.toast(&format!("Proton did not delete the contacts: {problem}"));
                             again.read();
+                        } else if waiting {
+                            again.toast(&format!("{done} here; {WAITING_SLOW}"));
                         }
                     },
                 );
@@ -567,8 +632,23 @@ impl ContactsWindow {
                 this.toast_with_undo(&if member { format!("Added to “{name}”") } else { format!("Removed from “{name}”") });
                 this.read();
             }
-            Err(error) => this.toast(&format!("The group could not be changed: {error}")),
+            Err(error) => {
+                let said = format!("The group could not be changed: {}", why(&error));
+                if retry_helps(&error) {
+                    let retry = this.clone();
+                    this.toast_retry(&said, move || retry.set_group(&asked, member));
+                } else {
+                    this.toast(&said);
+                }
+            }
         });
+    }
+
+    /// A toast that says why a change failed, with Try Again.
+    fn toast_retry(&self, text: &str, retry: impl Fn() + 'static) {
+        let toast = adw::Toast::builder().title(text).button_label("Try Again").timeout(10).priority(adw::ToastPriority::High).build();
+        toast.connect_button_clicked(move |_| retry());
+        self.inner().toasts.add_toast(toast);
     }
 
     fn push_undo(&self, undo: Undo) {
@@ -576,12 +656,31 @@ impl ContactsWindow {
         if let Some(toast) = inner.undo_toast.take() {
             toast.dismiss();
         }
+        self.forget_stale_undos();
         let mut undos = inner.undos.borrow_mut();
-        undos.push(undo);
+        undos.push(Kept { undo, at: Instant::now() });
         let over = undos.len().saturating_sub(KEPT);
         undos.drain(..over);
         drop(undos);
+        // Ctrl+Z is dimmed again when the change is too old to take back.
+        let this = self.clone();
+        glib::timeout_add_local_once(UNDO_LIFE + Duration::from_secs(1), move || {
+            this.forget_stale_undos();
+            this.update_commands();
+        });
         self.update_commands();
+    }
+
+    /// Forgets the changes too old to take back, and those of an account no longer open.
+    pub(super) fn forget_stale_undos(&self) {
+        let open: Vec<String> = self.inner().model.borrow().as_ref().map(|model| model.open_accounts().into_iter().map(|(account, _)| account.user_id).collect()).unwrap_or_default();
+        fresh(&mut self.inner().undos.borrow_mut(), Instant::now(), |user| open.iter().any(|open| open == user));
+    }
+
+    /// Whether Ctrl+Z has a change to take back.
+    pub(super) fn has_undo(&self) -> bool {
+        self.forget_stale_undos();
+        !self.inner().undos.borrow().is_empty()
     }
 
     /// A toast with Undo, which takes back the last change as Ctrl+Z does.
@@ -591,38 +690,112 @@ impl ContactsWindow {
         self.inner().undo_toast.replace(Some(toast));
     }
 
-    /// Ctrl+Z: takes back the last change.
+    /// Ctrl+Z: takes back the last change, if the contact is still as it left it; else asks first.
     pub(super) fn undo(&self) {
         let inner = self.inner();
         if let Some(toast) = inner.undo_toast.take() {
             toast.dismiss();
         }
-        let Some(last) = inner.undos.borrow_mut().pop() else { return };
+        self.forget_stale_undos();
+        let Some(last) = inner.undos.borrow_mut().pop() else {
+            self.update_commands();
+            self.toast("Nothing to undo: a change can be taken back for ten minutes");
+            return;
+        };
         self.update_commands();
-        let (user_id, _) = last.contact();
-        let Some(open) = self.open_of(user_id) else { return };
-        if let Undo::Made { user_id, id } = &last
+        let (user_id, _) = last.undo.contact();
+        let Some(open) = self.open_of(user_id) else {
+            self.toast("That change was made in an account that is no longer open, so it cannot be undone");
+            return;
+        };
+        if let Undo::Made { user_id, id, .. } = &last.undo
             && inner.followed.borrow().as_ref().is_some_and(|followed| followed.user_id == *user_id && followed.id == *id)
         {
             // Taking back a contact made deletes it here, which is not a deletion elsewhere.
             inner.followed.replace(None);
         }
-        let this = self.clone();
+        // What the store holds of the contact now, asking Proton nothing: a field set elsewhere since is not written over
+        // without asking.
+        let (this, checked) = (self.clone(), last.clone());
         tasks::run(
             async move {
-                match last {
-                    Undo::Edit { id, before, after, .. } => open.update_contact(id, &after, &before).await,
-                    Undo::Made { id, .. } => match open.delete_contacts(&[id]).await {
-                        Ok(queued) => queued.done(PROTON_WAITS).await,
-                        Err(error) => Err(error),
-                    },
-                    Undo::Group { id, group, addresses, joined, .. } => open.set_contact_group(id, &group, &addresses, !joined).await,
+                match &checked.undo {
+                    Undo::Edit { id, before, after, .. } => open.standing(*id, after, before).await.unwrap_or(UndoStanding::AsLeft),
+                    Undo::Made { id, fields, .. } => open.standing(*id, fields, &ContactFields::default()).await.unwrap_or(UndoStanding::AsLeft),
+                    Undo::Group { .. } => UndoStanding::AsLeft,
+                }
+            },
+            move |standing| match standing {
+                UndoStanding::AsLeft => this.take_back(last),
+                UndoStanding::Gone => {
+                    this.toast("That contact was deleted on another device, so there is nothing to undo");
+                    this.read();
+                }
+                UndoStanding::Changed => this.ask_to_undo(last),
+            },
+        );
+    }
+
+    /// "Changed on another device since. Undo anyway?": taking the change back would write over what was set elsewhere.
+    fn ask_to_undo(&self, last: Kept) {
+        let made = matches!(last.undo, Undo::Made { .. });
+        let body = if made {
+            "The contact was edited on another device after it was made. Undoing deletes it, with those edits."
+        } else {
+            "A detail this change set was changed on another device since. Undoing writes the old one back over it."
+        };
+        let dialog = adw::AlertDialog::new(Some("Changed on another device since. Undo anyway?"), Some(body));
+        dialog.add_responses(&[("cancel", "_Cancel"), ("undo", "_Undo Anyway")]);
+        dialog.set_response_appearance("undo", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let this = self.clone();
+        dialog.connect_response(None, move |_, response| {
+            if response == "undo" {
+                this.take_back(last.clone());
+            } else {
+                // Left as it was: Ctrl+Z still has it, for as long as it is good for.
+                this.inner().undos.borrow_mut().push(last.clone());
+                this.update_commands();
+            }
+        });
+        dialog.present(Some(&self.inner().window));
+    }
+
+    /// Does the undo: writes the card as it was, deletes the contact made, or puts the group back.
+    fn take_back(&self, last: Kept) {
+        let Some(open) = self.open_of(last.undo.contact().0) else { return };
+        let (this, kept) = (self.clone(), last.clone());
+        tasks::run(
+            async move {
+                match last.undo {
+                    Undo::Edit { id, before, after, .. } => open.update_contact(id, &after, &before).await.map(|()| Waited::Done),
+                    Undo::Made { id, .. } => {
+                        let queued = open.delete_contacts(&[id]).await?;
+                        // Offline the SDK's queue holds it, and sends it when the account is back.
+                        if open.offline() { Ok(Waited::Waiting) } else { queued.done_or_waiting(PROTON_WAITS).await }
+                    }
+                    Undo::Group { id, group, addresses, joined, .. } => {
+                        open.set_contact_group(id, &group, &addresses, !joined).await.map(|()| Waited::Done)
+                    }
                 }
             },
             move |done| {
                 match done {
-                    Ok(()) => this.toast("Change undone"),
-                    Err(error) => this.toast(&format!("The change could not be undone: {error}")),
+                    Ok(Waited::Done) => this.toast("Change undone"),
+                    Ok(Waited::Waiting) => this.toast(&format!("Change undone here; {WAITING_OFFLINE}")),
+                    Err(error) => {
+                        let said = format!("The change could not be undone: {}", why(&error));
+                        if retry_helps(&error) {
+                            // Kept, so Try Again (and Ctrl+Z) takes it back as soon as it can be.
+                            this.inner().undos.borrow_mut().push(kept);
+                            this.update_commands();
+                            let retry = this.clone();
+                            this.toast_retry(&said, move || retry.undo());
+                        } else {
+                            this.toast(&said);
+                        }
+                    }
                 }
                 this.read();
             },
@@ -643,5 +816,43 @@ impl ContactsWindow {
         inner.form.widget().add_controller(escape);
         let this = self.clone();
         inner.form.on_change(move || this.form_changed(true));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(user: &str, id: u64, at: Instant) -> Kept {
+        Kept { undo: Undo::Made { user_id: user.to_owned(), id, fields: Box::default() }, at }
+    }
+
+    /// A change is good for ten minutes and for as long as its account is open; the others stay in their order.
+    #[test]
+    fn a_change_is_forgotten_after_ten_minutes_and_with_its_account() {
+        let start = Instant::now();
+        let mut undos = vec![kept("a", 1, start), kept("b", 2, start + Duration::from_secs(300)), kept("a", 3, start + Duration::from_secs(590))];
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let ids = |undos: &[Kept]| undos.iter().map(|kept| kept.undo.contact().1).collect::<Vec<_>>();
+        fresh(&mut undos, at(599), |_| true);
+        assert_eq!(ids(&undos), [1, 2, 3], "all within ten minutes");
+        fresh(&mut undos, at(601), |_| true);
+        assert_eq!(ids(&undos), [2, 3], "the first is over ten minutes old");
+        fresh(&mut undos, at(601), |user| user == "b");
+        assert_eq!(ids(&undos), [2], "an account that is not open takes its changes with it");
+        fresh(&mut undos, at(901), |_| true);
+        assert!(undos.is_empty(), "nothing is good for long");
+    }
+
+    /// What could not be sent is said in words, offline most of all.
+    #[test]
+    fn a_change_that_cannot_be_sent_says_why_in_words() {
+        assert_eq!(why(&MailError::Proton(Problem::Offline)), "Cera is offline");
+        assert_eq!(why(&MailError::Timeout(Duration::from_secs(60))), "Proton did not answer in time");
+        assert_eq!(why(&MailError::Proton(Problem::Unavailable)), "Proton is not answering as it should");
+        assert!(retry_helps(&MailError::Proton(Problem::Offline)), "Try Again offline");
+        assert!(retry_helps(&MailError::Timeout(Duration::from_secs(1))));
+        assert!(!retry_helps(&MailError::Proton(Problem::Refused { code: 2501, message: "Contact does not exist".to_owned() })), "a refusal asked again is refused again");
+        assert!(why(&MailError::Proton(Problem::Refused { code: 2501, message: "Contact does not exist".to_owned() })).contains("Contact does not exist"));
     }
 }

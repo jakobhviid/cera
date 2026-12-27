@@ -152,7 +152,13 @@ impl OpenAccount {
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
         let mut problems = Vec::new();
-        if let Err(error) = Contact::sync_with_card(LocalContactId::from(id), user.session(), &mut tether).await {
+        // Known offline, nothing is tried: a request out of reach takes about ten seconds to fail. A card the store
+        // holds is read from it; one it lacks says it was not fetched.
+        if self.known_offline() {
+            if !self.has_cards(id).await {
+                note(&mut problems, CardProblem::NotFetched(Problem::Offline));
+            }
+        } else if let Err(error) = Contact::sync_with_card(LocalContactId::from(id), user.session(), &mut tether).await {
             note(
                 &mut problems,
                 match classify(&error) {

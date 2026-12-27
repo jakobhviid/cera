@@ -12,6 +12,7 @@ mod card;
 mod edit;
 mod form;
 mod goto;
+mod line;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -206,8 +207,12 @@ pub struct Inner {
     form: Rc<form::Form>,
     editing: RefCell<Option<edit::Editing>>,
     /// What Ctrl+Z takes back, the newest last, and the toast that offers it.
-    undos: RefCell<Vec<edit::Undo>>,
+    undos: RefCell<Vec<edit::Kept>>,
     undo_toast: RefCell<Option<adw::Toast>>,
+    /// Says the account is offline (`line.rs`), and the look, every few seconds and asking nothing, that tells.
+    line_banner: adw::Banner,
+    line_check: RefCell<Option<glib::SourceId>>,
+    was_offline: Cell<bool>,
     /// The header bar's buttons of the card, which editing turns around.
     buttons: edit::Buttons,
     pending: RefCell<Option<Pending>>,
@@ -383,6 +388,9 @@ impl ContactsWindow {
             editing: RefCell::default(),
             undos: RefCell::default(),
             undo_toast: RefCell::default(),
+            line_banner: line::banner(),
+            line_check: RefCell::default(),
+            was_offline: Cell::new(false),
             buttons: edit::Buttons::new(),
             pending: RefCell::default(),
             edit_next: Cell::new(false),
@@ -463,6 +471,7 @@ impl ContactsWindow {
         let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
         search_bar.append(&inner.search);
         list_toolbar.add_top_bar(&search_bar);
+        list_toolbar.add_top_bar(&inner.line_banner);
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&inner.view).build();
         let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").title("No Contacts").build();
         inner.stack.add_named(&scrolled, Some("list"));
@@ -790,6 +799,7 @@ impl ContactsWindow {
         for (_, open) in model.open_accounts() {
             self.watch(open);
         }
+        self.watch_line();
         self.read();
     }
 
@@ -798,6 +808,7 @@ impl ContactsWindow {
     fn clear(&self) {
         let inner = self.inner();
         self.stop_following();
+        self.say_line(false);
         inner.held.replace(Vec::new());
         inner.entries.replace(Vec::new());
         inner.objects.replace(HashMap::new());
@@ -913,6 +924,8 @@ impl ContactsWindow {
         let groups = held.iter().any(|held| !held.groups.is_empty());
         let has_sidebar = held.len() > 1 || groups;
         inner.held.replace(held);
+        // What Ctrl+Z would take back of an account no longer open is gone with it.
+        self.forget_stale_undos();
         // A group that is gone, or whose members changed.
         {
             let mut filter = inner.filter.borrow_mut();
@@ -1829,6 +1842,7 @@ impl ContactsWindow {
     }
 
     fn stop_following(&self) {
+        self.stop_watching_line();
         for task in self.inner().watching.borrow_mut().drain(..) {
             task.abort();
         }
@@ -1971,8 +1985,12 @@ mod tests {
         Followed { user_id: "u".to_owned(), id, remote_id: format!("remote-{id}") }
     }
 
+    /// The empty page's title, when it is the page shown.
     fn page_of(window: &ContactsWindow) -> Option<String> {
-        window.inner().stack.child_by_name("empty").and_downcast::<adw::StatusPage>().map(|page| page.title().to_string())
+        let stack = &window.inner().stack;
+        (stack.visible_child_name().as_deref() == Some("empty"))
+            .then(|| stack.child_by_name("empty").and_downcast::<adw::StatusPage>().map(|page| page.title().to_string()))
+            .flatten()
     }
 
     /// A contact deleted elsewhere while it is shown: the card page says so in words with the way back, and a ring
@@ -1986,6 +2004,8 @@ mod tests {
             window.refresh();
             window.choose(vec!["u/1".to_owned()]);
             inner.followed.replace(Some(followed(1)));
+            let card = ContactCard { id: 1, name: "Anna".to_owned(), ..ContactCard::default() };
+            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, problems: Vec::new() })));
             assert_eq!(inner.selected.borrow().as_deref(), Some("u/1"));
 
             // The store rang without Anna: the window lets go of her, and says so.
@@ -2020,8 +2040,8 @@ mod tests {
             let card = ContactCard { id: 1, name: "Anna".to_owned(), ..ContactCard::default() };
             inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, problems: Vec::new() })));
             inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
-            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 1 });
-            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 2 });
+            inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 1, fields: Box::default() }, at: std::time::Instant::now() });
+            inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 2, fields: Box::default() }, at: std::time::Instant::now() });
 
             window.renumbered(&followed(1), 7);
             inner.entries.replace(vec![contact("u", 7, "Anna"), contact("u", 8, "Carl")]);
@@ -2033,7 +2053,7 @@ mod tests {
             let read = inner.read_card.borrow();
             assert!(matches!(&*read, Some((key, read)) if key == "u/7" && read.card.id == 7), "the card read follows");
             assert_eq!(inner.editing.borrow().as_ref().and_then(|editing| editing.id), Some(7), "the form saves into the contact's new ID");
-            let moved: Vec<u64> = inner.undos.borrow().iter().map(|undo| undo.contact().1).collect();
+            let moved: Vec<u64> = inner.undos.borrow().iter().map(|undo| undo.undo.contact().1).collect();
             assert_eq!(moved, [7, 2], "only the followed contact's undo moves");
             assert!(inner.selection.is_selected(0) && inner.selection.selection().size() == 1, "still selected in the list");
         });
@@ -2049,7 +2069,7 @@ mod tests {
             inner.form.set_accounts(&[("u".to_owned(), "Jane".to_owned())], 0);
             inner.form.fill(&cera_core::contacts::ContactFields { name: "Anna".to_owned(), ..Default::default() });
             inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
-            inner.undos.borrow_mut().push(edit::Undo::Made { user_id: "u".to_owned(), id: 1 });
+            inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 1, fields: Box::default() }, at: std::time::Instant::now() });
 
             window.contact_deleted("u", 1);
             let said = inner.form.elsewhere_shown().expect("the form says so");

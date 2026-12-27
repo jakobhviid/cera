@@ -33,7 +33,7 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
         has_address: selected.as_ref().is_some_and(|entry| !entry.emails.is_empty()),
         selected_count: chosen.len(),
         can_edit: !window.is_editing() && selected.is_some() && window.editable_card().is_some(),
-        can_undo: !window.is_editing() && !inner.undos.borrow().is_empty(),
+        can_undo: !window.is_editing() && window.has_undo(),
         order: inner.order.get(),
         style: inner.style.get(),
     };

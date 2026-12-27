@@ -22,7 +22,7 @@ mod picture;
 mod read;
 mod vcard;
 pub use book::{ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
-pub use edit::ContactFields;
+pub use edit::{ContactFields, UndoStanding};
 pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use follow::{NOT_THERE, Standing, is_gone};
 pub use groups::{AddressGroups, ContactGroupRow};

@@ -2475,6 +2475,101 @@ async fn a_list_held_offline_asks_nothing_and_asks_once_when_back() {
     assert_eq!(settled_count(&fake).await, now, "nothing more asked once the list went on");
 }
 
+/// Requests of the kinds a contact change or card read makes (the SDK's own polling is not among them) that Cera has
+/// made of Proton for `user`, as the guard counts them: sent, whether or not the line carried them.
+fn guard_count(core: &cera_core::core::Core, user: &str) -> usize {
+    core.guard().sent(user).iter().filter(|(kind, _)| kind.contains("contacts") || kind.contains("labels")).map(|(_, count)| count).sum()
+}
+
+/// Offline, the Contacts window's changes and card reads ask Proton nothing however often, and say why at once; a
+/// delete is kept in the store and waits in the SDK's queue; back online, the card is asked for once and the queued
+/// delete is sent, and nothing more (R9 of the Contacts robustness review).
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_offline_ask_nothing_and_ask_once_when_back() {
+    use cera_core::actions::Waited;
+    use cera_core::contacts::{CardProblem, ContactFields};
+    let fake = crate::contacts::two_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/c-alice"))
+        .respond_with(crate::contacts::AliceWith { kept, change: |_| {} })
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "ID": "c-bob", "Response": { "Code": 1000 } }] })))
+        .mount(fake.server())
+        .await;
+    let line = crate::common::Line::to(fake.server()).await;
+    let (core, account) = fake.sign_in_through(&line).await;
+    let ada = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let made = account.create_contact(&ada).await.expect("made");
+    let rows = account.contacts().await.expect("the contacts");
+    let alice = rows.iter().find(|row| row.name == "alice Liddell").expect("Alice").id;
+    let bob = rows.iter().find(|row| row.name == "Bob Builder").expect("Bob").id;
+
+    // The line is cut: the first card read to fail teaches the SDK that the account is offline.
+    line.cut();
+    let read = account.read_contact(alice).await.expect("a read that says what it lacks");
+    assert_eq!(read.problems, [CardProblem::NotFetched(Problem::Offline)]);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was offline");
+
+    // Offline, each says so at once and asks nothing, however often.
+    let before = guard_count(&core, TEST_USER_ID);
+    let renamed = ContactFields { name: "Countess".to_owned(), ..ada.clone() };
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let read = account.read_contact(alice).await.expect("a read that says what it lacks");
+        assert_eq!(read.problems, [CardProblem::NotFetched(Problem::Offline)]);
+        assert!(matches!(account.create_contact(&ada).await, Err(MailError::Proton(Problem::Offline))));
+        assert!(matches!(account.update_contact(made, &ada, &renamed).await, Err(MailError::Proton(Problem::Offline))));
+        assert!(matches!(account.set_contact_group(made, "g-friends", &["ada@example.com".to_owned()], true).await, Err(MailError::Proton(Problem::Offline))));
+        assert!(matches!(account.create_contact_group("Friends", "#8080FF").await, Err(MailError::Proton(Problem::Offline))));
+    }
+    assert!(started.elapsed() < Duration::from_secs(5), "an ask out of reach takes seconds to fail: {:?}", started.elapsed());
+    assert_eq!(guard_count(&core, TEST_USER_ID), before, "an offline spell asks nothing");
+
+    // A delete is in the store at once and waits in the SDK's queue, which is not a failure.
+    let pending = account.delete_contacts(&[bob]).await.expect("queued");
+    let left: Vec<String> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.name).collect();
+    assert!(!left.contains(&"Bob Builder".to_owned()), "{left:?}");
+    assert_eq!(pending.done_or_waiting(Duration::from_secs(2)).await.expect("waiting is not failing"), Waited::Waiting);
+
+    // Back online: the card is asked for once, the delete goes, and reading again asks nothing.
+    line.mend();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was back");
+    let read = account.read_contact(alice).await.expect("read");
+    assert!(read.is_complete(), "{:?}", read.problems);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while fake.requests("PUT", "/contacts/v4/contacts/delete").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the queued delete never went");
+    let now = settled_count(&fake).await;
+    for _ in 0..20 {
+        assert!(account.read_contact(alice).await.expect("read").is_complete());
+    }
+    assert_eq!(settled_count(&fake).await, now, "a card kept is read again with no request");
+    assert_eq!(fake.requests("GET", "/contacts/v4/contacts/c-alice").await.len(), 1, "the card asked for once");
+    assert_eq!(fake.requests("PUT", "/contacts/v4/contacts/delete").await.len(), 1, "the delete sent once");
+}
+
 /// Proton Meet links made one after another keep to the web calendar's two requests each.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_meet_link_made_keeps_to_its_budget() {

@@ -38,6 +38,32 @@ pub struct ContactFields {
     pub notes: Vec<String>,
 }
 
+/// Whether a contact is still as a change left it ([`OpenAccount::standing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoStanding {
+    /// Every field the change set is as it set it, so taking it back loses nothing.
+    AsLeft,
+    /// Another device has changed a field the change set since: taking it back would write over that.
+    Changed,
+    /// The contact is no longer in the store: deleted elsewhere.
+    Gone,
+}
+
+/// Whether `stored` still has, in each field that `after` differs from `before` in, what `after` has.
+fn held_as(stored: &ContactFields, after: &ContactFields, before: &ContactFields) -> bool {
+    fn held<T: PartialEq>(stored: &T, after: &T, before: &T) -> bool {
+        after == before || stored == after
+    }
+    held(&stored.name, &after.name, &before.name)
+        && held(&stored.emails, &after.emails, &before.emails)
+        && held(&stored.phones, &after.phones, &before.phones)
+        && held(&stored.addresses, &after.addresses, &before.addresses)
+        && held(&stored.birthday, &after.birthday, &before.birthday)
+        && held(&stored.picture, &after.picture, &before.picture)
+        && held(&stored.organizations, &after.organizations, &before.organizations)
+        && held(&stored.notes, &after.notes, &before.notes)
+}
+
 /// The longest name Proton takes (the web app's `MAX_CONTACT_NAME_LENGTH` for FN).
 const MAX_NAME: usize = 190;
 
@@ -54,6 +80,7 @@ impl OpenAccount {
     /// Creates a contact and gives its ID, once it is in the store.
     pub async fn create_contact(&self, fields: &ContactFields) -> Result<u64, MailError> {
         check(fields)?;
+        self.needs_the_line()?;
         let uid = format!("cera-{}", uuid());
         let properties = written(vec![Property::text(None, "UID", &uid)], fields);
         let cards = self.sealed(&properties).await?;
@@ -81,6 +108,7 @@ impl OpenAccount {
     /// is kept rather than written over with the old card.
     pub async fn update_contact(&self, id: u64, shown: &ContactFields, fields: &ContactFields) -> Result<(), MailError> {
         check(fields)?;
+        self.needs_the_line()?;
         let local = LocalContactId::from(id);
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
@@ -116,6 +144,34 @@ impl OpenAccount {
         response.ok().map_err(sdk)?;
         self.kept(remote.to_string()).await?;
         Ok(())
+    }
+
+    /// A change that Proton must have at once (a card is written against Proton's fresh copy) cannot be made while the
+    /// SDK's network monitor knows the account offline: it says so at once, as a request out of reach takes about ten
+    /// seconds to fail with the SDK's own words (ARCHITECTURE.md, "Using the SDK").
+    pub(crate) fn needs_the_line(&self) -> Result<(), MailError> {
+        if self.known_offline() {
+            return Err(MailError::Proton(Problem::Offline));
+        }
+        Ok(())
+    }
+
+    /// Whether the contact `id` is still as a change of it from `before` to `after` left it, as the store has it (no
+    /// request): for Undo, which would write `before` back over whatever another device has put there since. A
+    /// contact made is `before` the default fields. A card the store cannot give whole cannot be compared, and is
+    /// taken as it was left.
+    pub async fn standing(&self, id: u64, after: &ContactFields, before: &ContactFields) -> Result<UndoStanding, MailError> {
+        let tether = self.context().user_stash().connection();
+        // A contact deleted here is only marked until Proton has the deletion, and listed no more.
+        let kept = Contact::load(LocalContactId::from(id), &tether).await.map_err(sdk)?;
+        if kept.is_none_or(|contact| contact.deleted) {
+            return Ok(UndoStanding::Gone);
+        }
+        let Some(read) = self.stored_contact(id).await? else { return Ok(UndoStanding::AsLeft) };
+        if !read.is_complete() {
+            return Ok(UndoStanding::AsLeft);
+        }
+        Ok(if held_as(&ContactFields::from(read.card), after, before) { UndoStanding::AsLeft } else { UndoStanding::Changed })
     }
 
     /// Fetches the contact Proton keeps as `remote` into the store, cards and all, so the windows show it at once
@@ -471,6 +527,25 @@ mod tests {
         assert!(born(Some(2023), 2, 29).is_err());
         assert!(born(Some(2024), 13, 1).is_err());
         assert!(born(Some(1915), 12, 10).is_ok());
+    }
+
+    #[test]
+    fn a_change_is_held_while_the_fields_it_set_are_as_it_set_them() {
+        let before = ContactFields { name: "Ada".to_owned(), emails: vec!["a@example.com".to_owned()], ..ContactFields::default() };
+        let after = ContactFields { name: "Ada Lovelace".to_owned(), phones: vec!["1".to_owned()], ..before.clone() };
+        assert!(held_as(&after, &after, &before), "as it was left");
+        // A field the change did not set is another device's to change.
+        let elsewhere = ContactFields { emails: vec!["a@example.com".to_owned(), "b@example.com".to_owned()], notes: vec!["x".to_owned()], ..after.clone() };
+        assert!(held_as(&elsewhere, &after, &before), "other fields changed elsewhere");
+        // A field it set, changed since.
+        let renamed = ContactFields { name: "Countess".to_owned(), ..after.clone() };
+        assert!(!held_as(&renamed, &after, &before), "the name changed since");
+        let emptied = ContactFields { phones: Vec::new(), ..after.clone() };
+        assert!(!held_as(&emptied, &after, &before), "the number removed since");
+        // A contact made: every field it was made with.
+        let made = ContactFields::default();
+        assert!(held_as(&before, &before, &made));
+        assert!(!held_as(&ContactFields { emails: Vec::new(), ..before.clone() }, &before, &made), "an address removed since");
     }
 
     #[test]

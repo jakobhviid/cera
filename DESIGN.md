@@ -1168,6 +1168,24 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   is open, the line above the form says so, Save is off, what was typed stays, and Save is never made into another
   account (a new contact's choice can be moved to an account still open). When the last account is signed out the
   window clears: the list, the card, the selection, Ctrl+Z's changes and the watchers go, and "No Accounts" shows once.
+- **Offline, and Undo (GNOME, 2026-12-27).** The list and every card the store holds show as they are; offline there
+  is one banner under the list's search field, "Offline: showing what this computer has. Contacts can be edited once
+  Cera is back online.", which goes by itself when the account is back (the window looks every few seconds and asks
+  Proton nothing). A card the store lacks says its details could not be fetched and, once the account is back, is
+  asked for once by itself if it is still shown. Offline, Save, New Contact and a group change say so at once ("The
+  contact could not be saved: Cera is offline.", in the line above the form and a toast), never after the SDK's ten
+  seconds and never in its words; what was typed stays and the toast has **Try Again** wherever trying again can help
+  (offline, Proton busy, Cera's stop), not for a refusal. A deletion is made offline: the contacts leave the list at
+  once and the toast says "“Anna Berg” deleted here; Proton will have it when Cera is back online", the SDK's queue
+  sending it when it can; online but unanswered after a minute it says "deleted here; Proton will have it as soon as
+  it can be reached", never "Proton did not delete" (which is for Proton's refusal, the contacts then coming back). **Undo
+  is good for ten minutes** (the toast's Undo and Ctrl+Z; after, Ctrl+Z is dimmed, or says "Nothing to undo: a change
+  can be taken back for ten minutes"), and for as long as its account is open (signing it out takes its changes). Before
+  an undo writes, the contact is compared with the store (no request): a contact deleted elsewhere says "That contact
+  was deleted on another device, so there is nothing to undo"; one whose changed fields were set again elsewhere since
+  asks "Changed on another device since. Undo anyway?" with Cancel and Undo Anyway (a field the change did not set
+  being another device's, Undo keeps it, as always). An undo that cannot be sent keeps the change and offers Try Again.
+  The request guard's stop is told in the window in front, Contacts included.
 - **A change in the store changes only what changed (GNOME, 2026-12-27).** When the store rings (a poll that brings a
   contact, Cera's own change) the list keeps every row that is drawn the same: no picture goes back to initials and
   forward, the scroll stays, and the keyboard focus and the selection stay on the contact, wherever it moves in the
