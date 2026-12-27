@@ -828,6 +828,13 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 4. **The rest of syncing with the system's own:** contacts out from Proton, calendars either way, two-way designed
    before it is built.
+5. **Keys native to a Danish keyboard** (maintainer, 2026-12-27; after the basics, which come first): a shortcut
+   map a person on a Danish keyboard finds where they expect it, not only US keys that happen to work (Ctrl+',
+   Ctrl+?, Ctrl+plus and the brackets sit on other keys or behind AltGr there; `docs/shortcuts.md`, question 6).
+   First find out whether the keyboard's layout can be read reliably (GNOME's input sources, Plasma's, macOS's
+   input source); if it can, the map follows it; if not, or as well, a setting in Preferences chooses the map. The
+   map lives in the command tables, so menus, tooltips and the shortcuts window say the keys that work, and every
+   key works on KDE Plasma as on GNOME (checked on both lab VMs).
 
 ## M3: the Mac
 
