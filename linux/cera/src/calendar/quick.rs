@@ -227,10 +227,11 @@ pub fn attach(window: &CalendarWindow) {
         let (entry, refresh, window) = (entry.clone(), Rc::clone(&refresh), window.clone());
         popover.connect_show(move |_| {
             entry.set_text(&PRESET.with(|preset| preset.borrow_mut().take()).unwrap_or_default());
-            entry.set_position(-1);
             load_contacts(&window);
             refresh();
+            // Focusing selects all; typing on after a cancelled question must continue the line, not replace it.
             entry.grab_focus();
+            entry.set_position(-1);
         });
     }
     // Return makes the event; one that cannot be read as an event at all makes the empty event the grid does.
