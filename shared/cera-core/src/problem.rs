@@ -6,6 +6,7 @@ use std::error::Error;
 use core_event_loop::EventLoopError;
 use mail_api_shared::ApiServiceError;
 use mail_common::MailContextError;
+use mail_contacts_common::error::ContactError;
 use mail_core_common::actions::event_poll::ActionEventLoopError;
 use mail_core_common::event_loop::event_provider::CoreEventProviderError;
 use mail_muon::StatusErr;
@@ -35,7 +36,7 @@ pub enum Problem {
 }
 
 /// The error inside one of the SDK's errors that hide it from `source()`: those that wrap it transparently (whose
-/// `source()` is the wrapped error's own cause), and the event loop's, which shows it without naming it a cause.
+/// `source()` is the wrapped error's own cause; a contact's fetch is one), and the event loop's, which shows it without naming it a cause.
 fn inside<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'static)> {
     if let Some(MailContextError::Api(api)) = error.downcast_ref() {
         return Some(api);
@@ -44,6 +45,9 @@ fn inside<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a (dyn Error + 'stat
         return Some(event_loop);
     }
     if let Some(CoreEventProviderError::Api(api)) = error.downcast_ref() {
+        return Some(api);
+    }
+    if let Some(ContactError::Api(api)) = error.downcast_ref() {
         return Some(api);
     }
     match error.downcast_ref::<EventLoopError>()? {

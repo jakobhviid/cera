@@ -32,7 +32,7 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
         selected: title.as_deref(),
         has_address: selected.as_ref().is_some_and(|entry| !entry.emails.is_empty()),
         selected_count: chosen.len(),
-        can_edit: !window.is_editing() && selected.is_some() && window.shown_card().is_some(),
+        can_edit: !window.is_editing() && selected.is_some() && window.editable_card().is_some(),
         can_undo: !window.is_editing() && !inner.undos.borrow().is_empty(),
         order: inner.order.get(),
         style: inner.style.get(),
@@ -113,18 +113,10 @@ fn contact_level(window: &ContactsWindow, key: &str) -> Option<Level> {
             match action {
                 "show-contact" => this.show_key(&shown.key()),
                 "edit-contact" => this.edit_key(&shown.key()),
-                "new-message" => {
-                    this.show_key_quietly(&shown.key());
-                    this.write_to(address);
-                }
-                "show-mail" => {
-                    this.show_key_quietly(&shown.key());
-                    this.show_mail(address);
-                }
-                "copy-address" => {
-                    this.show_key_quietly(&shown.key());
-                    this.copy_address(address);
-                }
+                // On the contact's addresses as the list has them: nothing is selected, read or fetched.
+                "new-message" => this.write_to_entry(&shown, address),
+                "show-mail" => this.show_mail_of(&shown, address),
+                "copy-address" => this.copy_address_of(&shown, address),
                 _ => {}
             }
             None

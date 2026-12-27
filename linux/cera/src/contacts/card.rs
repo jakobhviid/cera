@@ -16,6 +16,15 @@ pub struct Actions {
     pub write_to: Rc<dyn Fn(&str)>,
     /// Puts the contact in the group (its ID) or takes it out (false).
     pub set_group: SetGroup,
+    /// Reads the card again from Proton, for a card that could not be fetched (the notice's Try Again).
+    pub try_again: Rc<dyn Fn()>,
+}
+
+/// What a card lacks, in a line at its top (DESIGN.md, "The Contacts window": a card that is not whole says why).
+pub struct Notice {
+    pub line: String,
+    /// Reading again may give the rest: Try Again is offered.
+    pub retry: bool,
 }
 
 /// Joins the group (its ID) or leaves it (false).
@@ -100,7 +109,7 @@ impl Card {
     /// what it shows is the same: drawing a card again after a change touches only the blocks that changed, so the
     /// scroll, the focus in the actions, a popover open and a selection in the notes stay. The view goes back to the
     /// top only for another contact than the one drawn.
-    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, groups: &GroupsView, actions: &Actions) {
+    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, notice: Option<&Notice>, groups: &GroupsView, actions: &Actions) {
         self.stack.set_visible_child_name("card");
         let key = entry.key();
         let name = card.map(|card| card.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| entry.title(cera_core::contacts::Style::FirstLast));
@@ -113,6 +122,27 @@ impl Card {
                 None => next.extend(make().map(|widget| Block { id, sig, widget })),
             }
         };
+
+        // What the card lacks and why comes first, above the name.
+        if let Some(notice) = notice {
+            block("notice", format!("{}\n{}", notice.line, notice.retry), &|| {
+                let notice_box = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(8)
+                    .css_classes(["card"])
+                    .build();
+                let margins = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(10).margin_bottom(10).margin_start(12).margin_end(12).build();
+                margins.append(&gtk::Label::builder().label(&notice.line).wrap(true).xalign(0.0).selectable(true).build());
+                if notice.retry {
+                    let retry = gtk::Button::builder().label("Try Again").halign(gtk::Align::Start).build();
+                    let again = Rc::clone(&actions.try_again);
+                    retry.connect_clicked(move |_| again());
+                    margins.append(&retry);
+                }
+                notice_box.append(&margins);
+                Some(notice_box.upcast())
+            });
+        }
 
         let picture = card.and_then(|card| card.picture.as_ref());
         let organization = card.and_then(|card| card.organizations.first());
@@ -366,7 +396,7 @@ mod tests {
     }
 
     fn actions() -> Actions {
-        Actions { copy: Rc::new(|_| {}), write_to: Rc::new(|_| {}), set_group: Rc::new(|_, _| {}) }
+        Actions { copy: Rc::new(|_| {}), write_to: Rc::new(|_| {}), set_group: Rc::new(|_, _| {}), try_again: Rc::new(|| {}) }
     }
 
     fn children(card: &Card) -> Vec<gtk::Widget> {
@@ -391,9 +421,9 @@ mod tests {
             };
             let groups = GroupsView::default();
             // Read: the name and addresses first.
-            card.show(&entry(1), None, &groups, &actions());
+            card.show(&entry(1), None, None, &groups, &actions());
             let placeholder = children(&card);
-            card.show(&entry(1), Some(&read), &groups, &actions());
+            card.show(&entry(1), Some(&read), None, &groups, &actions());
             let drawn = children(&card);
             assert_eq!(drawn.len(), 6, "head, actions, email, phone, groups, notes");
             assert!(drawn[1] == placeholder[1] && drawn[2] == placeholder[2], "the actions and the addresses were kept");
@@ -404,17 +434,53 @@ mod tests {
             adjustment.set_page_size(100.0);
             adjustment.set_value(80.0);
             let again = ContactCard { phones: vec!["+45 9999".to_owned()], ..read.clone() };
-            card.show(&entry(1), Some(&again), &groups, &actions());
+            card.show(&entry(1), Some(&again), None, &groups, &actions());
             let changed = children(&card);
             assert_eq!(changed.len(), 6);
             assert!(changed[0] == drawn[0] && changed[1] == drawn[1] && changed[2] == drawn[2] && changed[4] == drawn[4] && changed[5] == drawn[5], "the rest stays");
             assert!(changed[3] != drawn[3], "the phone changed");
             assert_eq!(adjustment.value(), 80.0, "the view stays");
 
-            card.show(&entry(1), Some(&again), &groups, &actions());
+            card.show(&entry(1), Some(&again), None, &groups, &actions());
             assert_eq!(children(&card), changed, "an unchanged card touches nothing");
-            card.show(&entry(2), Some(&again), &groups, &actions());
+            card.show(&entry(2), Some(&again), None, &groups, &actions());
             assert_eq!(adjustment.value(), 0.0, "another contact starts at the top");
+        });
+    }
+
+    /// What a card lacks is a line at its top, with Try Again only when asking again may help, and it goes when the
+    /// card is whole.
+    #[test]
+    fn a_card_that_lacks_something_says_so_at_its_top() {
+        crate::gtk_test::run("a_card_that_lacks_something_says_so_at_its_top", || {
+            let card = Card::new();
+            let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], whose: None };
+            let groups = GroupsView::default();
+            let notice = Notice { line: "This contact's details could not be fetched: Proton could not be reached.".to_owned(), retry: true };
+            card.show(&entry, None, Some(&notice), &groups, &actions());
+            let first = card.body.first_child().expect("a first block");
+            assert!(first.has_css_class("card"), "the notice is the first block");
+            let label = |widget: &gtk::Widget| -> Vec<String> {
+                let mut found = Vec::new();
+                let mut stack = vec![widget.clone()];
+                while let Some(next) = stack.pop() {
+                    if let Some(label) = next.downcast_ref::<gtk::Label>() {
+                        found.push(label.label().to_string());
+                    }
+                    if let Some(button) = next.downcast_ref::<gtk::Button>() {
+                        found.push(button.label().map(|label| label.to_string()).unwrap_or_default());
+                    }
+                    stack.extend(std::iter::successors(next.first_child(), |child| child.next_sibling()));
+                }
+                found
+            };
+            let shown = label(&first);
+            assert!(shown.iter().any(|text| text.contains("could not be fetched")) && shown.iter().any(|text| text == "Try Again"), "{shown:?}");
+            let sure = Notice { retry: false, ..notice };
+            card.show(&entry, None, Some(&sure), &groups, &actions());
+            assert!(!label(&card.body.first_child().expect("the notice")).iter().any(|text| text == "Try Again"), "no Try Again for what asking again does not mend");
+            card.show(&entry, None, None, &groups, &actions());
+            assert!(!card.body.first_child().expect("the head").has_css_class("card"), "the line goes with the problem");
         });
     }
 }

@@ -33,6 +33,15 @@ pub struct Entry {
     pub whose: Option<String>,
 }
 
+impl Entry {
+    /// The address an action on the contact acts on: the one asked for, else the contact's first. Read from the list's
+    /// own addresses, so an action on a contact (Go To's New Message, Show Mail, Copy Address) needs no card and asks
+    /// Proton nothing.
+    pub fn address(&self, asked: Option<&str>) -> Option<String> {
+        asked.map(str::to_owned).or_else(|| self.emails.first().cloned())
+    }
+}
+
 /// Which name the list sorts by (DESIGN.md: "sort by first name or surname").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Order {

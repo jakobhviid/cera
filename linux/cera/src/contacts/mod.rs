@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::contacts::{ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Style};
+use cera_core::contacts::{CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Style};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gdk, gio, glib};
 
@@ -28,8 +28,21 @@ use crate::model::{Model, label};
 use crate::tasks;
 
 /// The card read, if it is the one read for `key` (the account and the contact).
-fn card_for<'a>(read: Option<&'a (String, ContactCard)>, key: &str) -> Option<&'a ContactCard> {
-    read.filter(|(kept, _)| kept == key).map(|(_, card)| card)
+fn card_for<'a>(read: Option<&'a (String, CardRead)>, key: &str) -> Option<&'a CardRead> {
+    read.filter(|(kept, _)| kept == key).map(|(_, read)| read)
+}
+
+/// How long a selection rests before a card the store lacks is fetched: arrowing down the list passes contacts, and
+/// each one passed would otherwise ask Proton for its card (the cache rule, ARCHITECTURE.md, "Using the SDK").
+const SETTLE: std::time::Duration = cera_core::contacts::Reads::SETTLE;
+
+/// When a card the store lacks is fetched for the contact a read is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fetch {
+    /// Once the selection has rested: the person is moving through the list.
+    Settled,
+    /// At once: the person asked for this contact (Show Contact, Edit Contact from another window).
+    Now,
 }
 
 /// The groups of the contact's account, which of them its addresses are in, and whether the plan has groups: all
@@ -165,7 +178,7 @@ pub struct Inner {
     chosen: RefCell<Vec<String>>,
     /// The card read, with the key of the contact it was read for: two accounts number their contacts alike, so the
     /// ID alone is not a key (`card_for`).
-    read_card: RefCell<Option<(String, ContactCard)>>,
+    read_card: RefCell<Option<(String, CardRead)>>,
     /// The groups of the card's account, and which the contact is in, as drawn.
     card_groups: RefCell<card::GroupsView>,
     /// The contact form and what it is for, while the card is being edited or a contact made.
@@ -182,7 +195,8 @@ pub struct Inner {
     /// The store is being filled by the window, not the person.
     quiet: Cell<bool>,
     /// Counts the card reads, so an older one's answer is dropped.
-    generation: Cell<u64>,
+    /// Which read of the card is the latest (`Reads`): an answer or a fetch of an older one is dropped.
+    reads: cera_core::contacts::Reads,
     watching: RefCell<Vec<tokio::task::AbortHandle>>,
     ring_pending: Cell<bool>,
     has_sidebar: Cell<bool>,
@@ -350,7 +364,7 @@ impl ContactsWindow {
             pending: RefCell::default(),
             edit_next: Cell::new(false),
             quiet: Cell::new(false),
-            generation: Cell::new(0),
+            reads: cera_core::contacts::Reads::default(),
             watching: RefCell::default(),
             ring_pending: Cell::new(false),
             has_sidebar: Cell::new(false),
@@ -1157,18 +1171,19 @@ impl ContactsWindow {
             }),
             1 => {
                 if let Some(entry) = self.selected_entry() {
-                    let card = self.shown_card();
-                    self.show_card(&entry, card.as_ref());
+                    let read = self.shown_read();
+                    self.show_card(&entry, read.as_ref());
                 }
             }
             count => inner.card.show_many(count),
         }
     }
 
-    /// Draws `entry`'s card, with the groups read for it.
-    fn show_card(&self, entry: &Entry, card: Option<&ContactCard>) {
+    /// Draws `entry`'s card, with the groups read for it and, when the read lacks something, the line that says what.
+    fn show_card(&self, entry: &Entry, read: Option<&CardRead>) {
         let inner = self.inner();
-        inner.card.show(entry, card, &inner.card_groups.borrow(), &self.card_actions());
+        let notice = read.and_then(|read| read.line().map(|line| card::Notice { line, retry: read.worth_retrying() }));
+        inner.card.show(entry, read.map(|read| &read.card), notice.as_ref(), &inner.card_groups.borrow(), &self.card_actions());
     }
 
     fn focus_list(&self) {
@@ -1190,9 +1205,20 @@ impl ContactsWindow {
     /// The card read for the contact selected, and for no other: a card of another account's contact with the same
     /// local ID is not it.
     fn shown_card(&self) -> Option<ContactCard> {
+        self.shown_read().map(|read| read.card)
+    }
+
+    /// The read of the selected contact's card, with what it lacks.
+    fn shown_read(&self) -> Option<CardRead> {
         let inner = self.inner();
         let key = inner.selected.borrow().clone()?;
         card_for(inner.read_card.borrow().as_ref(), &key).cloned()
+    }
+
+    /// The card of the contact selected only when it is whole and verified: the one Edit offers, since Save writes the
+    /// whole card back (a partial card is never offered for it).
+    fn editable_card(&self) -> Option<ContactCard> {
+        self.shown_read().filter(CardRead::is_complete).map(|read| read.card)
     }
 
     fn selected_entry(&self) -> Option<Entry> {
@@ -1216,7 +1242,7 @@ impl ContactsWindow {
         match entries.as_slice() {
             [entry] => {
                 self.enable_card_actions(!entry.emails.is_empty());
-                self.read_card_of(entry);
+                self.read_card_of(entry, Fetch::Settled);
                 if reveal {
                     inner.nav.set_show_content(true);
                 }
@@ -1238,13 +1264,13 @@ impl ContactsWindow {
 
     /// The person selected `entry`: its card is read and shown. A card the store holds is drawn once, when it is read,
     /// and the name and addresses the list knows are drawn only if that takes longer than a blink or the store has
-    /// no card; a card the store lacks is fetched, this being the person's own use of the contact. A form being
-    /// filled in is left as it is.
-    fn read_card_of(&self, entry: &Entry) {
+    /// no card; a card the store lacks is fetched, this being the person's own use of the contact: at once when they
+    /// asked for it (`Fetch::Now`), else once the selection has rested (`Fetch::Settled`), so passing a contact on
+    /// the way down the list asks nothing. A form being filled in is left as it is.
+    fn read_card_of(&self, entry: &Entry, fetch: Fetch) {
         const BLINK: std::time::Duration = std::time::Duration::from_millis(100);
         let inner = self.inner();
-        let generation = inner.generation.get() + 1;
-        inner.generation.set(generation);
+        let generation = inner.reads.begin();
         if card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none() {
             inner.read_card.replace(None);
             inner.card_groups.replace(card::GroupsView::default());
@@ -1257,47 +1283,71 @@ impl ContactsWindow {
             async move {
                 let stored = open.stored_contact(id).await.ok().flatten();
                 let groups = groups_view(&open, id).await;
-                (open, stored, groups)
+                (stored, groups)
             },
-            move |(open, stored, groups)| {
-                if this.inner().generation.get() != generation {
+            move |(stored, groups)| {
+                if !this.inner().reads.is_latest(generation) {
                     return;
                 }
-                if let Some(card) = stored {
-                    this.card_read(&shown, card, groups);
+                if let Some(read) = stored {
+                    this.card_read(&shown, read, groups);
                     this.edit_when_read(&shown);
                     return;
                 }
                 // The store has no card: the name and addresses now, and the card from Proton.
                 this.draw_placeholder(&shown, generation);
-                let (id, this) = (shown.id, this.clone());
-                tasks::run(
-                    async move {
-                        let card = open.contact(id).await;
-                        let groups = groups_view(&open, id).await;
-                        (card, groups)
-                    },
-                    move |(card, groups)| {
-                        if this.inner().generation.get() != generation {
-                            return;
-                        }
-                        match card {
-                            Ok(card) => {
-                                this.card_read(&shown, card, groups);
-                                this.edit_when_read(&shown);
-                            }
-                            Err(error) => this.toast(&format!("The contact could not be read: {error}")),
-                        }
-                    },
-                );
+                match fetch {
+                    Fetch::Now => this.fetch_card(&shown, generation),
+                    Fetch::Settled => {
+                        glib::timeout_add_local_once(SETTLE, move || this.fetch_card(&shown, generation));
+                    }
+                }
             },
         );
+    }
+
+    /// Asks Proton for the card of `entry`, if it is still the contact selected and no other read has begun since:
+    /// the person's own use of it.
+    fn fetch_card(&self, entry: &Entry, generation: u64) {
+        let inner = self.inner();
+        if !inner.reads.is_latest(generation) || inner.selected.borrow().as_deref() != Some(entry.key().as_str()) {
+            return;
+        }
+        let Some(open) = self.open_of(&entry.user_id) else { return };
+        let (id, this, shown) = (entry.id, self.clone(), entry.clone());
+        tasks::run(
+            async move {
+                let read = open.read_contact(id).await;
+                let groups = groups_view(&open, id).await;
+                (read, groups)
+            },
+            move |(read, groups)| {
+                if !this.inner().reads.is_latest(generation) {
+                    return;
+                }
+                match read {
+                    Ok(read) => {
+                        this.card_read(&shown, read, groups);
+                        this.edit_when_read(&shown);
+                    }
+                    Err(error) => this.toast(&format!("The contact could not be read: {error}")),
+                }
+            },
+        );
+    }
+
+    /// Try Again on a card that could not be fetched: asked for again at once, this being the person's own request.
+    fn try_again(&self) {
+        let Some(entry) = self.selected_entry() else { return };
+        let inner = self.inner();
+        let generation = inner.reads.begin();
+        self.fetch_card(&entry, generation);
     }
 
     /// The name and addresses of `entry` where its card will be, if it is still being waited for.
     fn draw_placeholder(&self, entry: &Entry, generation: u64) {
         let inner = self.inner();
-        let waiting = inner.generation.get() == generation
+        let waiting = inner.reads.is_latest(generation)
             && inner.selected.borrow().as_deref() == Some(entry.key().as_str())
             && card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none();
         if waiting && !self.is_editing() {
@@ -1305,14 +1355,14 @@ impl ContactsWindow {
         }
     }
 
-    /// The card read for `entry`, kept and shown.
-    fn card_read(&self, entry: &Entry, card: ContactCard, groups: card::GroupsView) {
+    /// The card read for `entry`, kept and shown, with the line that says what it lacks.
+    fn card_read(&self, entry: &Entry, read: CardRead, groups: card::GroupsView) {
         let inner = self.inner();
-        inner.read_card.replace(Some((entry.key(), card.clone())));
+        inner.read_card.replace(Some((entry.key(), read.clone())));
         inner.card_groups.replace(groups);
         self.update_commands();
         if !self.is_editing() {
-            self.show_card(entry, Some(&card));
+            self.show_card(entry, Some(&read));
         }
     }
 
@@ -1321,16 +1371,16 @@ impl ContactsWindow {
     /// touched only if it changed, so what the person is doing in it (scrolled, focused, a popover open) stays.
     fn follow_card(&self, entry: &Entry) {
         let Some(open) = self.open_of(&entry.user_id) else { return };
-        let (id, this, generation, key) = (entry.id, self.clone(), self.inner().generation.get(), entry.key());
+        let (id, this, generation, key) = (entry.id, self.clone(), self.inner().reads.current(), entry.key());
         tasks::run(
             async move {
-                let card = open.stored_contact(id).await.ok().flatten()?;
-                Some((card, groups_view(&open, id).await))
+                let read = open.stored_contact(id).await.ok().flatten()?;
+                Some((read, groups_view(&open, id).await))
             },
             move |read| {
                 let inner = this.inner();
                 let Some((card, groups)) = read else { return };
-                if inner.generation.get() != generation || inner.selected.borrow().as_deref() != Some(key.as_str()) {
+                if !inner.reads.is_latest(generation) || inner.selected.borrow().as_deref() != Some(key.as_str()) {
                     return;
                 }
                 let Some(entry) = this.entry(&key) else { return };
@@ -1346,6 +1396,10 @@ impl ContactsWindow {
         let (copy, write) = (self.clone(), self.clone());
         card::Actions {
             copy: Rc::new(move |text| copy.copy_text(text)),
+            try_again: {
+                let this = self.clone();
+                Rc::new(move || this.try_again())
+            },
             write_to: Rc::new(move |address| write.write_to(Some(address))),
             set_group: {
                 let this = self.clone();
@@ -1358,34 +1412,47 @@ impl ContactsWindow {
         self.inner().held.borrow().iter().find(|held| held.account.user_id == user_id).map(|held| Arc::clone(&held.open))
     }
 
-    /// The address an action acts on: the one asked, else the selected contact's first.
-    fn address_of(&self, asked: Option<&str>) -> Option<(Entry, String)> {
-        let entry = self.selected_entry()?;
-        let address = asked.map(str::to_owned).or_else(|| entry.emails.first().cloned())?;
-        Some((entry, address))
-    }
-
     fn copy_text(&self, text: &str) {
         self.inner().window.clipboard().set_text(text);
         self.toast("Copied");
     }
 
     fn copy_address(&self, asked: Option<&str>) {
-        if let Some((_, address)) = self.address_of(asked) {
-            self.inner().window.clipboard().set_text(&address);
-            self.toast("Address copied");
+        if let Some(entry) = self.selected_entry() {
+            self.copy_address_of(&entry, asked);
         }
     }
 
     /// New Message to the contact's address, from the contact's own account, in the composer.
     fn write_to(&self, asked: Option<&str>) {
-        let Some((entry, address)) = self.address_of(asked) else { return };
-        self.with_mail(|mail| mail.new_message_to_from(&entry.user_id, &address));
+        if let Some(entry) = self.selected_entry() {
+            self.write_to_entry(&entry, asked);
+        }
     }
 
     /// Mail with the contact's address, searched in the Mail window.
     fn show_mail(&self, asked: Option<&str>) {
-        let Some((_, address)) = self.address_of(asked) else { return };
+        if let Some(entry) = self.selected_entry() {
+            self.show_mail_of(&entry, asked);
+        }
+    }
+
+    /// The three below act on the entry the list holds, from its addresses alone: nothing is selected, read or
+    /// fetched for them (Go To's actions on a contact, DESIGN.md, "What Go To is for, and its rules").
+    fn copy_address_of(&self, entry: &Entry, asked: Option<&str>) {
+        if let Some(address) = entry.address(asked) {
+            self.inner().window.clipboard().set_text(&address);
+            self.toast("Address copied");
+        }
+    }
+
+    fn write_to_entry(&self, entry: &Entry, asked: Option<&str>) {
+        let Some(address) = entry.address(asked) else { return };
+        self.with_mail(|mail| mail.new_message_to_from(&entry.user_id, &address));
+    }
+
+    fn show_mail_of(&self, entry: &Entry, asked: Option<&str>) {
+        let Some(address) = entry.address(asked) else { return };
         self.with_mail(|mail| {
             mail.search_for(&address);
             mail.present();
@@ -1472,7 +1539,7 @@ impl ContactsWindow {
         self.enable_card_actions(!entry.emails.is_empty());
         self.refresh();
         inner.edit_next.set(matches!(pending, Pending::EditAddress(_) | Pending::EditKey(_)));
-        self.read_card_of(&entry);
+        self.read_card_of(&entry, Fetch::Now);
         inner.nav.set_show_content(true);
         self.focus_card_row();
     }
@@ -1481,21 +1548,12 @@ impl ContactsWindow {
     fn edit_when_read(&self, entry: &Entry) {
         let inner = self.inner();
         if inner.edit_next.replace(false) && inner.selected.borrow().as_deref() == Some(entry.key().as_str()) {
-            self.begin_edit();
+            if self.editable_card().is_some() {
+                self.begin_edit();
+            } else {
+                self.toast("This contact cannot be edited: its card is not whole");
+            }
         }
-    }
-
-    /// Makes the contact `key` the one the card's commands act on, without raising the window (Go To's New Message,
-    /// Show Mail and Copy Address from a contact's actions).
-    fn show_key_quietly(&self, key: &str) {
-        let Some(entry) = self.entry(key) else { return };
-        if self.is_editing() {
-            return;
-        }
-        self.choose(vec![key.to_owned()]);
-        self.enable_card_actions(!entry.emails.is_empty());
-        self.refresh();
-        self.read_card_of(&entry);
     }
 
     /// The keyboard's focus on the contact selected, scrolled to.
@@ -1521,7 +1579,7 @@ impl ContactsWindow {
         if !inner.chosen.borrow().contains(&key) {
             self.choose(vec![key.clone()]);
             self.enable_card_actions(!entry.emails.is_empty());
-            self.read_card_of(&entry);
+            self.read_card_of(&entry, Fetch::Settled);
             let at = (0..inner.selection.n_items()).find(|&at| {
                 inner.selection.item(at).and_downcast::<glib::BoxedAnyObject>().is_some_and(|boxed| boxed.borrow::<Item>().entry.key() == key)
             });
@@ -1658,7 +1716,7 @@ mod tests {
     #[test]
     fn a_card_is_kept_with_its_account_and_its_id() {
         let card = ContactCard { id: 1, name: "Jane".to_owned(), ..ContactCard::default() };
-        let read = Some(("user-a/1".to_owned(), card));
+        let read = Some(("user-a/1".to_owned(), CardRead { card, problems: Vec::new() }));
         let entry = |user: &str| Entry { user_id: user.to_owned(), id: 1, name: String::new(), emails: Vec::new(), whose: None };
         assert_eq!(entry("user-a").key(), "user-a/1");
         assert_ne!(entry("user-a").key(), entry("user-b").key());

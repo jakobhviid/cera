@@ -543,3 +543,153 @@ fn the_fakes_page_of_cards_fits_protons() {
     assert!(drift.is_empty(), "{drift:?}");
     assert_eq!(cera_core::contacts::read_cards_page(&page), None);
 }
+
+/// Proton's answer for the contact `c-alice`: the cards `kept` holds (made by Cera for another contact, so they
+/// decrypt and verify), `change`d as a test needs them wrong.
+struct AliceWith {
+    kept: Kept,
+    change: fn(&mut Vec<Value>),
+}
+
+impl wiremock::Respond for AliceWith {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let mut cards = self.kept.0.lock().expect("kept").as_array().expect("cards").clone();
+        (self.change)(&mut cards);
+        ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": {
+            "ID": "c-alice", "Name": "alice Liddell", "UID": "proton-web-c-alice", "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [],
+            "ContactEmails": [{
+                "ID": "e-alice", "ContactID": "c-alice", "Email": "alice@example.com", "CanonicalEmail": "alice@example.com",
+                "Name": "alice Liddell", "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+            }],
+            "Cards": cards,
+        } }))
+    }
+}
+
+/// A fake whose contact Alice is answered with Cera-made cards (a signed one, an encrypted and signed one holding
+/// Ada's telephone number) as `change` leaves them, and the row of Alice.
+async fn alice_with(change: fn(&mut Vec<Value>)) -> (FakeProton, cera_core::core::Core, cera_core::core::OpenAccount, u64) {
+    use cera_core::contacts::ContactFields;
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-alice")).respond_with(AliceWith { kept, change }).mount(fake.server()).await;
+    let (core, account) = fake.sign_in().await;
+    let ada = ContactFields {
+        name: "Ada Lovelace".to_owned(),
+        emails: vec!["ada@example.com".to_owned()],
+        phones: vec!["+44 20 7946 0000".to_owned()],
+        ..ContactFields::default()
+    };
+    account.create_contact(&ada).await.expect("made");
+    let alice = account.contacts().await.expect("the contacts").into_iter().find(|row| row.name == "alice Liddell").expect("Alice").id;
+    (fake, core, account, alice)
+}
+
+/// A card that is whole reads whole, with no problem to say.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_read_whole_has_nothing_to_say() {
+    let (_fake, _core, account, alice) = alice_with(|_| {}).await;
+    let read = account.read_contact(alice).await.expect("read");
+    assert!(read.is_complete() && read.line().is_none(), "{:?}", read.problems);
+    assert_eq!(read.card.name, "alice Liddell", "the name the store has");
+    assert_eq!(read.card.phones, ["+44 20 7946 0000"]);
+    assert_eq!(account.contact(alice).await.expect("whole").phones.len(), 1);
+}
+
+/// A card Proton refuses to give is the name and addresses the store has and says it was not fetched, with Proton's
+/// words; nothing is kept, so the store's read has no card, and it can be asked for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_proton_refuses_says_it_was_not_fetched() {
+    use cera_core::contacts::CardProblem;
+    use cera_core::problem::Problem;
+    let fake = two_contacts().await;
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/c-alice"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Contact does not exist", "Details": {} })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let alice = account.contacts().await.expect("the contacts").into_iter().find(|row| row.name == "alice Liddell").expect("Alice").id;
+    let read = account.read_contact(alice).await.expect("a read that says what it lacks");
+    assert!(!read.is_complete());
+    assert!(matches!(read.problems.as_slice(), [CardProblem::NotFetched(Problem::Refused { code: 2501, .. })]), "{:?}", read.problems);
+    assert_eq!((read.card.name.as_str(), read.card.emails.as_slice()), ("alice Liddell", &["alice@example.com".to_owned()][..]));
+    assert!(read.line().expect("a line").contains("could not be fetched"), "{:?}", read.line());
+    assert!(!read.worth_retrying(), "a refusal is not worth asking again as it is");
+    assert!(account.contact(alice).await.is_err(), "not a whole card");
+    assert!(account.stored_contact(alice).await.expect("the store").is_none(), "nothing kept");
+}
+
+/// Offline, the same, and worth asking again; once online the card is whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_read_offline_says_so_and_reads_whole_when_back() {
+    use cera_core::contacts::CardProblem;
+    use cera_core::problem::Problem;
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-alice")).respond_with(AliceWith { kept, change: |_| {} }).mount(fake.server()).await;
+    let line = crate::common::Line::to(fake.server()).await;
+    let (_core, account) = fake.sign_in_through(&line).await;
+    let ada = cera_core::contacts::ContactFields {
+        name: "Ada Lovelace".to_owned(),
+        emails: vec!["ada@example.com".to_owned()],
+        ..cera_core::contacts::ContactFields::default()
+    };
+    account.create_contact(&ada).await.expect("made");
+    let alice = account.contacts().await.expect("the contacts").into_iter().find(|row| row.name == "alice Liddell").expect("Alice").id;
+
+    line.cut();
+    let read = account.read_contact(alice).await.expect("a read that says what it lacks");
+    assert_eq!(read.problems, [CardProblem::NotFetched(Problem::Offline)]);
+    assert!(read.worth_retrying());
+    assert_eq!(read.card.emails, ["alice@example.com"]);
+    assert!(account.stored_contact(alice).await.expect("the store").is_none());
+
+    line.mend();
+    let read = account.read_contact(alice).await.expect("read");
+    assert!(read.is_complete(), "{:?}", read.problems);
+}
+
+/// A signature that does not verify is a line, and what the card holds is still shown (nothing hidden); the card is
+/// not whole, so a window offers no edit of it. The store's read says the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_whose_signature_fails_is_shown_with_a_line() {
+    use cera_core::contacts::CardProblem;
+    let (_fake, _core, account, alice) = alice_with(|cards| {
+        for card in cards.iter_mut().filter(|card| card["Type"] == 2) {
+            let text = card["Data"].as_str().expect("text").replace("FN:Ada Lovelace", "FN:Ada Lovelace, changed outside Proton");
+            card["Data"] = json!(text);
+        }
+    })
+    .await;
+    let read = account.read_contact(alice).await.expect("read");
+    assert_eq!(read.problems, [CardProblem::SignatureFailed]);
+    assert!(read.line().expect("a line").contains("signature could not be verified"), "{:?}", read.line());
+    assert_eq!(read.card.phones, ["+44 20 7946 0000"], "the encrypted card is shown");
+    assert_eq!(read.card.emails, ["ada@example.com"], "and the signed card's addresses");
+    assert!(account.contact(alice).await.is_err());
+    let stored = account.stored_contact(alice).await.expect("the store").expect("kept");
+    assert_eq!(stored.problems, [CardProblem::SignatureFailed]);
+}
+
+/// A card that does not decrypt is a line too, and the card that does is still shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_that_does_not_decrypt_is_shown_without_it_and_says_so() {
+    use cera_core::contacts::CardProblem;
+    let (_fake, _core, account, alice) = alice_with(|cards| {
+        for card in cards.iter_mut().filter(|card| card["Type"] == 3) {
+            card["Data"] = json!("-----BEGIN PGP MESSAGE-----\n\nAAAA\n-----END PGP MESSAGE-----");
+        }
+    })
+    .await;
+    let read = account.read_contact(alice).await.expect("read");
+    assert_eq!(read.problems, [CardProblem::NotDecrypted]);
+    assert!(read.line().expect("a line").contains("could not be decrypted"), "{:?}", read.line());
+    assert!(read.card.phones.is_empty(), "what did not decrypt is not shown");
+    assert_eq!(read.card.emails, ["ada@example.com"], "what did is");
+    assert!(!read.is_complete() && account.contact(alice).await.is_err());
+}

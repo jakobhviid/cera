@@ -93,7 +93,7 @@ impl ContactsWindow {
             }
         };
         set("new-contact", !editing && inner.model.borrow().is_some());
-        set("edit-contact", !editing && one && self.shown_card().is_some());
+        set("edit-contact", !editing && one && self.editable_card().is_some());
         set("delete-contacts", !editing && !inner.chosen.borrow().is_empty());
         set("undo", !editing && !typing && !inner.undos.borrow().is_empty());
         set("save-contact", editing);
@@ -106,7 +106,7 @@ impl ContactsWindow {
         if self.is_editing() {
             return;
         }
-        let (Some(entry), Some(card)) = (self.selected_entry(), self.shown_card()) else { return };
+        let (Some(entry), Some(card)) = (self.selected_entry(), self.editable_card()) else { return };
         let Some(account) = inner.held.borrow().iter().find(|held| held.account.user_id == entry.user_id).map(|held| label(&held.account)) else { return };
         inner.form.set_accounts(&[(entry.user_id.clone(), account)], 0);
         inner.form.fill(&ContactFields::from(card));
@@ -221,9 +221,9 @@ impl ContactsWindow {
         inner.form.widget().set_sensitive(true);
         inner.list_page.set_sensitive(true);
         self.update_commands();
-        match (self.selected_entry(), self.shown_card()) {
-            (Some(entry), Some(card)) => self.show_card(&entry, Some(&card)),
-            (Some(entry), None) => self.read_card_of(&entry),
+        match (self.selected_entry(), self.shown_read()) {
+            (Some(entry), Some(read)) => self.show_card(&entry, Some(&read)),
+            (Some(entry), None) => self.read_card_of(&entry, super::Fetch::Now),
             _ => self.show_chosen(),
         }
         inner.view.grab_focus();

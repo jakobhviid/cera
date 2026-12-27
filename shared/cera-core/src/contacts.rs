@@ -18,12 +18,14 @@ mod edit;
 mod fill;
 mod groups;
 mod picture;
+mod read;
 mod vcard;
 pub use book::{ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::ContactFields;
 pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use groups::{AddressGroups, ContactGroupRow};
 pub use picture::PictureLoad;
+pub use read::{CardProblem, CardRead, Reads};
 
 /// One contact in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,36 +252,11 @@ impl OpenAccount {
         Ok(rows)
     }
 
-    /// The contact `id`'s card, decrypted. Its cards are fetched from Proton the first time only.
+    /// The contact `id`'s card, whole and verified. Its cards are fetched from Proton the first time only. A card
+    /// that is not complete (not fetched, not decrypted, not verified) is an error here; [`OpenAccount::read_contact`]
+    /// says what is lacking, for a window to show.
     pub async fn contact(&self, id: u64) -> Result<ContactCard, MailError> {
-        let user = self.context().user_context();
-        let mut tether = user.mail_stash().connection();
-        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let keys = self.user_keys(&pgp).await?;
-        let details =
-            InspectableContactDetails::get_from_contact(user.session(), &pgp, &keys, LocalContactId::from(id), &mut tether)
-                .await
-                .map_err(|error| MailError::Sdk(format!("{error:#}")))?;
-        self.finished(id, details, &tether).await
-    }
-
-    /// The contact `id`'s card as the store has it, never fetched: `None` when the store holds no card for it (not
-    /// opened yet, or its fetch failed). What a window reads when the store rings, since a store change never
-    /// causes a request (ARCHITECTURE.md, "Using the SDK"). A card the store holds that cannot be read is an error,
-    /// not the SDK's name-and-addresses fallback.
-    pub async fn stored_contact(&self, id: u64) -> Result<Option<ContactCard>, MailError> {
-        let user = self.context().user_context();
-        let tether = user.mail_stash().connection();
-        if !self.has_cards(id).await {
-            return Ok(None);
-        }
-        let local = LocalContactId::from(id);
-        let Some(contact) = Contact::load(local, &tether).await.map_err(sdk)? else { return Ok(None) };
-        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let keys = self.user_keys(&pgp).await?;
-        let vcard = contact.vcard_details(&tether, &pgp, &keys).await.map_err(|error| MailError::Sdk(format!("{error:#}")))?;
-        let details = InspectableContactDetails::from_vcard(contact, vcard);
-        self.finished(id, details, &tether).await.map(Some)
+        self.read_contact(id).await?.complete()
     }
 
     /// Whether the store holds a card of the contact `id`.
@@ -291,11 +268,10 @@ impl OpenAccount {
         kept.is_ok_and(|kept| kept > 0)
     }
 
-    /// The card of `details`, with the name the contact has in the store: the card's FN, which Proton's server keeps as
-    /// the contact's name (a card need not have the parts of a name, N, at all).
-    async fn finished(&self, id: u64, details: InspectableContactDetails, tether: &mail_stash::stash::Tether) -> Result<ContactCard, MailError> {
+    /// `card` with the name the contact has in the store: the card's FN, which Proton's server keeps as the contact's
+    /// name (a card need not have the parts of a name, N, at all).
+    async fn named(&self, id: u64, mut card: ContactCard, tether: &mail_stash::stash::Tether) -> Result<ContactCard, MailError> {
         let name = Contact::load(LocalContactId::from(id), tether).await.map_err(sdk)?.map(|contact| contact.name);
-        let mut card = card(id, details);
         if let Some(name) = name.filter(|name| !name.is_empty()) {
             card.name = name;
         }

@@ -655,6 +655,7 @@ dependencies = [
  "core-event-loop",
  "futures",
  "hex",
+ "ical",
  "idna",
  "jiff",
  "kuchikiki",

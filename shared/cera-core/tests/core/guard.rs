@@ -1504,6 +1504,82 @@ async fn a_ring_never_fetches_a_conversation_the_store_lacks() {
     assert_eq!(fake.settled_count().await, before, "a read of the store asked Proton for a thread");
 }
 
+/// How many contacts' cards Proton has been asked for (`/contacts/v4/contacts/c-…`, the ones by ID).
+async fn card_requests(fake: &crate::common::FakeProton) -> usize {
+    let requests = fake.server().received_requests().await.expect("requests are recorded");
+    requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().contains("/contacts/v4/contacts/c-")).count()
+}
+
+/// Arrowing down the list passes contacts, and a card is fetched only where the selection rests: twenty selections a
+/// keystroke apart ask the store twenty times and Proton once, for the last (the window's `Reads` gives each selection
+/// a ticket, and a fetch waits `Reads::SETTLE` and goes only if its ticket is still the latest).
+#[tokio::test(flavor = "multi_thread")]
+async fn arrowing_through_the_list_fetches_only_the_card_it_rests_on() {
+    use cera_core::contacts::Reads;
+    let fake = crate::contacts::many_contacts(20).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.contacts().await.expect("the contacts");
+    assert_eq!(rows.len(), 20);
+    let before = card_requests(&fake).await;
+    let reads = Reads::default();
+    let mut waiting = Vec::new();
+    for row in &rows {
+        // Each selection reads the store at once, which asks nothing, and waits to be fetched.
+        let ticket = reads.begin();
+        assert!(account.stored_contact(row.id).await.expect("the store's read").is_none(), "no card kept yet");
+        waiting.push((row.id, ticket));
+    }
+    assert_eq!(card_requests(&fake).await, before, "twenty selections asked Proton nothing before resting");
+    // The selection rests on the last: every wait ends, and only the last's ticket is still the latest.
+    for (id, ticket) in &waiting {
+        if reads.is_latest(*ticket) {
+            account.read_contact(*id).await.expect("the card");
+        }
+    }
+    assert_eq!(card_requests(&fake).await - before, 1, "one card fetched, the one the selection rests on");
+    // The list is by name ("Person 9" after "Person 19"): the last row's own contact is the one fetched.
+    let last = rows.last().expect("a last row");
+    let number: usize = last.name.trim_start_matches("Person ").parse().expect("a number");
+    assert_eq!(fake.requests("GET", &format!("/contacts/v4/contacts/c-{number:04}")).await.len(), 1);
+    // Resting on it again asks nothing: the card is kept.
+    assert!(account.stored_contact(rows.last().expect("a last").id).await.expect("the store").is_some());
+    assert_eq!(card_requests(&fake).await - before, 1);
+}
+
+/// Go To's New Message, Show Mail and Copy Address on a contact act on the addresses the list holds: their rows, their
+/// actions and the address each acts on are made from the list, and no card is asked for, however many contacts.
+#[tokio::test(flavor = "multi_thread")]
+async fn go_tos_actions_on_a_contact_fetch_no_card() {
+    use cera_core::contacts::Entry;
+    use cera_core::goto::{contact_actions, contact_row};
+    let fake = crate::contacts::many_contacts(20).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = (fake.settled_count().await, card_requests(&fake).await);
+    let entries: Vec<Entry> = account
+        .contacts()
+        .await
+        .expect("the contacts")
+        .into_iter()
+        .map(|row| Entry { user_id: TEST_USER_ID.to_owned(), id: row.id, name: row.name, emails: row.emails, whose: None })
+        .collect();
+    let mut acted = 0;
+    for entry in &entries {
+        let row = contact_row(&entry.key(), &entry.name, &entry.emails, entry.whose.as_deref());
+        assert!(row.id.starts_with("contact:"));
+        for action in contact_actions(&entry.emails) {
+            // `act:new-message`, `act:show-mail`, `act:copy-address`, with the address after a colon for one of several.
+            let mut parts = action.id.splitn(3, ':');
+            let (_, name, address) = (parts.next(), parts.next().unwrap_or_default(), parts.next());
+            if ["new-message", "show-mail", "copy-address"].contains(&name) {
+                assert_eq!(entry.address(address), entry.emails.first().cloned(), "{}", entry.name);
+                acted += 1;
+            }
+        }
+    }
+    assert_eq!(acted, 60, "three actions on each of twenty contacts");
+    assert_eq!((fake.settled_count().await, card_requests(&fake).await), before, "Go To's actions asked Proton for nothing");
+}
+
 /// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
 /// inbox of a fake whose attachment answers are counted, not expected: the SDK prefetches inline pictures when a body
 /// is opened, so a count is of what is asked, not of what a test knows to expect.

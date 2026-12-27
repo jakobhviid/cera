@@ -1084,6 +1084,17 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   row with their address and "›" (Enter opens Show Contact first, then New Message, Show Mail and Copy Address, naming
   the address when there are several), the window's commands from `cera_core::contacts_commands` and the settings.
   From Mail's Go To a person's list gains **Show Contact**, which opens the Contacts window at the card.
+- **A card that says what it lacks, built on GNOME (2026-12-27):** a card that could not be fetched (Proton out of reach, the
+  request guard's stop, a refusal), that does not decrypt, or whose signature does not verify shows what there is with
+  one line at the top in words ("This contact's details could not be fetched: Proton could not be reached." with **Try
+  Again** when asking again may help; "Some of this contact's details could not be decrypted, so they are not shown."; "This
+  contact's signature could not be verified. Its details may have been changed outside Proton."). Edit is off for such a
+  card (the button, Ctrl+L, the menus and Go To), since Save writes the whole card back; Edit Contact asked for from
+  another window says "This contact cannot be edited: its card is not whole". **Cards are fetched on a settled
+  selection:** a card the store lacks is fetched once the selection has rested for 250 ms, so arrowing down the list asks
+  Proton nothing for the contacts passed (the name and addresses show meanwhile); Show Contact, Edit Contact from
+  another window and Try Again fetch at once. **Go To's New Message, Show Mail and Copy Address on a contact** act on
+  the contact's addresses as the list holds them, with nothing selected, read or fetched, and the card shown stays.
 - **Built on GNOME (2026-12-27), editing the contacts:** **Edit** (the card's header button, Ctrl+L, the card's and
   the row's menus, and Edit Contact in a contact's "›" list in the Contacts window and a person's in Mail's Go To) turns
   the card into a form in place: Name, Email, Phone and Organisation as rows each with Remove and an Add row, the
