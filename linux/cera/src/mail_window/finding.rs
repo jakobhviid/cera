@@ -1,0 +1,89 @@
+//! A message found opens in the Mail window (DESIGN.md, "Search"): in its conversation, at the message, and the
+//! triage keys act on it while the list has no selection of its own to act on.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::core::OpenAccount;
+use cera_core::mail::MessageRow;
+use cera_core::views::feed::FeedRow;
+
+use super::{MailWindow, Opening};
+use crate::search_field::Target;
+use crate::tasks;
+
+impl MailWindow {
+    /// A message the search field found opens in the conversation's pane, the list's selection let go first, so a
+    /// triage key never acts on a row other than the one shown (it acts on this message, [`MailWindow::acting`]); the
+    /// focus goes to the message.
+    pub(super) fn open_found(&self, target: &Target, row: MessageRow) {
+        self.with_list(crate::message_list::MessageList::unselect);
+        let several = self.opened.borrow().len() > 1;
+        let name = several.then(|| target.label.clone());
+        self.found.replace(Some(FeedRow { account: target.opened, row: row.clone() }));
+        self.triage_follows(&[FeedRow { account: target.opened, row: row.clone() }]);
+        self.open_at(target.opened, Arc::clone(&target.account), 0, row, name, true);
+    }
+
+    /// Opens message `row` of the open account at `account` in its conversation, at that message, as Proton's web app
+    /// does for a search result; alone when the account lists messages or the store has no conversation for it yet.
+    /// `focus` puts the focus in the message once it shows.
+    pub(super) fn open_at(
+        &self,
+        account: usize,
+        open: Arc<OpenAccount>,
+        place: u64,
+        row: MessageRow,
+        account_name: Option<String>,
+        focus: bool,
+    ) {
+        if row.conversation {
+            let opening = Opening { account: open, place, row, account_name, at: None };
+            self.open_conversation(account, opening);
+            return;
+        }
+        // Turn counted: a message chosen again, or another row, while the store is read, wins.
+        let turn = self.finding_turn.get() + 1;
+        self.finding_turn.set(turn);
+        let (window, reading, id) = (self.clone(), Arc::clone(&open), row.id);
+        tasks::run(async move { reading.conversation_of(id).await }, move |conversation| {
+            if window.finding_turn.get() != turn {
+                return;
+            }
+            let opening = match conversation {
+                Ok(Some(thread)) => Opening {
+                    account: open,
+                    place,
+                    row: MessageRow { id: thread, conversation: true, messages: 0, ..row.clone() },
+                    account_name,
+                    at: Some(row.id),
+                },
+                _ => Opening { account: open, place, row, account_name, at: None },
+            };
+            window.showing.replace(None);
+            window.open_conversation(account, opening);
+            if focus && let Some(view) = &*window.conversation.borrow() {
+                view.widget().child_focus(gtk::DirectionType::TabForward);
+            }
+        });
+    }
+
+    /// The rows the triage commands act on: the list's selection, or with none, the message opened from the search
+    /// field's suggestions, with the open accounts as the places its group is looked up in.
+    pub fn acting(&self) -> Option<(Vec<FeedRow>, Rc<Vec<(Arc<OpenAccount>, u64)>>)> {
+        let (rows, places) = self.with_list(|list| (list.selected(), list.places()))?;
+        if !rows.is_empty() {
+            return Some((rows, places));
+        }
+        let found = self.found.borrow().clone()?;
+        let places = self.opened.borrow().iter().map(|(_, open)| (Arc::clone(open), 0)).collect();
+        Some((vec![found], Rc::new(places)))
+    }
+
+    /// A row of the list was chosen, or the pane was cleared: the message from the suggestions is let go.
+    pub(super) fn found_let_go(&self) {
+        self.found.replace(None);
+        self.finding_turn.set(self.finding_turn.get() + 1);
+    }
+}

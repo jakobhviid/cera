@@ -181,6 +181,9 @@ pub struct Opening {
     pub row: MessageRow,
     /// The account's name, when more than one account is open.
     pub account_name: Option<String>,
+    /// A conversation opened at one of its messages (a search result): it opens, whatever its age, and the pane goes
+    /// to it (DESIGN.md, "Search").
+    pub at: Option<u64>,
 }
 
 impl ConversationView {
@@ -233,7 +236,7 @@ impl ConversationView {
             });
         }
 
-        let Opening { account, place, row, account_name } = opening;
+        let Opening { account, place, row, account_name, at } = opening;
         let tools = Tools::new(window, &account);
         let preferences = crate::settings::get();
         let newest_first = preferences.newest_first;
@@ -293,7 +296,7 @@ impl ConversationView {
                 Ok(mut messages) if !messages.is_empty() => {
                     answered.set(true);
                     // Proton gives them oldest first. The newest and the newest unread ones open; the rest stay folded.
-                    let first_open = threads::first_open(&messages);
+                    let first_open = at.map_or_else(|| threads::first_open(&messages), |at| threads::first_open_at(&messages, at));
                     if newest_first {
                         messages.reverse();
                     }
@@ -303,7 +306,10 @@ impl ConversationView {
                     messages.retain(|message| !writing.contains(&message.id));
                     // Oldest first, the view goes to the first open message (the first unread one, or the newest) at the
                     // foot; newest first, the open ones are at the top already, and the view starts there.
-                    let target = (!newest_first).then(|| messages.iter().position(|message| first_open.open.contains(&message.id))).flatten();
+                    let target = match at {
+                        Some(at) => messages.iter().position(|message| message.id == at),
+                        None => (!newest_first).then(|| messages.iter().position(|message| first_open.open.contains(&message.id))).flatten(),
+                    };
                     if !newest_first {
                         ids.reverse();
                     }

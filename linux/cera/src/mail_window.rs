@@ -11,6 +11,8 @@ use adw::prelude::*;
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
+mod finding;
+
 use crate::composer::{Composer, ReplyKey};
 use cera_core::sending::Reply;
 use crate::conversation::{ConversationView, Opening};
@@ -145,6 +147,10 @@ pub struct MailWindow {
     skip_read_on_open: Rc<Cell<bool>>,
     /// The message shown whose notice offers Unsubscribe: its account's place among the open accounts and its ID.
     unsubscribable: Rc<Cell<Option<(usize, u64)>>>,
+    /// The message opened from the search field's suggestions, which the triage keys act on while the list has no
+    /// selection (`finding.rs`), and the count of openings that tells a late answer from the latest.
+    found: Rc<RefCell<Option<FeedRow>>>,
+    finding_turn: Rc<Cell<u64>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -254,6 +260,8 @@ impl MailWindow {
             replies: Rc::default(),
             typing: Rc::default(),
             skip_read_on_open: Rc::default(),
+            found: Rc::default(),
+            finding_turn: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -961,19 +969,6 @@ impl MailWindow {
         }
     }
 
-    /// A message the search field found opens in the conversation's pane, the list's selection let go first, so a
-    /// triage key never acts on a row other than the one shown; the focus goes to the message.
-    fn open_found(&self, target: &Target, row: cera_core::mail::MessageRow) {
-        self.with_list(MessageList::unselect);
-        let several = self.opened.borrow().len() > 1;
-        let opening = Opening { account: Arc::clone(&target.account), place: 0, row, account_name: several.then(|| target.label.clone()) };
-        self.showing.replace(None);
-        self.open_conversation(target.opened, opening);
-        if let Some(view) = &*self.conversation.borrow() {
-            view.widget().child_focus(gtk::DirectionType::TabForward);
-        }
-    }
-
     /// Opens the message `row` of the account whose user ID is `user_id` in the conversation's pane, as a message
     /// found opens: Show Invitation in Mail from the Calendar window and Go To. Gives whether the account is open here.
     pub fn show_message(&self, user_id: &str, row: cera_core::mail::MessageRow) -> bool {
@@ -1169,6 +1164,9 @@ impl MailWindow {
     /// The selection changed: one row opens, several say so, none leaves the pane empty; the triage commands follow.
     fn chosen(&self, rows: &[FeedRow], accounts: &[(Arc<OpenAccount>, u64, Option<String>)]) {
         self.unsubscribable.set(None);
+        if !rows.is_empty() {
+            self.found_let_go();
+        }
         self.triage_follows(rows);
         if rows.len() != 1 || self.kind() == Some(Kind::Drafts) {
             self.skip_read_on_open.set(false);
@@ -1187,8 +1185,12 @@ impl MailWindow {
                 if let Some((open, place, name)) = accounts.get(one.account)
                     && let Some(account) = self.account_index(open)
                 {
-                    let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone() };
-                    self.open_conversation(account, opening);
+                    let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone(), at: None };
+                    if self.searching.borrow().is_some() && !one.row.conversation {
+                        self.open_at(account, Arc::clone(open), *place, one.row.clone(), name.clone(), false);
+                    } else {
+                        self.open_conversation(account, opening);
+                    }
                 }
             }
             several => self.show_several(several),
@@ -1979,6 +1981,7 @@ impl MailWindow {
 
     /// The conversation's pane with nothing in it.
     fn clear_reading(&self) {
+        self.found_let_go();
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);

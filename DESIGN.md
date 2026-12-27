@@ -577,8 +577,11 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
     chip off; its × does too. To, Subject, Label and Folder are not built.
   - **Then the messages already on this computer** that match (every word in the subject, the sender's name or
     address), the best match first, then the newest, at most eight: the subject, then who sent it, when, and whose
-    account; Enter opens it in the conversation's pane, the list's selection let go so no triage key acts on another
-    row, and the focus goes to the message.
+    account; Enter opens its conversation in the conversation's pane at that message (opened and scrolled to, however
+    old, read, or folded among the unread; an account that lists messages, or a message the store has no conversation
+    for, opens it alone), the list's selection let go, and the focus goes to the message. The triage keys, Reply and
+    the pickers then act on that message (built on GNOME, 2026-12-28), as they do on the list's selection, until a row
+    of the list is chosen or the pane is cleared; the keys' menu words say which way each turns.
   - **Proton's matches below them** once typing rests (two letters at least or a token, a pause of 250 ms, one page of
     ten per account), appended and never between, the ones already shown left out. Enter on one the store lacks
     fetches that one message and opens it.

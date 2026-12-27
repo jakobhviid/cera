@@ -11,11 +11,11 @@ use cera_core::places::Kind;
 use cera_core::views::live::PlaceView;
 use jiff::Zoned;
 use mail_api::services::proton::common::{ConversationId, MessageId};
-use mail_api::services::proton::response_data::{MessageCount, MessageMetadata, MessageSender};
+use mail_api::services::proton::response_data::{MessageCount, MessageMetadata, MessageSender, ViewMode};
 use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
 use mail_common::datatypes::SystemLabelId as _;
 use mail_common::test_utils::init::Params;
-use mail_common::test_utils::message_body::{message_body_test_message_simple, message_body_test_params};
+use mail_common::test_utils::message_body::{message_body_test_mail_settings, message_body_test_message_simple, message_body_test_params};
 use mail_core_api::services::proton::LabelId;
 use serde_json::json;
 use wiremock::matchers::{method, path, query_param};
@@ -220,4 +220,22 @@ async fn the_suggestions_find_mail_already_on_this_computer() {
     assert_eq!(titles, ["Search Mail for “anna”", "From: Anna Berg", "Budget for 2027"]);
     assert!(matches!(&suggested.rows[2].1, Pick::Message { account: 0, row } if row.id != 0));
     assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), before, "from the store alone");
+}
+
+/// A message found opens in its conversation (DESIGN.md, "Search"): the store tells which, with no request, for a
+/// message Proton found and the store fetched, and for none the store has not got.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_found_knows_its_conversation_from_the_store() {
+    let mut settings = message_body_test_mail_settings();
+    settings.view_mode = ViewMode::Conversations;
+    let fake = FakeProton::with(Params { mail_settings: Some(settings), ..message_body_test_params() }).await;
+    let found = message("m-found", "Budget for 2027", "anna@example.org", 1_700_000_200);
+    answer(&fake, &[("ID[0]", "m-found")], vec![found]).await;
+    let (_core, account) = fake.sign_in().await;
+    let opened = account.found_message("m-found").await.expect("the message");
+    let before = fake.requests("GET", "/mail/v4/messages").await.len();
+    let conversation = account.conversation_of(opened.id).await.expect("read");
+    assert!(conversation.is_some(), "the fetched message belongs to a conversation of the store");
+    assert_eq!(account.conversation_of(opened.id + 1000).await.expect("read"), None, "a message the store lacks opens alone");
+    assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), before, "a read of the store");
 }

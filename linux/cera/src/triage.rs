@@ -108,7 +108,7 @@ pub struct Selection {
 
 /// The rows selected in the window's list; none when no row is.
 pub fn selection(window: &MailWindow) -> Option<Selection> {
-    let (rows, places) = window.with_list(|list| (list.selected(), list.places()))?;
+    let (rows, places) = window.acting()?;
     if rows.is_empty() {
         return None;
     }
@@ -227,7 +227,7 @@ pub fn deletes_forever(here: Option<Kind>) -> bool {
 
 /// Does `verb` to the rows selected in the window's list.
 pub fn run(window: &MailWindow, verb: Verb) {
-    let Some((rows, places)) = window.with_list(|list| (list.selected(), list.places())) else { return };
+    let Some((rows, places)) = window.acting() else { return };
     if rows.is_empty() {
         return;
     }
@@ -255,7 +255,7 @@ pub fn run(window: &MailWindow, verb: Verb) {
 /// Sets `act` (Mark as Read or Unread, Star or Unstar) on the rows selected, whichever way they stand: Go To's rows
 /// for the two ways of a verb, each making every row selected match it (rule 5).
 pub fn set_mark(window: &MailWindow, act: Act) {
-    let Some((rows, places)) = window.with_list(|list| (list.selected(), list.places())) else { return };
+    let Some((rows, places)) = window.acting() else { return };
     let changed: Vec<FeedRow> = rows.iter().filter(|row| changes(act, row)).cloned().collect();
     if changed.is_empty() {
         return;

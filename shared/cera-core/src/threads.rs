@@ -110,6 +110,22 @@ pub fn first_open(oldest_first: &[MessageRow]) -> FirstOpen {
     FirstOpen { open: taken, folded_unread: folded }
 }
 
+/// The same, for a conversation opened at message `at` (a search result: DESIGN.md, "Search"): that message opens
+/// too, whether it is read or old, and is no longer one of "N more unread messages". Found among `oldest_first` or
+/// not, the rest is as [`first_open`] has it.
+pub fn first_open_at(oldest_first: &[MessageRow], at: u64) -> FirstOpen {
+    let mut first = first_open(oldest_first);
+    if oldest_first.iter().any(|message| message.id == at) {
+        first.folded_unread.retain(|id| *id != at);
+        if !first.open.contains(&at) {
+            first.open.push(at);
+            let order: Vec<u64> = oldest_first.iter().map(|message| message.id).collect();
+            first.open.sort_by_key(|id| order.iter().position(|known| known == id));
+        }
+    }
+    first
+}
+
 /// One thread in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
@@ -164,6 +180,20 @@ impl OpenAccount {
         }
         messages.sort_by_key(|message| message.time);
         Ok(messages)
+    }
+
+    /// The conversation message `id` is in, from the store, when the account reads in conversations and the store
+    /// has the conversation: what a search result opens at (DESIGN.md, "Search"). A read of the store that asks Proton
+    /// nothing; none for an account that lists messages, or a message with no conversation yet, which open alone.
+    pub async fn conversation_of(&self, id: u64) -> Result<Option<u64>, MailError> {
+        if !self.reading().await?.conversations {
+            return Ok(None);
+        }
+        let tether = self.context().user_stash().connection();
+        let Some(message) = Message::load(LocalMessageId::from(id), &tether).await.map_err(sdk)? else { return Ok(None) };
+        let Some(conversation) = message.local_conversation_id else { return Ok(None) };
+        let live = Conversation::find_first("WHERE local_id = ? AND deleted = 0", params![conversation], &tether).await.map_err(sdk)?;
+        Ok(live.map(|_| conversation.as_u64()))
     }
 
     /// The thread `id` (a conversation's, or with `conversation` false one message's) as the store has it, oldest
@@ -294,6 +324,24 @@ mod tests {
         assert_eq!(first_open(&thread), FirstOpen { open: vec![2, 4, 5], folded_unread: vec![] });
         assert_eq!(first_open(&[]), FirstOpen::default());
         assert_eq!(first_open(&[message(1, true)]), FirstOpen { open: vec![1], folded_unread: vec![] });
+    }
+
+    /// A conversation opened at a message found opens that message too, however old and read, and it leaves "N more".
+    #[test]
+    fn a_conversation_opened_at_a_message_opens_it() {
+        let thread: Vec<MessageRow> = (1..=30).map(|id| message(id, id > 5)).collect();
+        // A folded unread one leaves the folded ones.
+        let first = first_open_at(&thread, 10);
+        assert_eq!(first.open, [10, 26, 27, 28, 29, 30]);
+        assert!(!first.folded_unread.contains(&10));
+        assert_eq!(first.folded_unread.len(), 19);
+        // An old read one opens beside the newest.
+        let first = first_open_at(&thread, 2);
+        assert_eq!(first.open, [2, 26, 27, 28, 29, 30]);
+        assert_eq!(first.folded_unread.len(), 20);
+        // One already open, or none such, changes nothing.
+        assert_eq!(first_open_at(&thread, 30), first_open(&thread));
+        assert_eq!(first_open_at(&thread, 99), first_open(&thread));
     }
 
     /// A long thread of unread messages opens the newest and the four newest unread before it; the rest stay folded.
