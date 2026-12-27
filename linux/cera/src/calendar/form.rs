@@ -599,6 +599,14 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let dialog = adw::Dialog::builder().title(heading).content_width(520).content_height(720).child(&toolbar).build();
     window.set_editing(true);
     {
+        let dialog = dialog.downgrade();
+        window.editing_for(&item.user_id, move || {
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+        });
+    }
+    {
         let window = window.clone();
         dialog.connect_closed(move |_| window.set_editing(false));
     }

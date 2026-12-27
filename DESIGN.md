@@ -761,6 +761,10 @@ dragging mail in.
   every 10 seconds (an answer reads it at once). A dragged or nudged event's ghost stays where it was put until the
   change shows the event there (at most 3 seconds, at once on a refusal), so it never vanishes or jumps back. An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
   Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
+- **An account signed out (GNOME, 2026-12-27):** its calendars, events and invitations leave the window at once, with
+  Ctrl+Z's changes and the event copied from it; a popover or the form open on one of its events closes, and a toast
+  names the account. When the last account is signed out the window stops asking Proton and "No Accounts" shows; an
+  account signed in again brings the grid back, as it does to every window.
 - **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
   1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The
   now-line in the accent colour. Invitations as a sidebar row under the mini month.

@@ -337,10 +337,10 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                 Ok(model) => {
                     // An account signed out while Cera runs shows at once in the Mail window, if open.
                     let (showing, weak) = (Rc::downgrade(&held), Rc::downgrade(&model));
-                    model.on_change(move || {
+                    model.on_change(move |mail_too| {
                         let (Some(held), Some(model)) = (showing.upgrade(), weak.upgrade()) else { return };
                         let window = held.mail.borrow().clone();
-                        if let Some(window) = window {
+                        if mail_too && let Some(window) = window {
                             window.show(Rc::clone(&model));
                         }
                         let calendar = held.calendar.borrow().clone();

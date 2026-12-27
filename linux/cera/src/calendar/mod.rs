@@ -84,11 +84,16 @@ impl Item {
 #[derive(Clone)]
 pub struct CalendarWindow(Rc<Inner>);
 
+/// Closes a popover or the form.
+type Closer = Box<dyn Fn()>;
+
 pub struct Inner {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     split: adw::OverlaySplitView,
     content: adw::ToolbarView,
+    /// The content's pages: the grid ("grid") and, with no account open, a page saying so ("none").
+    body: gtk::Stack,
     /// The view's lasting holder, the drag's ghost over it, and the drag going on (`drag`).
     host: gtk::Overlay,
     ghost_layer: gtk::Fixed,
@@ -111,6 +116,8 @@ pub struct Inner {
     slot: Rc<Cell<Option<(i64, i64)>>>,
     /// A popover or the form is editing an event: the view is drawn again once it closes, so it stays.
     editing: Cell<bool>,
+    /// The account of the event a popover or the form edits, and how to close it: closed with its account.
+    editing_for: RefCell<Option<(String, Closer)>>,
     render_waiting: Cell<bool>,
     /// The view shown, replaced as the period or the events change.
     shown_view: RefCell<Option<views::Built>>,
@@ -293,6 +300,7 @@ impl CalendarWindow {
             toasts,
             split: adw::OverlaySplitView::builder().min_sidebar_width(240.0).max_sidebar_width(300.0).build(),
             content: adw::ToolbarView::new(),
+            body: gtk::Stack::new(),
             host: gtk::Overlay::new(),
             ghost_layer: gtk::Fixed::builder().can_target(false).build(),
             drag: RefCell::default(),
@@ -314,6 +322,7 @@ impl CalendarWindow {
             selected: RefCell::default(),
             slot: Rc::default(),
             editing: Cell::new(false),
+            editing_for: RefCell::default(),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
             // As wide whatever the period, so the views' toggle beside it keeps its place; a longer title ellipsizes,
@@ -475,7 +484,14 @@ impl CalendarWindow {
         inner.host.add_overlay(&inner.ghost_layer);
         inner.host.set_measure_overlay(&inner.ghost_layer, false);
         inner.host.set_clip_overlay(&inner.ghost_layer, true);
-        inner.content.set_content(Some(&inner.host));
+        let none = adw::StatusPage::builder()
+            .icon_name("x-office-calendar-symbolic")
+            .title("No Accounts")
+            .description("Sign in to a Proton account from the Mail window.")
+            .build();
+        inner.body.add_named(&inner.host, Some("grid"));
+        inner.body.add_named(&none, Some("none"));
+        inner.content.set_content(Some(&inner.body));
         drag::attach(self);
         inner.split.set_content(Some(&inner.content));
         inner.toasts.set_child(Some(&inner.split));
@@ -747,16 +763,16 @@ impl CalendarWindow {
         let inner = self.inner();
         inner.model.replace(Some(Rc::clone(&model)));
         let open = model.open_accounts();
+        self.forget_closed(&open);
         if open.is_empty() {
             crate::application::ready(crate::application::Opens::Calendar, false);
-            let page = adw::StatusPage::builder()
-                .icon_name("x-office-calendar-symbolic")
-                .title("No Accounts")
-                .description("Sign in to a Proton account from the Mail window.")
-                .build();
-            inner.content.set_content(Some(&page));
+            // Nothing left to follow or read: the followers and watches stop, the sidebar empties.
+            self.stop_following();
+            self.show_sidebar();
+            inner.body.set_visible_child_name("none");
             return;
         }
+        inner.body.set_visible_child_name("grid");
         let this = self.clone();
         tasks::run(
             async move {
@@ -909,6 +925,38 @@ impl CalendarWindow {
                 inner.invitations_read.set(Some(std::time::Instant::now()));
                 invitations::read(self);
             }
+        }
+    }
+
+    /// Forgets what the window holds of accounts no longer open (signed out by Proton): their changes to undo, their
+    /// events and invitations, the event copied from them, and a popover or form open on one of their events, which
+    /// closes with a toast naming the account.
+    fn forget_closed(&self, open: &[(Account, Arc<OpenAccount>)]) {
+        let inner = self.inner();
+        let is_open = |user_id: &str| open.iter().any(|(account, _)| account.user_id == user_id);
+        inner.undo.borrow_mut().retain(|undo| is_open(&undo.account.user_id));
+        if inner.copied.borrow().as_ref().is_some_and(|copied| !is_open(&copied.user_id)) {
+            inner.copied.replace(None);
+        }
+        let gone: Vec<Account> =
+            inner.accounts.borrow().iter().filter(|calendars| !is_open(&calendars.account.user_id)).map(|calendars| calendars.account.clone()).collect();
+        if gone.is_empty() {
+            return;
+        }
+        // Before the popover closes, so what it waited to save finds no account to save to.
+        inner.accounts.borrow_mut().retain(|calendars| is_open(&calendars.account.user_id));
+        inner.items.borrow_mut().retain(|item| is_open(&item.user_id));
+        let invitations: Vec<Item> = inner.invitations.borrow().iter().filter(|item| is_open(&item.user_id)).cloned().collect();
+        self.set_invitations(invitations);
+        let editing = inner.editing_for.borrow().as_ref().is_some_and(|(user_id, _)| !is_open(user_id));
+        if editing && let Some((_, close)) = inner.editing_for.take() {
+            close();
+        }
+        for account in gone {
+            self.toast(&format!("{} was signed out", label(&account)));
+        }
+        if !open.is_empty() {
+            self.render();
         }
     }
 
@@ -1398,9 +1446,18 @@ impl CalendarWindow {
     pub fn set_editing(&self, editing: bool) {
         let inner = self.inner();
         inner.editing.set(editing);
+        if !editing {
+            inner.editing_for.replace(None);
+        }
         if !editing && inner.render_waiting.replace(false) {
             self.render();
         }
+    }
+
+    /// The popover or form just opened edits an event of `user_id`'s account; `close` closes it, should the account
+    /// close first.
+    pub fn editing_for(&self, user_id: &str, close: impl Fn() + 'static) {
+        self.inner().editing_for.replace(Some((user_id.to_owned(), Box::new(close))));
     }
 
     pub fn host(&self) -> &gtk::Overlay {

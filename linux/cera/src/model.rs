@@ -41,11 +41,14 @@ pub struct Kept {
     pub problem: Option<String>,
 }
 
+/// What the windows are told when an account closes or is signed in: whether the Mail window is to show it too.
+type Changed = Box<dyn Fn(bool)>;
+
 pub struct Model {
     pub core: Arc<Core>,
     accounts: RefCell<Vec<Kept>>,
-    /// Called when an account closes while Cera runs, for the windows to show it.
-    changed: RefCell<Option<Box<dyn Fn()>>>,
+    /// Called when an account closes or is signed in while Cera runs, for the windows to show it.
+    changed: RefCell<Option<Changed>>,
 }
 
 impl Model {
@@ -76,8 +79,9 @@ impl Model {
         );
     }
 
-    /// What to call when an account closes while Cera runs; replaces the one before.
-    pub fn on_change(&self, changed: impl Fn() + 'static) {
+    /// What to call when an account closes or is signed in while Cera runs, `true` when the Mail window is to show it
+    /// too (a sign-in shows there by itself); replaces the one before.
+    pub fn on_change(&self, changed: impl Fn(bool) + 'static) {
         self.changed.replace(Some(Box::new(changed)));
     }
 
@@ -140,7 +144,7 @@ impl Model {
             }
         }
         if closed && let Some(changed) = &*self.changed.borrow() {
-            changed();
+            changed(true);
         }
     }
 
@@ -179,6 +183,10 @@ impl Model {
                     accounts.push(kept);
                 }
                 then();
+                // The other windows list the account too; the Mail window, which the sign-in was in, has by `then`.
+                if let Some(changed) = &*model.changed.borrow() {
+                    changed(false);
+                }
             },
         );
     }

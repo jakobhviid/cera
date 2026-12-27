@@ -253,6 +253,14 @@ pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget, typing: bool
     popover.set_parent(at);
     window.set_editing(true);
     {
+        let popover = popover.downgrade();
+        window.editing_for(&item.user_id, move || {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+        });
+    }
+    {
         let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(&pending));
         popover.connect_closed(move |popover| {
             // What waited for the popover to close goes as one change, asking once.
