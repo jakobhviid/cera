@@ -232,6 +232,8 @@ fn edits(a: &str, b: &str) -> usize {
 /// (`paypal-support.com`), or puts the name in front of another domain (`paypal.com.example.net`). The same name under
 /// another suffix (`paypal.de`) is not a lookalike: it gets no picture, being unknown, but no warning either.
 pub fn lookalike<'k>(domain: &str, known: impl IntoIterator<Item = &'k str>) -> Option<String> {
+    // A domain's case means nothing; the org is read lowercased, so the labels in front of it are too.
+    let domain = &domain.to_ascii_lowercase();
     let org = org_domain(domain)?;
     let name = name_of(&org);
     let read = skeleton(name);
@@ -778,5 +780,37 @@ mod tests {
         assert!(picture_like(&[0, 0, 1, 0, 1, 0]));
         assert!(!picture_like(b"<!doctype html>"));
         assert!(!SenderPicture::INITIALS.verified());
+    }
+
+    #[test]
+    fn lookalikes_cover_swaps_doubling_digits_and_case() {
+        let known = ["paypal.com", "github.com"];
+        let looks = |domain: &str| lookalike(domain, known);
+        assert_eq!(looks("paypaal.com").as_deref(), Some("paypal.com"));
+        assert_eq!(looks("pyapal.com").as_deref(), Some("paypal.com"));
+        assert_eq!(looks("paypa1.com").as_deref(), Some("paypal.com"));
+    }
+
+    #[test]
+    fn uppercase_lookalikes_are_read() {
+        let known = ["paypal.com"];
+        assert_eq!(lookalike("PAYPA1.COM", known).as_deref(), Some("paypal.com"));
+        assert_eq!(lookalike("PAYPAL.COM", known), None);
+    }
+
+    #[test]
+    fn unicode_confusables_are_read() {
+        let greek = idna::domain_to_ascii("pαypal.com").expect("a domain");
+        assert!(greek.starts_with("xn--"), "{greek}");
+        assert_eq!(lookalike(&greek, ["paypal.com"]).as_deref(), Some("paypal.com"));
+    }
+
+    #[test]
+    fn subdomains_and_known_domains_are_not_lookalikes() {
+        let known = ["example.com", "shop.dk", "paypal.com"];
+        assert_eq!(lookalike("mail.example.com", known), None);
+        assert_eq!(lookalike("MAIL.EXAMPLE.COM", known), None);
+        assert_eq!(lookalike("shop.dk", known), None);
+        assert_eq!(lookalike("mail.shop.dk", known), None);
     }
 }

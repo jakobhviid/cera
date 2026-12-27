@@ -192,4 +192,57 @@ mod tests {
         assert_eq!(links_in(html), [("https://shop.dk/".to_owned(), "the shop".to_owned())]);
         assert_eq!(normal("https://shop.dk"), "https://shop.dk/");
     }
+
+    #[test]
+    fn shown_text_is_compared_with_the_target_domain() {
+        assert_eq!(
+            judged("https://shop.dk/order", Some("https://paypal.com/login")),
+            Some(Warning::TextNamesOther {
+                shown: "paypal.com".into(),
+                actual: "shop.dk".into(),
+            })
+        );
+        assert_eq!(judged("https://www.shop.dk/", Some("shop.dk")), None);
+        assert_eq!(judged("https://shop.dk/", Some("www.shop.dk")), None);
+        assert_eq!(judged("https://shop.dk/", Some("Click here")), None);
+    }
+
+    #[test]
+    fn schemes_hosts_and_always_ask_are_normalised() {
+        use crate::preferences::AskLinks;
+        assert_eq!(normal("HTTPS://SHOP.DK"), "https://shop.dk/");
+        assert_eq!(judged("HTTPS://SHOP.DK/", Some("SHOP.DK")), None);
+        assert_eq!(judged("MAILTO:ann@shop.dk", None), None);
+        assert_eq!(
+            judged("TEL:+4512345678", None),
+            Some(Warning::OtherApp { scheme: "tel".into() })
+        );
+        assert_eq!(asks("HTTPS://SHOP.DK/", None, AskLinks::Always), Some(Warning::Asked));
+        assert_eq!(asks("MAILTO:ann@shop.dk", None, AskLinks::Always), None);
+    }
+
+    #[test]
+    fn userinfo_is_deceptive_even_when_the_host_is_plain() {
+        assert_eq!(
+            judged("https://bank.com@evil.example", None),
+            Some(Warning::Deceptive { actual: "evil.example".into() })
+        );
+    }
+
+    #[test]
+    fn punycode_idn_targets_are_normalised() {
+        let idn = idna::domain_to_ascii("bücher.de").expect("a domain");
+        assert_eq!(judged(&format!("https://{idn}/"), None), None);
+        let cyrillic = idna::domain_to_ascii("p\u{430}ypal.com").expect("a domain");
+        assert_eq!(
+            judged(&format!("HTTPS://{cyrillic}/"), None),
+            Some(Warning::Deceptive { actual: "p\u{430}ypal.com".into() })
+        );
+    }
+
+    #[test]
+    fn the_same_idn_shown_in_unicode_does_not_ask() {
+        let idn = idna::domain_to_ascii("bücher.de").expect("a domain");
+        assert_eq!(judged(&format!("https://{idn}/"), Some("bücher.de")), None);
+    }
 }
