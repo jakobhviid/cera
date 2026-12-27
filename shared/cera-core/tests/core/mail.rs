@@ -1049,7 +1049,17 @@ async fn a_message_s_recipients_come_from_the_store_by_name_and_address() {
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
 
-    let before = fake.server().received_requests().await.expect("recorded").len();
+    // The SDK's own queue fetches the new message in the background ("prefetch_message"); counted from once that has
+    // settled, so only what `message_recipients` asks is seen.
+    let mut before = fake.server().received_requests().await.expect("recorded").len();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let now = fake.server().received_requests().await.expect("recorded").len();
+        if now == before {
+            break;
+        }
+        before = now;
+    }
     let people = account.message_recipients(id).await.expect("the recipients");
     let named: Vec<(&str, &str)> = people.iter().map(|person| (person.name.as_str(), person.address.as_str())).collect();
     assert_eq!(named, [("Anna Berg", "anna@example.com"), ("", "bob@example.com"), ("Cy", "cy@example.com")]);
