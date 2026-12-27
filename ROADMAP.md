@@ -28,9 +28,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
-   attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text and tokens dragged between fields
-   are built, below): what is left of each part below that needs no other window (Forward as Attachment), and the
-   maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
+   attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
+   Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
+   decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
 2. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
    and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
@@ -498,7 +498,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (the same SHA-256) and both pictures in the text, a forward of it beginning with its two files. Attach through the
   portal's file chooser was checked once Nautilus was in the VM (xdg-desktop-portal-gnome hands the chooser to it; before,
   the button was checked with GTK's own chooser, `GDK_DEBUG=no-portals`).
-- Left of attachments: Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
+- Left of attachments: Alt to ask Inline or Attach, a chip dragged out, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
   opened again (they would be fetched from Proton); a file's size once uploaded is the one Proton answers with, the
   encrypted size (a 740-byte note shows 793 bytes), shown as given; the Mac.
 - Step 5's Password built 2026-12-27 (DESIGN.md, "The composer", Password; `cera_core::extras`): the popover with
@@ -534,6 +534,13 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   while hovering and nothing attached on the drop, a small file's "Drop to Attach", Attach through the portal's chooser
   (Nautilus now in the VM); one message sent from Jane with the key and a note, arriving in John's Spam with the key as
   `application/pgp-keys`, the same 864 bytes (`cera-dev files`); both copies deleted after.
+- Step 5's Forward as Attachment built 2026-12-27 (DESIGN.md, "The composer"; `cera_core::forwarding`): on the Reply
+  button's arrow, the conversation's menu and Go To's commands, a new message with the newest message attached as an
+  `.eml` of its own headers, body and files, nothing quoted, waiting in the SDK's encrypted cache for the first
+  save. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK").
+- Left of Forward as Attachment: a message dragged from the list onto a composer (the list offers no message as a
+  drag yet; it comes with dragging messages out, `docs/design/drag-and-drop.md`, section 8); a PGP/MIME message's
+  `.eml` is written from its decrypted parts, not the MIME it came as; several messages at once; the Mac.
 - Step 5's Plain Text and Rich Text built 2026-12-27 (DESIGN.md, "The composer"; `OpenDraft::set_plain`,
   `Document::plain_loss`): the radio pair in the "…" menu and Ctrl+Shift+T, a new message from the account's Proton
   setting (Format for New Messages in Preferences, Mail, Composing, the web app's `drafttype`), the question naming

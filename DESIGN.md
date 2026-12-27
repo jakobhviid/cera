@@ -544,7 +544,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   composer: in place of "Drop to Attach", the hint says why in the refusal's words while they hover, in the error
   colour and with no accent ("big.bin would make the message 26 MB: Proton sends at most 25 MB in one message"), and
   the drop is declined, nothing attached. The drag's icon is the file manager's, which Cera cannot word, so the reason
-  is on the composer (`docs/design/drag-and-drop.md`, rule 5). Left: Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment.
+  is on the composer (`docs/design/drag-and-drop.md`, rule 5). Left: Alt to ask Inline or Attach, a chip dragged out.
 - **Password, built on GNOME (2026-12-27):** the lock in the bottom bar (or Password… in the "…" menu when narrow)
   opens a popover, "Password Protection": what outside recipients get ("Recipients outside Proton get a link and open
   the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and
@@ -603,6 +603,16 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   writes it. Changing From keeps the format, to another account's address too. Paste without formatting
   needs nothing of its own on GNOME: GTK's text view pastes text alone, never another app's formatting, and what is
   pasted takes the marks of the text where it goes, as typing does, so Ctrl+V is already without it.
+- **Forward as Attachment, built on GNOME (2026-12-27):** on the Reply button's arrow and in the conversation's menu,
+  beside Forward, and among Go To's commands on the selection (one row, not in Drafts or Scheduled, as Forward). It
+  opens a new message in a window of its own from the account's default address, its subject "Fw: …" as Proton's
+  forward writes it, nothing quoted, and the conversation's newest message (the one Forward would quote) attached as
+  a file named by its subject ("Budget for 2027.eml", `message/rfc822`): the message's own headers as Proton keeps
+  them, its body as it was sent (not as cleaned for showing) and its files. The file shows as a chip like any other
+  and is one the message began with, so closing with nothing written throws the message away; nothing goes to
+  Proton until the draft is first saved, and nothing is written to the disk in the clear. A message too large to send
+  attached is refused before anything is fetched, in the attachments' words. A message dragged from the list onto a
+  composer waits: the list offers no message as a drag yet (`docs/design/drag-and-drop.md`, sections 3 and 8).
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
   none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
   need a patch to the SDK, a decision for the maintainer). Signing mail to outside recipients follows the account's

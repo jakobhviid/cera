@@ -12,6 +12,7 @@ mod contacts;
 mod drafts;
 mod extras;
 mod finding;
+mod forwarding;
 mod mail;
 mod pickers;
 mod recipients;

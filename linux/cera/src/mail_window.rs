@@ -294,6 +294,11 @@ impl MailWindow {
             action.connect_activate(move |_, _| this.reply(how));
             self.window.add_action(&action);
         }
+        let action = gio::SimpleAction::new("forward-as-attachment", None);
+        action.set_enabled(false);
+        let this = self.clone();
+        action.connect_activate(move |_, _| this.forward_as_attachment());
+        self.window.add_action(&action);
         let undo = gio::SimpleAction::new("undo", None);
         let this = self.clone();
         undo.connect_activate(move |_, _| triage::undo(&this));
@@ -883,7 +888,7 @@ impl MailWindow {
         }
         self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
         let answerable = rows.len() == 1 && !matches!(self.kind(), Some(Kind::Drafts | Kind::Scheduled));
-        for name in ["reply", "reply-all", "forward"] {
+        for name in ["reply", "reply-all", "forward", "forward-as-attachment"] {
             self.enable(name, answerable);
         }
         if let Some(reading) = &*self.reading.borrow() {
@@ -893,6 +898,7 @@ impl MailWindow {
             answer.append(Some("Reply"), Some("win.reply"));
             answer.append(Some("Reply All"), Some("win.reply-all"));
             answer.append(Some("Forward"), Some("win.forward"));
+            answer.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
             reading.menu.append_section(None, &answer);
             let marks = gio::Menu::new();
             marks.append(Some(read), Some("win.read"));
@@ -975,6 +981,17 @@ impl MailWindow {
         if let Some(reply) = Composer::reply(self, key.0, newest, how, key) {
             view.put_reply(reply.widget());
             self.keep_reply(key, reply);
+        }
+    }
+
+    /// Forward as Attachment: a new message in a window of its own with the conversation's newest message (the one
+    /// Forward would quote) attached as an `.eml`, nothing quoted.
+    fn forward_as_attachment(&self) {
+        let Some(key) = *self.showing.borrow() else { return };
+        let newest = self.conversation.borrow().as_ref().and_then(|view| view.messages().first().copied());
+        match newest {
+            Some(newest) => Composer::forward_as_attachment(self, key.0, newest),
+            None => self.toast("The conversation is still opening"),
         }
     }
 
@@ -1597,19 +1614,20 @@ fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences
         DefaultReply::Reply => {
             button.set_icon_name("mail-reply-sender-symbolic");
             button.set_tooltip_text(Some("Reply (Ctrl+R)"));
-            button.set_dropdown_tooltip("Reply All, Forward");
+            button.set_dropdown_tooltip("Reply All, Forward, Forward as Attachment");
             button.set_action_name(Some("win.reply"));
             answers.append(Some("Reply All"), Some("win.reply-all"));
         }
         DefaultReply::ReplyAll => {
             button.set_icon_name("mail-reply-all-symbolic");
             button.set_tooltip_text(Some("Reply All (Ctrl+Shift+R)"));
-            button.set_dropdown_tooltip("Reply, Forward");
+            button.set_dropdown_tooltip("Reply, Forward, Forward as Attachment");
             button.set_action_name(Some("win.reply-all"));
             answers.append(Some("Reply"), Some("win.reply"));
         }
     }
     answers.append(Some("Forward"), Some("win.forward"));
+    answers.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
     button.set_menu_model(Some(&answers));
 }
 

@@ -99,7 +99,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | A contact onto the text | Attaches the card's `.vcf` (Mail's) | none | | Contacts' Export…, then attach |
 | An event onto the composer | Its details as text at the drop point (or at the end), its `.ics` attached | none | | Email Event… *new*, in the event's menu |
 | An event onto To, Cc or Bcc | Its invitees as tokens | none | No invitees | Email Attendees… |
-| A message onto the composer | Attached as `.eml` (`message/rfc822`), several as several | none | A draft | Forward as Attachment |
+| A message onto the composer | Attached as `.eml` (`message/rfc822`), several as several | none | A draft | Forward as Attachment (built on GNOME, 2026-12-27; the drop waits for the list's drag of messages, section 8) |
 | An attachment card from a message | Attached (the file) | none | Over the limits | Forward |
 | Text or a link into the text | Inserted at the drop point; rich text kept as far as the core's model holds | ⌥, Ctrl within the composer: copies rather than moves | Into a quoted, forwarded or signature block: lands after it | Paste, Paste and Match Style |
 | Text dragged out of the composer | Text (plain and HTML) | | A quoted, forwarded or signature block drags out as a copy only, never moved | Copy ⌘C, Ctrl+C |

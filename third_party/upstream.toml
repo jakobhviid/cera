@@ -75,6 +75,19 @@ how = "follows"
 paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
 
 [[uses]]
+cera = "shared/cera-core/src/forwarding.rs"
+source = "sdk"
+how = "follows"
+# Forward as Attachment: the message's header block, body and files as the SDK keeps them, written as MIME by the
+# SDK's own writer, the file kept in its attachment cache as its public key is, and its forward's "Fw: ".
+paths = [
+    "project/mail/rust/crypto/crypto-inbox-mime/src/write.rs",
+    "project/mail/rust/mail/mail-common/src/models/attachment.rs",
+    "project/mail/rust/mail/mail-common/src/models/attachment_cache.rs",
+    "project/mail/rust/mail/mail-common/src/draft/compose.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/recipients.rs"
 source = "sdk"
 how = "follows"

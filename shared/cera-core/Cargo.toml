@@ -58,6 +58,8 @@ uuid = { workspace = true }
 mail-core-common = { workspace = true, features = ["test-utils"] }
 mail-common = { workspace = true, features = ["test-utils"] }
 proton-crypto-subtle = { workspace = true }
+# Reads back the `.eml` Forward as Attachment writes, with the parser the SDK reads MIME with.
+mail-parser = "0.10.2"
 base64 = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

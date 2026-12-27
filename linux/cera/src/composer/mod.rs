@@ -301,6 +301,32 @@ impl Composer {
         );
     }
 
+    /// Forward as Attachment of the message `message` of `account`: a new message in a window of its own, its subject
+    /// "Fw: …", the message attached as an `.eml` and nothing quoted (`OpenAccount::forward_as_attachment`). Closed
+    /// with nothing written, it goes as any new message does.
+    pub fn forward_as_attachment(mail: &MailWindow, account: usize, message: u64) {
+        let Some(this) = Self::build(mail, false) else { return };
+        let Some((_, open)) = this.accounts.get(account).cloned() else { return };
+        this.set_state("Opening…", false);
+        let weak = Rc::downgrade(&this);
+        tasks::run(
+            async move {
+                let draft = open.forward_as_attachment(message).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((open, draft))
+            },
+            move |made| {
+                let Some(this) = weak.upgrade() else { return };
+                match made {
+                    Ok((open, draft)) => this.take(Held { account, open, draft: Arc::new(draft), began_here: true }, true),
+                    Err(problem) => {
+                        this.mail.toast(&format!("Could not forward: {problem}"));
+                        this.close();
+                    }
+                }
+            },
+        );
+    }
+
     /// The draft `id` of `account`, in its window if it has one open already.
     pub fn open_draft(mail: &MailWindow, account: usize, id: u64) {
         let Some((kept, _)) = mail.opened().get(account).cloned() else { return };

@@ -397,6 +397,11 @@ impl OpenDraft {
         &self.memory
     }
 
+    /// Writes `fields` into it without saving it: what a draft begun here begins with.
+    pub(crate) async fn write_fields_unsaved(&self, fields: &DraftFields) -> Result<(), MailError> {
+        write(&self.draft, &self.memory, fields).await
+    }
+
     /// Writes `fields` into it as a save does, for a send that saves it from the queue itself.
     pub(crate) async fn write_fields(&self, fields: &DraftFields) -> Result<(), MailError> {
         write(&self.draft, &self.memory, fields).await?;

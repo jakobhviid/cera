@@ -98,6 +98,7 @@ means no key on purpose.
 | Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27) |
 | Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table) |
 | Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | verified (GNOME on the VM, 2026-12-27) |
+| Forward as Attachment | none (the Reply button's arrow, the conversation's menu, Go To) | none | Mail has no key for it; Go To reaches it by name | GNOME built, unverified |
 | Archive | Ctrl+E | ⌃⌘A | Mail; Geary's Ctrl+K is Go To and Ctrl+A selects all; E is Gmail's and Superhuman's archive letter | verified (GNOME on the VM, 2026-12-26) |
 | Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |
 | Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row, the place picked most lately, marked Suggested; no ⌃⌘ on GNOME | verified (GNOME on the VM, 2026-12-26) |

@@ -675,6 +675,7 @@ dependencies = [
  "mail-issue-reporter-service",
  "mail-log-service",
  "mail-muon",
+ "mail-parser",
  "mail-stash",
  "mail-vcard",
  "non-empty-string",

@@ -243,6 +243,7 @@ pub const COMMANDS: &[Definition] = &[
         ..command("reply-all", "Reply All", answerable)
     },
     Definition { aliases: "fwd, send on", linux: &["<Control><Shift>f"], mac: Some("⇧⌘F"), ..command("forward", "Forward", answerable) },
+    Definition { aliases: "eml, whole message", ..command("forward-as-attachment", "Forward as Attachment", answerable) },
     Definition { linux: &["<Control>z"], mac: Some("⌘Z"), ..command("undo", "Undo", |context| context.can_undo) },
     Definition { linux: &["<Alt>Down"], mac: Some("⌃⌘↓"), ..command("next-message", "Next Message", always) },
     Definition { linux: &["<Alt>Up"], mac: Some("⌃⌘↑"), ..command("previous-message", "Previous Message", always) },

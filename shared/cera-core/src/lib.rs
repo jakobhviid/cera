@@ -21,6 +21,7 @@ pub mod contacts;
 pub mod drafts;
 pub mod extras;
 pub mod finding;
+pub mod forwarding;
 pub mod goto;
 pub mod core;
 pub mod identity;
