@@ -457,6 +457,11 @@ the same tools.
 The app, the tray, the Mail window, then the Calendar window, then Contacts; the search provider; packaging as Vox
 Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("Releases: build once").
 
+- **Later, wanted by the maintainer (2026-12-27): an event or meeting made from an email.** Designed, not built:
+  New Event from Message… in the conversation's menu (DESIGN.md, "The conversation"), what the event keeps of the
+  message ("What an event made from a message keeps"), its people invited, and New Event With… on a person; with
+  Proton Meet links now built, a meeting is one step more.
+
 - Begun 2026-12-26: `linux/cera-linux` (the Secret Service keyring through `oo7`, the XDG folders) and `linux/cera`
   (`dev.hviid.Cera`, `app.mail` and `app.quit`; the Mail window as a split view with the inbox, every open account's
   merged and fed by the core's feed, the account's name on each row with two accounts or more; signing in through
