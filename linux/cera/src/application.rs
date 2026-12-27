@@ -190,8 +190,12 @@ pub fn run() -> glib::ExitCode {
         }
         // Closing the last window leaves Cera running unless Run in Background is off (DESIGN.md).
         crate::tray::keep_running(app, crate::settings::get().run_in_background);
-        app.set_accels_for_action("app.quit", &["<Control>q"]);
-        app.set_accels_for_action("window.close", &["<Control>w"]);
+        // The shortcuts action is window-local, so each window registers its own accelerator.
+        for command in cera_core::shortcuts::APP_COMMANDS {
+            if command.name != "show-shortcuts" {
+                app.set_accels_for_action(command.action, command.linux);
+            }
+        }
         style();
         icons_from_checkout();
         crate::icons::install();
@@ -220,9 +224,6 @@ pub fn run() -> glib::ExitCode {
         .build();
     app.add_action_entries([mail, calendar, contacts]);
     add_tray_actions(&app, &held);
-    app.set_accels_for_action("app.mail", &["<Control><Alt>1"]);
-    app.set_accels_for_action("app.calendar", &["<Control><Alt>2"]);
-    app.set_accels_for_action("app.contacts", &["<Control><Alt>3"]);
     app.connect_activate(move |app| {
         // Launching Cera again raises the window last used (DESIGN.md, "The tray and the menu bar item"); with none open,
         // the Mail window.

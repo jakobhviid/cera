@@ -2306,6 +2306,9 @@ impl Composer {
         plain("save", |this| this.save());
         plain("escape", |this| this.escape());
         plain("delete-draft", |this| this.delete_draft());
+        plain("show-shortcuts", |this| {
+            crate::shortcuts::show(this.root.upcast_ref::<gtk::Widget>(), cera_core::shortcuts::Window::Composer);
+        });
         plain("link", |this| this.link());
         plain("remove-formatting", |this| this.body.remove_formatting());
         plain("quote-more", |this| this.body.quote(true));
@@ -2402,6 +2405,10 @@ impl Composer {
         window.set_scope(gtk::ShortcutScope::Local);
         add(&window, &["save", "show-cc", "show-bcc", "attach", "toggle-format", "escape"]);
         self.root.add_controller(window);
+        let dialog_keys = gtk::ShortcutController::new();
+        dialog_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        dialog_keys.add_shortcut(shortcut(cera_core::shortcuts::SHORTCUTS_KEY, "composer.show-shortcuts"));
+        self.root.add_controller(dialog_keys);
         // Before the text: GTK's text views and fields take Ctrl+Shift+Delete for deleting to the line's end, and the
         // text view Ctrl+Return for a new line.
         let first = gtk::ShortcutController::new();
@@ -2770,6 +2777,9 @@ fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
     delete.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant()));
     draft.append_item(&delete);
     menu.append_section(None, &draft);
+    let general = gio::Menu::new();
+    general.append(Some("Keyboard Shortcuts"), Some("composer.show-shortcuts"));
+    menu.append_section(None, &general);
     menu
 }
 

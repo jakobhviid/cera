@@ -446,6 +446,7 @@ impl CalendarWindow {
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
         menu.append_section(None, &calendars);
         let about = gio::Menu::new();
+        about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
@@ -764,6 +765,9 @@ impl CalendarWindow {
         });
         plain("show-all-calendars", |this| this.show_all_calendars());
         plain("about", |this| crate::mail_window::about(this.window()));
+        plain("show-shortcuts", |this| {
+            crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Calendar);
+        });
         plain("new-event", quick::open);
         plain("find-events", search::open);
         plain("undo", edit::undo);
@@ -821,6 +825,7 @@ impl CalendarWindow {
         app.set_accels_for_action("win.next-view", &["<Control>Page_Down"]);
         app.set_accels_for_action("win.previous-view", &["<Control>Page_Up"]);
         app.set_accels_for_action("win.go-to", &["<Control>k"]);
+        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
     }
 
     /// Shows the calendars of `model`'s open accounts: their lists asked for (kept a while by the core), then the

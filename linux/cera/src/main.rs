@@ -25,6 +25,7 @@ mod preferences;
 mod search_field;
 mod sending;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod sign_in;
 mod tasks;

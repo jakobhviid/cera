@@ -52,6 +52,18 @@ impl Definition {
             Platform::Mac => self.mac.map(str::to_owned),
         }
     }
+
+    /// A static title for the shortcuts dialog, where Go To's selection-dependent title is not available.
+    pub fn shortcut_title(&self) -> Option<String> {
+        let title = match self.name {
+            "edit-contact" => "Edit Contact",
+            "delete-contacts" => "Delete Contacts…",
+            "undo" => "Undo",
+            "sidebar" => "Show or Hide Sidebar",
+            _ => return (self.title)(&Context::default()),
+        };
+        Some(title.to_owned())
+    }
 }
 
 fn plain(title: &str) -> Option<String> {

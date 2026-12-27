@@ -56,6 +56,31 @@ impl Definition {
             Platform::Mac => self.mac.map(str::to_owned),
         }
     }
+
+    /// A static title for the shortcuts dialog, where Go To's selection-dependent title is not available.
+    pub fn shortcut_title(&self) -> Option<String> {
+        let title = match self.name {
+            "undo" => "Undo",
+            "edit-event" => "Edit Event…",
+            "duplicate-event" => "Duplicate Event",
+            "copy-event" => "Copy Event",
+            "paste-event" => "Paste Event",
+            "delete-event" => "Delete Event…",
+            "event-earlier" => "Move Event 15 Minutes Earlier",
+            "event-later" => "Move Event 15 Minutes Later",
+            "event-day-earlier" => "Move Event a Day Earlier",
+            "event-day-later" => "Move Event a Day Later",
+            "next" => "Next Period",
+            "previous" => "Previous Period",
+            "view-day" => "Day View",
+            "view-week" => "Week View",
+            "view-month" => "Month View",
+            "view-year" => "Year View",
+            "sidebar" => "Show or Hide Sidebar",
+            _ => return (self.title)(&Context::default()),
+        };
+        Some(title.to_owned())
+    }
 }
 
 fn period_word(view: View) -> &'static str {

@@ -30,14 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 73 | 0 |
+| Built | 74 | 0 |
 | Partly | 45 | 0 |
-| Designed | 87 | 179 |
+| Designed | 86 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 111 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 35 of them
-differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
+Of the 218 rows, 112 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 36 of them
+differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -100,7 +100,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Proton's settings read from and written to Proton, marked so | Partly | Designed | not yet: on GNOME Group Messages into Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote Content, Load Embedded Images, Block Email Trackers, Collect Usage Diagnostics and Show Week Numbers, Week Starts On, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically, each account's own (one row per account with two or more); Categories with the Inbox's switcher; the Mac's in M3. Which calendars show is this computer's unless Show and Hide Calendars on Every Device is on (maintainer, 2026-12-27) |
 | Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
 | Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
-| Keyboard shortcuts list | Designed | Designed | on purpose: `AdwShortcutsDialog` (Ctrl+?) on GNOME; Help ▸ Keyboard Shortcuts read from the menus on the Mac |
+| Keyboard shortcuts list | Built | Designed | not yet VM-checked on GNOME; on purpose: GNOME uses `AdwShortcutsDialog` (Ctrl+?), built from the core's command tables; Help ▸ Keyboard Shortcuts read from the menus on the Mac. VM check pending |
 | Undo of the last action | Built | Designed | not yet: the Mac; on purpose: a toast with Undo and Ctrl+Z on GNOME (moves and marks; Delete Forever asks instead); ⌘Z alone on the Mac (no toasts in the Mac's look). Both: ten minutes at most, refused with its reason when the rows moved or were deleted elsewhere since (`OpenAccount::undoable`, the core's) |
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
 | Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |

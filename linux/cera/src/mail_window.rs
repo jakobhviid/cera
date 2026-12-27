@@ -465,6 +465,9 @@ impl MailWindow {
                 this.go_to("");
             }
         });
+        plain("show-shortcuts", |this| {
+            crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Mail);
+        });
         // Ctrl+Shift+K: the search field, with what Go To had typed when it was open (rule 11).
         plain("search", |this| {
             let handed = this.goto.hand_off();
@@ -569,6 +572,7 @@ impl MailWindow {
             app.set_accels_for_action(&action, &accels);
         }
         app.set_accels_for_action("win.go-to", &["<Control>k"]);
+        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
     }
 
     /// Changes the shown mailbox's filter and order with `change`, keeps it, and lists the mailbox anew.
@@ -2010,6 +2014,7 @@ impl MailWindow {
         menu.append_section(None, &accounts);
         let about = gio::Menu::new();
         about.append(Some("Preferences…"), Some("win.preferences"));
+        about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);

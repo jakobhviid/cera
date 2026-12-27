@@ -49,6 +49,7 @@ pub mod sending;
 pub mod preferences;
 pub mod settings;
 pub mod settings_rows;
+pub mod shortcuts;
 pub mod sign_in;
 mod stores;
 pub mod threads;

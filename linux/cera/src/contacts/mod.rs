@@ -685,6 +685,7 @@ impl ContactsWindow {
         }
         menu.append_section(None, &style);
         let about = gio::Menu::new();
+        about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
@@ -723,6 +724,9 @@ impl ContactsWindow {
             }
         });
         plain("about", |this| crate::mail_window::about(this.window()));
+        plain("show-shortcuts", |this| {
+            crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Contacts);
+        });
         plain("go-to", |this| {
             if this.inner().goto.is_open() {
                 this.inner().goto.close();
@@ -758,6 +762,7 @@ impl ContactsWindow {
             app.set_accels_for_action(&action, definition.linux);
         }
         app.set_accels_for_action("win.go-to", &["<Control>k"]);
+        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
     }
 
     fn enable_card_actions(&self, on: bool) {
