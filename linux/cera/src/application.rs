@@ -373,6 +373,13 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                             crate::calendar::warm(&model);
                         }
                     });
+                    // Every contact's card, after the first looks; with the Contacts window open or not.
+                    let filling = Rc::downgrade(&model);
+                    glib::timeout_add_local_once(crate::contacts::FILL_AFTER, move || {
+                        if let Some(model) = filling.upgrade() {
+                            crate::contacts::fill(&model);
+                        }
+                    });
                     window.show(model);
                 }
                 Err(problem) => window.cannot_open(&problem),

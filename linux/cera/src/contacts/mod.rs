@@ -1396,6 +1396,32 @@ impl ContactsWindow {
     }
 }
 
+/// How long after the accounts open the contacts' cards are filled: after Mail's first page and the Calendar's first
+/// look ([`crate::calendar::WARM_AFTER`]), so the person's own first reads go first.
+pub const FILL_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Fetches the cards the store lacks for each open account, one account after another, paced, in the background
+/// (`OpenAccount::fill_contact_cards`; docs/design/caching.md, step 1), so every card opens at once and the list shows
+/// each contact's picture. Not while the request guard has stopped anything, nor on a metered connection; the rest
+/// is left at the first failure (offline), for the next start.
+pub fn fill(model: &Model) {
+    if !model.core.guard().stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered() {
+        return;
+    }
+    let accounts = model.open_accounts();
+    tasks::runtime().spawn(async move {
+        for (_, open) in accounts {
+            match open.fill_contact_cards(cera_core::contacts::FILL_GAP).await {
+                Ok(filled) => tracing::info!(asked = filled.asked, kept = filled.kept, left = filled.left, "the contacts' cards filled"),
+                Err(error) => {
+                    tracing::info!(%error, "the contacts' cards could not be filled");
+                    return;
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

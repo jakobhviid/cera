@@ -1011,8 +1011,9 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
-  where the store already holds the card, else initials: a card is fetched from Proton only when the person opens
-  it, never to draw a list), the name, the first address under it and the account's label with two accounts or
+  from its card, else initials; drawing the list never asks Proton, and every card is kept on this computer once the
+  background fill after start-up has fetched it, so the pictures appear as it goes and a card opens at once,
+  docs/design/caching.md), the name, the first address under it and the account's label with two accounts or
   more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
   (Ctrl+F) finds every word typed in a name or an address, Danish letters typed plainly. The main menu chooses Sort by
   First Name or Surname and Write Names as First Last or Last, First (kept for the window's life). It sits at the end
