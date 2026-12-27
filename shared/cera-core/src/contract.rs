@@ -155,7 +155,7 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (nine reads at most, as one look at a calendar makes) and gives
+    /// Makes each request Cera builds itself once (ten reads at most: a page of the contacts' cards, and the nine one look at a calendar makes) and gives
     /// each answer's shape and whether Cera read it; with `writes`, an event made and deleted in the first calendar
     /// too. For lab accounts only (AGENTS.md).
     pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
@@ -167,6 +167,11 @@ impl OpenAccount {
         let calendar_settings = self.calendar_get("/calendar/v1/user-settings").await?;
         let read = reads::<crate::calendar::CalendarUserSettingsAnswer>(&calendar_settings);
         probes.push(probe("calendar-user-settings", "GET calendar/v1/user-settings", &calendar_settings, read));
+
+        // The contacts' cards, fifty to a page, as the fill asks for them (`contacts::fill`).
+        let page = self.answer("/contacts/v4/contacts/export", &[("Page", "0"), ("PageSize", "50")]).await?;
+        let read = crate::contacts::read_cards_page(&page);
+        probes.push(probe("contacts-export", "GET contacts/v4/contacts/export", &page, read));
 
         let calendars = self.calendar_get("/calendar/v1").await?;
         probes.push(probe("calendars", "GET calendar/v1", &calendars, reads::<Calendars>(&calendars)));

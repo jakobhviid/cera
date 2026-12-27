@@ -298,7 +298,8 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK checks a custom expiry against 28 days from the time chosen, not from now (`calculate_next(expiration_time, 28)`), so it refuses nothing, and its check for a time in the past compares the time with itself | `OpenDraft::set_expiry` refuses a time less than 15 minutes or more than 28 days away, in words (`ExtraRefusal`, tested) |
 | The SDK counts Proton's "1 day" from when the send reaches Proton (`DraftExpirationTime::to_timestamp`), so a message scheduled for Monday with "1 day" would expire on Sunday, before it is delivered | A scheduled send makes the expiry a time counted from its scheduled time first (`expiry_for_send`; tested: Proton's fake takes the send only with the expiry a day after the time); a time too soon after the send is refused before it is queued |
 | Opening a draft Proton has wipes its expiry as it does its password | Kept across the opening with the password (tested) |
-| Opening a contact's card (`InspectableContactDetails::get_from_contact`) fetches its cards from Proton when the store has none, one request each, so drawing a picture on each row of a list would ask once per contact | The list never opens a card: `OpenAccount::stored_contact_picture` reads a card only when the store holds it already (a count of `contact_cards`), and a picture on the web is never loaded for a row; a card is fetched when the person opens it (tested: `the_contacts_window_keeps_to_its_budget`) |
+| Opening a contact's card (`InspectableContactDetails::get_from_contact`) fetches its cards from Proton when the store has none, one request each, so drawing a picture on each row of a list would ask once per contact | The list never opens a card: `OpenAccount::stored_contact_picture` reads a card only when the store holds it already (a count of `contact_cards`), and a picture on the web is never loaded for a row (tested: `the_contacts_window_keeps_to_its_budget`). The cards are filled once in the background, fifty to a request ("Contacts"), so a card opens with no request and each row has its picture (tested: `filling_the_contacts_cards_keeps_to_its_budget`) |
+| The SDK fetches no contact's cards until it is opened, has no request for many at once, and a Refresh from Proton empties every card kept (`SyncedContacts::store`) | `OpenAccount::fill_contact_cards` asks Proton's export (`contacts/v4/contacts/export`, fifty to a page, as the web app exports) for the cards the store lacks, or each missing contact by itself when that asks less, and the next start fills again after a Refresh (tested; the answer's shape recorded from a lab account, `tests/contract/contacts-export.json`) |
 | A password under eight characters is refused by the SDK as a `PasswordError` deep in `MailContextError` | `OpenDraft::set_password` refuses it first, in words (`ExtraRefusal::PasswordTooShort`, tested) |
 | The SDK attaches the sender's public key only as the account's setting says (`MailSettings::attach_public_key`), as a draft begins: it offers no choice for one draft | `OpenDraft::set_public_key` takes the SDK's own steps for one draft (`Attachment::gen_public_key`, the file kept waiting for the draft's save as the SDK keeps it, uploaded at once when Proton has the draft), and `attaches_public_key` reads the draft's own key by its name, never a key forwarded with a message (tested: the account's setting as the default, off and on again with nothing asked of Proton before a save, uploaded with the save, taken off at Proton) |
 | The sender's key waits, unuploaded (`Pending`), for the draft's first save, and a check for files on their way took it for one: a new message with the account's setting on could not be sent until it had been saved | `DraftFile::on_its_way` leaves out the sender's key waiting for a save: the send saves the draft first, which uploads it, and the send waits for that upload (tested) |
@@ -430,8 +431,9 @@ and it gives each flow a named budget: an account opened (28 the first time, non
 first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
 calendar's first look at two calendars (36, none again), the Calendar window's first read at two calendars (12,
 none again, a step inside its six weeks included), the store's weeks around today filled at start-up (38 for two calendars,
-as the person's own first look; none after) and Preferences' Proton settings (1, none
-again).
+as the person's own first look; none after), Preferences' Proton settings (1, none
+again) and the contacts' cards filled (one request per fifty contacts and one more, 3 for 120; none again, and no
+card or picture asks after it).
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -697,7 +699,7 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   SDK").
 - **Search** is Proton's on the server (subjects, senders and recipients, with the tokens as Proton's own fields:
   sender, attachments, dates), over every mailbox or in the place the list showed; the SDK's local search over bodies
-  is an opt-in setting, since it keeps an index on disk (not built). The search field's suggestions and when Proton is
+  is an opt-in setting, since it keeps an index on disk (not built; docs/design/caching.md, step 4). The search field's suggestions and when Proton is
   asked are under "Commands, Go To and typed times".
 - **To Me** (the list's filter) keeps mail where one of the account's own addresses is in To or Cc, a conversation
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
@@ -894,6 +896,25 @@ elsewhere only at the event loop's next poll, so `update_contact` takes the fiel
 person wrote, reads the contact fresh (one request, on saving), and keeps Proton's value for each field the person
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
+
+**Every card is kept on this computer** (docs/design/caching.md, step 1). The SDK keeps the list and the addresses
+from the account's first opening, but a contact's cards (the card itself: telephone numbers, postal addresses,
+notes, the picture) only once the contact is opened. `OpenAccount::fill_contact_cards` fetches the cards the store
+lacks in the background, whichever way asks Proton less: Proton's export, fifty contacts to a request
+(`contacts/v4/contacts/export`, as the web app exports; a page short of fifty is the last, and never more pages than
+the store's count needs and one), or each missing contact by itself (the SDK's `Contact::sync_with_card`, as opening
+it does) when fewer are missing than the pages would ask. A card is written only for a contact the store lists and
+holds no card for, in one write per page, so a card an event or an opening brought meanwhile is never written over.
+After it, the event loop keeps every card fresh at no extra request: a contact's Create or Update event already
+fetches the contact whole, its cards included. A Refresh from Proton empties the cards (the SDK's
+`SyncedContacts::store`), and the next start fills them again. The GNOME app fills 30 seconds after the accounts open
+(`contacts::fill`), one account after another, one request every 2 seconds at most (`contacts::FILL_GAP`), not while
+the request guard has stopped anything nor on a metered connection, and stops at the first failure, leaving the rest
+for the next start; `cera-dev fill-cards <account>` does the same by hand. The fill's budget is in
+`tests/core/guard.rs` (120 contacts: 3 requests, none again, and no card or picture asks after it). The watch the
+Contacts window follows rings on the cards too (`watch_contacts`), so each row's picture shows as its page arrives.
+Flatpak impact: none (Proton's requests through the sandbox's network; the metered state is GIO's network monitor,
+which reads the network portal in a sandbox).
 
 The Contacts window's list (`cera_core::contacts`, `Entry`, `merge`, `sections`) is made from `OpenAccount::contacts`
 of every open account, which is the store's, and read again when `OpenAccount::watch_contacts` rings: a contact made

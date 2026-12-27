@@ -3,9 +3,9 @@
 //! asks Proton: it works over what [`OpenAccount::contacts`] read from the store, so a window reads again whenever
 //! [`OpenAccount::watch_contacts`] rings.
 
-use mail_core_common::models::Contact;
 use mail_stash::params;
 use quickpick::fold;
+use sqlite_watcher::watcher::TableObserver;
 
 use crate::contacts::ContactRow;
 use crate::core::OpenAccount;
@@ -195,6 +195,21 @@ pub fn with_address<'a>(entries: &'a [Entry], address: &str) -> Option<&'a Entry
     entries.iter().find(|entry| entry.emails.iter().any(|email| email.trim().to_lowercase() == wanted))
 }
 
+/// The tables a contact is kept in: the SDK's list watch's two (`ContactListWatcher`) and the cards.
+struct ContactTables {
+    ring: Box<dyn Fn() + Send + Sync>,
+}
+
+impl TableObserver for ContactTables {
+    fn tables(&self) -> Vec<String> {
+        ["contacts", "contact_emails", "contact_cards"].map(str::to_owned).to_vec()
+    }
+
+    fn on_tables_changed(&self, _: &std::collections::BTreeSet<String>) {
+        (self.ring)();
+    }
+}
+
 /// Rings when an account's contacts change ([`OpenAccount::watch_contacts`]); a window then reads
 /// [`OpenAccount::contacts`] again, from the store.
 pub struct ContactsChanged(mail_stash::stash::WatcherHandle);
@@ -209,10 +224,22 @@ impl ContactsChanged {
 }
 
 impl OpenAccount {
-    /// Watches the account's contacts and their addresses in the SDK's store: Proton's events, Cera's own changes
-    /// and the contacts' first sync all ring it. It asks Proton nothing.
+    /// Watches the account's contacts, their addresses and their cards in the SDK's store: Proton's events, Cera's
+    /// own changes, the contacts' first sync and the cards' fill ([`OpenAccount::fill_contact_cards`], so the list
+    /// shows each picture as its card arrives) all ring it. It asks Proton nothing.
     pub async fn watch_contacts(&self) -> Result<ContactsChanged, MailError> {
-        let (_, handle) = Contact::watch_contact_list(self.context().user_stash()).await.map_err(sdk)?;
+        let handle = self
+            .context()
+            .user_stash()
+            .subscribe_to(|sender| {
+                // A watch whose window went away has no one to tell.
+                let ring = move || {
+                    let _ = sender.send(());
+                };
+                Box::new(ContactTables { ring: Box::new(ring) }) as Box<dyn TableObserver>
+            })
+            .await
+            .map_err(sdk)?;
         Ok(ContactsChanged(handle))
     }
 

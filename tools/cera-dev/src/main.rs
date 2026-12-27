@@ -120,6 +120,8 @@ usage:
                                 puts an attendee's answer by mail into the event you organize
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts, caught up on Proton's events first
+  cera-dev fill-cards <account> fetches the cards of the contacts the store has none for, paced, as
+                                the app does at start-up, and says what it asked
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
                                 change log, and says which changed
   cera-dev reminders <account> [hours]
@@ -320,6 +322,7 @@ fn command(args: &[&str]) -> ExitCode {
         ["contract", account, "writes"] => run(contract(account, false, true)),
         ["contract", account, "record", "writes"] => run(contract(account, true, true)),
         ["contacts", account] => run(contacts(account)),
+        ["fill-cards", account] => run(fill_cards(account)),
         ["poll", account] => run(poll(account)),
         ["alarms", account, calendar, from, to] => run(alarms(account, calendar, from, to)),
         ["reminders", account] => run(reminders(account, "24")),
@@ -1348,6 +1351,16 @@ async fn contacts(which: &str) -> Result<(), String> {
     for row in account.contacts().await.map_err(|error| error.to_string())? {
         println!("{:>6}  {}  {}", row.id, row.name, row.emails.join(", "));
     }
+    Ok(())
+}
+
+async fn fill_cards(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let missing = account.contacts_without_cards().await.map_err(|error| error.to_string())?;
+    println!("{missing} contacts without cards");
+    let filled = account.fill_contact_cards(cera_core::contacts::FILL_GAP).await.map_err(|error| error.to_string())?;
+    println!("{} requests, {} contacts given their cards, {} left", filled.asked, filled.kept, filled.left);
     Ok(())
 }
 

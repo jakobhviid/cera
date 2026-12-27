@@ -1,0 +1,16 @@
+{
+  "Code": "number",
+  "Contacts": [
+    {
+      "Cards": [
+        {
+          "Data": "string",
+          "Signature": "null",
+          "Type": "number"
+        }
+      ],
+      "ID": "string"
+    }
+  ],
+  "Total": "number"
+}

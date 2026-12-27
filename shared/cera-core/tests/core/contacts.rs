@@ -411,3 +411,135 @@ async fn an_edit_is_taken_back_by_writing_the_card_as_it_was() {
     assert_eq!((card.name.as_str(), card.phones.len(), card.organizations.as_slice()), ("Grace Hopper", 0, &["US Navy".to_owned()][..]));
     assert_eq!(ContactFields::from(card), grace);
 }
+
+/// An account with `count` contacts, each with one address and a card in the clear (a name, a telephone number and
+/// a picture), which Proton serves fifty to a page from its export (`contacts/v4/contacts/export`) and one at a time
+/// by ID, as Proton's server does.
+pub(crate) async fn many_contacts(count: usize) -> FakeProton {
+    let mut params = message_body_test_params();
+    let id = |n: usize| format!("c-{n:04}");
+    let contacts: Vec<Value> = (0..count)
+        .map(|n| json!({ "ID": id(n), "Name": format!("Person {n}"), "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }))
+        .collect();
+    let emails: Vec<Value> = (0..count)
+        .map(|n| {
+            let address = format!("person{n}@example.com");
+            json!({
+                "ID": format!("e-{n:04}"), "ContactID": id(n), "Email": address, "CanonicalEmail": address,
+                "Name": format!("Person {n}"), "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+            })
+        })
+        .collect();
+    params.contacts = serde_json::from_value(Value::Array(contacts.clone())).expect("contacts");
+    params.emails = serde_json::from_value(Value::Array(emails)).expect("emails");
+    let fake = FakeProton::with(params).await;
+    let cards = move |n: usize| {
+        let text = format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\nTEL:+45 1000 {n:04}\r\nPHOTO:data:image/jpeg;base64,/9j/4AAQ\r\nEND:VCARD\r\n"
+        );
+        json!([{ "Type": 0, "Data": text, "Signature": null }])
+    };
+    let full: Vec<Value> = contacts
+        .into_iter()
+        .enumerate()
+        .map(|(n, mut contact)| {
+            contact["Cards"] = cards(n);
+            contact["ContactEmails"] = json!([]);
+            contact
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/export"))
+        .respond_with(Exported(full.clone()))
+        .mount(fake.server())
+        .await;
+    for (n, contact) in full.into_iter().enumerate() {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v4/contacts/{}", id(n))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": contact })))
+            .mount(fake.server())
+            .await;
+    }
+    fake
+}
+
+/// Proton's export: the page asked for of every contact, cards and all.
+struct Exported(Vec<Value>);
+
+impl wiremock::Respond for Exported {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let asked = |name: &str| {
+            request.url.query_pairs().find(|(key, _)| key == name).and_then(|(_, value)| value.parse::<usize>().ok())
+        };
+        let (page, size) = (asked("Page").unwrap_or(0), asked("PageSize").unwrap_or(50));
+        // As Proton answers (`tests/contract/contacts-export.json`): each contact's ID and cards, nothing more.
+        let contacts: Vec<Value> =
+            self.0.iter().skip(page * size).take(size).map(|contact| json!({ "ID": contact["ID"], "Cards": contact["Cards"] })).collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contacts": contacts, "Total": self.0.len() }))
+    }
+}
+
+/// Every card is fetched once, by pages: each then opens from the store with its fields and picture, and a second
+/// fill finds nothing missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_card_is_filled_once_and_opens_from_the_store() {
+    let fake = many_contacts(120).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(account.contacts_without_cards().await.expect("counted"), 120);
+
+    let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    assert_eq!((filled.kept, filled.left), (120, 0), "{filled:?}");
+    assert_eq!(fake.requests("GET", "/contacts/v4/contacts/export").await.len(), 3, "three pages of fifty");
+
+    let rows = account.contacts().await.expect("the contacts");
+    let last = rows.iter().find(|row| row.name == "Person 119").expect("the last one");
+    let card = account.contact(last.id).await.expect("its card");
+    assert_eq!(card.phones, ["+45 1000 0119"]);
+    assert!(account.stored_contact_picture(last.id).await.is_some(), "its picture is kept");
+    assert!(fake.requests("GET", "/contacts/v4/contacts/c-0119").await.is_empty(), "opened with no request");
+
+    assert_eq!(account.fill_contact_cards(Duration::ZERO).await.expect("filled again"), cera_core::contacts::Filled::default());
+}
+
+/// A card the store gained meanwhile (the person opened it) is not written over by a page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_kept_already_is_left_as_it_is() {
+    let fake = many_contacts(120).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.contacts().await.expect("the contacts");
+    for row in rows.iter().take(2) {
+        account.contact(row.id).await.expect("opened");
+    }
+    let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    assert_eq!((filled.asked, filled.kept, filled.left), (3, 118, 0), "{filled:?}");
+    assert_eq!(account.contact(rows[0].id).await.expect("still opens").phones.len(), 1, "one telephone, not two");
+}
+
+/// A few missing among many are fetched each by itself, which asks Proton less than the pages would.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_few_missing_cards_are_fetched_one_by_one() {
+    let fake = many_contacts(60).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.contacts().await.expect("the contacts");
+    for row in rows.iter().take(58) {
+        account.contact(row.id).await.expect("opened");
+    }
+    let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    assert_eq!((filled.asked, filled.kept, filled.left), (2, 2, 0), "{filled:?}");
+    assert!(fake.requests("GET", "/contacts/v4/contacts/export").await.is_empty(), "no page asked");
+}
+
+/// The fake's page of cards has the shape Proton's answer was recorded with (`cera-dev contract`).
+#[test]
+fn the_fakes_page_of_cards_fits_protons() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
+    let recorded = cera_core::contract::recorded(&folder, "contacts-export").expect("a recorded shape");
+    let page = json!({
+        "Code": 1000,
+        "Contacts": [{ "ID": "c-0000", "Cards": [{ "Type": 0, "Data": "BEGIN:VCARD", "Signature": null }] }],
+        "Total": 1,
+    });
+    let drift = cera_core::contract::fits(&recorded, &cera_core::contract::shape(&page));
+    assert!(drift.is_empty(), "{drift:?}");
+    assert_eq!(cera_core::contacts::read_cards_page(&page), None);
+}

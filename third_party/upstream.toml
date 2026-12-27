@@ -141,7 +141,31 @@ paths = [
     "project/mail/rust/mail/mail-common/src/actions/available_action/label_as_action.rs",
 ]
 
+[[uses]]
+cera = "shared/cera-core/src/contacts/fill.rs"
+source = "sdk"
+how = "follows"
+# The contacts' cards kept as the SDK keeps them (`Contact::after_save`, `sync_with_card`), the events that fetch a
+# changed contact whole, and the Refresh that empties the cards.
+paths = [
+    "project/mail/rust/contacts/contacts-common/src/contact.rs",
+    "project/mail/rust/contacts/contacts-common/src/contact_card.rs",
+    "project/mail/rust/contacts/contacts-common/src/events/event_source.rs",
+]
+
 # WebClients: what Cera ports or follows.
+
+[[uses]]
+cera = "shared/cera-core/src/contacts/fill.rs"
+source = "webclients"
+how = "follows"
+# The contacts' cards fifty to a request, as the web app exports them (`queryContactExport`,
+# `QUERY_EXPORT_MAX_PAGESIZE`), and its export pace against which the fill's is set (`API_SAFE_INTERVAL`).
+paths = [
+    "packages/shared/lib/api/contacts.ts",
+    "packages/shared/lib/contacts/helpers/export.ts",
+    "packages/shared/lib/contacts/constants.ts",
+]
 
 [[uses]]
 cera = "shared/cera-calendar/src/layout.rs"

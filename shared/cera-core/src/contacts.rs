@@ -16,11 +16,13 @@ use crate::mail::{MailError, sdk};
 
 mod book;
 mod edit;
+mod fill;
 mod groups;
 mod picture;
 mod vcard;
 pub use book::{ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::ContactFields;
+pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use groups::{AddressGroups, ContactGroupRow};
 pub use picture::PictureLoad;
 

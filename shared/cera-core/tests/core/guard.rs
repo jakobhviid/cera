@@ -78,6 +78,11 @@ const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 /// store, which Proton's events keep current.
 const CONTACTS_LOOK: Budget = Budget { first: 0, again: 0 };
 
+/// Every contact's card filled in the background, 120 contacts: Proton's export, three pages of fifty, never more
+/// than one request for each fifty contacts and one more; filled again with nothing missing, nothing. After it, every
+/// card opens and every picture shows with no request.
+const CARDS_FILLED: Budget = Budget { first: 3, again: 0 };
+
 /// A contact made: the card posted, then the contact fetched into the store so the window shows it at once.
 const CONTACT_MADE: Budget = Budget { first: 2, again: 0 };
 /// A contact changed: Proton's fresh copy first (so a change made elsewhere is not written over), the cards put, and
@@ -928,4 +933,25 @@ async fn a_bodys_inline_pictures_are_fetched_once() {
     let asked_again = settled_count(&fake).await - restarted;
     within("a body's pictures shown after a restart", &PICTURES_SHOWN_AFTER_A_RESTART, after, asked_again - after);
     assert_eq!(asked_again, after, "only the pictures are asked for: the body is in the store");
+}
+
+/// The contacts' cards are filled once in pages, then the Contacts window's look and every card opened ask Proton
+/// nothing (docs/design/caching.md, step 1).
+#[tokio::test(flavor = "multi_thread")]
+async fn filling_the_contacts_cards_keeps_to_its_budget() {
+    let fake = crate::contacts::many_contacts(120).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");
+    let filled = settled_count(&fake).await;
+    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled again");
+    let again = settled_count(&fake).await - filled;
+    within("the contacts' cards filled", &CARDS_FILLED, filled - before, again);
+
+    let opened = settled_count(&fake).await;
+    for row in account.contacts().await.expect("the contacts") {
+        account.contact(row.id).await.expect("a card");
+        assert!(account.stored_contact_picture(row.id).await.is_some(), "a picture");
+    }
+    assert_eq!(settled_count(&fake).await - opened, 0, "a card or picture asked Proton after the fill");
 }
