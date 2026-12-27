@@ -357,7 +357,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   "− 100% +" row: minus, the current percentage as a reset button, and plus, each with its key in the tooltip.
   Preferences, Mail, Reading has **Message Text Size** with the same steps. The choice is kept on this computer and
   applies at once to bodies already shown and to bodies opened later, with no request to Proton. A wide body still
-  shrinks to fit the pane; that fit is multiplied by the chosen text size.
+  shrinks to fit the pane; that fit is multiplied by the chosen text size. A fixed-width table (a newsletter's 600
+  pixels) in a pane of 550 keeps fitting up to about 180%; past that the text size wins, the body never shrinking below
+  half the chosen size, and it scrolls sideways. The row in the menu is made again each time the menu opens, since a
+  popover menu loses a custom child when its model is refilled.
 - **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages").
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The

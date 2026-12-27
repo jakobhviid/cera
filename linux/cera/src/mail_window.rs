@@ -60,8 +60,9 @@ struct Reading {
     menu: gio::Menu,
     /// Reply, with Reply All and Forward on its arrow; Reply All first where Preferences say so.
     reply: adw::SplitButton,
-    /// The percentage button in the conversation menu's custom zoom row.
-    zoom_percentage: gtk::Button,
+    /// The percentage button of the zoom row in the menu's popover now made (a new popover is made each time the menu
+    /// opens, so the row is never left behind by a refilled model).
+    zoom_percentage: Rc<RefCell<Option<gtk::Button>>>,
 }
 
 /// How folded the window is, as its breakpoints say: the places overlaying, and one pane at a time.
@@ -370,6 +371,7 @@ impl MailWindow {
             .label(format!("{}%", crate::settings::get().message_zoom))
             .action_name("win.zoom-reset")
             .tooltip_text(crate::tooltips::mail("zoom-reset", "Actual Size"))
+            .width_request(64)
             .css_classes(["flat"])
             .build();
         let plus = gtk::Button::builder()
@@ -386,8 +388,10 @@ impl MailWindow {
 
     fn show_zoom_percentage(&self) {
         let percentage = crate::settings::get().message_zoom;
-        if let Some(reading) = &*self.reading.borrow() {
-            reading.zoom_percentage.set_label(&format!("{percentage}%"));
+        if let Some(reading) = &*self.reading.borrow()
+            && let Some(button) = &*reading.zoom_percentage.borrow()
+        {
+            button.set_label(&format!("{percentage}%"));
         }
     }
 
@@ -1754,14 +1758,22 @@ impl MailWindow {
         }
         let reading_menu = gio::Menu::new();
         self.fill_triage_menu(&reading_menu, &[], false);
-        let (zoom_row, zoom_percentage) = self.zoom_row();
-        let reading_popover = gtk::PopoverMenu::from_model(Some(&reading_menu));
-        reading_popover.add_child(&zoom_row, "message-zoom");
-        let reading_menu_button = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .popover(&reading_popover)
-            .tooltip_text("Message Menu")
-            .build();
+        // A popover menu keeps a custom child only until its model is next refilled, and the conversation's menu is
+        // refilled with every selection; so the popover, with its zoom row, is made again each time the menu opens.
+        let zoom_percentage: Rc<RefCell<Option<gtk::Button>>> = Rc::default();
+        let reading_menu_button = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Message Menu").build();
+        {
+            let this = self.clone();
+            let menu = reading_menu.clone();
+            let slot = Rc::clone(&zoom_percentage);
+            reading_menu_button.set_create_popup_func(move |button| {
+                let (row, percentage) = this.zoom_row();
+                let popover = gtk::PopoverMenu::from_model(Some(&menu));
+                popover.add_child(&row, "message-zoom");
+                slot.replace(Some(percentage));
+                button.set_popover(Some(&popover));
+            });
+        }
         reading_header.pack_end(&reading_menu_button);
         // `pack_end` stacks from the edge inwards: the menu at the end, then Next, then Previous, so they read ↑ ↓ ….
         for (icon, command, title, action) in [

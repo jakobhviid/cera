@@ -545,6 +545,23 @@ mod tests {
         assert_eq!(sizes("600 450 1234.5"), Some((600.0, 450.0, 1234.5)));
     }
 
+    /// A newsletter's fixed 600-pixel table in a 550-pixel pane: it fits at every size up to the one where the fit
+    /// reaches its floor, and from there the text size is the person's and the table scrolls sideways.
+    #[test]
+    fn a_fixed_wide_body_fits_until_the_floor_and_then_keeps_the_text_size() {
+        // The page is measured at the view's width: `inner` CSS pixels at `zoom` fill 550 device pixels.
+        let total = |person: f64| {
+            // From the person's own size with no fit yet.
+            let (content, view) = (600.0, 550.0);
+            fitting_zoom_with_person(person, content, view / person, person)
+        };
+        assert!((total(1.0) - 550.0 / 600.0).abs() < 1e-9, "100%: shrunk to the pane");
+        assert!((total(1.5) - 550.0 / 600.0).abs() < 1e-9, "150%: the fit is divided out, the table still fits");
+        assert!((total(1.7) - 550.0 / 600.0).abs() < 1e-9, "170%: still fits");
+        assert_eq!(total(2.0), 1.0, "200%: the fit floor, half of the person's size");
+        assert_eq!(total(3.0), 1.5, "300%: the floor again");
+    }
+
     #[test]
     fn person_zoom_multiplies_the_fit() {
         assert_eq!(fitting_zoom_with_person(2.0, 600.0, 450.0, 2.0), 1.5);
