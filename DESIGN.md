@@ -224,7 +224,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
   its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
   of its label (so "W" once named "Work"), in its tint when it has one.
-- **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
+- **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all. **Drawn once, in place
+  (2026-12-27):** a count that changes (a message read, a new one, a move) changes its label and nothing else: the
+  rows keep their hover, the keyboard's focus, the scroll, the sections closed and the row selected, and a context menu
+  open on a row stays open. Only a place that came or went adds or removes its row, and a burst of changes (fifty
+  messages marked read) is read once, after a moment.
 - **Context menus** (right click, the Menu key, Shift+F10 on the focused row), by what the row is: a folder has Mark
   All as Read, New Subfolder…, Rename…, Colour and Delete…; a label the same but for New Subfolder…; Spam and Trash
   Mark All as Read and Empty Spam… or Empty Trash…; Inbox and the other places Mark All as Read; a merged place
@@ -289,6 +293,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   under Unread First, a reply sent from Sent or All Mail): the pane, a narrow window's page and an inline reply being
   typed stay as they are, and the keyboard's focus goes with the row if it was in the list. A row that leaves the list
   (archived, deleted, filtered out) is not selected again.
+- **A list made anew keeps the conversation** (2026-12-27): the same mailbox listed again (a filter or the sort
+  changed, Show Sender Images toggled) leaves the conversation in its pane and, in the new list's first answer, selects
+  its row and scrolls to it. If the row is not in the answer (filtered out) the pane says "No Message Selected" as when
+  nothing is selected. Another mailbox, or search results, empty the pane as before.
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
 - **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
   Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
@@ -1557,9 +1565,14 @@ Show what is there, say what is awaited, never block.
 - **Empty:** a status page with the place's icon and a plain title: "No Messages" (or "No Mail" on the Mac, Mail's
   word), "No Message Selected" with the place's counts, "3 Messages Selected", "No Events", "No Contacts" with New
   Contact…, "No Card Selected", "No Results" with "Search All Mailboxes" when the scope was narrow.
-- **Loading:** what the store has draws at once. A list waiting for its first page shows a spinner in its place
-  (GNOME after 300 ms so fast answers do not flash); more rows load with a spinner row at the foot; a message body
-  waiting shows its head at once and a spinner where the body goes. Never a full-window spinner, never skeleton rows.
+- **Loading:** what the store has draws at once. A list waiting for its first page shows a spinner in its place, and a
+  conversation waiting for its messages the same (GNOME: the page is the empty list or column at once and the spinner
+  comes only after 300 ms, as the Calendar's does, so an answer from the store never flashes one); more rows load with
+  a spinner row at the foot; a message body waiting shows its head at once and a spinner where the body goes. Never a
+  full-window spinner, never skeleton rows. **A body is placed once** (GNOME, 2026-12-27): its place in the card has
+  the height it had when last measured (kept for the run), or a guess from the length of its text that is never taller
+  than the window, so what follows it does not move when it has loaded; the measure after loading corrects it, and a
+  body measures again later only if it has pictures still to come.
 - **Offline:** said once per window: "Offline. Changes are sent when Cera is back online." with when the mail shown
   was fetched. Actions still apply at once and queue, each queued item with a clock and "Waiting to send". What
   Proton must decide (sending, invitations, events with invitees, other occurrences) is refused offline with the

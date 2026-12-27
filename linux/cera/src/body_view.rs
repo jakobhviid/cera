@@ -57,6 +57,15 @@ enum Filter {
 
 thread_local! {
     static SHARED: RefCell<Option<Rc<Shared>>> = const { RefCell::new(None) };
+    /// The height each body was last measured at, by the account's user ID and the message, for this run: a body opened
+    /// again is placed at that height at once, and the measure only corrects it.
+    static HEIGHTS: RefCell<HashMap<(String, u64), i32>> = RefCell::new(HashMap::new());
+}
+
+/// Gets the content filter compiling and the picture schemes registered, so the first body opened does not wait for
+/// them: called when the Mail window is built.
+pub fn prepare() {
+    let _ = shared();
 }
 
 fn shared() -> Rc<Shared> {
@@ -250,12 +259,19 @@ impl BodyView {
             }
             true
         });
-        // Measured when the body has loaded, and again a little later for the pictures that came after it.
+        // The body shown, to show again on the CPU if its web process crashes on the GPU.
+        let html: Rc<RefCell<Option<String>>> = Rc::default();
+        // Measured when the body has loaded; a body with pictures still coming in is measured again a little later,
+        // for them. A text body is measured once.
         let load_person = Rc::clone(&person);
+        let loaded = Rc::clone(&html);
         view.connect_load_changed(move |view, event| {
             if event == webkit6::LoadEvent::Finished {
                 view.set_zoom_level(load_person.get());
                 measure(view, TRIES, Rc::clone(&load_person));
+                if !loaded.borrow().as_deref().is_some_and(has_late_pictures) {
+                    return;
+                }
                 for delay in [300, 1500] {
                     let view = view.downgrade();
                     let person = Rc::clone(&load_person);
@@ -270,7 +286,6 @@ impl BodyView {
         // A web process that crashes leaves its body blank. On the GPU, the GPU is the likely cause: the rest of the run
         // draws on the CPU, and this body is shown again so. On the CPU it is not shown again, so a body that crashes
         // WebKit cannot do it over and over.
-        let html: Rc<RefCell<Option<String>>> = Rc::default();
         let shown = Rc::clone(&html);
         view.connect_web_process_terminated(move |view, reason| {
             if reason != webkit6::WebProcessTerminationReason::Crashed {
@@ -298,6 +313,15 @@ impl BodyView {
 
     /// Puts the body in, once the filter that blocks every other load is in place; `failed` is told if it never is.
     pub fn show(&self, html: String, failed: impl FnOnce(String) + 'static) {
+        // Placed at once at the height it had when last measured, else at a guess: the measure, once the body has
+        // loaded, corrects it, and what follows moves little or not at all.
+        if self.view.height_request() <= 0 {
+            let cap = self.view.root().map_or(700, |root| root.height().max(200));
+            let known = remembered(&self.view);
+            if let Some(height) = known.or_else(|| guessed_height(html.len(), cap)) {
+                self.view.set_height_request(height);
+            }
+        }
         self.html.replace(Some(html.clone()));
         let view = self.view.downgrade();
         when_filtered(move |ready| match ready {
@@ -457,8 +481,46 @@ fn measure(view: &webkit6::WebView, tries: u8, person: Rc<Cell<f64>>) {
             if height > 0 && view.height_request() != height {
                 view.set_height_request(height);
             }
+            if height > 0 {
+                remember(&view, height);
+            }
         },
     );
+}
+
+/// The message a body view shows, as the key its height is kept by.
+fn height_key(view: &webkit6::WebView) -> Option<(String, u64)> {
+    let name = view.widget_name();
+    let shared = shared();
+    let showing = shared.showing.borrow();
+    showing.get(name.as_str()).map(|(account, message)| (account.user_id.clone(), *message))
+}
+
+fn remember(view: &webkit6::WebView, height: i32) {
+    if let Some(key) = height_key(view) {
+        HEIGHTS.with(|heights| heights.borrow_mut().insert(key, height));
+    }
+}
+
+fn remembered(view: &webkit6::WebView) -> Option<i32> {
+    let key = height_key(view)?;
+    HEIGHTS.with(|heights| heights.borrow().get(&key).copied())
+}
+
+/// Whether a body names pictures that load after the page does (those sent inside the message, those from the web
+/// once allowed): only then can its height change after it is measured.
+fn has_late_pictures(html: &str) -> bool {
+    html.contains("cid:") || html.contains("proton-https:") || html.contains("proton-http:")
+}
+
+/// A starting height for a body not measured before, from the length of its HTML: a few lines for a short one, never
+/// more than `cap` (the window's height). None for an empty one.
+fn guessed_height(html_len: usize, cap: i32) -> Option<i32> {
+    if html_len == 0 {
+        return None;
+    }
+    let lines = (html_len / 100).clamp(2, 40) as i32;
+    Some((lines * 22 + 24).min(cap))
 }
 
 /// The page's width, its viewport's width and its height, in CSS pixels.
@@ -560,6 +622,25 @@ mod tests {
         assert!((total(1.7) - 550.0 / 600.0).abs() < 1e-9, "170%: still fits");
         assert_eq!(total(2.0), 1.0, "200%: the fit floor, half of the person's size");
         assert_eq!(total(3.0), 1.5, "300%: the floor again");
+    }
+
+    /// A text body is measured once; one with pictures still to come, again.
+    #[test]
+    fn only_a_body_with_pictures_coming_is_measured_again() {
+        assert!(!has_late_pictures("<p>Hello</p>"));
+        assert!(has_late_pictures("<img src=\"cid:abc\">"));
+        assert!(has_late_pictures("<img src=\"proton-https://example.org/a.png\">"));
+        assert!(!has_late_pictures("<a href=\"https://example.org/\">x</a>"));
+    }
+
+    /// A body not measured before starts at a guess that is never more than the window.
+    #[test]
+    fn a_guessed_height_grows_with_the_body_and_stops_at_the_window() {
+        assert_eq!(guessed_height(0, 700), None);
+        let short = guessed_height(50, 700).expect("a guess");
+        let long = guessed_height(2000, 700).expect("a guess");
+        assert!(short < long);
+        assert_eq!(guessed_height(1_000_000, 500), Some(500));
     }
 
     #[test]

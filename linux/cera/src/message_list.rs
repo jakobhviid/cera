@@ -47,6 +47,13 @@ struct Follow {
     waited: u8,
 }
 
+/// A conversation shown while its list is made anew (a filter changed, the rows drawn again): selected again in the
+/// new list's first answer, or given up on, if it is not there.
+struct Keeping {
+    key: RowKey,
+    missing: Box<dyn Fn()>,
+}
+
 /// The list, and the feed that keeps it current; dropping it closes the feed.
 pub struct MessageList {
     widget: gtk::Stack,
@@ -56,6 +63,9 @@ pub struct MessageList {
     selection: gtk::MultiSelection,
     places: Rc<Vec<(Arc<OpenAccount>, u64)>>,
     follow: Rc<RefCell<Option<Follow>>>,
+    /// The row whose conversation the pane keeps through this list being made anew, and what to do if the list's first
+    /// answer has no such row.
+    keeping: Rc<RefCell<Option<Keeping>>>,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
@@ -155,17 +165,22 @@ impl MessageList {
         widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
         widget.add_named(&column, Some("list"));
         widget.add_named(&empty, Some("empty"));
-        widget.set_visible_child_name("loading");
+        // The list's page at once, empty; the spinner only if the store has said nothing after a moment, so a list that
+        // the store answers at once never flashes it (DESIGN.md, "The list").
+        widget.set_visible_child_name("list");
+        let answered = Rc::new(Cell::new(false));
+        crate::mail_window::spinner_unless_answered(&widget, &answered);
 
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
+        let keeping: Rc<RefCell<Option<Keeping>>> = Rc::default();
         let (woken, wakes) = async_channel::unbounded::<()>();
         let slot = Rc::clone(&feed);
         let window = window.clone();
         let shown = widget.clone();
         let view = list.clone();
         let store_kept = store.clone();
-        let (following, opening) = (Rc::clone(&follow), places.to_vec());
+        let (following, opening, keeps) = (Rc::clone(&follow), places.to_vec(), Rc::clone(&keeping));
         let (told_after, tell_after, selection_after) = (Rc::clone(&told), Rc::clone(&tell), selection.clone());
         tasks::run(
             async move {
@@ -193,6 +208,7 @@ impl MessageList {
                 Ok(made) => {
                     slot.replace(Some(made));
                     let feed = Rc::downgrade(&slot);
+                    let answered = Rc::clone(&answered);
                     glib::spawn_future_local(async move {
                         while wakes.recv().await.is_ok() {
                             let Some(feed) = feed.upgrade() else { break };
@@ -221,15 +237,29 @@ impl MessageList {
                             if at_top && store.n_items() > 0 {
                                 view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
                             }
+                            if (store.n_items() > 0 || complete)
+                                && let Some(keep) = keeps.borrow_mut().take()
+                            {
+                                let at = (0..store.n_items())
+                                    .find(|&at| store.item(at).and_downcast::<RowObject>().is_some_and(|object| key_of(&object.row()) == keep.key));
+                                match at {
+                                    Some(at) => select_at(&view, at),
+                                    None => (keep.missing)(),
+                                }
+                            }
                             follow_now(&store, &view, &following);
                             if *told_after.borrow() != selected_rows(&selection_after).iter().map(key_of).collect::<Vec<_>>() {
                                 tell_after(&selection_after);
                             }
-                            shown.set_visible_child_name(match (store.n_items(), complete) {
-                                (0, true) => "empty",
-                                (0, false) => "loading",
-                                _ => "list",
-                            });
+                            // Rows still to come: the page stays as it is (the spinner if it came, else the empty list).
+                            match (store.n_items(), complete) {
+                                (0, true) => shown.set_visible_child_name("empty"),
+                                (0, false) => {}
+                                _ => shown.set_visible_child_name("list"),
+                            }
+                            if store.n_items() > 0 || complete {
+                                answered.set(true);
+                            }
                             // A list shorter than a page asks for more until the inbox has no more to give.
                             if !complete
                                 && (store.n_items() as usize) < PAGE
@@ -241,6 +271,7 @@ impl MessageList {
                     });
                 }
                 Err(problem) => {
+                    answered.set(true);
                     shown.set_visible_child_name("empty");
                     window.toast(&format!("The mailbox could not open: {problem}"));
                 }
@@ -255,7 +286,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, empty, store: store_kept, view: list, selection, places, follow, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keeping, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -330,6 +361,12 @@ impl MessageList {
         }
         let next = after.pick(keys.len(), &positions);
         self.follow.replace(next.map(|at| Follow { next: keys[at], leaving: leaving.to_vec(), waited: 0 }));
+    }
+
+    /// The conversation of the row `key` stays in the pane while this list is made: the row is selected again in the
+    /// list's first answer (the pane is left as it is), and `missing` is called if that answer has no such row.
+    pub fn keep_reading(&self, key: RowKey, missing: impl Fn() + 'static) {
+        self.keeping.replace(Some(Keeping { key, missing: Box::new(missing) }));
     }
 
     /// Selects `key` once it is listed (again): a row an undo brought back.

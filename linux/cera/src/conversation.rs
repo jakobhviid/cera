@@ -66,7 +66,11 @@ impl ConversationView {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
         widget.add_named(&scrolled, Some("messages"));
-        widget.set_visible_child_name("loading");
+        // The empty column at once; the spinner only if the messages have not come after a moment, so a conversation
+        // the store answers at once never flashes it (DESIGN.md, "The conversation").
+        widget.set_visible_child_name("messages");
+        let answered = Rc::new(Cell::new(false));
+        crate::mail_window::spinner_unless_answered(&widget, &answered);
 
         let bodies: Rc<RefCell<Vec<BodyView>>> = Rc::default();
         let messages: Rc<RefCell<Vec<u64>>> = Rc::default();
@@ -97,6 +101,7 @@ impl ConversationView {
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
                 Ok(mut messages) if !messages.is_empty() => {
+                    answered.set(true);
                     // Proton gives them oldest first.
                     if newest_first {
                         messages.reverse();
@@ -130,13 +135,17 @@ impl ConversationView {
                         mark_read(&window, &shown, account, place, id, conversation, delay);
                     }
                 }
-                Ok(_) => shown.set_visible_child_name("loading"),
+                Ok(_) => {
+                    answered.set(true);
+                    shown.set_visible_child_name("loading");
+                }
                 Err(error) => {
                     let page = adw::StatusPage::builder()
                         .icon_name("dialog-warning-symbolic")
                         .title("The Message Could Not Open")
                         .description(error.to_string())
                         .build();
+                    answered.set(true);
                     shown.add_named(&page, Some("failed"));
                     shown.set_visible_child_name("failed");
                 }

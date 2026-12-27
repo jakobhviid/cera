@@ -152,6 +152,26 @@ const TEXT_KEYS: [&str; 15] = [
 ];
 
 /// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
+/// How long the sidebar waits after a change of the places for more of the same burst before it reads them.
+const PLACES_BURST: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// How long a list or a conversation takes before it shows its spinner: an answer from the store comes sooner, and a
+/// spinner for a frame is a flash (the Calendar's, too).
+pub const SPINNER_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Turns `stack` to its "loading" page after [`SPINNER_AFTER`], unless `answered` is set by then: the stack shows its
+/// content page until then, empty, and nothing flashes when the store answers at once.
+pub fn spinner_unless_answered(stack: &gtk::Stack, answered: &Rc<Cell<bool>>) {
+    let (shown, answered) = (stack.downgrade(), Rc::clone(answered));
+    glib::timeout_add_local_once(SPINNER_AFTER, move || {
+        if let Some(shown) = shown.upgrade()
+            && !answered.get()
+        {
+            shown.set_visible_child_name("loading");
+        }
+    });
+}
+
 const NEEDS_ACCOUNT: [&str; 6] = ["new-message", "undo", "go-to", "search", "filter", "clear-filter"];
 
 /// For each account that was open (by user ID), its place among the accounts open now; none when it is not.
@@ -279,6 +299,8 @@ impl MailWindow {
         }
         this.set_page(&waiting("Opening…"), None);
         this.account_actions();
+        // The content filter compiles while the list loads, not when the first body opens.
+        crate::body_view::prepare();
         this
     }
 
@@ -849,7 +871,7 @@ impl MailWindow {
             let wider = self.clone();
             list.offer("Search All Mailboxes", move || wider.set_narrow(false));
         }
-        self.put_list(&content, list);
+        self.put_list(&content, list, false);
     }
 
     /// The scope's switch over search results: All Mailboxes, or the place they replaced, as the scope is.
@@ -913,8 +935,22 @@ impl MailWindow {
         }
     }
 
-    /// Puts `list` in the pane, the conversation pane empty.
-    fn put_list(&self, content: &Content, list: MessageList) {
+    /// Asks `list` to select the row whose conversation is shown, when it can be there; false when no conversation is
+    /// shown or its account is not in the list.
+    fn keep_reading(&self, list: &MessageList) -> bool {
+        let Some((_, opening)) = self.opening.borrow().clone() else { return false };
+        if self.showing.borrow().is_none() {
+            return false;
+        }
+        let Some(at) = list.places().iter().position(|(listed, _)| Arc::ptr_eq(listed, &opening.account)) else { return false };
+        let window = self.clone();
+        // Not there: the pane empties as when nothing is selected.
+        list.keep_reading((at, opening.row.id, opening.row.conversation), move || window.chosen(&[], &[]));
+        true
+    }
+
+    /// Puts `list` in the pane, the conversation pane empty unless `keeps`: then the conversation shown stays.
+    fn put_list(&self, content: &Content, list: MessageList, keeps: bool) {
         let typed = self.clone();
         // After the key's own handling, so the focus moves to Go To's field cleanly.
         list.on_typed(move |text| {
@@ -929,7 +965,9 @@ impl MailWindow {
         });
         content.toolbar.set_content(Some(list.widget()));
         self.list.replace(Some(list));
-        self.clear_reading();
+        if !keeps {
+            self.clear_reading();
+        }
         self.triage_follows(&[]);
     }
 
@@ -1620,7 +1658,8 @@ impl MailWindow {
         }
     }
 
-    /// Shows each account's places in the sidebar, and again each time they or their counts change.
+    /// Shows each account's places in the sidebar, and again each time they or their counts change, a burst of changes
+    /// read once.
     fn follow_places(&self, sidebar: Sidebar) {
         let (ring, rings) = async_channel::unbounded::<()>();
         let accounts: Vec<Arc<OpenAccount>> = self.opened.borrow().iter().map(|(_, open)| Arc::clone(open)).collect();
@@ -1641,8 +1680,13 @@ impl MailWindow {
         let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| label(account)).collect();
         let (window, shown) = (self.clone(), self.shown.get());
         glib::spawn_future_local(async move {
+            let mut first = true;
             while rings.recv().await.is_ok() {
-                // Changes in a burst make one reading.
+                // Changes in a burst make one reading: the rings that follow within a moment (fifty messages marked
+                // read) are heard together, after the first reading, which waits for nothing.
+                if !std::mem::take(&mut first) {
+                    glib::timeout_future(PLACES_BURST).await;
+                }
                 while rings.try_recv().is_ok() {}
                 let accounts = accounts.clone();
                 let read = tasks::runtime().spawn(async move {
@@ -1673,7 +1717,7 @@ impl MailWindow {
     /// Opens a sidebar row's list in the pane beside it; when the person chose it, shows the pane on a narrow window.
     fn open_list(&self, selected: &Selected, chosen: bool) {
         let Some(content) = self.content.borrow().clone() else { return };
-        self.selected.replace(Some(selected.clone()));
+        let before = self.selected.replace(Some(selected.clone()));
         // Taken before the field is cleared: clearing it is heard at once, and comes back here.
         let was_searching = self.searching.borrow_mut().take();
         if was_searching.is_some() {
@@ -1721,7 +1765,10 @@ impl MailWindow {
         let list = MessageList::new(self, places, names, selected.recipients, Source::Places(saved.shape), move |rows| {
             window.chosen(rows, &accounts)
         });
-        self.put_list(&content, list);
+        // The same place made anew (a filter changed, the rows drawn again) keeps the conversation shown, if the new
+        // list's first answer has its row (DESIGN.md, "The list").
+        let keeps = was_searching.is_none() && before.is_some_and(|before| before.key == selected.key) && self.keep_reading(&list);
+        self.put_list(&content, list, keeps);
         if chosen {
             if let Some(overlay) = &*self.overlay.borrow()
                 && overlay.is_collapsed()
@@ -2191,5 +2238,38 @@ mod tests {
         assert_eq!(signed_out_words("Jane", 2, 2), "Jane was signed out; its 2 messages were closed, and their drafts are in Drafts");
         assert_eq!(signed_out_words("Jane", 3, 2), "Jane was signed out; its 3 messages were closed, and 2 drafts are in Drafts");
         assert_eq!(signed_out_words("Jane", 2, 0), "Jane was signed out; its 2 messages were closed");
+    }
+
+    /// Runs the main loop for `time`.
+    fn spin(time: std::time::Duration) {
+        let until = std::time::Instant::now() + time;
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A page that the store answers at once never shows its spinner (F4); one that is not answered after a moment does.
+    #[test]
+    fn the_spinner_comes_only_when_nothing_has_answered_after_a_moment() {
+        crate::gtk_test::run("the_spinner_comes_only_when_nothing_has_answered_after_a_moment", || {
+            let page = |answered: bool| {
+                let stack = gtk::Stack::new();
+                stack.add_named(&waiting("Loading…"), Some("loading"));
+                stack.add_named(&gtk::Box::new(gtk::Orientation::Vertical, 0), Some("list"));
+                stack.set_visible_child_name("list");
+                let answered = Rc::new(Cell::new(answered));
+                spinner_unless_answered(&stack, &answered);
+                (stack, answered)
+            };
+            let (quick, quick_answered) = page(false);
+            let (slow, _) = page(false);
+            spin(SPINNER_AFTER / 2);
+            assert_eq!(quick.visible_child_name().as_deref(), Some("list"), "no spinner within the moment");
+            quick_answered.set(true);
+            spin(SPINNER_AFTER);
+            assert_eq!(quick.visible_child_name().as_deref(), Some("list"), "answered: never the spinner");
+            assert_eq!(slow.visible_child_name().as_deref(), Some("loading"), "not answered: the spinner");
+        });
     }
 }

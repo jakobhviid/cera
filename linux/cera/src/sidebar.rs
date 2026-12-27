@@ -1,7 +1,8 @@
 //! The Mail window's sidebar (DESIGN.md, "The sidebar"): the system places merged across accounts, each opening to
 //! one row per account when there are two or more, then a section per account with its folders (nested) and labels,
-//! each with its unread count. A `GtkListView` over a tree, styled as GNOME's navigation sidebars; built again from
-//! the core's places whenever they change, keeping what was open and what was selected.
+//! each with its unread count. A `GtkListView` over a tree, styled as GNOME's navigation sidebars; shown again from
+//! the core's places whenever they change, each row an object of its own that changes in place (a count, a name), so
+//! the rows keep their hover, focus, scroll, what was open and what was selected (DESIGN.md, "The sidebar").
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -9,6 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::places::{Kind, Place, Places, merged, palette};
+use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
 /// What a selected row lists: one place in each of one or more accounts, merged.
@@ -59,7 +61,7 @@ pub enum PlaceAction {
 type OnMenu = Rc<dyn Fn(PlaceAction, Selected)>;
 
 /// A row's mark before its name.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Mark {
     Icon(&'static str),
     /// A dot in a label's colour (`#rrggbb`).
@@ -70,7 +72,7 @@ enum Mark {
 
 /// One row of the tree.
 #[derive(Clone, Debug)]
-struct Entry {
+pub struct Entry {
     key: String,
     /// The row's name: the place's, or the account's under a merged place and on a section's heading.
     name: String,
@@ -91,6 +93,137 @@ struct Entry {
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
+}
+
+/// A row's entry as an object of its own, which changes in place and says so with `changed`, and holds the store of
+/// its children, so that a change reaches them in place as well.
+mod entry_object {
+    use std::cell::RefCell;
+    use std::sync::OnceLock;
+
+    use gtk::glib::subclass::Signal;
+    use gtk::subclass::prelude::*;
+    use gtk::{gio, glib};
+
+    #[derive(Default)]
+    pub struct Imp {
+        pub entry: RefCell<Option<super::Entry>>,
+        pub children: RefCell<Option<gio::ListStore>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Imp {
+        const NAME: &'static str = "CeraSidebarEntry";
+        type Type = super::EntryObject;
+    }
+
+    impl ObjectImpl for Imp {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+            SIGNALS.get_or_init(|| vec![Signal::builder("changed").build()])
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct EntryObject(ObjectSubclass<entry_object::Imp>);
+}
+
+impl EntryObject {
+    fn new(entry: Entry) -> Self {
+        let object: Self = glib::Object::new();
+        object.imp().entry.replace(Some(entry));
+        object
+    }
+
+    fn entry(&self) -> Entry {
+        self.imp().entry.borrow().clone().expect("an entry object is made with its entry")
+    }
+
+    fn key(&self) -> String {
+        self.imp().entry.borrow().as_ref().map(|entry| entry.key.clone()).unwrap_or_default()
+    }
+
+    /// The store of the row's children, made on the first ask from the entry as it is then and kept; none for a row
+    /// with no children.
+    fn children(&self) -> Option<gio::ListStore> {
+        let entry = self.imp().entry.borrow();
+        let entry = entry.as_ref()?;
+        if entry.children.is_empty() {
+            return None;
+        }
+        let mut kept = self.imp().children.borrow_mut();
+        let store = kept.get_or_insert_with(|| {
+            let store = gio::ListStore::new::<EntryObject>();
+            for child in &entry.children {
+                store.append(&EntryObject::new(child.clone()));
+            }
+            store
+        });
+        Some(store.clone())
+    }
+
+    /// Takes `entry`, the same row as it stands now: its own line changes in place (and says so), its children are
+    /// synced. False, with nothing changed, when it gains or loses all its children: GTK has made its mind up whether
+    /// the row can open, so the row is made anew.
+    fn update(&self, entry: &Entry) -> bool {
+        let changed = {
+            let mut current = self.imp().entry.borrow_mut();
+            let Some(current) = current.as_mut() else { return false };
+            if current.children.is_empty() != entry.children.is_empty() {
+                return false;
+            }
+            let changed = !current.same_line(entry);
+            *current = entry.clone();
+            changed
+        };
+        let children = self.imp().children.borrow().clone();
+        if let Some(children) = children {
+            sync(&children, entry.children.clone());
+        }
+        if changed {
+            self.emit_by_name::<()>("changed", &[]);
+        }
+        true
+    }
+}
+
+/// Makes `store` hold the rows of `entries`. A row whose key stays keeps its object (changed in place); one whose
+/// key is gone is removed; a new one is inserted where it goes.
+fn sync(store: &gio::ListStore, entries: Vec<Entry>) {
+    let wanted: HashSet<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
+    let mut at = store.n_items();
+    while at > 0 {
+        at -= 1;
+        if store.item(at).and_downcast::<EntryObject>().is_none_or(|object| !wanted.contains(object.key().as_str())) {
+            store.remove(at);
+        }
+    }
+    let total = entries.len() as u32;
+    for (at, entry) in entries.into_iter().enumerate() {
+        let at = at as u32;
+        let here = store.item(at).and_downcast::<EntryObject>().filter(|object| object.key() == entry.key);
+        match here {
+            Some(object) => {
+                if !object.update(&entry) {
+                    store.remove(at);
+                    store.insert(at, &EntryObject::new(entry));
+                }
+            }
+            None => {
+                // The order changed: the row comes from further down.
+                if let Some(later) =
+                    ((at + 1)..store.n_items()).find(|&n| store.item(n).and_downcast::<EntryObject>().is_some_and(|object| object.key() == entry.key))
+                {
+                    store.remove(later);
+                }
+                store.insert(at, &EntryObject::new(entry));
+            }
+        }
+    }
+    while store.n_items() > total {
+        store.remove(store.n_items() - 1);
+    }
 }
 
 /// The sidebar; cloning shares it.
@@ -114,17 +247,10 @@ impl Sidebar {
     /// or a section's New Folder… and New Label… ask.
     pub fn new(chosen: impl Fn(&Selected) + 'static, menu: impl Fn(PlaceAction, Selected) + 'static) -> Self {
         let menus = Menus::new(Rc::new(menu));
-        let root = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let root = gio::ListStore::new::<EntryObject>();
+        // GTK may ask for a row's children more than once: the store is the row's own, made once.
         let tree = gtk::TreeListModel::new(root.clone(), false, false, |item| {
-            let entry = item.downcast_ref::<glib::BoxedAnyObject>()?.borrow::<Entry>().clone();
-            if entry.children.is_empty() {
-                return None;
-            }
-            let children = gio::ListStore::new::<glib::BoxedAnyObject>();
-            for child in entry.children {
-                children.append(&glib::BoxedAnyObject::new(child));
-            }
-            Some(children.upcast())
+            item.downcast_ref::<EntryObject>()?.children().map(gio::ListStore::upcast)
         });
         let selection = gtk::SingleSelection::builder().model(&tree).autoselect(false).build();
         let list = gtk::ListView::builder().model(&selection).factory(&factory(&menus)).build();
@@ -211,8 +337,9 @@ impl Sidebar {
             self.current.replace(current);
         }
         self.building.set(true);
-        let items: Vec<glib::BoxedAnyObject> = entries.into_iter().map(glib::BoxedAnyObject::new).collect();
-        self.root.splice(0, self.root.n_items(), &items);
+        // The rows of the keys that stay keep their objects, and so their widgets and GTK's rows: a count that changed
+        // is changed in place; only a row that came or went is made or dropped.
+        sync(&self.root, entries);
         // Open each row as before, or as it opens at first; children come in after their row, so one pass reaches
         // every level.
         let mut at = 0;
@@ -267,8 +394,8 @@ impl Sidebar {
         }
         let mut found = Vec::new();
         for at in 0..self.root.n_items() {
-            if let Some(item) = self.root.item(at).and_downcast::<glib::BoxedAnyObject>() {
-                walk(&item.borrow::<Entry>(), &mut found);
+            if let Some(item) = self.root.item(at).and_downcast::<EntryObject>() {
+                walk(&item.entry(), &mut found);
             }
         }
         found
@@ -289,8 +416,8 @@ impl Sidebar {
         }
         let mut above = Vec::new();
         for at in 0..self.root.n_items() {
-            if let Some(item) = self.root.item(at).and_downcast::<glib::BoxedAnyObject>()
-                && path(&item.borrow::<Entry>(), key, &mut above)
+            if let Some(item) = self.root.item(at).and_downcast::<EntryObject>()
+                && path(&item.entry(), key, &mut above)
             {
                 break;
             }
@@ -332,6 +459,21 @@ impl Sidebar {
 }
 
 impl Entry {
+    /// Whether the two are the same row to the eye: everything but the children (which are rows of their own) and
+    /// whether it opens at first.
+    fn same_line(&self, other: &Entry) -> bool {
+        self.key == other.key
+            && self.name == other.name
+            && self.title == other.title
+            && self.subtitle == other.subtitle
+            && self.mark == other.mark
+            && self.count == other.count
+            && self.places == other.places
+            && self.recipients == other.recipients
+            && self.kind == other.kind
+            && self.colour == other.colour
+    }
+
     fn selected(self) -> Selected {
         Selected {
             key: self.key,
@@ -347,7 +489,7 @@ impl Entry {
 }
 
 fn entry_of(row: &gtk::TreeListRow) -> Option<Entry> {
-    Some(row.item()?.downcast::<glib::BoxedAnyObject>().ok()?.borrow::<Entry>().clone())
+    Some(row.item()?.downcast::<EntryObject>().ok()?.entry())
 }
 
 fn entry_at(selection: &gtk::SingleSelection, at: u32) -> Option<Entry> {
@@ -732,60 +874,78 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
             });
             expander.add_controller(click);
         }
-        // The heading's count and button follow its section opening and closing, through the row it holds now.
-        let following: Rc<RefCell<Option<(gtk::TreeListRow, glib::SignalHandlerId)>>> = Rc::default();
+        // The row follows its section opening and closing (a heading's count and button), and its entry changing in
+        // place (a count, a name), through the row and entry it holds now.
+        type Following = Option<(gtk::TreeListRow, glib::SignalHandlerId, EntryObject, glib::SignalHandlerId)>;
+        let following: Rc<RefCell<Following>> = Rc::default();
+        let held = item.downgrade();
         expander.connect_list_row_notify(move |expander| {
-            if let Some((row, handler)) = following.borrow_mut().take() {
-                row.disconnect(handler);
+            if let Some((row, opened, entry, changed)) = following.borrow_mut().take() {
+                row.disconnect(opened);
+                entry.disconnect(changed);
             }
             let Some(row) = expander.list_row() else { return };
+            let Some(entry) = row.item().and_downcast::<EntryObject>() else { return };
             let weak = expander.downgrade();
-            let handler = row.connect_expanded_notify(move |row| {
+            let opened = row.connect_expanded_notify(move |row| {
                 if let Some(expander) = weak.upgrade() {
                     show_state(&expander, row);
                 }
             });
-            following.replace(Some((row, handler)));
+            let held = held.clone();
+            let changed = entry.connect_local("changed", false, move |_| {
+                if let Some(item) = held.upgrade() {
+                    fill(&item);
+                }
+                None
+            });
+            following.replace(Some((row, opened, entry, changed)));
         });
         item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let Some(row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
-        let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
-        let Some(entry) = entry_of(&row) else { return };
-        expander.set_list_row(Some(&row));
-        let Some(line) = expander.child() else { return };
-        let (Some(icon), Some(dot), Some(avatar), Some(name), _, _, _) = parts(&line) else { return };
-        icon.set_visible(matches!(entry.mark, Mark::Icon(_)));
-        dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
-        avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
-        match &entry.mark {
-            Mark::Icon(named) => icon.set_icon_name(Some(named)),
-            Mark::Dot(color) => {
-                dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
-            }
-            Mark::Avatar(label) => avatar.set_text(Some(label)),
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            fill(item);
         }
-        name.set_label(&entry.name);
-        let heading = entry.places.is_empty();
-        if heading {
-            name.add_css_class("heading");
-            line.set_margin_top(12);
-        } else {
-            name.remove_css_class("heading");
-            line.set_margin_top(3);
-        }
-        expander.set_hide_expander(heading);
-        // A section's rows line up with the places above it: the heading is no level of its own.
-        let under_heading = heading_above(&row);
-        expander.set_indent_for_depth(!under_heading);
-        line.set_margin_start(if under_heading { 16 * (row.depth() as i32 - 1) } else { 0 });
-        item.set_selectable(!heading);
-        item.set_activatable(true);
-        show_state(&expander, &row);
     });
     factory
+}
+
+/// Fills a row's widgets from its entry, as it stands now.
+fn fill(item: &gtk::ListItem) {
+    let Some(row) = item.item().and_downcast::<gtk::TreeListRow>() else { return };
+    let Some(expander) = item.child().and_downcast::<gtk::TreeExpander>() else { return };
+    let Some(entry) = entry_of(&row) else { return };
+    expander.set_list_row(Some(&row));
+    let Some(line) = expander.child() else { return };
+    let (Some(icon), Some(dot), Some(avatar), Some(name), _, _, _) = parts(&line) else { return };
+    icon.set_visible(matches!(entry.mark, Mark::Icon(_)));
+    dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
+    avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
+    match &entry.mark {
+        Mark::Icon(named) => icon.set_icon_name(Some(named)),
+        Mark::Dot(color) => {
+            dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
+        }
+        Mark::Avatar(label) => avatar.set_text(Some(label)),
+    }
+    name.set_label(&entry.name);
+    let heading = entry.places.is_empty();
+    if heading {
+        name.add_css_class("heading");
+        line.set_margin_top(12);
+    } else {
+        name.remove_css_class("heading");
+        line.set_margin_top(3);
+    }
+    expander.set_hide_expander(heading);
+    // A section's rows line up with the places above it: the heading is no level of its own.
+    let under_heading = heading_above(&row);
+    expander.set_indent_for_depth(!under_heading);
+    line.set_margin_start(if under_heading { 16 * (row.depth() as i32 - 1) } else { 0 });
+    item.set_selectable(!heading);
+    item.set_activatable(true);
+    show_state(&expander, &row);
 }
 
 /// The row's count and, on a heading, its button, as the row stands: open or closed.
@@ -1026,5 +1186,87 @@ mod tests {
         moved.sort();
         moved.dedup();
         assert_eq!(moved, made);
+    }
+
+    /// The row object of the tree's row with `key`, and its row.
+    fn row_of(sidebar: &Sidebar, key: &str) -> (EntryObject, gtk::TreeListRow) {
+        (0..sidebar.tree.n_items())
+            .filter_map(|at| sidebar.tree.item(at).and_downcast::<gtk::TreeListRow>())
+            .find_map(|row| {
+                let object = row.item().and_downcast::<EntryObject>()?;
+                (object.key() == key).then_some((object, row))
+            })
+            .unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// A count that changes is changed in place (F3): the rows keep their objects, so their widgets keep hover, focus
+    /// and scroll; the section closed stays closed, the row selected stays selected; only the row whose line changed
+    /// says so. A row that came or went changes the tree by that row; a folder that gains or loses all its subfolders
+    /// is made anew, and is still found.
+    #[test]
+    fn a_count_changes_in_place_and_the_rows_keep_their_state() {
+        crate::gtk_test::run("a_count_changes_in_place_and_the_rows_keep_their_state", || {
+            let sidebar = Sidebar::new(|_| {}, |_, _| {});
+            let shown = |inbox: u64, receipts: u64, labels: bool, subfolder: bool| {
+                let mut jane = places(1);
+                jane.system[0].count = inbox;
+                jane.folders[0].count = receipts;
+                if !labels {
+                    jane.labels.clear();
+                }
+                if !subfolder {
+                    jane.folders[0].children.clear();
+                }
+                [("Jane".to_owned(), jane)]
+            };
+            assert!(sidebar.show(&shown(2, 1, true, true)).is_some(), "the first place is chosen");
+            sidebar.choose("place/0/3");
+            let (inbox, _) = row_of(&sidebar, "all/Inbox");
+            let (receipts, receipts_row) = row_of(&sidebar, "place/0/3");
+            let (section, _) = row_of(&sidebar, "account/0");
+            assert!(receipts_row.is_expanded(), "a folder with subfolders opens at first");
+            receipts_row.set_expanded(false);
+            let (inbox_changes, receipts_changes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            for (object, changes) in [(&inbox, &inbox_changes), (&receipts, &receipts_changes)] {
+                let changes = Rc::clone(changes);
+                object.connect_local("changed", false, move |_| {
+                    changes.set(changes.get() + 1);
+                    None
+                });
+            }
+
+            sidebar.show(&shown(5, 1, true, true));
+            assert_eq!(row_of(&sidebar, "all/Inbox").0, inbox, "the row keeps its object");
+            assert_eq!(inbox.entry().count, 5, "its count changed in place");
+            assert_eq!((inbox_changes.get(), receipts_changes.get()), (1, 0), "and only it said so");
+            assert_eq!(row_of(&sidebar, "place/0/3").0, receipts);
+            assert!(!row_of(&sidebar, "place/0/3").1.is_expanded(), "a row the person closed stays closed");
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"), "the selection stays");
+            assert_eq!(sidebar.selection.selected_item().and_downcast::<gtk::TreeListRow>().map(|row| row.position()), Some(receipts_row.position()));
+            assert_eq!(section.entry().count, 1, "the section counts its folders");
+
+            sidebar.show(&shown(5, 4, true, true));
+            assert_eq!(section.entry().count, 4, "a section's count changes in place");
+            assert_eq!(receipts.entry().count, 4);
+            assert_eq!(row_of(&sidebar, "account/0").0, section);
+
+            // A label gone: the others stay as they are.
+            sidebar.show(&shown(5, 4, false, true));
+            assert_eq!(row_of(&sidebar, "all/Inbox").0, inbox);
+            assert_eq!(row_of(&sidebar, "place/0/3").0, receipts);
+            assert_eq!(section.entry().children.len(), 1);
+            assert!((0..sidebar.tree.n_items()).all(|at| row_of_at(&sidebar, at) != "place/0/5"), "the label is gone");
+
+            // A folder with no subfolder left is made anew, still found and still selected.
+            sidebar.show(&shown(5, 4, false, false));
+            assert_ne!(row_of(&sidebar, "place/0/3").0, receipts, "a row that stops being a parent is made anew");
+            assert_eq!(row_of(&sidebar, "all/Inbox").0, inbox);
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"));
+            assert_eq!(sidebar.selection.selected_item().and_downcast::<gtk::TreeListRow>().and_then(|row| entry_of(&row)).map(|entry| entry.key).as_deref(), Some("place/0/3"));
+        });
+    }
+
+    fn row_of_at(sidebar: &Sidebar, at: u32) -> String {
+        sidebar.tree.item(at).and_downcast::<gtk::TreeListRow>().and_then(|row| entry_of(&row)).map(|entry| entry.key).unwrap_or_default()
     }
 }
