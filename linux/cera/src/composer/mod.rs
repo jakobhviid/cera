@@ -1,7 +1,8 @@
 //! The composer (DESIGN.md, "The composer"): a new message or a draft in a window of its own (`AdwWindow`), several
-//! at once. From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its
-//! format bar behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its
-//! state in the footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
+//! at once, or a reply inline at the top of its conversation (`Composer::reply`), which pops out to a window.
+//! From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its format bar
+//! behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its state in the
+//! footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
 //! Open to open it again), and one with nothing written is thrown away. Delete Draft asks only for a draft Proton has.
 //!
 //! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
@@ -29,7 +30,7 @@ use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, OpenDraft, SenderAddress};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
-use cera_core::sending::{SCHEDULE_AHEAD, ScheduleTimes};
+use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
 use self::body::{Body, Formats, Mark};
@@ -47,6 +48,9 @@ type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// A field row's height within its margins: every row the same, its label on the first line when the row grows.
 const ROW: i32 = 36;
+/// An inline reply's height, its fields folded, and open.
+const INLINE: i32 = 380;
+const INLINE_OPEN: i32 = 560;
 /// Below this width the footer folds Password and Expiration into its menu.
 const NARROW: &str = "max-width: 540sp";
 
@@ -87,9 +91,24 @@ struct ExtrasView {
     text: gtk::Label,
 }
 
-/// A composer window.
+/// The conversation an inline reply belongs to: the account's place among the Mail window's open accounts, the row's
+/// ID, and whether the row is a conversation.
+pub type ReplyKey = (usize, u64, bool);
+
+/// A composer: in a window of its own, or inline at the top of a conversation (a reply), until it pops out.
 pub struct Composer {
-    window: adw::Window,
+    /// Its window; none while it is inline.
+    window: RefCell<Option<adw::Window>>,
+    /// The composer's view, which goes into a window or a conversation as it is.
+    root: adw::BreakpointBin,
+    /// The conversation it answers, while it is inline.
+    reply_key: Cell<Option<ReplyKey>>,
+    /// Inline, the fields folded to one line ("To Anna Berg") over the body, with Pop Out.
+    summary_row: gtk::Box,
+    summary: gtk::Button,
+    summary_label: gtk::Label,
+    /// What the recipient fields complete from, for the summary's names too.
+    suggestions: RefCell<Rc<Vec<Suggestion>>>,
     mail: MailWindow,
     /// The open accounts, as when the window opened.
     accounts: Vec<(Account, Arc<OpenAccount>)>,
@@ -148,7 +167,7 @@ impl Composer {
     /// `to` (a person's New Message in Go To): a new message with only them in To is still one with nothing written,
     /// thrown away when closed.
     pub fn new_message(mail: &MailWindow, account: usize, to: Vec<String>) {
-        let Some(this) = Self::build(mail) else { return };
+        let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
@@ -172,14 +191,47 @@ impl Composer {
         );
     }
 
+    /// A reply to the message `message` of `account` (its place among the Mail window's open accounts), to its
+    /// sender, to everyone or forwarded, inline at the top of the conversation `key`, which the Mail window keeps and
+    /// shows (`MailWindow::keep_reply`). Its fields start folded to one line, a forward's open at To.
+    pub fn reply(mail: &MailWindow, account: usize, message: u64, how: Reply, key: ReplyKey) -> Option<Rc<Self>> {
+        let this = Self::build(mail, true)?;
+        let (_, open) = this.accounts.get(account).cloned()?;
+        this.reply_key.set(Some(key));
+        this.summary_label.set_label(match how {
+            Reply::Forward => "Forward",
+            Reply::All => "Reply All",
+            Reply::Sender => "Reply",
+        });
+        this.set_state("Opening…", false);
+        let weak = Rc::downgrade(&this);
+        tasks::run(
+            async move {
+                let draft = open.reply_draft(message, how).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((open, draft))
+            },
+            move |made| {
+                let Some(this) = weak.upgrade() else { return };
+                match made {
+                    Ok((open, draft)) => this.take(Held { account, open, draft: Arc::new(draft), began_here: true }, true),
+                    Err(problem) => {
+                        this.mail.toast(&format!("Could not reply: {problem}"));
+                        this.close();
+                    }
+                }
+            },
+        );
+        Some(this)
+    }
+
     /// The draft `id` of `account`, in its window if it has one open already.
     pub fn open_draft(mail: &MailWindow, account: usize, id: u64) {
         let Some((kept, _)) = mail.opened().get(account).cloned() else { return };
         if let Some(open) = Self::find(&kept.user_id, id) {
-            open.window.present();
+            open.present();
             return;
         }
-        let Some(this) = Self::build(mail) else { return };
+        let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.draft_id.set(Some(id));
         this.set_state("Opening…", false);
@@ -201,7 +253,7 @@ impl Composer {
 
     /// A draft closed moments ago, open again as it was (the "Draft saved" toast's Open).
     pub fn reopen(mail: &MailWindow, account: usize, open: Arc<OpenAccount>, draft: Arc<OpenDraft>, began_here: bool, id: Option<u64>) {
-        let Some(this) = Self::build(mail) else { return };
+        let Some(this) = Self::build(mail, false) else { return };
         this.draft_id.set(id);
         this.take(Held { account, open, draft, began_here }, false);
     }
@@ -217,25 +269,15 @@ impl Composer {
         })
     }
 
-    /// The window, empty until a draft is taken up: a header bar with the title and the close button over the
-    /// composer's view, which holds everything else (the fields, the body, the format bar and the footer).
-    fn build(mail: &MailWindow) -> Option<Rc<Self>> {
+    /// The composer, empty until a draft is taken up: its view, which holds everything (the fields, the body, the
+    /// format bar and the footer), in a window with a header bar of the title and the close button, or, `inline`, for
+    /// a conversation to hold.
+    fn build(mail: &MailWindow, inline: bool) -> Option<Rc<Self>> {
         let accounts = mail.opened();
         if accounts.is_empty() {
             return None;
         }
-        let window = adw::Window::builder()
-            .title("New Message")
-            .default_width(760)
-            .default_height(640)
-            .width_request(360)
-            .height_request(320)
-            .build();
-        if let Some(app) = mail.window().application() {
-            window.set_application(Some(&app));
-        }
         let title = adw::WindowTitle::new("New Message", "");
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
 
         // The fields: the labels left-aligned in one column whose edge is the body's, every value starting at the
         // same place, every row the same height.
@@ -320,17 +362,42 @@ impl Composer {
         bottom.append(&revealer);
         bottom.append(&footer);
 
+        // Inline, the fields fold to one line that opens them on a click or a key, beside Pop Out.
+        let summary_label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let summary = gtk::Button::builder().child(&summary_label).hexpand(true).tooltip_text("Show the Fields").build();
+        summary.add_css_class("flat");
+        summary.add_css_class("cera-summary");
+        let pop_out = gtk::Button::builder()
+            .icon_name("window-new-symbolic")
+            .tooltip_text("Pop Out (Ctrl+D)")
+            .action_name("composer.pop-out")
+            .halign(gtk::Align::End)
+            .hexpand(true)
+            .build();
+        pop_out.add_css_class("flat");
+        let summary_row = gtk::Box::builder().spacing(6).margin_start(6).margin_end(6).margin_top(4).margin_bottom(4).visible(inline).build();
+        summary_row.append(&summary);
+        summary_row.append(&pop_out);
+
         // The composer's view, which needs nothing of the window around it but its title and its closing.
         let view = adw::ToolbarView::new();
+        view.add_top_bar(&summary_row);
         view.set_content(Some(&content));
         view.add_bottom_bar(&bottom);
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&view));
-        window.set_content(Some(&toolbar));
+        let root = adw::BreakpointBin::builder().child(&view).width_request(360).height_request(if inline { INLINE } else { 200 }).build();
+        if inline {
+            root.add_css_class("card");
+            fields_box.set_visible(false);
+        }
 
         let this = Rc::new(Self {
-            window,
+            window: RefCell::new(None),
+            root,
+            reply_key: Cell::new(None),
+            summary_row,
+            summary,
+            summary_label,
+            suggestions: RefCell::default(),
             mail: mail.clone(),
             accounts,
             senders: RefCell::default(),
@@ -374,16 +441,158 @@ impl Composer {
         this.format_toggle.set_active(format_bar_shown());
         this.format_toggle.connect_clicked(|toggle| remember_format_bar(toggle.is_active()));
         OPEN.with(|open| open.borrow_mut().push(Rc::downgrade(&this)));
+        let weak = Rc::downgrade(&this);
+        this.summary.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.unfold(true);
+            }
+        });
+        if inline {
+            this.follow_focus();
+        } else {
+            this.make_window();
+        }
+        Some(this)
+    }
+
+    /// Puts the view in a window of its own, a header bar of the title and the close button over it, and shows it:
+    /// a new composer, or an inline reply popped out, everything in it kept.
+    fn make_window(self: &Rc<Self>) {
+        let window = adw::Window::builder()
+            .title("New Message")
+            .default_width(760)
+            .default_height(640)
+            .width_request(360)
+            .height_request(320)
+            .build();
+        if let Some(app) = self.mail.window().application() {
+            window.set_application(Some(&app));
+        }
+        let header = adw::HeaderBar::builder().title_widget(&self.title).build();
+        detach(self.root.upcast_ref());
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.set_content(Some(&self.root));
+        window.set_content(Some(&toolbar));
         // The window holds the composer while it is open.
-        let held = RefCell::new(Some(Rc::clone(&this)));
-        this.window.connect_close_request(move |_| {
+        let held = RefCell::new(Some(Rc::clone(self)));
+        window.connect_close_request(move |_| {
             if let Some(this) = held.borrow_mut().take() {
                 this.closed();
             }
             glib::Propagation::Proceed
         });
-        this.window.present();
-        Some(this)
+        self.window.replace(Some(window.clone()));
+        self.show_title();
+        window.present();
+    }
+
+    /// The draft's local ID, once it has one.
+    pub fn draft_id(&self) -> Option<u64> {
+        self.draft_id.get()
+    }
+
+    /// The composer's view, for a conversation to hold an inline reply.
+    pub fn widget(&self) -> &gtk::Widget {
+        self.root.upcast_ref()
+    }
+
+    /// Shows it: its window raised, or an inline reply's body focused.
+    pub fn present(&self) {
+        match &*self.window.borrow() {
+            Some(window) => window.present(),
+            None => {
+                self.body.view().grab_focus();
+            }
+        }
+    }
+
+    /// Closes it: its window, or an inline reply taken out of its conversation.
+    fn close(&self) {
+        let window = self.window.borrow().clone();
+        if let Some(window) = window {
+            window.close();
+            return;
+        }
+        self.closed();
+        if let Some(key) = self.reply_key.take() {
+            self.mail.forget_reply(key);
+        }
+        detach(self.root.upcast_ref());
+        self.mail.set_typing(false);
+    }
+
+    /// While an inline reply has the focus, the Mail window's keys that are the text's (Delete, BackSpace, Ctrl+B,
+    /// Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z) are its (`docs/shortcuts.md`, "Against text editing"); leaving it gives them back.
+    fn follow_focus(self: &Rc<Self>) {
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(self);
+        focus.connect_contains_focus_notify(move |focus| {
+            if let Some(this) = weak.upgrade()
+                && this.window.borrow().is_none()
+            {
+                this.mail.set_typing(focus.contains_focus());
+            }
+        });
+        self.root.add_controller(focus);
+    }
+
+    /// Inline, the fields open (`true`) or fold to their one line.
+    fn unfold(&self, open: bool) {
+        if self.window.borrow().is_some() {
+            return;
+        }
+        self.fields_box.set_visible(open);
+        self.summary.set_visible(!open);
+        // Room for the body below the fields once they show.
+        self.root.set_height_request(if open { INLINE_OPEN } else { INLINE });
+        if open {
+            if self.to.addresses().is_empty() {
+                self.to.grab_focus();
+            } else {
+                self.subject.grab_focus();
+            }
+        }
+    }
+
+    /// The folded fields' line: "To Anna Berg, Bo Lind", by name where a contact gives one.
+    fn show_summary(&self) {
+        let suggestions = self.suggestions.borrow();
+        let name = |address: &str| {
+            suggestions
+                .iter()
+                .find_map(|suggestion| match &suggestion.kind {
+                    SuggestionKind::Person { email, .. } if email.eq_ignore_ascii_case(address) && !suggestion.name.trim().is_empty() => {
+                        Some(suggestion.name.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| address.to_owned())
+        };
+        let to: Vec<String> = self.to.addresses().iter().map(|address| name(address)).collect();
+        let copies: Vec<String> = self.cc.addresses().iter().chain(&self.bcc.addresses()).map(|address| name(address)).collect();
+        let mut text = if to.is_empty() { "To: add a recipient".to_owned() } else { format!("To {}", to.join(", ")) };
+        if !copies.is_empty() {
+            text.push_str(&format!(", Cc {}", copies.join(", ")));
+        }
+        self.summary_label.set_label(&text);
+    }
+
+    /// Pop Out: the inline reply moves to a window of its own, everything in it kept.
+    fn pop_out(self: &Rc<Self>) {
+        if self.window.borrow().is_some() {
+            return;
+        }
+        if let Some(key) = self.reply_key.take() {
+            self.mail.forget_reply(key);
+        }
+        self.mail.set_typing(false);
+        self.summary_row.set_visible(false);
+        self.fields_box.set_visible(true);
+        self.root.remove_css_class("card");
+        self.root.set_height_request(200);
+        self.make_window();
+        self.body.view().grab_focus();
     }
 
     /// Below [`NARROW`], Password and Expiration leave the footer for its menu, which shows when either is on.
@@ -408,7 +617,7 @@ impl Composer {
                 breakpoint.connect_unapply(follow);
             }
         }
-        self.window.add_breakpoint(breakpoint);
+        self.root.add_breakpoint(breakpoint);
     }
 
     /// The draft's state beside Send: dim while all is well ("Saved", "Saving…"), with a warning icon in the error
@@ -513,6 +722,7 @@ impl Composer {
                         drop(textures);
                         this.senders.replace(senders);
                         let suggestions = Rc::new(suggestions);
+                        this.suggestions.replace(Rc::clone(&suggestions));
                         for (field, tokens) in this.recipient_fields().into_iter().zip(&tokens) {
                             field.set_tokens(tokens);
                             field.set_suggestions(Rc::clone(&suggestions));
@@ -557,6 +767,11 @@ impl Composer {
         } else {
             self.body.view().grab_focus();
         }
+        self.show_summary();
+        // A forward inline starts with its fields open, at To.
+        if fields.to.is_empty() {
+            self.unfold(true);
+        }
     }
 
     /// The From row: shown with two accounts or more, or one account with more than one address.
@@ -597,7 +812,9 @@ impl Composer {
         {
             window_title = format!("{window_title}, {}", label(&self.accounts[held.account].0));
         }
-        self.window.set_title(Some(&window_title));
+        if let Some(window) = &*self.window.borrow() {
+            window.set_title(Some(&window_title));
+        }
     }
 
     /// Whether nothing is written in a new message: it says nothing, or only what it began with.
@@ -829,6 +1046,7 @@ impl Composer {
     /// once the person stops.
     fn recipients_changed(self: &Rc<Self>, field: Field) {
         self.show_send();
+        self.show_summary();
         if self.loading.get() || self.closing.get() {
             return;
         }
@@ -957,7 +1175,7 @@ impl Composer {
             take_queued.await.unwrap_or_else(|_| Err(MailError::Sdk("the composer closed before the message was queued".into())))
         });
         self.held.replace(None);
-        self.window.close();
+        self.close();
     }
 
     /// Schedule Send's choice `when`: tomorrow, Monday, or a time of one's own from a dialog.
@@ -1054,7 +1272,7 @@ impl Composer {
                 this.send(Some(at));
             }
         });
-        dialog.present(Some(&self.window));
+        dialog.present(Some(&self.root));
     }
 
     // --- Commands.
@@ -1093,6 +1311,7 @@ impl Composer {
         });
         // Shown where they go, and built with sending and Proton's extras (ROADMAP.md).
         plain("send", |this| this.send(None));
+        plain("pop-out", |this| this.pop_out());
         let schedule = gio::SimpleAction::new("schedule", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         schedule.connect_activate(move |_, when| {
@@ -1132,7 +1351,7 @@ impl Composer {
             }
         });
         self.actions.add_action(&from);
-        self.window.insert_action_group("composer", Some(&self.actions));
+        self.root.insert_action_group("composer", Some(&self.actions));
     }
 
     /// The composer's keys (`docs/shortcuts.md`, "Composer"): the window's, and the body's while it has the focus.
@@ -1150,14 +1369,16 @@ impl Composer {
         ] {
             window.add_shortcut(shortcut(keys, action));
         }
-        self.window.add_controller(window);
+        self.root.add_controller(window);
         // Before the text: GTK's text views and fields take Ctrl+Shift+Delete for deleting to the line's end, and the
         // text view Ctrl+Return for a new line.
         let first = gtk::ShortcutController::new();
         first.set_propagation_phase(gtk::PropagationPhase::Capture);
         first.add_shortcut(shortcut("<Control><Shift>Delete", "composer.delete-draft"));
         first.add_shortcut(shortcut("<Control>Return|<Control>KP_Enter", "composer.send"));
-        self.window.add_controller(first);
+        // Before the Mail window's Star, which an inline reply's Ctrl+D would otherwise be.
+        first.add_shortcut(shortcut("<Control>d", "composer.pop-out"));
+        self.root.add_controller(first);
         let body = gtk::ShortcutController::new();
         body.set_propagation_phase(gtk::PropagationPhase::Capture);
         for (keys, action) in [
@@ -1200,12 +1421,24 @@ impl Composer {
 
     /// Escape: the format bar closes first, and only then the window (a popover, the spelling menu or a dialog takes
     /// its own Escape before this). Hiding the bar this way is not remembered: the next composer shows it as "Aa" left it.
-    fn escape(&self) {
+    fn escape(self: &Rc<Self>) {
         if self.format_toggle.is_visible() && self.format_toggle.is_active() {
             self.format_toggle.set_active(false);
             self.body.view().grab_focus();
+        } else if self.window.borrow().is_some() {
+            self.close();
         } else {
-            self.window.close();
+            self.leave();
+        }
+    }
+
+    /// Escape from an inline reply: the draft is saved and stays, and the focus goes to the conversation below it,
+    /// which gives the Mail window its keys back (Go To's Ctrl+K among them).
+    fn leave(self: &Rc<Self>) {
+        self.save();
+        let next = self.root.next_sibling();
+        if !next.is_some_and(|next| next.child_focus(gtk::DirectionType::TabForward)) {
+            self.mail.with_list(crate::message_list::MessageList::focus);
         }
     }
 
@@ -1256,7 +1489,7 @@ impl Composer {
             }
             this.body.view().grab_focus();
         });
-        dialog.present(Some(&self.window));
+        dialog.present(Some(&self.root));
         if text.is_none() {
             words.grab_focus();
         } else {
@@ -1288,7 +1521,7 @@ impl Composer {
                 this.discard_and_close();
             }
         });
-        dialog.present(Some(&self.window));
+        dialog.present(Some(&self.root));
     }
 
     fn discard_and_close(&self) {
@@ -1304,7 +1537,7 @@ impl Composer {
                 }
             });
         }
-        self.window.close();
+        self.close();
     }
 
     /// From: another address of the same account (its signature swapped in), or one of another account (the draft
@@ -1636,6 +1869,15 @@ fn remember_format_bar(shown: bool) {
             let _ = std::fs::create_dir_all(folder);
         }
         let _ = std::fs::write(path, bytes);
+    }
+}
+
+/// Takes `widget` out of whatever holds it: an inline reply leaving its conversation, or popping out.
+fn detach(widget: &gtk::Widget) {
+    let Some(parent) = widget.parent() else { return };
+    match parent.downcast::<gtk::Box>() {
+        Ok(holder) => holder.remove(widget),
+        Err(_) => widget.unparent(),
     }
 }
 

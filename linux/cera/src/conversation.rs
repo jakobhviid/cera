@@ -25,6 +25,10 @@ const NEWEST_FIRST: bool = true;
 /// The pane's content; dropping it lets its views go.
 pub struct ConversationView {
     widget: gtk::Stack,
+    /// The messages' column, where an inline reply goes at the top.
+    column: gtk::Box,
+    /// The messages' local IDs, newest first, once read: what Reply answers.
+    messages: Rc<RefCell<Vec<u64>>>,
 }
 
 /// What the pane was opened on: a row of a place's list, and where it came from.
@@ -62,6 +66,8 @@ impl ConversationView {
         widget.set_visible_child_name("loading");
 
         let bodies: Rc<RefCell<Vec<BodyView>>> = Rc::default();
+        let messages: Rc<RefCell<Vec<u64>>> = Rc::default();
+        let (read_ids, kept_column) = (Rc::clone(&messages), column.clone());
         // A body re-wraps when the column's width changes, so it is measured again.
         {
             let bodies = Rc::clone(&bodies);
@@ -87,10 +93,18 @@ impl ConversationView {
                     if NEWEST_FIRST {
                         messages.reverse();
                     }
-                    let newest = if NEWEST_FIRST { 0 } else { messages.len() - 1 };
+                    // A reply is to a message, never to a draft; and a draft being written inline is shown there alone.
+                    let mut ids: Vec<u64> = messages.iter().filter(|message| !message.draft).map(|message| message.id).collect();
+                    let writing = window.reply_drafts();
+                    messages.retain(|message| !writing.contains(&message.id));
+                    let newest = if NEWEST_FIRST { 0 } else { messages.len().saturating_sub(1) };
                     // Oldest first, the view goes to the first unread (or the newest) at the foot; newest first, the
                     // unread ones are at the top already, and the view starts there.
                     let target = (!NEWEST_FIRST).then(|| messages.iter().position(|message| message.unread).unwrap_or(newest));
+                    if !NEWEST_FIRST {
+                        ids.reverse();
+                    }
+                    read_ids.replace(ids);
                     let mut target_card = None;
                     for (at, message) in messages.into_iter().enumerate() {
                         let open = at == newest || message.unread;
@@ -120,11 +134,30 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget }
+        Self { widget, column: kept_column, messages }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
         &self.widget
+    }
+
+    /// The messages' local IDs, newest first; empty until read.
+    pub fn messages(&self) -> Vec<u64> {
+        self.messages.borrow().clone()
+    }
+
+    /// Puts an inline reply at the top of the conversation, above the newest message (DESIGN.md, "The conversation").
+    pub fn put_reply(&self, reply: &gtk::Widget) {
+        if reply.parent().is_some_and(|parent| parent == *self.column.upcast_ref::<gtk::Widget>()) {
+            return;
+        }
+        if let Some(parent) = reply.parent() {
+            match parent.downcast::<gtk::Box>() {
+                Ok(holder) => holder.remove(reply),
+                Err(_) => reply.unparent(),
+            }
+        }
+        self.column.prepend(reply);
     }
 }
 

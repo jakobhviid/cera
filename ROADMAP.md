@@ -13,9 +13,9 @@ newest message at the top), triage (archive, trash, spam, read, star, delete, se
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
-spelling, drafts saved as one types), recipients as tokens, and sending (Send with Undo Send, Schedule Send).
+spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send) and the inline reply.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, replying from the composer and packaging beyond the Linux
+Mac app, the Calendar and Contacts windows, attachments in the composer and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -25,8 +25,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts are built, below; recipients as tokens built,
-   below; sending built, below): (c) the inline reply at the top of the conversation (Reply, Reply All, Forward);
-   then attachments (DESIGN.md, "The composer"; the core has `drafts`, `composer`, `sending` and attaching already).
+   below; sending and the inline reply built, below): attachments next (DESIGN.md, "The composer"; the core has
+   `drafts`, `composer`, `sending` and attaching already), then Proton's extras (Password, Expiration).
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -471,6 +471,18 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   Checked on the VM with Jane and John: a send and its toasts (Proton held it 20 s, Jane's delay), Undo by Ctrl+Z
   before Proton delivered (never reached John), an offline send that went once back, Schedule Send for tomorrow,
   cancelled by Undo and by Edit…; every test message and draft deleted after.
+- Step 5's inline reply built 2026-12-27 (DESIGN.md, "The conversation" and "The composer"): Reply, Reply All and
+  Forward (the conversation's header bar, its menu, Ctrl+R, Ctrl+Shift+R, Ctrl+Shift+F, Go To's commands on the
+  selection) open the composer's view inline above the newest message, as the SDK's reply draft (the quote a kept
+  block), the fields folded to "To …" and opened by a click or a key, a forward's open at To; Pop Out (Ctrl+D) moves
+  it to a window with everything kept; Escape leaves it with the draft kept and gives the window its keys back; one
+  per conversation, kept while another conversation shows. Checked on the VM with Jane: a reply written, saved,
+  opened from Drafts and sent (quote kept), Reply All popped out, Forward, Delete Draft inline, BackSpace and Ctrl+B
+  in the reply not reaching the Mail window, Go To's Reply.
+- Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
+  the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
+  keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;
+  the Mac.
 - Left of sending: Outbox in the places (queued and failed sends as rows); a send still queued when Cera quits goes
   at the next start without a word (its outcome is heard only by the window that sent it); the notifications seen
   only in code (the VM's session shows them, not checked); Custom… seen only in tests (the lab accounts are free);

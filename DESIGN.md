@@ -349,6 +349,17 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
   Out to a window; a setting, "Reply in a New Window",
   for Mail's habit. A new message always opens in a window.
+- **Reply, built on GNOME (2026-12-27):** Reply (Ctrl+R) heads the header bar as a split button with Reply All
+  (Ctrl+Shift+R) and Forward (Ctrl+Shift+F) on its arrow, and the three lead the menu and Go To's commands with one
+  row selected (not in Drafts or Scheduled). Each opens the composer's view as a card at the top of the conversation,
+  to its newest message that is not a draft, begun as Proton's apps begin one ("Re:" or "Fw:", the quoted original
+  as a kept block, a forward to no one). Its fields fold to one line, "To Anna Berg", with Pop Out (Ctrl+D) at its
+  end; a click on the line, or Return on it, opens them; a forward's start open, at To. Escape (after the format bar)
+  leaves it: the draft is saved and stays, and the focus goes to the conversation below. While the reply has the
+  focus the Mail window's keys that are the text's (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z)
+  are the reply's. One reply per conversation: Reply again goes to it; opening another conversation keeps it, and it
+  is there when its conversation is opened again (its draft not shown a second time as a message). Pop Out moves it
+  to a window of its own with everything kept. Sending or deleting it takes it out of the conversation.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
   Label As, Snooze, the menu); at most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover
   in a tooltip.
@@ -443,6 +454,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
+- **Drafts made by replying** save as one types, as a window's do; a reply with nothing written leaves no draft.
 - **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
   window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
   "Sending…" with Undo for as long as Proton holds the message (its undo-send delay, which Proton's answer to the send

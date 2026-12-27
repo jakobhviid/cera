@@ -142,6 +142,7 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
    the folded menu holding it, in the accent colour; the row saying what the extras mean, quietly tinted. */
 menubutton.cera-from { margin-left: -7px; }
 menubutton.cera-from > button { font-weight: normal; }
+button.cera-summary { font-weight: normal; }
 button.cera-quiet { font-weight: normal; min-height: 24px; min-width: 0; padding: 2px 6px; color: alpha(currentColor, 0.6); }
 button.cera-letter label { font-size: 15px; min-width: 16px; }
 .cera-on { color: @accent_color; }

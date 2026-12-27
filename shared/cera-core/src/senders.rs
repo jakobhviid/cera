@@ -383,6 +383,7 @@ impl OpenAccount {
             starred: false,
             attachments: false,
             size: 0,
+            draft: false,
         };
         let Ok(Some(message)) = self.message_of(&row).await else { return false };
         let address = message.sender.address.as_clear_text_str().to_lowercase();

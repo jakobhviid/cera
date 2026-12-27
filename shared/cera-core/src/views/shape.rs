@@ -146,6 +146,7 @@ mod tests {
             starred: id.is_multiple_of(2),
             attachments: id == 3,
             size,
+            draft: false,
         }
     }
 

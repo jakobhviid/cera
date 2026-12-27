@@ -143,6 +143,11 @@ fn always(_: &Context) -> bool {
     true
 }
 
+/// One conversation or message selected that one can answer: not a draft's or a scheduled message's.
+fn answerable(context: &Context) -> bool {
+    context.selected == 1 && !in_place(context, &[PlaceKind::Drafts, PlaceKind::Scheduled])
+}
+
 fn in_place(context: &Context, kinds: &[PlaceKind]) -> bool {
     context.place.is_some_and(|kind| kinds.contains(&kind))
 }
@@ -230,6 +235,14 @@ pub const COMMANDS: &[Definition] = &[
             some(context) && in_place(context, &[PlaceKind::Trash, PlaceKind::Spam])
         })
     },
+    Definition { aliases: "answer, respond", linux: &["<Control>r"], mac: Some("⌘R"), ..command("reply", "Reply", answerable) },
+    Definition {
+        aliases: "answer all, respond all",
+        linux: &["<Control><Shift>r"],
+        mac: Some("⇧⌘R"),
+        ..command("reply-all", "Reply All", answerable)
+    },
+    Definition { aliases: "fwd, send on", linux: &["<Control><Shift>f"], mac: Some("⇧⌘F"), ..command("forward", "Forward", answerable) },
     Definition { linux: &["<Control>z"], mac: Some("⌘Z"), ..command("undo", "Undo", |context| context.can_undo) },
     Definition { linux: &["<Alt>Down"], mac: Some("⌃⌘↓"), ..command("next-message", "Next Message", always) },
     Definition { linux: &["<Alt>Up"], mac: Some("⌃⌘↑"), ..command("previous-message", "Previous Message", always) },

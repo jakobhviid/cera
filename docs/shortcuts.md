@@ -95,9 +95,9 @@ means no key on purpose.
 | Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message | GNOME verified |
 | New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | Mac verified |
 | Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail | verified |
-| Reply | Ctrl+R | ⌘R | Geary; Mail | verified |
-| Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified |
-| Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | Mac verified |
+| Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27) |
+| Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table) |
+| Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | verified (GNOME on the VM, 2026-12-27) |
 | Archive | Ctrl+E | ⌃⌘A | Mail; Geary's Ctrl+K is Go To and Ctrl+A selects all; E is Gmail's and Superhuman's archive letter | verified (GNOME on the VM, 2026-12-26) |
 | Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |
 | Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row, the place picked most lately, marked Suggested; no ⌃⌘ on GNOME | verified (GNOME on the VM, 2026-12-26) |
@@ -152,7 +152,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Paste as quotation; without formatting | none; Ctrl+Shift+V | ⇧⌘V; ⌥⇧⌘V | Mail; GNOME HIG | verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's | Mac verified |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
-| Pop out an inline reply | Ctrl+D | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified |
+| Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
 | Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
 | In a recipient field: take the highlighted suggestion; make a token of an address typed | Return (a click too); a comma or a semicolon after an address | Return | Go To's rules (DESIGN.md, "What Go To is for, and its rules"); Mail, Geary | GNOME verified (VM, 2026-12-27) |
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
@@ -160,7 +160,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Move between tokens | Left, Right | ←, → | Mail | GNOME unverified |
 | A token's menu (Edit, Copy Address, Remove) | Menu, Shift+F10, a secondary click | a secondary click | GNOME HIG's context menu keys | GNOME verified (VM, 2026-12-27: a secondary click) |
 | Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26) |
-| Leave an inline reply | Escape | Escape | the focus goes to the conversation, draft kept | unverified |
+| Leave an inline reply | Escape (after the format bar) | Escape | the focus goes to the conversation, draft kept | GNOME verified (VM, 2026-12-27) |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |
 
 ### Calendar
@@ -250,7 +250,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Clash found | Resolution |
 |---|---|
 | ⌘K adds a link in any Mac text view (Apple's system list); GNOME's composer takes Ctrl+K for Link… to match | In a rich text body ⌘K and Ctrl+K add a link and Go To's item is disabled; in plain fields (search, To, Subject) they stay Go To. Escape from an inline reply restores Go To |
-| GNOME Mail's Ctrl+B (Label As), Ctrl+U (Read), Ctrl+D (Star), Ctrl+O (Open in Window) against Bold, Underline, Pop Out, Attach in an inline reply | The reply's meaning while it has the focus (Geary does the same); Escape gives the keys back |
+| GNOME Mail's Ctrl+B (Label As), Ctrl+U (Read), Ctrl+D (Star), Ctrl+O (Open in Window), Ctrl+Z (Undo), Delete and BackSpace (Move to Trash) against Bold, Underline, Pop Out, Attach, the text's undo and deleting text in an inline reply | The reply's meaning while it has the focus (Geary does the same): the Mail window's actions on those keys are off while the reply holds the focus, and back as the selection allows once it leaves; Escape gives the keys back (built on GNOME, 2026-12-27) |
 | Geary's Ctrl+I (Show Images) is the HIG's Italic | Not bound; the notice's Load button and Go To |
 | Geary's Ctrl+L (Link…) is the HIG's address key and Cera's list filter | Link… on Ctrl+K, as the Mac |
 | Geary's Ctrl+period and Ctrl+comma (next, previous) are GTK's emoji keys (Ctrl+. and Ctrl+;) in text | Alt+Down and Alt+Up, Vox Nubis's |

@@ -575,6 +575,7 @@ mod tests {
                 starred,
                 attachments: false,
                 size: 0,
+                draft: false,
             },
         }
     }

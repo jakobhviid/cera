@@ -673,6 +673,7 @@ mod tests {
                 starred: false,
                 attachments: false,
                 size: 0,
+                draft: false,
             },
         }
     }

@@ -10,7 +10,8 @@ use adw::prelude::*;
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
-use crate::composer::Composer;
+use crate::composer::{Composer, ReplyKey};
+use cera_core::sending::Reply;
 use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
 use crate::goto::{Before, GoTo, Learned, Level};
@@ -112,7 +113,22 @@ pub struct MailWindow {
     /// The draft selected in Drafts, which Open Draft (Return, a double click, the pane's button) opens in the
     /// composer: its account's place among the open accounts, the account, and its row.
     draft: Rc<RefCell<Option<DraftRow>>>,
+    /// The inline replies being written, one per conversation, kept while another conversation shows so the reply
+    /// is there again when its conversation is opened.
+    replies: Rc<RefCell<Replies>>,
+    /// An inline reply has the focus: the window's keys that are the text's are its (`set_typing`).
+    typing: Rc<Cell<bool>>,
 }
+
+/// The inline replies being written, each with its conversation.
+type Replies = Vec<(ReplyKey, Rc<Composer>)>;
+
+/// The window's actions whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z
+/// and the rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing").
+const TEXT_KEYS: [&str; 15] = [
+    "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
+    "reply-all", "forward", "open-draft",
+];
 
 impl MailWindow {
     /// The window's widget name, by which a test finds it (GTK's inspector, accessibility tools).
@@ -159,6 +175,8 @@ impl MailWindow {
             places: Rc::default(),
             people: Rc::default(),
             draft: Rc::default(),
+            replies: Rc::default(),
+            typing: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -245,6 +263,13 @@ impl MailWindow {
             action.connect_activate(move |_, _| {
                 this.with_list(|list| list.step(forward, unread));
             });
+            self.window.add_action(&action);
+        }
+        for (name, how) in [("reply", Reply::Sender), ("reply-all", Reply::All), ("forward", Reply::Forward)] {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let this = self.clone();
+            action.connect_activate(move |_, _| this.reply(how));
             self.window.add_action(&action);
         }
         let undo = gio::SimpleAction::new("undo", None);
@@ -749,9 +774,18 @@ impl MailWindow {
             self.enable(name, some);
         }
         self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
+        let answerable = rows.len() == 1 && !matches!(self.kind(), Some(Kind::Drafts | Kind::Scheduled));
+        for name in ["reply", "reply-all", "forward"] {
+            self.enable(name, answerable);
+        }
         if let Some(reading) = &*self.reading.borrow() {
             let [read, star, spam] = triage::menu_words(rows, self.kind());
             reading.menu.remove_all();
+            let answer = gio::Menu::new();
+            answer.append(Some("Reply"), Some("win.reply"));
+            answer.append(Some("Reply All"), Some("win.reply-all"));
+            answer.append(Some("Forward"), Some("win.forward"));
+            reading.menu.append_section(None, &answer);
             let marks = gio::Menu::new();
             marks.append(Some(read), Some("win.read"));
             marks.append(Some(star), Some("win.star"));
@@ -770,8 +804,61 @@ impl MailWindow {
     }
 
     fn enable(&self, name: &str, enabled: bool) {
+        let enabled = enabled && !(self.typing.get() && TEXT_KEYS.contains(&name));
         if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(enabled);
+        }
+    }
+
+    /// An inline reply took the focus (`true`) or left it: the keys a text field needs are its meanwhile, the
+    /// window's again after, as the selection allows.
+    pub fn set_typing(&self, typing: bool) {
+        if self.typing.replace(typing) == typing {
+            return;
+        }
+        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        self.triage_follows(&rows);
+        for name in ["undo", "go-to", "filter"] {
+            self.enable(name, true);
+        }
+    }
+
+    /// Keeps `reply`, the inline reply to the conversation `key`.
+    pub fn keep_reply(&self, key: ReplyKey, reply: Rc<Composer>) {
+        let mut replies = self.replies.borrow_mut();
+        replies.retain(|(known, _)| *known != key);
+        replies.push((key, reply));
+    }
+
+    /// The drafts of the inline replies being written, which their conversations do not show again as messages.
+    pub fn reply_drafts(&self) -> Vec<u64> {
+        self.replies.borrow().iter().filter_map(|(_, reply)| reply.draft_id()).collect()
+    }
+
+    /// The conversation `key`'s inline reply is gone (sent, deleted or popped out).
+    pub fn forget_reply(&self, key: ReplyKey) {
+        self.replies.borrow_mut().retain(|(known, _)| *known != key);
+    }
+
+    /// Reply, Reply All, Forward: the conversation shown gets its inline reply at the top, to its newest message; one
+    /// per conversation, so one already begun takes the focus instead.
+    fn reply(&self, how: Reply) {
+        let Some(key) = *self.showing.borrow() else { return };
+        let kept = self.replies.borrow().iter().find(|(known, _)| *known == key).map(|(_, reply)| Rc::clone(reply));
+        let conversation = self.conversation.borrow();
+        let Some(view) = conversation.as_ref() else { return };
+        if let Some(reply) = kept {
+            view.put_reply(reply.widget());
+            reply.present();
+            return;
+        }
+        let Some(&newest) = view.messages().first() else {
+            self.toast("The conversation is still opening");
+            return;
+        };
+        if let Some(reply) = Composer::reply(self, key.0, newest, how, key) {
+            view.put_reply(reply.widget());
+            self.keep_reply(key, reply);
         }
     }
 
@@ -1030,6 +1117,9 @@ impl MailWindow {
         reading.page.set_title(&subject);
         let view = ConversationView::new(self, opening);
         reading.toolbar.set_content(Some(view.widget()));
+        if let Some((_, reply)) = self.replies.borrow().iter().find(|(known, _)| *known == key) {
+            view.put_reply(reply.widget());
+        }
         self.conversation.replace(Some(view));
         if let Some(split) = &*self.split.borrow() {
             split.set_show_content(true);
@@ -1239,8 +1329,20 @@ impl MailWindow {
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
+        // Reply first, with Reply All and Forward on its arrow (DESIGN.md, "The conversation", on GNOME).
+        let answers = gio::Menu::new();
+        answers.append(Some("Reply All"), Some("win.reply-all"));
+        answers.append(Some("Forward"), Some("win.forward"));
+        let reply = adw::SplitButton::builder()
+            .icon_name("mail-reply-sender-symbolic")
+            .tooltip_text("Reply (Ctrl+R)")
+            .dropdown_tooltip("Reply All, Forward")
+            .action_name("win.reply")
+            .menu_model(&answers)
+            .build();
+        reading_header.pack_start(&reply);
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
-        // menu, as are Move to… and Label As…. Reply and Snooze come with the composer and Snooze.
+        // menu, as are Move to… and Label As…; Reply before them. Snooze comes with Snooze.
         for (icon, tip, action) in [
             ("package-x-generic-symbolic", "Archive", "win.archive"),
             ("user-trash-symbolic", "Move to Trash", "win.trash"),

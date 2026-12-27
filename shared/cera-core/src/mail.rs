@@ -49,6 +49,8 @@ pub struct MessageRow {
     pub attachments: bool,
     /// Bytes: a message's, or a conversation's messages' in this place together (Sort by Size).
     pub size: u64,
+    /// A message that is a draft (in a conversation, one being written as a reply); never a conversation.
+    pub draft: bool,
 }
 
 /// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
@@ -378,7 +380,9 @@ fn recipients<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::Me
 }
 
 pub(crate) fn row(message: Message) -> MessageRow {
+    let draft = message.is_draft();
     MessageRow {
+        draft,
         to: recipients([&message.to_list, &message.cc_list, &message.bcc_list]),
         id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
         conversation: false,
@@ -413,5 +417,6 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
         starred: conversation.is_starred,
         attachments: conversation.num_attachments > 0,
         size: conversation.size,
+        draft: false,
     }
 }
