@@ -19,6 +19,7 @@ use mail_stash::orm::Model as _;
 use mail_stash::stash::{StashError, Tether, WriteTx};
 use mail_stash::utils::placeholders_n;
 use mail_stash::{UserDb, params};
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,14 +63,63 @@ pub struct AttachmentCacheMetadata {
     pub size: u64,
 }
 
+/// (Cera, patch 0017.) The folder, in each account's mail cache, of the attachments kept as Proton sent them: the
+/// data packet still encrypted to the account's key (the key packets are in the store), one file per local ID. It is
+/// kept across runs and goes with the account (`MailContext::delete_account` removes `mail_cache_path_for`); the
+/// eviction counts these files. The `attachments` folder beside it holds what is decrypted to a file for one use (a
+/// file opened or saved), and drafts' and PGP/MIME attachments, which have no packet of Proton's to keep; Cera
+/// clears it at each start and stop, so no decrypted file stays beyond a run.
+const KEPT_FOLDER: &str = "kept-attachments";
+
+/// The start of a kept file, before the SHA-256 of the packet and the packet.
+const KEPT_MAGIC: &[u8] = b"cera kept 1\n";
+
+/// Whether the cache's record `path` is a kept (encrypted) file rather than a decrypted one.
+fn is_kept(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|folder| folder == KEPT_FOLDER)
+}
+
+/// The kept file of the encrypted `packet`: the magic, the packet's SHA-256, the packet.
+fn seal(packet: &[u8]) -> Vec<u8> {
+    let mut file = Vec::with_capacity(KEPT_MAGIC.len() + 32 + packet.len());
+    file.extend_from_slice(KEPT_MAGIC);
+    file.extend_from_slice(&Sha256::digest(packet));
+    file.extend_from_slice(packet);
+    file
+}
+
+/// The packet of a kept file, or `None` when the file is not whole: another start, a short file, a changed byte.
+fn unseal(file: &[u8]) -> Option<&[u8]> {
+    let rest = file.strip_prefix(KEPT_MAGIC)?;
+    if rest.len() < 32 {
+        return None;
+    }
+    let (sum, packet) = rest.split_at(32);
+    (Sha256::digest(packet).as_slice() == sum).then_some(packet)
+}
+
+/// Makes `folder` the person's alone (`0700`), as the rest of their data is.
+async fn private_folder(folder: &Path) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(folder).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        tokio::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).await?;
+    }
+    Ok(())
+}
+
 impl Attachment {
-    /// Tries to get where an attachment is stored.
+    /// Tries to get where an attachment is stored, decrypted.
     ///
-    /// a. Try to read it from the cache
+    /// a. Try to read it from the cache: a decrypted file as it is; a kept (encrypted) file decrypted to a file in
+    ///    the account's `attachments` folder, once a run (Cera, patch 0017)
     /// b.
-    ///     - Download it if it can't find it
-    ///     - Save it to disk
-    ///     - Return the path as a String
+    ///     - Download it if it can't find it, or the kept file is broken
+    ///     - Keep it on disk as Proton sent it
+    ///     - Decrypt it to a file and return its path
     pub async fn content_path(
         &self,
         ctx: &MailUserContext,
@@ -78,35 +128,32 @@ impl Attachment {
         if let Some(path) =
             Self::path_from_cache_and_update_metadata_atomic(self.id(), tether).await?
         {
-            return Ok(path);
+            if !is_kept(&path) {
+                return Ok(path);
+            }
+            let (opened, _) = Self::attachment_cache_file_path(ctx, self.id(), &self.filename).await?;
+            if let Ok(true) = fs::try_exists(&opened).await {
+                return Ok(opened);
+            }
+            if let Some(data) = self.open_kept(ctx, &path, tether).await {
+                return Self::write_opened(ctx, opened, data).await;
+            }
         };
 
-        let data = self.fetch_data(ctx, tether).await?;
-
-        // While we were downlaoding, did someone win the race?
-        // If so return it. Else store it.
-        // TODO(orion): Replace this
-        tether
-            .write_tx(async |tx| {
-                if let Some(path) = Self::path_from_cache_and_update_metadata(self.id(), tx).await?
-                {
-                    debug!("Someone else won the race");
-                    return Ok(path);
-                };
-
-                Self::store_in_cache(ctx, &self.filename, self.id(), data, tx).await
-            })
-            .await
+        let data = self.fetch_and_keep(ctx, tether).await?;
+        let (opened, _) = Self::attachment_cache_file_path(ctx, self.id(), &self.filename).await?;
+        Self::write_opened(ctx, opened, data).await
     }
 
     /// Tries to get the actual bytes of an attachment.
     ///
-    /// a. Try to read it from the cache
+    /// a. Try to read it from the cache: a kept (encrypted) file is decrypted into memory, never to a file (Cera,
+    ///    patch 0017)
     /// b.
-    ///     - Download it if it can't find it
-    ///     - Save it to disk
-    ///     - Return the data.
-    /// c. Trigger the [`Self::cleanup_attachment_cache`] background routine
+    ///     - Download it if it can't find it, or the kept file is broken
+    ///     - Keep it on disk as Proton sent it
+    ///     - Return the decrypted data.
+    /// c. Trigger the [`Self::cleanup_cache`] background routine
     #[tracing::instrument(skip_all)]
     pub async fn content_data(
         &self,
@@ -116,29 +163,139 @@ impl Attachment {
         if let Some(path) =
             Self::path_from_cache_and_update_metadata_atomic(self.id(), tether).await?
         {
-            return Ok(fs::read(path).await?);
+            if !is_kept(&path) {
+                return Ok(fs::read(path).await?);
+            }
+            if let Some(data) = self.open_kept(ctx, &path, tether).await {
+                return Ok(data);
+            }
         };
 
-        let data = self.fetch_data(ctx, tether).await?;
+        self.fetch_and_keep(ctx, tether).await
+    }
 
-        // While we were downlaoding, did someone win the race?
-        // If so return it. Else store it.
-        // TODO(orion): Replace this
-        tether
-            .write_tx(async |tx| {
-                if let Some(path) = Self::path_from_cache_and_update_metadata(self.id(), tx).await?
-                {
-                    return Ok(fs::read(path).await?);
-                };
-
-                if let Err(e) =
-                    Self::store_in_cache(ctx, &self.filename, self.id(), data.clone(), tx).await
-                {
-                    error!("Could not save attachment to disk/database, but will continue: {e:?}");
+    /// (Cera, patch 0017.) The kept file at `path` checked and decrypted into memory; `None`, with the file and its
+    /// record removed, when it is not whole or does not decrypt, so the caller fetches it again, once.
+    async fn open_kept(
+        &self,
+        ctx: &MailUserContext,
+        path: &Path,
+        tether: &mut Tether,
+    ) -> Option<Vec<u8>> {
+        let opened = match fs::read(path).await {
+            Ok(file) => match unseal(&file) {
+                Some(packet) => self
+                    .decrypt_content(ctx, &new_pgp_provider(), packet, tether)
+                    .await
+                    .map(|(data, _)| data)
+                    .map_err(|e| format!("it does not decrypt: {e:?}")),
+                None => Err("it is not whole".to_owned()),
+            },
+            Err(e) => Err(format!("it cannot be read: {e}")),
+        };
+        match opened {
+            Ok(data) => Some(data),
+            Err(why) => {
+                warn!("Kept attachment {} is broken, fetching it again: {why}", self.id());
+                let id = self.id();
+                let forgotten: Result<_, StashError> = tether
+                    .write_tx(async |tx| {
+                        tx.execute("DELETE FROM attachment_cache WHERE attachment_id = ?", params![id])
+                            .await
+                    })
+                    .await;
+                if let Err(e) = forgotten {
+                    error!("Could not forget the broken attachment {id}: {e:?}");
                 }
-                Ok(data)
+                if let Err(e) = fs::remove_file(path).await
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    error!("Could not remove the broken attachment {id}: {e:?}");
+                }
+                None
+            }
+        }
+    }
+
+    /// (Cera, patch 0017.) Fetches the attachment from Proton, keeps its encrypted packet on disk and returns it
+    /// decrypted. A packet that does not decrypt is not kept.
+    async fn fetch_and_keep(
+        &self,
+        ctx: &MailUserContext,
+        tether: &mut Tether,
+    ) -> MailContextResult<Vec<u8>> {
+        let packet = self.fetch_encrypted(ctx).await?;
+        let data = self.decrypt_fetched(ctx, &packet, tether).await?;
+        let id = self.id();
+
+        // While we were downloading, did someone win the race? If so keep theirs. Else keep ours.
+        let kept: MailContextResult<()> = tether
+            .write_tx(async |tx| {
+                if Self::path_from_cache_and_update_metadata(id, tx).await?.is_some() {
+                    debug!("Someone else won the race");
+                    return Ok(());
+                };
+                Self::keep_in_cache(ctx, id, &packet, tx).await.map(|_| ())
             })
-            .await
+            .await;
+        if let Err(e) = kept {
+            error!("Could not keep attachment on disk/database, but will continue: {e:?}");
+        }
+        Ok(data)
+    }
+
+    /// (Cera, patch 0017.) Writes `data`, decrypted, to `path` in the account's `attachments` folder, for one use.
+    async fn write_opened(
+        ctx: &MailUserContext,
+        path: PathBuf,
+        data: Vec<u8>,
+    ) -> MailContextResult<PathBuf> {
+        safe_write_async(&path, data).await?;
+        ctx.mail_context()
+            .quarantine_xattr_setter()
+            .set_quarantine_xattr(&path)?;
+        Ok(path)
+    }
+
+    /// (Cera, patch 0017.) Keeps an attachment's `packet` as Proton sent it, encrypted, and records it in the
+    /// attachment_cache table, counted at the kept file's size. Returns its path.
+    #[tracing::instrument(skip(ctx, packet, bond))]
+    pub async fn keep_in_cache(
+        ctx: &MailUserContext,
+        id: LocalAttachmentId,
+        packet: &[u8],
+        bond: &WriteTx<'_>,
+    ) -> MailContextResult<PathBuf> {
+        let (path, path_string) = Self::kept_file_path(ctx, id).await?;
+        let file = seal(packet);
+        let size = file.len();
+        safe_write_async(&path, file).await?;
+        bond.execute(
+            "INSERT OR REPLACE INTO attachment_cache (attachment_id, path, size) VALUES (?, ?, ?)",
+            params![id, path_string, size],
+        )
+        .await?;
+        Self::cleanup_cache(ctx).await;
+        Ok(path)
+    }
+
+    /// (Cera, patch 0017.) Where the attachment `id` is kept encrypted: `{mail cache}/{user ID}/kept-attachments/{id}`.
+    async fn kept_file_path(
+        ctx: &MailUserContext,
+        attachment_id: LocalAttachmentId,
+    ) -> Result<(PathBuf, String), MailContextError> {
+        let folder = ctx
+            .mail_context()
+            .mail_cache_path_for(ctx.user_id())
+            .join(KEPT_FOLDER);
+        private_folder(&folder).await?;
+        let path = folder.join(format!("{attachment_id}"));
+        let path_string = path
+            .clone()
+            .into_os_string()
+            .into_string()
+            .map_err(MailContextError::InvalidUtf8AttachmentPath)?;
+        Ok((path, path_string))
     }
 
     /// Loads the metadata and file path for the given local [`attachment_id`]
@@ -309,7 +466,13 @@ impl Attachment {
         let metadata = tokio::fs::metadata(attachment_path).await?;
         let data_size = metadata.len();
 
-        let (path, path_string) = Self::attachment_cache_file_path(ctx, id, name).await?;
+        // (Cera, patch 0017.) A kept file is copied as it is, still encrypted: an inherited attachment's packet is
+        // the same at Proton under its new key packets, and one that does not decrypt is fetched again once.
+        let (path, path_string) = if is_kept(attachment_path) {
+            Self::kept_file_path(ctx, id).await?
+        } else {
+            Self::attachment_cache_file_path(ctx, id, name).await?
+        };
 
         tokio::fs::copy(attachment_path, &path)
             .await
@@ -345,6 +508,8 @@ impl Attachment {
             .mail_context()
             .mail_cache_path_for(ctx.user_id())
             .join("attachments");
+        // (Cera, patch 0017.) Decrypted files: the person's alone.
+        private_folder(&path).await?;
         path.push(format!("{attachment_id}"));
         tokio::fs::create_dir_all(&path).await?;
         path.push(sanitize_filename(filename));
@@ -365,9 +530,13 @@ impl Attachment {
         ctx: &MailUserContext,
         tether: &Tether,
     ) -> MailContextResult<Vec<u8>> {
-        let attachment_id = self.id();
-        let pgp = new_pgp_provider();
+        let encrypted_content = self.fetch_encrypted(ctx).await?;
+        self.decrypt_fetched(ctx, &encrypted_content, tether).await
+    }
 
+    /// (Cera, patch 0017.) Fetches an attachment's data packet from the API, still encrypted.
+    pub async fn fetch_encrypted(&self, ctx: &MailUserContext) -> MailContextResult<Vec<u8>> {
+        let attachment_id = self.id();
         let remote_attachment_id = match &self.attachment_type {
             AttachmentType::Remote(Some(id)) => id,
             AttachmentType::Remote(None) => {
@@ -386,9 +555,19 @@ impl Attachment {
                     error!("Failed to fetch attachment ({attachment_id:?}) from API: {e:?}");
                     e
                 })?;
+        Ok(encrypted_content.into())
+    }
 
+    /// (Cera, patch 0017.) Decrypts a data packet fetched from the API.
+    async fn decrypt_fetched(
+        &self,
+        ctx: &MailUserContext,
+        encrypted_content: &[u8],
+        tether: &Tether,
+    ) -> MailContextResult<Vec<u8>> {
+        let pgp = new_pgp_provider();
         let (decrypted_content, _verification_result) = self
-            .decrypt_content(ctx, &pgp, encrypted_content.as_ref(), tether)
+            .decrypt_content(ctx, &pgp, encrypted_content, tether)
             .await
             // There is not much we can do at this point, and we need to convert from a
             // MailboxError
@@ -1250,6 +1429,24 @@ mod test {
     fn comprehensive_priority_test() {
         // Test with unlimited bytes to delete to see full priority order
         insta::assert_snapshot!(test_order(comprehensive()));
+    }
+
+    /// (Cera, patch 0017.) A kept file opens only whole: a short, cut or changed file is fetched again.
+    #[test]
+    fn a_kept_file_opens_only_whole() {
+        let packet = b"an encrypted packet".to_vec();
+        let file = seal(&packet);
+        assert_eq!(unseal(&file), Some(packet.as_slice()));
+        assert_eq!(unseal(&file[..file.len() - 1]), None, "cut short");
+        assert_eq!(unseal(&file[..KEPT_MAGIC.len() + 10]), None, "cut in its sum");
+        assert_eq!(unseal(&[]), None, "empty");
+        let mut changed = file.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert_eq!(unseal(&changed), None, "a byte changed");
+        assert_eq!(unseal(&packet), None, "a decrypted file of an older run");
+        assert!(is_kept(Path::new("/c/mail/u/kept-attachments/7")));
+        assert!(!is_kept(Path::new("/c/mail/u/attachments/7/kept-attachments")));
+        assert!(!is_kept(Path::new("/c/mail/u/attachments/7/a.png")));
     }
 
     #[test]

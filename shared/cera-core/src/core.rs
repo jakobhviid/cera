@@ -26,7 +26,8 @@ use crate::keyring::{ForSdk, Keyring};
 use crate::sign_in::{DeviceCode, Kept, SignIn, SignInError};
 use crate::stores;
 
-/// How far the SDK's cache may grow, in bytes, before it evicts.
+/// How far each account's attachment cache may grow, in bytes, before the SDK evicts: counted on the files kept
+/// encrypted as Proton sent them (`third_party/patches/0017`), never a draft's or the outbox's.
 const CACHE_SIZE: u64 = 512 << 20;
 
 /// How often each account's event loop asks Proton for changes while Cera is in use (ARCHITECTURE.md, "Notifications
@@ -196,8 +197,9 @@ fn remove_named(folder: &Path, user_id: &str) {
 }
 
 /// Removes the attachments the SDK decrypted to files for opening, each account's (`mail/{user ID}/attachments`,
-/// `third_party/patches/0016`) and the shared folder older builds used (`mail/attachments`); the SDK fetches one again
-/// when it finds its file gone (`AttachmentCache::path_from_cache_and_update_metadata`).
+/// `third_party/patches/0016`) and the shared folder older builds used (`mail/attachments`). What Proton sent is kept,
+/// still encrypted, beside it (`mail/{user ID}/kept-attachments`, `third_party/patches/0017`) and stays: an opened file
+/// is decrypted from it again, and an inline picture is decrypted into memory only.
 fn clear_attachments(cache: &Path) {
     let mail = cache.join("mail");
     let mut folders = vec![mail.join("attachments")];
@@ -259,7 +261,7 @@ impl Core {
                 }
             }
         }
-        // Opened attachments are decrypted files: kept only while Cera runs.
+        // Opened attachments are decrypted files: kept only while Cera runs (their encrypted copies stay).
         clear_attachments(&paths.cache);
         let env_id = match server {
             Server::Proton => EnvId::new_prod(),

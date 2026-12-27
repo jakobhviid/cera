@@ -42,7 +42,6 @@ use proton_crypto_account::proton_crypto::new_pgp_provider;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Arc;
-use tokio::fs;
 use tokio::task::JoinHandle;
 use tracing::{Instrument as _, debug, trace, warn};
 
@@ -587,19 +586,21 @@ impl DecryptedMessageBody {
 
             let mut tether = ctx.user_stash().connection();
 
-            let ics = Attachment::get_attachment(ctx, invite, &mut tether)
+            // (Cera, patch 0017.) Read into memory, not decrypted to a file: the invitation is kept encrypted.
+            let ics = Attachment::sync(ctx, invite, &mut tether)
                 .await
                 .map_err(|err| {
                     warn!(?err, "Couldn't get the RSVP attachment");
                     err
+                })?
+                .content_data(ctx, &mut tether)
+                .await
+                .map_err(|err| {
+                    warn!(?err, "Couldn't read the RSVP attachment");
+                    err
                 })?;
 
             drop(tether);
-
-            let ics = fs::read(&ics.data_path).await.map_err(|err| {
-                warn!(?err, "Couldn't read the RSVP attachment");
-                err
-            })?;
 
             match cal::RsvpEventId::from_invite(&ics) {
                 Ok(id) => {

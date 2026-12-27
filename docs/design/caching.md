@@ -27,7 +27,7 @@ at rest and goes with the account.
 |---|---|---|---|---|
 | Mail metadata (messages, conversations, labels, counts) | SDK's tables | each page as a list scrolls (`mail_scroller`) | the mail event loop: changed IDs fetched by ID, counts after each change | never by age or size; only a Delete event, a self-destructing message's expiry, tombstones after a day |
 | Mail bodies | SDK's `raw_message_body`, decrypted inside the encrypted store | on opening; **prefetched** for every row of a list's first page from Proton and for each message a Create event brings (`prefetch_message`, one at a time, lowest priority; patch 0010: one fetch per body) | an Update event deletes the body, fetched again when next opened or prefetched | never |
-| Attachments | SDK's `attachment_cache`, decrypted files under `cache/mail/attachments` | on opening; inline pictures with a conversation's prefetch | by ID, never stale | SDK's score eviction above 512 MiB (`core.rs`, `CACHE_SIZE`); Cera clears the folder at each start and stop, since no decrypted file stays beyond a run (ARCHITECTURE.md, "Signing in"), so every picture is fetched again after each restart: about 15 requests per newsletter per account on each start. Each account has its own folder since patch 0016 (R13, `review-mail-robustness.md`) |
+| Attachments | SDK's `attachment_cache`, **step 2 (built):** as Proton sent them, still encrypted, under `cache/mail/{user ID}/kept-attachments` (patch 0017), decrypted on each read; a file opened or saved decrypted to `cache/mail/{user ID}/attachments` for that use | on opening; inline pictures with a conversation's prefetch; a file kept from an earlier run never again | by ID, never stale | SDK's score eviction above 512 MiB an account (`core.rs`, `CACHE_SIZE`), on the kept files, never a draft's or the outbox's; Cera clears the decrypted folder at each start and stop (ARCHITECTURE.md, "Signing in"); the kept folder goes with the account |
 | Calendar events | Cera's tables beside the SDK's, sealed as Proton keeps them | by range as a view reads it; the mini month's six weeks and the invitations' half year filled 10 s after start (`warm_calendar`) | each calendar's change log (`calendar::Follower`, at the mail loop's pace while shown, every 5 minutes otherwise) | never |
 | Contacts list (names, addresses, groups) | SDK's `contacts`, `contact_emails` | all of it once, at the account's first opening (pages of 1000) | the contacts event loop: a changed contact fetched whole | a Refresh from Proton replaces it all |
 | Contact cards | SDK's `contact_cards`, as Proton sends them (signed or encrypted), opened on each read | **step 1:** every card, at start-up, paced; before it, only on opening a card | the contacts event loop: a Create or Update event fetches the contact whole, cards included (`ContactEventSourceV6::fetch_event_data`) | a Refresh from Proton empties them all; the next start fills them again |
@@ -54,7 +54,7 @@ metered. It keeps the contact list and addresses across reloads, and fetches a c
 |---|---|---|---|---|
 | Mail metadata | as now | as now (a list's pages); content search walks the rest when on | the event loop, as now | as now (small) |
 | Mail bodies | as now | on opening, and the SDK's prefetch as now: the first page of a list and each new message, which is the newest mail "a little ahead"; the whole mailbox only with content search on | an Update event drops the body, as now | step 6: kept bodies above a cap (2 GB an account) dropped oldest message first, never a draft's or an outbox's; they are fetched again on opening |
-| Attachments | **step 2:** kept on disk still encrypted, as Proton sent them, in the account's own folder, and decrypted on each read; no decrypted file stays beyond a run, as now | on opening, and inline pictures with a conversation's prefetch, as now; a file kept from an earlier run is never fetched again | by ID: a file's content never changes, so nothing to refresh | the SDK's score eviction, applied to the encrypted files, under a limit per account (512 MiB, as `CACHE_SIZE` now); gone with the account |
+| Attachments | **step 2 (built):** kept on disk still encrypted, as Proton sent them, in the account's own folder, and decrypted on each read; no decrypted file stays beyond a run, as now | on opening, and inline pictures with a conversation's prefetch, as now; a file kept from an earlier run is never fetched again | by ID: a file's content never changes, so nothing to refresh | the SDK's score eviction, applied to the encrypted files, under a limit per account (512 MiB, as `CACHE_SIZE` now); gone with the account |
 | Calendar | as now | step 3: the warm fill widened to three months back and twelve ahead for the shown calendars, paced, the days the store lacks only | the change log, as now | never (events are small) |
 | Contacts list | as now | as now | as now | as now |
 | Contact cards | every card | **step 1 (built):** the cards the store lacks, 30 s after start, by Proton's export pages of fifty (`contacts/v4/contacts/export`), or each by itself when fewer are missing than the pages would ask | the event loop, as now, at no extra request | only by Proton's Refresh, and filled again at the next start |
@@ -80,16 +80,22 @@ fetch for its fill and its progress (step 5), and the body cap (step 6).
 
 ## Attachments kept encrypted (step 2)
 
-Proposed by the agent fixing attachments (patch 0016, fix/mail-selection-and-pictures) and agreed by the
-coordinator, 2026-12-27. Today a picture in a newsletter is fetched again at every start, because Cera deletes the
+Built 2026-12-27 as patch 0017 (ARCHITECTURE.md, "Signing in" and "Using the SDK"). Proposed by the agent fixing
+attachments (patch 0016, fix/mail-selection-and-pictures) and agreed by the coordinator, 2026-12-27. Today a picture in a newsletter is fetched again at every start, because Cera deletes the
 decrypted files when it closes. Instead, the cache keeps each attachment as Proton sent it (its encrypted data
 packet, with the key packet the message holds in the store) in the account's own folder, and decrypts it into memory
 on each read: an inline picture is served to the body view from memory, a file the person opens or saves is
 decrypted to a file in a private folder for that use only, and that folder is cleared as now. The rule holds (no
 decrypted file stays beyond a run) and a restart asks Proton nothing for what was seen before. The limit and its
 eviction are the SDK's (`attachment_cache`, by size, age, hits and starred, never a draft's or the outbox's), counted
-on the encrypted files, 512 MiB an account. Likely an SDK patch beside 0016 (`attachment_cache.rs`, `store_in_cache`
-and `content_path`), recorded in `third_party/README.md`.
+on the encrypted files, 512 MiB an account.
+
+As built (patch 0017, `attachment_cache.rs`): each kept file, `{mail cache}/{user ID}/kept-attachments/{local ID}`,
+is a magic line, the SHA-256 of Proton's packet and the packet; read back, a file that fails the check or does not
+decrypt is removed and fetched again once, never shown broken. `content_data` (an inline picture, an invitation, a
+forward's files, a draft's upload) decrypts into memory; `content_path` (a file opened or saved) decrypts to the
+account's `attachments` folder, `0700`, cleared as before. A draft's own files and a PGP/MIME message's files have
+no packet of Proton's to keep, so they stay decrypted in that folder for the run, as before.
 
 ## The refresh indicator (step 4)
 
@@ -130,5 +136,6 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
 ## Flatpak impact
 
 None for any step: every request is Proton's through the sandbox's network, everything kept is in the account's
-store under the app's own data folder, and the metered state comes from GIO's network monitor, which reads the
-network portal inside a sandbox.
+store under the app's own data folder (step 2's attachments in the app's own cache folder, which a sandbox gives it
+as its own), and the metered state comes from GIO's network monitor, which reads the network portal inside a
+sandbox. A file opened from the decrypted folder reaches another app through the OpenURI portal, as now.

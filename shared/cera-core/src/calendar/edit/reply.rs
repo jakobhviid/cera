@@ -76,11 +76,11 @@ impl OpenAccount {
         else {
             return Ok(None);
         };
-        let path = {
+        // Into memory: the file is kept encrypted (`third_party/patches/0017`).
+        let ics = {
             let mut tether = context.user_stash().connection();
-            Attachment::get_attachment(context, attachment, &mut tether).await.map_err(sdk)?.data_path
+            Attachment::sync(context, attachment, &mut tether).await.map_err(sdk)?.content_data(context, &mut tether).await.map_err(sdk)?
         };
-        let ics = tokio::fs::read(&path).await.map_err(sdk)?;
         let Some(read) = read_reply(&ics, sender.as_clear_text_str()) else {
             return Ok(None);
         };

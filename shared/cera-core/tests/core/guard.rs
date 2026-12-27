@@ -63,9 +63,10 @@ const MESSAGE_OPENED: Budget = Budget { first: 1, again: 0 };
 /// A body's three inline pictures asked for, as a window asks for each: one request each, the first time. Asked again
 /// in the same run, nothing: the SDK keeps each picture in its attachment cache, a folder of the account's own.
 const PICTURES_SHOWN: Budget = Budget { first: 3, again: 0 };
-/// The same pictures after Cera was closed and started again with the same store: Cera keeps no decrypted file beyond
-/// a run (`cera_core::core`, ARCHITECTURE.md, "Signing in"), so each is fetched once more, and no more than once.
-const PICTURES_SHOWN_AFTER_A_RESTART: Budget = Budget { first: 3, again: 0 };
+/// The same pictures after Cera was closed and started again with the same store: nothing. Each is kept as Proton sent
+/// it, still encrypted, and decrypted into memory on each read (`third_party/patches/0017`); Cera keeps no decrypted
+/// file beyond a run (ARCHITECTURE.md, "Signing in").
+const PICTURES_SHOWN_AFTER_A_RESTART: Budget = Budget { first: 0, again: 0 };
 /// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
 const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// The inbox listed in conversation mode: three pages of ten conversations, each conversation and its focused body,
@@ -1527,13 +1528,13 @@ async fn a_bodys_inline_pictures_are_fetched_once() {
     let again = settled_count(&fake).await - opened;
     within("a body's pictures shown", &PICTURES_SHOWN, picture_requests(&fake).await, again);
     // Each account's files are in its own folder (`third_party/patches/0016`): two accounts' local IDs and file names
-    // are alike, so a folder for all of them let one account's picture stand for another's.
-    let kept = fake.folder().join("cache").join("mail").join(TEST_USER_ID).join("attachments");
-    assert_eq!(std::fs::read_dir(&kept).expect("the account's own folder").count(), 3, "{}", kept.display());
+    // are alike, so a folder for all of them let one account's picture stand for another's. They are kept there as
+    // Proton sent them (`third_party/patches/0017`).
+    assert_eq!(kept_files(&fake).len(), 3, "each picture kept");
     assert!(!fake.folder().join("cache").join("mail").join("attachments").exists(), "no folder for every account");
 
-    // The same body after a restart on the same store: the body is stored, so it asks nothing; the decrypted pictures
-    // were cleared with the run, so they are fetched again, once each (the maintainer decides if they should not be).
+    // The same body after a restart on the same store: the body is stored and the pictures are kept, encrypted, so
+    // Proton is asked nothing.
     let (_core, account) = fake.restart(core).await;
     let started = picture_requests(&fake).await;
     let restarted = settled_count(&fake).await;
@@ -1543,6 +1544,110 @@ async fn a_bodys_inline_pictures_are_fetched_once() {
     let asked_again = settled_count(&fake).await - restarted;
     within("a body's pictures shown after a restart", &PICTURES_SHOWN_AFTER_A_RESTART, after, asked_again - after);
     assert_eq!(asked_again, after, "only the pictures are asked for: the body is in the store");
+}
+
+/// The account's kept attachments, as Proton sent them (`third_party/patches/0017`).
+fn kept_files(fake: &FakeProton) -> Vec<std::path::PathBuf> {
+    let kept = fake.folder().join("cache").join("mail").join(TEST_USER_ID).join("kept-attachments");
+    let mut files: Vec<_> = std::fs::read_dir(&kept).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    files.sort();
+    files
+}
+
+/// The files under the core's folders whose bytes are a decrypted picture's (the fixtures' pictures decrypt to
+/// `attachment`), or which hold one.
+fn decrypted_pictures(fake: &FakeProton) -> Vec<std::path::PathBuf> {
+    fn walk(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if std::fs::read(&path).is_ok_and(|bytes| bytes == b"attachment") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(fake.folder(), &mut found);
+    for kept in kept_files(fake) {
+        if std::fs::read(&kept).expect("a kept file").windows(10).any(|window| window == b"attachment") {
+            found.push(kept);
+        }
+    }
+    found
+}
+
+/// An inline picture is decrypted into memory only: no decrypted picture is on disk while Cera runs or after it, and
+/// the account's folder of decrypted files is not even made. A file the person opens is decrypted to that folder,
+/// the person's alone, and cleared when Cera closes; its encrypted copy stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_decrypted_picture_is_on_disk_after_a_run() {
+    let fake = inbox_with_inline_pictures().await;
+    let (core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    pictures_shown(&account, id).await;
+    settled_count(&fake).await;
+    let opened = fake.folder().join("cache").join("mail").join(TEST_USER_ID).join("attachments");
+    assert_eq!(decrypted_pictures(&fake), Vec::<std::path::PathBuf>::new(), "while it runs");
+    assert!(!opened.exists(), "nothing decrypted to a file for a picture");
+    assert_eq!(kept_files(&fake).len(), 3, "each picture kept encrypted");
+    drop(account);
+    let (core, account) = fake.restart(core).await;
+    assert_eq!(decrypted_pictures(&fake), Vec::<std::path::PathBuf>::new(), "after a run");
+
+    // A file opened (or saved) is decrypted to a file, in a folder that is the person's alone, from the kept copy.
+    let before = picture_requests(&fake).await;
+    let file = account.message_files(id).await.expect("the files")[0].id;
+    let path = account.message_file(file).await.expect("the file opened");
+    assert_eq!(std::fs::read(&path).expect("the opened file"), b"attachment");
+    assert!(path.starts_with(&opened), "{}", path.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&opened).expect("the folder").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the folder of decrypted files is the person's alone");
+    }
+    assert_eq!(picture_requests(&fake).await, before, "opened from the kept copy");
+    drop(account);
+    drop(core);
+    assert!(!opened.exists(), "the opened file is cleared when Cera closes");
+    assert_eq!(decrypted_pictures(&fake), Vec::<std::path::PathBuf>::new(), "after the run");
+    assert_eq!(kept_files(&fake).len(), 3, "the encrypted copies stay");
+}
+
+/// A kept file that is no longer whole (cut short, or a byte changed on disk) is never shown broken: it fails its
+/// check, and the picture is fetched again, once, and kept again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_kept_picture_is_fetched_again_once() {
+    let fake = inbox_with_inline_pictures().await;
+    let (core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    pictures_shown(&account, id).await;
+    settled_count(&fake).await;
+
+    let kept = kept_files(&fake);
+    assert_eq!(kept.len(), 3, "each picture kept");
+    let whole = std::fs::read(&kept[0]).expect("a kept file");
+    std::fs::write(&kept[0], &whole[..whole.len() - 7]).expect("cut short");
+    let mut changed = std::fs::read(&kept[1]).expect("a kept file");
+    let last = changed.len() - 1;
+    changed[last] ^= 0x20;
+    std::fs::write(&kept[1], &changed).expect("a byte changed");
+
+    let (core, account) = fake.restart(core).await;
+    let before = picture_requests(&fake).await;
+    pictures_shown(&account, id).await;
+    settled_count(&fake).await;
+    assert_eq!(picture_requests(&fake).await - before, 2, "the two broken pictures fetched again, once each");
+    assert_eq!(std::fs::read(&kept[0]).expect("kept again"), whole, "kept again whole");
+
+    let (_core, account) = fake.restart(core).await;
+    let before = picture_requests(&fake).await;
+    pictures_shown(&account, id).await;
+    settled_count(&fake).await;
+    assert_eq!(picture_requests(&fake).await, before, "kept again, so not fetched again");
 }
 
 /// The contacts' cards are filled once in pages, then the Contacts window's look and every card opened ask Proton

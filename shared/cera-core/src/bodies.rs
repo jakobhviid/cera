@@ -126,8 +126,9 @@ impl OpenAccount {
             .collect())
     }
 
-    /// The file `file` of a message ([`MessageFile::id`]), decrypted into the SDK's private cache (fetched from
-    /// Proton once): where it is.
+    /// The file `file` of a message ([`MessageFile::id`]) decrypted to a file for opening or saving, in the account's
+    /// private folder that is cleared at each start and stop: where it is. Proton is asked for it once; it is kept
+    /// encrypted across runs (`third_party/patches/0017`).
     pub async fn message_file(&self, file: u64) -> Result<std::path::PathBuf, MailError> {
         let context = self.context();
         let mut tether = context.user_stash().connection();

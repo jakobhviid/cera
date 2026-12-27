@@ -158,7 +158,23 @@ async fn external_attachment_file_removal_from_cache_triggers_download() {
         "attachments should be equal"
     );
 
-    // if the attachment is no longer in disk we re-download it
+    // (Cera, patch 0017.) The decrypted file gone, it is decrypted again from the kept copy, without a download.
+    fs::remove_file(&decryption_result.data_path).unwrap();
+    let decryption_result = Attachment::get_attachment(&user_ctx, attachment_local_id, &mut tether)
+        .await
+        .expect("decryption should not fail");
+    assert_eq!(
+        fs::read(&decryption_result.data_path).unwrap(),
+        testdata_expected_attachment_decrypted(),
+        "attachments should be equal"
+    );
+
+    // if the attachment is no longer in disk we re-download it: the kept copy and the decrypted file both gone
+    let kept = user_ctx
+        .mail_context()
+        .mail_cache_path_for(user_ctx.user_id())
+        .join("kept-attachments");
+    fs::remove_dir_all(&kept).unwrap();
     fs::remove_file(&decryption_result.data_path).unwrap();
 
     let decryption_result = Attachment::get_attachment(&user_ctx, attachment_local_id, &mut tether)

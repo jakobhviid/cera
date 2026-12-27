@@ -135,12 +135,12 @@ impl OpenAccount {
         let sizes: Vec<u64> = body.metadata.attachments.iter().map(|file| file.size).collect();
         crate::drafts::room_for(&[], &[(name.clone(), eml_estimate(body.body.len(), &sizes))]).map_err(MailError::Attach)?;
 
-        // Its files, decrypted, each fetched once.
+        // Its files, decrypted into memory, each fetched once and kept encrypted (`third_party/patches/0017`).
         let mut files = Vec::new();
         for file in &body.metadata.attachments {
             let Some(local) = file.local_id else { continue };
-            let found = Attachment::get_attachment(context, local, &mut tether).await.map_err(sdk)?;
-            let data = tokio::fs::read(&found.data_path).await.map_err(|error| MailError::Sdk(format!("{}: {error}", file.filename)))?;
+            let found = Attachment::sync(context, local, &mut tether).await.map_err(sdk)?;
+            let data = found.content_data(context, &mut tether).await.map_err(|error| MailError::Sdk(format!("{}: {error}", file.filename)))?;
             files.push((file.clone(), data));
         }
         let mut builder = InboxMimeBuilder::new();

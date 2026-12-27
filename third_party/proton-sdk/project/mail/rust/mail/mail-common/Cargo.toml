@@ -78,6 +78,8 @@ mail-common-derive = { workspace = true }
 mail-mailto = { workspace = true }
 mail-event-service = { workspace = true }
 regex = { workspace = true }
+# (Cera, patch 0017.) The check of a kept attachment's file.
+sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_with = { workspace = true }
