@@ -94,17 +94,21 @@ The maintainer's direction of 2026-12-27, decided in `docs/design/caching.md`. B
 kept on this computer (ARCHITECTURE.md, "Contacts"); checked on the fake Proton and the export's answer against lab
 account A, not yet on the VM (both lab accounts held every card already, so the fill there asked nothing). Left, in
 this order, each with its request-budget test in `tests/core/guard.rs`:
-2. **The calendar's year around today:** the warm fill widened to three months back and twelve ahead for the shown
+2. **Attachments kept encrypted across runs** (docs/design/caching.md, step 2): each file as Proton sent it, in the
+   account's own folder (patch 0016), decrypted on each read, under the SDK's eviction at 512 MiB an account; no
+   decrypted file beyond a run, as now. A restart then asks nothing for a picture seen before (today about 15 requests
+   per newsletter per account at each start). Budget: none after a restart for a file kept.
+3. **The calendar's year around today:** the warm fill widened to three months back and twelve ahead for the shown
    calendars, paced, the days the store lacks only (32 requests a calendar at most, none again), so Calendar search
    and Go To's events reach it. Waits for the maintainer's word (below, "To decide").
-3. **The refresh indicator:** a spinner in the pane's header, "Updating…", when what is shown is being asked afresh
+4. **The refresh indicator:** a spinner in the pane's header, "Updating…", when what is shown is being asked afresh
    and the answer takes more than a second; never for a background fill.
-4. **Content search, turned on by the person** per account in Preferences, Privacy and Security: the SDK's
+5. **Content search, turned on by the person** per account in Preferences, Privacy and Security: the SDK's
    `mail-search` given its `historic_indexing_provider`, an SDK patch so its fill fetches bodies twenty to a request
    (`POST mail/v4/messages/batch`) one at a time at the fill's pace, its progress with Pause, and the search field
    listing content matches. To check first: that the SDK's message types read the batch answer, and the index's size
    on disk for 10,000 messages.
-5. **A cap on kept bodies** (2 GB an account, oldest message first, never a draft's or the outbox's), only once the
+6. **A cap on kept bodies** (2 GB an account, oldest message first, never a draft's or the outbox's), only once the
    stores are measured on real use to need it.
 Also left for step 1: a fill when an account is added while Cera runs (today, the next start), and Preferences
 showing how many cards are kept, if wanted.
@@ -970,7 +974,7 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - **Caching (docs/design/caching.md), three answers.** (1) The contacts' fill uses Proton's export
   (`contacts/v4/contacts/export`, fifty cards a request), which the web app calls only when the person exports:
   fifty times fewer requests than opening each card, so chosen over one request per contact (built; to confirm).
-  (2) Step 2 widens the calendar's start-up fill from the mini month's six weeks to fifteen months (32 requests a
+  (2) Step 3 widens the calendar's start-up fill from the mini month's six weeks to fifteen months (32 requests a
   calendar at most, once): "the weeks around today" read widely; recommended, as a smaller step than "Searching every
   week of the calendar" below. (3) Content search fetches the whole mailbox once, only for an account whose person
   turns it on, as Proton's web app does; recommended, at 30 requests a minute.

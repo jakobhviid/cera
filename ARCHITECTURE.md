@@ -699,7 +699,7 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   SDK").
 - **Search** is Proton's on the server (subjects, senders and recipients, with the tokens as Proton's own fields:
   sender, attachments, dates), over every mailbox or in the place the list showed; the SDK's local search over bodies
-  is an opt-in setting, since it keeps an index on disk (not built; docs/design/caching.md, step 4). The search field's suggestions and when Proton is
+  is an opt-in setting, since it keeps an index on disk (not built; docs/design/caching.md, step 5). The search field's suggestions and when Proton is
   asked are under "Commands, Go To and typed times".
 - **To Me** (the list's filter) keeps mail where one of the account's own addresses is in To or Cc, a conversation
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store

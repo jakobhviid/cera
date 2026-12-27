@@ -27,7 +27,7 @@ at rest and goes with the account.
 |---|---|---|---|---|
 | Mail metadata (messages, conversations, labels, counts) | SDK's tables | each page as a list scrolls (`mail_scroller`) | the mail event loop: changed IDs fetched by ID, counts after each change | never by age or size; only a Delete event, a self-destructing message's expiry, tombstones after a day |
 | Mail bodies | SDK's `raw_message_body`, decrypted inside the encrypted store | on opening; **prefetched** for every row of a list's first page from Proton and for each message a Create event brings (`prefetch_message`, one at a time, lowest priority; patch 0010: one fetch per body) | an Update event deletes the body, fetched again when next opened or prefetched | never |
-| Attachments | SDK's `attachment_cache`, decrypted files under `cache/mail/attachments` | on opening; inline pictures with a conversation's prefetch | by ID, never stale | SDK's score eviction above 512 MiB (`core.rs`, `CACHE_SIZE`); Cera clears the folder at each start and stop. Being reworked (R13, `review-mail-robustness.md`): not touched here |
+| Attachments | SDK's `attachment_cache`, decrypted files under `cache/mail/attachments` | on opening; inline pictures with a conversation's prefetch | by ID, never stale | SDK's score eviction above 512 MiB (`core.rs`, `CACHE_SIZE`); Cera clears the folder at each start and stop, since no decrypted file stays beyond a run (ARCHITECTURE.md, "Signing in"), so every picture is fetched again after each restart: about 15 requests per newsletter per account on each start. Each account has its own folder since patch 0016 (R13, `review-mail-robustness.md`) |
 | Calendar events | Cera's tables beside the SDK's, sealed as Proton keeps them | by range as a view reads it; the mini month's six weeks and the invitations' half year filled 10 s after start (`warm_calendar`) | each calendar's change log (`calendar::Follower`, at the mail loop's pace while shown, every 5 minutes otherwise) | never |
 | Contacts list (names, addresses, groups) | SDK's `contacts`, `contact_emails` | all of it once, at the account's first opening (pages of 1000) | the contacts event loop: a changed contact fetched whole | a Refresh from Proton replaces it all |
 | Contact cards | SDK's `contact_cards`, as Proton sends them (signed or encrypted), opened on each read | **step 1:** every card, at start-up, paced; before it, only on opening a card | the contacts event loop: a Create or Update event fetches the contact whole, cards included (`ContactEventSourceV6::fetch_event_data`) | a Refresh from Proton empties them all; the next start fills them again |
@@ -53,16 +53,16 @@ metered. It keeps the contact list and addresses across reloads, and fetches a c
 | Kind | Cached | Fetched | Fresh | Pruned |
 |---|---|---|---|---|
 | Mail metadata | as now | as now (a list's pages); content search walks the rest when on | the event loop, as now | as now (small) |
-| Mail bodies | as now | on opening, and the SDK's prefetch as now: the first page of a list and each new message, which is the newest mail "a little ahead"; the whole mailbox only with content search on | an Update event drops the body, as now | step 5: kept bodies above a cap (2 GB an account) dropped oldest message first, never a draft's or an outbox's; they are fetched again on opening |
-| Attachments | as now | on opening only | as now | as now (R13 decides the rest) |
-| Calendar | as now | step 2: the warm fill widened to three months back and twelve ahead for the shown calendars, paced, the days the store lacks only | the change log, as now | never (events are small) |
+| Mail bodies | as now | on opening, and the SDK's prefetch as now: the first page of a list and each new message, which is the newest mail "a little ahead"; the whole mailbox only with content search on | an Update event drops the body, as now | step 6: kept bodies above a cap (2 GB an account) dropped oldest message first, never a draft's or an outbox's; they are fetched again on opening |
+| Attachments | **step 2:** kept on disk still encrypted, as Proton sent them, in the account's own folder, and decrypted on each read; no decrypted file stays beyond a run, as now | on opening, and inline pictures with a conversation's prefetch, as now; a file kept from an earlier run is never fetched again | by ID: a file's content never changes, so nothing to refresh | the SDK's score eviction, applied to the encrypted files, under a limit per account (512 MiB, as `CACHE_SIZE` now); gone with the account |
+| Calendar | as now | step 3: the warm fill widened to three months back and twelve ahead for the shown calendars, paced, the days the store lacks only | the change log, as now | never (events are small) |
 | Contacts list | as now | as now | as now | as now |
 | Contact cards | every card | **step 1 (built):** the cards the store lacks, 30 s after start, by Proton's export pages of fifty (`contacts/v4/contacts/export`), or each by itself when fewer are missing than the pages would ask | the event loop, as now, at no extra request | only by Proton's Refresh, and filled again at the next start |
 
 **Reused as-is:** the SDK's stores, its prefetch, its event loops (mail, contacts), the calendar warm fill and change
-log, the request guard, and, for step 4, `mail-search` and its hybrid search. **Cera adds:** the contacts' fill
-(step 1), a wider calendar fill (step 2), the refresh indicator (step 3), the content-search switch, a paced body
-fetch for its fill and its progress (step 4), and the body cap (step 5).
+log, the request guard, and, for step 5, `mail-search` and its hybrid search. **Cera adds:** the contacts' fill
+(step 1), attachments kept encrypted across runs (step 2), a wider calendar fill (step 3), the refresh indicator (step 4), the content-search switch, a paced body
+fetch for its fill and its progress (step 5), and the body cap (step 6).
 
 ## Pacing every background fill
 
@@ -78,7 +78,28 @@ fetch for its fill and its progress (step 4), and the body cap (step 5).
   written is kept, and the next start (content search: the network coming back, then once after the guard's stop has
   passed) goes on from there, asking only for what is still missing.
 
-## Content search (step 4)
+## Attachments kept encrypted (step 2)
+
+Proposed by the agent fixing attachments (patch 0016, fix/mail-selection-and-pictures) and agreed by the
+coordinator, 2026-12-27. Today a picture in a newsletter is fetched again at every start, because Cera deletes the
+decrypted files when it closes. Instead, the cache keeps each attachment as Proton sent it (its encrypted data
+packet, with the key packet the message holds in the store) in the account's own folder, and decrypts it into memory
+on each read: an inline picture is served to the body view from memory, a file the person opens or saves is
+decrypted to a file in a private folder for that use only, and that folder is cleared as now. The rule holds (no
+decrypted file stays beyond a run) and a restart asks Proton nothing for what was seen before. The limit and its
+eviction are the SDK's (`attachment_cache`, by size, age, hits and starred, never a draft's or the outbox's), counted
+on the encrypted files, 512 MiB an account. Likely an SDK patch beside 0016 (`attachment_cache.rs`, `store_in_cache`
+and `content_path`), recorded in `third_party/README.md`.
+
+## The refresh indicator (step 4)
+
+Only when it is slow and only for what is on screen: when a view shows what the store had and Proton is asked
+for something newer (a card opened whose contact the event loop is fetching, a list's first page asked afresh, a
+week whose change log is due), and the answer takes more than one second, a small spinner shows in that pane's
+header with "Updating…" as its tooltip, and goes when the store rings. Never for a background fill, never a full
+pane spinner, and the content stays usable (DESIGN.md, "States": show what is there, never block).
+
+## Content search (step 5)
 
 - **Off until the person turns it on,** in Preferences, Privacy and Security, "Search Message Content", per account,
   with Proton's own words: "To search your messages' content, Cera downloads a copy of them to this computer. The
@@ -95,23 +116,16 @@ fetch for its fill and its progress (step 4), and the body cap (step 5).
 - **The search field** then lists content matches from the index at once, among the local results, and the note
   "Proton searches subjects, senders and recipients" becomes "Searching message content on this computer".
 
-## The refresh indicator (step 3)
-
-Only when it is slow and only for what is on screen: when a view shows what the store had and Proton is asked
-for something newer (a card opened whose contact the event loop is fetching, a list's first page asked afresh, a
-week whose change log is due), and the answer takes more than one second, a small spinner shows in that pane's
-header with "Updating…" as its tooltip, and goes when the store rings. Never for a background fill, never a full
-pane spinner, and the content stays usable (DESIGN.md, "States": show what is there, never block).
-
 ## Each step's request budget (`tests/core/guard.rs`)
 
 | Step | First time | Again, nothing changed |
 |---|---|---|
 | 1. Contacts' cards | one request per fifty contacts and one more (120 contacts: 3), or one per missing contact when fewer are missing than that | 0 |
-| 2. Calendar's year | per shown calendar, four kinds per 62-day part the store lacks: 32 for fifteen months at most | 0; the change log as now |
-| 3. Refresh indicator | 0 | 0 |
-| 4. Content search | about one per ten messages, newest first, once | 0; new mail adds none |
-| 5. Body cap | 0 | 0; a dropped body opened again is 1, as any opening |
+| 2. Attachments kept encrypted | as now (each file once, on opening or with a conversation's prefetch) | 0 after a restart for any file kept (today about 15 per newsletter per account) |
+| 3. Calendar's year | per shown calendar, four kinds per 62-day part the store lacks: 32 for fifteen months at most | 0; the change log as now |
+| 4. Refresh indicator | 0 | 0 |
+| 5. Content search | about one per ten messages, newest first, once | 0; new mail adds none |
+| 6. Body cap | 0 | 0; a dropped body opened again is 1, as any opening |
 
 ## Flatpak impact
 
