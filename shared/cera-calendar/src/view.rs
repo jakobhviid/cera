@@ -423,4 +423,133 @@ mod tests {
         assert!(touches(&event, date(2026, 12, 3)));
         assert!(!touches(&event, date(2026, 12, 4)));
     }
+
+    fn zoned(day: Date, hour: i8, minute: i8) -> jiff::Zoned {
+        day.at(hour, minute, 0, 0).in_tz("Europe/Copenhagen").expect("a local time")
+    }
+
+    #[test]
+    fn week_start_and_mini_month_cover_calendar_edges() {
+        let thursday = date(2026, 12, 31);
+        let friday = date(2027, 1, 1);
+        assert_eq!(week_start(thursday, Weekday::Monday), date(2026, 12, 28));
+        assert_eq!(week_start(thursday, Weekday::Sunday), date(2026, 12, 27));
+        assert_eq!(week_start(friday, Weekday::Monday), date(2026, 12, 28));
+        assert_eq!(week_start(friday, Weekday::Sunday), date(2026, 12, 27));
+
+        let monday = Period::new(View::Week, thursday, Weekday::Monday, 7);
+        let sunday = Period::new(View::Week, friday, Weekday::Sunday, 7);
+        assert_eq!((monday.first, monday.last()), (date(2026, 12, 28), date(2027, 1, 3)));
+        assert!(monday.contains(monday.first) && monday.contains(monday.last()));
+        assert!(!monday.contains(date(2026, 12, 27)) && !monday.contains(date(2027, 1, 4)));
+        assert_eq!((sunday.first, sunday.last()), (date(2026, 12, 27), date(2027, 1, 2)));
+
+        let first = mini_month(date(2026, 12, 1), Weekday::Monday);
+        assert_eq!((first.first, first.last(), first.days), (date(2026, 11, 30), date(2027, 1, 10), 42));
+        let last = mini_month(thursday, Weekday::Sunday);
+        assert_eq!((last.first, last.last(), last.days), (date(2026, 11, 29), date(2027, 1, 9), 42));
+        let year = mini_month(friday, Weekday::Monday);
+        assert_eq!((year.first, year.last(), year.days), (date(2026, 12, 28), date(2027, 2, 7), 42));
+        let year_sunday = mini_month(friday, Weekday::Sunday);
+        assert_eq!(
+            (year_sunday.first, year_sunday.last(), year_sunday.days),
+            (date(2026, 12, 27), date(2027, 2, 6), 42)
+        );
+    }
+
+    #[test]
+    fn week_titles_use_iso_numbers_at_year_edges() {
+        let week53 = Period::new(View::Week, date(2026, 12, 28), Weekday::Monday, 7);
+        assert_eq!(week53.title(true), "Week 53, December 2026 and January 2027");
+        assert_eq!(week53.title(false), "December 2026 and January 2027");
+        let week1 = Period::new(View::Week, date(2027, 1, 4), Weekday::Monday, 7);
+        assert_eq!(week1.title(true), "Week 1, January 2027");
+
+        let sunday53 = Period::new(View::Week, date(2026, 12, 27), Weekday::Sunday, 7);
+        assert_eq!(sunday53.title(true), "Week 53, December 2026 and January 2027");
+        let sunday1 = Period::new(View::Week, date(2027, 1, 3), Weekday::Sunday, 7);
+        assert_eq!(sunday1.title(true), "Week 1, January 2027");
+        let sunday_alone = Period::new(View::Week, date(2027, 1, 3), Weekday::Sunday, 1);
+        assert_eq!(sunday_alone.title(true), "Week 53, January 2027");
+    }
+
+    #[test]
+    fn summer_time_events_use_wall_clock_minutes() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        for (day, hours) in [(date(2027, 3, 28), 1), (date(2027, 10, 31), 3)] {
+            let start = zoned(day, 1, 30);
+            let end = zoned(day, 3, 30);
+            assert_eq!(end.timestamp().duration_since(start.timestamp()), SignedDuration::from_hours(hours));
+            let event = event_of(&When::Timed { start, end }, &zone);
+            assert_eq!(event, timed(day, (1, 30), (3, 30)));
+            assert!(!event.all_part_day);
+            assert_eq!(event.start, minutes_of(day.at(1, 30, 0, 0)));
+            assert_eq!(event.end, minutes_of(day.at(3, 30, 0, 0)));
+            assert_eq!(minutes_of(day.at(0, 0, 0, 0)), start_of(day));
+
+            let period = Period::new(View::Day, day, Weekday::Monday, 7);
+            assert_eq!((period.first, period.last(), period.days), (day, day, 1));
+            assert_eq!(start_of(period.first), start_of(day));
+        }
+    }
+
+    #[test]
+    fn steps_cross_month_and_year_ends() {
+        let day = |anchor| Period::new(View::Day, anchor, Weekday::Monday, 7);
+        let week = |anchor| Period::new(View::Week, anchor, Weekday::Monday, 7);
+        let month = |anchor| Period::new(View::Month, anchor, Weekday::Monday, 7);
+        assert_eq!(day(date(2026, 1, 31)).step(true), date(2026, 2, 1));
+        assert_eq!(day(date(2026, 1, 31)).step(false), date(2026, 1, 30));
+        assert_eq!(day(date(2026, 12, 31)).step(true), date(2027, 1, 1));
+        assert_eq!(week(date(2026, 1, 31)).step(true), date(2026, 2, 7));
+        assert_eq!(week(date(2026, 12, 31)).step(false), date(2026, 12, 24));
+        assert_eq!(month(date(2026, 1, 31)).step(true), date(2026, 2, 28));
+        assert_eq!(month(date(2026, 1, 31)).step(false), date(2025, 12, 31));
+        assert_eq!(month(date(2026, 12, 31)).step(true), date(2027, 1, 31));
+        assert_eq!(month(date(2026, 12, 31)).step(false), date(2026, 11, 30));
+        assert_eq!(month(date(2028, 1, 31)).step(true), date(2028, 2, 29));
+        assert_eq!(month(date(2028, 2, 29)).step(false), date(2028, 1, 29));
+        assert_eq!(day(date(2028, 2, 29)).step(true), date(2028, 3, 1));
+        assert_eq!(week(date(2028, 2, 29)).step(true), date(2028, 3, 7));
+    }
+
+    #[test]
+    fn week_rows_split_long_events_and_count_overflow() {
+        let period = Period::new(View::Month, date(2026, 12, 1), Weekday::Monday, 7);
+        let mut events = vec![whole(date(2026, 12, 6), date(2026, 12, 13))];
+        events.extend((0..4).map(|hour| timed(date(2026, 12, 7), (8 + hour, 0), (8 + hour, 30))));
+        let weeks = lay_out_weeks(&events, &period, 2);
+        assert_eq!(weeks.len(), 5);
+        assert_eq!(weeks[0].strips, [Strip::Bar { event: 0, row: 0, first: 6, end: 7 }]);
+        assert!(weeks[1].strips.contains(&Strip::Bar { event: 0, row: 0, first: 0, end: 7 }));
+        assert!(weeks[1].strips.contains(&Strip::More { day: 0, count: 3 }));
+        assert_eq!(weeks[1].rows, 5);
+    }
+
+    #[test]
+    fn agenda_includes_both_days_of_an_overnight_event() {
+        let period = Period::new(View::Agenda, date(2026, 12, 1), Weekday::Monday, 7);
+        let event = Event {
+            start: minutes_of(date(2026, 12, 3).at(23, 0, 0, 0)),
+            end: minutes_of(date(2026, 12, 4).at(1, 0, 0, 0)),
+            all_day: false,
+            all_part_day: false,
+        };
+        let days = agenda(&[event], &period, date(2026, 12, 27));
+        assert_eq!(
+            days,
+            [(date(2026, 12, 3), vec![0]), (date(2026, 12, 4), vec![0]), (date(2026, 12, 27), vec![])]
+        );
+    }
+
+    #[test]
+    fn shows_instead_handles_equal_and_boundary_occurrences() {
+        let now = 1_000;
+        assert!(!shows_instead((1_000, 1_060), (1_000, 1_060), now), "equal upcoming starts keep the kept row");
+        assert!(!shows_instead((500, 560), (500, 560), now), "equal past starts keep the kept row");
+        assert!(!shows_instead((2_000, 2_060), (500, 560), now), "an upcoming row beats a past one");
+        assert!(shows_instead((500, 560), (2_000, 2_060), now), "an upcoming row replaces a past one");
+        assert!(!shows_instead((900, 1_000), (500, 560), now), "an end at now is not over");
+        assert!(shows_instead((500, 560), (900, 1_000), now), "the new row ends at now and replaces a past row");
+    }
 }
