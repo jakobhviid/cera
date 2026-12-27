@@ -164,6 +164,7 @@ popover.cera-completion row { padding: 4px 6px; }
 .cera-file.failed { background-color: alpha(@error_color, 0.12); }
 .cera-file.failed > box > image { color: @error_color; }
 .cera-drop { background-color: alpha(@accent_bg_color, 0.15); border: 2px dashed @accent_color; border-radius: 12px; margin: 6px; }
+.cera-drop.refused { background-color: alpha(@error_bg_color, 0.15); border-color: @error_color; color: @error_color; }
 /* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
 .cera-shaped { color: @accent_color; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;

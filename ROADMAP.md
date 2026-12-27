@@ -13,8 +13,8 @@ newest message at the top), triage (archive, trash, spam, read, star, delete, se
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
-spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply
-attachments, Password and Expiration.
+spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
+attachments, Password, Expiration and Attach Public Key.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
 Mac app, the Calendar and Contacts windows and packaging beyond the Linux
 tarball are not built.
@@ -26,8 +26,10 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
-   attachments, Password and Expiration are built, below): the "…" menu's Request Read Receipt, Attach Public Key and
-   Sign, and what is left of each part below (DESIGN.md, "The composer").
+   attachments, Password, Expiration and Attach Public Key are built, below): what is left of each part below that
+   needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
+   maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
+   with Calendar, Outbox and Reply in a New Window with the Settings window and the places.
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -493,8 +495,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (the same SHA-256) and both pictures in the text, a forward of it beginning with its two files. Attach through the
   portal's file chooser was checked once Nautilus was in the VM (xdg-desktop-portal-gnome hands the chooser to it; before,
   the button was checked with GTK's own chooser, `GDK_DEBUG=no-portals`).
-- Left of attachments: the refusal as the drag enters (it comes at the drop), Alt to ask Inline or Attach, a chip
-  dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
+- Left of attachments: Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
   opened again (they would be fetched from Proton); a file's size once uploaded is the one Proton answers with, the
   encrypted size (a 740-byte note shows 793 bytes), shown as given; the Mac.
 - Step 5's Password built 2026-12-27 (DESIGN.md, "The composer", Password; `cera_core::extras`): the popover with
@@ -518,8 +519,22 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   with the password and 1 day sent to John, arriving with Proton's notice "Expires on 28 December at 02:37" (a day
   after the send, `cera-dev open`), its copy in Jane's Sent expiring at the same time. Fixed on the way: the time
   dialog (Schedule Send's Custom… too) kept the day chosen before when the month or year was turned.
-- Left of Expiration: the choice in force marked in its menu; the narrow window's folded menu seen only in code; an
-  expiring message to an outside recipient seen only on the fake; the Mac.
+- Left of Expiration: an expiring message to an outside recipient seen only on the fake; the Mac.
+- Step 5's "…" menu and the small things left of the composer's parts, built 2026-12-27 (DESIGN.md, "The composer"):
+  Attach Public Key, a check item from the account's Proton setting, the key a file of the draft (a chip), kept with it
+  at Proton, sent, and kept across a From change (`OpenDraft::set_public_key`, `attaches_public_key`; the SDK's traps
+  guarded and tested against the fake: ARCHITECTURE.md, "Using the SDK"); Expiration's choice in force marked in its
+  menu; files over Proton's limits refused while a drag hovers, the reason on the composer. Checked on the VM with Jane
+  and John: the item unchecked from the account's setting (off on both lab accounts), turned on (the chip, "attached
+  when the draft is saved"), the draft closed and opened again with it, off and on again on a draft Proton has, the
+  folded menu at 360 pixels with the item and Expiration's marks, 1 Week and then 1 Day marked, a 26 MB file refused
+  while hovering and nothing attached on the drop, a small file's "Drop to Attach", Attach through the portal's chooser
+  (Nautilus now in the VM); one message sent from Jane with the key and a note, arriving in John's Spam with the key as
+  `application/pgp-keys`, the same 864 bytes (`cera-dev files`); both copies deleted after.
+- Left of the "…" menu: Request Read Receipt and Sign, left out because the SDK cannot do them for one message (the
+  first needs an SDK patch, for the maintainer; the second no Proton app offers); the account's setting turned on,
+  seen only on the fake (both lab accounts have it off, and changing it is a change at Proton); Insert ▸ Free Times…
+  and Booking Link, with Calendar; the Mac.
 - Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
   the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;
@@ -530,11 +545,10 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   Not Sent seen only in tests (Proton refused nothing the checks sent); the Mac.
 - Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
   has one address); the composer folded to a pushed page in a
-  narrow Mail window; a draft's inline pictures shown, but not put in or taken out (with attachments); Plain Text and
+  narrow Mail window; Plain Text and
   Rich Text (Ctrl+Shift+T) and Paste without formatting; the spelling language kept (with the Settings window);
   the list markers read by the screen reader (they are drawn, not text); Undo of a formatting change (GTK's undo
-  keeps text only; text deleted and put back by Undo takes its marks again); Proton's extras (Password, Expiration,
-  Request Read Receipt, Attach Public Key); a draft whose conversation holds sent mail, opened from Drafts, seen on
+  keeps text only; text deleted and put back by Undo takes its marks again); a draft whose conversation holds sent mail, opened from Drafts, seen on
   the lab.
 - Step 1 built the same day: the sidebar (`linux/cera/src/sidebar.rs`, a `GtkListView` over a tree) with the system
   places merged across accounts, each opening to a row per account, then a section per account with its folders
@@ -753,6 +767,13 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - A selection spanning accounts in Move to… and Label As… (decided by the coordinator 2026-12-26 and built; DESIGN.md,
   "Go To and the keyboard"): places merged by name without case, a name offered only when every account of the
   selection has it, New Folder and New Label made in each account. To confirm, or change.
+- Request Read Receipt in the composer (DESIGN.md, "The composer"): Proton's SDK saves every draft with no flags, so
+  it needs a patch (a receipt flag carried on the draft into its save, read back from the message's flags as a draft
+  opens; about three SDK files and the save's queued form). Left out until the maintainer says whether Cera carries
+  that patch or asks Proton for it.
+- The sender's public key shown as a chip like any file (decided by the agent building it, 2026-12-27): it is a file
+  the recipient gets, it counts towards Proton's limits and Send waits for its upload, so it is shown, its × the same
+  as taking the menu's check off. Proton's web app attaches it at the send and shows nothing. To confirm, or hide it.
 - Whether to ask Proton why the SDK labels and moves conversations one per request (ARCHITECTURE.md, "Using the
   SDK", open): twenty conversations moved are twenty requests.
 - Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever

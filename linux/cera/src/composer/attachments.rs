@@ -173,6 +173,8 @@ impl Files {
         }
         chip.widget.remove_css_class("failed");
         let said = match &file.state {
+            // The sender's key before the draft's first save: it goes up with that save, or with the send's.
+            FileState::Waiting if file.public_key => "attached when the draft is saved".to_owned(),
             FileState::Waiting | FileState::Uploading => {
                 chip.state.append(&adw::Spinner::builder().width_request(14).height_request(14).build());
                 "uploading".to_owned()

@@ -11,9 +11,10 @@
 //! time of Schedule Send's) closes the window at once and hands the message to `crate::sending`, which tells how it
 //! goes. Files come by Attach (the file chooser, through the portal in a Flatpak), a drop anywhere on the composer or a
 //! paste, a picture dropped or pasted into the text going inline; they show as chips (`attachments.rs`), refused at
-//! once over Proton's limits, and Send waits until every one is up. Password (a popover) and Expiration (a menu, and
-//! the time dialog Schedule Send's Custom… shares) show their state on their buttons and in a line each above the
-//! body; Send asks first when an expiry would miss someone.
+//! once over Proton's limits (a drag of them while it hovers), and Send waits until every one is up. Password (a
+//! popover) and Expiration (a menu, its choice marked, and the time dialog Schedule Send's Custom… shares) show their
+//! state on their buttons and in a line each above the body; Send asks first when an expiry would miss someone. The
+//! "…" menu's Attach Public Key is a check item: the sender's key, a file of the draft, put on or taken off.
 
 mod attachments;
 mod body;
@@ -173,6 +174,11 @@ pub struct Composer {
     attaching: Cell<usize>,
     toasts: adw::ToastOverlay,
     drop_hint: gtk::Box,
+    drop_label: gtk::Label,
+    /// Why the files being dragged over the composer would be refused, once read; none while they would be taken.
+    drop_refused: RefCell<Option<String>>,
+    /// The address the draft goes from, as shown in From.
+    sender: RefCell<String>,
     status: gtk::Label,
     status_icon: gtk::Image,
     /// The box around Send, which carries its tooltip.
@@ -187,6 +193,8 @@ pub struct Composer {
     shown_extras: RefCell<Extras>,
     /// When the draft expires, and who that reaches, as last read.
     expiry: Cell<Expiry>,
+    /// The time 1 Week gave, so its choice stays marked in Expiration's menu (it is a time, as Custom…'s is).
+    week: Cell<Option<u64>>,
     reach: RefCell<ExpiryReach>,
     /// The window is narrow: Password and Expiration are in the footer's menu.
     narrow: Cell<bool>,
@@ -434,9 +442,17 @@ impl Composer {
         // A drop of files shows where it goes over the whole composer.
         let drop_hint = gtk::Box::builder().can_target(false).visible(false).build();
         drop_hint.add_css_class("cera-drop");
-        let hint = gtk::Label::builder().label("Drop to Attach").hexpand(true).vexpand(true).build();
-        hint.add_css_class("title-2");
-        drop_hint.append(&hint);
+        let drop_label = gtk::Label::builder()
+            .label("Drop to Attach")
+            .hexpand(true)
+            .vexpand(true)
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .margin_start(24)
+            .margin_end(24)
+            .build();
+        drop_label.add_css_class("title-2");
+        drop_hint.append(&drop_label);
         let dropping = gtk::Overlay::builder().child(&view).build();
         dropping.add_overlay(&drop_hint);
         let toasts = adw::ToastOverlay::new();
@@ -480,6 +496,9 @@ impl Composer {
             attaching: Cell::new(0),
             toasts,
             drop_hint,
+            drop_label,
+            drop_refused: RefCell::default(),
+            sender: RefCell::default(),
             status,
             status_icon,
             send_box,
@@ -490,6 +509,7 @@ impl Composer {
             extras,
             shown_extras: RefCell::default(),
             expiry: Cell::new(Expiry::Never),
+            week: Cell::new(None),
             reach: RefCell::default(),
             narrow: Cell::new(false),
             fields_box,
@@ -862,6 +882,7 @@ impl Composer {
     /// The From row: shown with two accounts or more, or one account with more than one address.
     fn show_from(&self, sender: &str) {
         let Some(account) = self.held.borrow().as_ref().map(|held| held.account) else { return };
+        self.sender.replace(sender.to_owned());
         let senders = self.senders.borrow();
         let menu = gio::Menu::new();
         for (index, (kept, _)) in self.accounts.iter().enumerate() {
@@ -903,10 +924,11 @@ impl Composer {
     }
 
     /// Whether nothing is written in a new message: it says nothing, or only what it began with, and has no files
-    /// but those it began with (a forward's).
+    /// but those it began with (a forward's) and the sender's public key.
     fn nothing_written(&self, fields: &DraftFields) -> bool {
         let initial = self.initial_files.borrow();
-        self.attached.borrow().iter().all(|file| initial.contains(&file.id))
+        // The sender's key (the account's setting, or the menu's Attach Public Key) is nothing written.
+        self.attached.borrow().iter().all(|file| file.public_key || initial.contains(&file.id))
             && self.attaching.get() == 0
             && (fields.is_blank() || self.initial.borrow().as_ref().is_some_and(|initial| initial.says_the_same(fields)))
     }
@@ -1122,21 +1144,47 @@ impl Composer {
         // Before the text view's own drop of text, which would put a file's address in the text.
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        // The files are read as they come over the composer, so one over Proton's limits is refused while it hovers,
+        // saying why, rather than at the drop (`docs/design/drag-and-drop.md`).
+        target.set_preload(true);
         let weak = Rc::downgrade(self);
         target.connect_enter(move |_, _, _| {
             let Some(this) = weak.upgrade() else { return gdk::DragAction::empty() };
             if this.held.borrow().is_none() || this.closing.get() {
                 return gdk::DragAction::empty();
             }
+            this.show_drop(None);
             this.drop_hint.set_visible(true);
             gdk::DragAction::COPY
         });
-        let hint = self.drop_hint.clone();
-        target.connect_leave(move |_| hint.set_visible(false));
+        let weak = Rc::downgrade(self);
+        target.connect_value_notify(move |target| {
+            let Some(this) = weak.upgrade() else { return };
+            let Some(list) = target.value().and_then(|value| value.get::<gdk::FileList>().ok()) else { return };
+            let paths: Vec<PathBuf> = list.files().iter().filter_map(|file| file.path()).collect();
+            let all: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            let refused = cera_core::drafts::room_for_paths(&this.attached.borrow(), &all).err().map(|refusal| refusal.to_string());
+            this.show_drop(refused);
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_motion(move |_, _, _| {
+            let Some(this) = weak.upgrade() else { return gdk::DragAction::empty() };
+            if this.drop_refused.borrow().is_some() { gdk::DragAction::empty() } else { gdk::DragAction::COPY }
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_leave(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.drop_hint.set_visible(false);
+                this.drop_refused.replace(None);
+            }
+        });
         let weak = Rc::downgrade(self);
         target.connect_drop(move |_, value, x, y| {
             let Some(this) = weak.upgrade() else { return false };
             this.drop_hint.set_visible(false);
+            if this.drop_refused.take().is_some() {
+                return false;
+            }
             let Ok(list) = value.get::<gdk::FileList>() else { return false };
             let paths: Vec<PathBuf> = list.files().iter().filter_map(|file| file.path()).collect();
             if paths.is_empty() {
@@ -1173,6 +1221,23 @@ impl Composer {
                 });
             }
         });
+    }
+
+    /// The hint over the composer while files hover: "Drop to Attach", or why they would be refused, in the error
+    /// colour, the drop then refused.
+    fn show_drop(&self, refused: Option<String>) {
+        match &refused {
+            Some(why) => {
+                // As the refusal says it: it may begin with a file's name, kept as written.
+                self.drop_label.set_label(why);
+                self.drop_hint.add_css_class("refused");
+            }
+            None => {
+                self.drop_label.set_label("Drop to Attach");
+                self.drop_hint.remove_css_class("refused");
+            }
+        }
+        self.drop_refused.replace(refused);
     }
 
     /// A mark in the text at `x`, `y` of the composer, when that is over the text and the draft takes pictures in it.
@@ -1347,7 +1412,9 @@ impl Composer {
             }
         }
         self.files.show(&files);
-        let busy = files.iter().any(|file| file.state.in_flight());
+        let busy = files.iter().any(DraftFile::on_its_way);
+        let sender = self.sender.borrow().clone();
+        self.show_public_key(files.iter().any(|file| file.is_public_key_of(&sender)));
         self.attached.replace(files);
         self.show_send();
         if busy && self.files_timer.borrow().is_none() {
@@ -1376,10 +1443,35 @@ impl Composer {
         if let Some(file) = files.iter().find(|file| matches!(file.state, FileState::Failed(_))) {
             return Some(format!("{} did not upload; retry or remove it", file.name));
         }
-        files.iter().find(|file| file.state.in_flight()).map(|file| format!("wait for {} to upload", file.name))
+        files.iter().find(|file| file.on_its_way()).map(|file| format!("wait for {} to upload", file.name))
     }
 
     // --- Proton's extras.
+
+    /// Attach Public Key's check mark: whether the draft carries the sender's key.
+    fn show_public_key(&self, on: bool) {
+        if let Some(action) = self.actions.lookup_action("public-key").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&on.to_variant());
+        }
+    }
+
+    /// Attach Public Key, chosen: the sender's key put on the draft or taken off, its chip following. The account's
+    /// setting is only where a draft begins.
+    fn set_public_key(self: &Rc<Self>, on: bool) {
+        if self.closing.get() || self.loading.get() {
+            return;
+        }
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        self.show_public_key(on);
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.set_public_key(on).await }, move |done| {
+            let Some(this) = weak.upgrade() else { return };
+            if let Err(problem) = done {
+                this.toast(&if on { format!("Public key not attached: {problem}") } else { format!("Public key not removed: {problem}") });
+            }
+            this.refresh_files();
+        });
+    }
 
     /// Password: a popover over its button (or the folded menu's) with Password, Repeat and Hint, saying what outside
     /// recipients get; Set once the two agree and are long enough, and Remove when there is one.
@@ -1523,6 +1615,18 @@ impl Composer {
     /// above the body, and Expiration's menus rebuilt so their times are the moment's.
     fn show_expiry(self: &Rc<Self>, expiry: Expiry, reach: ExpiryReach) {
         self.expiry.set(expiry);
+        // The choice in force, marked in Expiration's menu.
+        let chosen = match expiry {
+            Expiry::Never => "",
+            Expiry::OneHour => "1h",
+            Expiry::OneDay => "1d",
+            Expiry::ThreeDays => "3d",
+            Expiry::At(at) if self.week.get() == Some(at) => "1w",
+            Expiry::At(_) => "custom",
+        };
+        if let Some(action) = self.actions.lookup_action("expire").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&chosen.to_variant());
+        }
         let mut extras = self.shown_extras.borrow().clone();
         extras.expiry = expiry_button_words(expiry).map(|button| (button, expiry_row_words(expiry, &reach)));
         self.reach.replace(reach);
@@ -1554,7 +1658,10 @@ impl Composer {
             "1h" => self.set_expiry(Expiry::OneHour),
             "1d" => self.set_expiry(Expiry::OneDay),
             "3d" => self.set_expiry(Expiry::ThreeDays),
-            "1w" => self.set_expiry(Expiry::At(now + 7 * 86400)),
+            "1w" => {
+                self.week.set(Some(now + 7 * 86400));
+                self.set_expiry(Expiry::At(now + 7 * 86400));
+            }
             "custom" => {
                 let suggested = match self.expiry.get() {
                     Expiry::At(at) if at > now + EXPIRY_LEAST => at,
@@ -2037,7 +2144,8 @@ impl Composer {
         plain("remove-password", |this| this.remove_password());
         plain("remove-expiry", |this| this.set_expiry(Expiry::Never));
         plain("change-expiry", |this| this.change_expiry());
-        let expire = gio::SimpleAction::new("expire", Some(glib::VariantTy::STRING));
+        // Stateful, so the menu marks the choice in force (`show_expiry`).
+        let expire = gio::SimpleAction::new_stateful("expire", Some(glib::VariantTy::STRING), &"".to_variant());
         let weak = Rc::downgrade(self);
         expire.connect_activate(move |_, when| {
             if let (Some(this), Some(when)) = (weak.upgrade(), when.and_then(|when| when.get::<String>())) {
@@ -2045,6 +2153,15 @@ impl Composer {
             }
         });
         self.actions.add_action(&expire);
+        // Attach Public Key, its check mark the draft's state (`show_public_key`).
+        let public_key = gio::SimpleAction::new_stateful("public-key", None, &false.to_variant());
+        let weak = Rc::downgrade(self);
+        public_key.connect_activate(move |action, _| {
+            let Some(this) = weak.upgrade() else { return };
+            let on = !action.state().and_then(|state| state.get::<bool>()).unwrap_or(false);
+            this.set_public_key(on);
+        });
+        self.actions.add_action(&public_key);
         for (name, mark) in [("bold", Mark::Bold), ("italic", Mark::Italic), ("underline", Mark::Underline), ("strikethrough", Mark::Strike)] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let body = self.body.clone();
@@ -2284,6 +2401,8 @@ impl Composer {
                         if untouched {
                             this.initial.replace(Some(this.fields()));
                         }
+                        // The key is the new address's now.
+                        this.refresh_files();
                         this.changed();
                     }
                     Err(problem) => this.set_state(&format!("Not changed: {problem}"), true),
@@ -2293,9 +2412,14 @@ impl Composer {
         }
         let saved = draft.at_proton();
         let chosen = email.clone();
+        // The key goes as it was chosen here, not as the other account's setting would begin a draft.
+        let keyed = self.actions.lookup_action("public-key").and_then(|action| action.state()).and_then(|state| state.get::<bool>()).unwrap_or(false);
         tasks::run(
             async move {
                 let (moved, body) = open.new_draft_with(&chosen, &fields).await.map_err(|error| error.to_string())?;
+                if moved.attaches_public_key().await.unwrap_or(keyed) != keyed {
+                    moved.set_public_key(keyed).await.map_err(|error| error.to_string())?;
+                }
                 // The draft now lives in the other account: the old one goes, from Proton too when it has it.
                 if let Ok(pending) = draft.discard().await {
                     let _ = pending.done(Duration::from_secs(30)).await;
@@ -2321,6 +2445,7 @@ impl Composer {
                         if untouched {
                             this.initial.replace(Some(this.fields()));
                         }
+                        this.refresh_files();
                         if saved {
                             this.save();
                         } else {
@@ -2418,7 +2543,8 @@ fn format_bar() -> adw::WrapBox {
     bar
 }
 
-/// The footer's menu: Delete Draft, away from Send; folded in a narrow window, Password and Expiration first.
+/// The footer's menu: Attach Public Key, a check item showing the draft's state; Delete Draft, away from Send; folded
+/// in a narrow window, Password and Expiration first.
 fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
     let menu = gio::Menu::new();
     if narrow {
@@ -2427,6 +2553,9 @@ fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
         extras.append_submenu(Some("Expiration"), &expiration_menu(expiry));
         menu.append_section(None, &extras);
     }
+    let message = gio::Menu::new();
+    message.append(Some("Attach Public Key"), Some("composer.public-key"));
+    menu.append_section(None, &message);
     let draft = gio::Menu::new();
     let delete = gio::MenuItem::new(Some("Delete Draft…"), Some("composer.delete-draft"));
     delete.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant()));

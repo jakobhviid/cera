@@ -441,8 +441,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   lists, Indent and Outdent; the quote level; Link…; Remove Formatting.
 - **Proton's extras, as toggles that show their state:** **Password** (Password, Repeat, Hint, and the 28 days Proton
   gives such mail, stated) and **Expiration** (1 hour, 1 day, 3 days, 1 week, Custom…; the button reads "Expires in
-  1 day"). In the composer's menu: **Sign**, **Attach Public Key**, **Request Read Receipt**, and **Insert ▸ Free
-  Times…** and **Booking Link** ("Moving between the windows", 6).
+  1 day"). In the composer's menu: **Attach Public Key**, a check item, from the account's setting; and **Insert ▸
+  Free Times…** and **Booking Link** ("Moving between the windows", 6), which wait for Calendar. **Request Read
+  Receipt** and **Sign** are left out: Proton's SDK cannot do them for one message (below).
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
   Proton's limit is refused at once with why.
 - **Drafts save as one types.** Closing never asks: the draft is in Drafts, and one with nothing written is
@@ -496,8 +497,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   did not upload; retry or remove it"). A new message with files is not one with nothing written; a forward's own
   files leave it so. Files save with the draft and show when it opens again; a forward begins with the original's
   files (its pictures in the quote). A picture deleted from the text leaves the draft on closing or sending, not at
-  once, so an undo can put it back. Left: the refusal as the drag enters (`docs/design/drag-and-drop.md`; it comes at
-  the drop), Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment.
+  once, so an undo can put it back. Files over Proton's limits, or a folder, are refused as the drag comes over the
+  composer: in place of "Drop to Attach", the hint says why in the refusal's words while they hover, in the error
+  colour and with no accent ("big.bin would make the message 26 MB: Proton sends at most 25 MB in one message"), and
+  the drop is declined, nothing attached. The drag's icon is the file manager's, which Cera cannot word, so the reason
+  is on the composer (`docs/design/drag-and-drop.md`, rule 5). Left: Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment.
 - **Password, built on GNOME (2026-12-27):** the lock in the bottom bar (or Password… in the "…" menu when narrow)
   opens a popover, "Password Protection": what outside recipients get ("Recipients outside Proton get a link and open
   the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and
@@ -525,8 +529,25 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   an expiring message: it stays in their mailbox. Set a password to include them."; one still being checked, "Not
   known yet for …". Send then asks first, as Proton's web app does: "Send Without Expiration to 1 Recipient?", naming
   them, with Cancel, Set Password… and Send Anyway (destructive). A scheduled message's 1 day counts from its scheduled
-  time, not from when it is handed to Proton. The expiry stays with the draft as the password does. Left: the choice
-  in force marked in the menu (each choice says what it does, so none is needed for the test).
+  time, not from when it is handed to Proton. The expiry stays with the draft as the password does. The choice in
+  force is marked in the menu, a radio item each (1 Week stays marked in the window that chose it; opened again, its
+  time is a time, and Custom… is marked).
+- **Attach Public Key, built on GNOME (2026-12-27):** in the "…" menu, a check item (GNOME's toggle in a menu: the
+  mark is the draft's state), above Delete Draft. A draft begins with the sender's public key attached when the
+  account's Proton setting says so ("Attach public key", Settings at Proton), and without it otherwise; the item puts
+  the key on this draft or takes it off. The key is a file of the message ("publickey - jane@proton.me -
+  0x1A2B3C4D.asc"), so it shows as a chip like any file, its × the same as taking the check off, and it is kept with
+  the draft and goes with the send as Proton's own apps attach it; before the draft is first saved it says "attached
+  when the draft is saved", with no spinner, and holds no Send. Changing From keeps the choice for the new address,
+  within an account or to another account's address; a key forwarded with a message is not the sender's and leaves
+  the item unchecked. Turning it on in a new message asks Proton nothing until the draft is saved, and the key alone is
+  not something written: a new message with only the key still goes on closing. Checked with the lab accounts: the
+  key sent from Jane arrived on John's side as `application/pgp-keys`, the same key.
+- **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
+  none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
+  need a patch to the SDK, a decision for the maintainer). Signing mail to outside recipients follows the account's
+  setting ("Sign external messages") and a contact's own, which the SDK reads at each send; none of Proton's apps,
+  the web app included, offers it for one message, so neither does Cera. Both are named in ROADMAP.md.
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -552,8 +573,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built:** Attach, Password and
-  Expiration (above).
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built:** Attach, Password,
+  Expiration and Attach Public Key (above).
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another
