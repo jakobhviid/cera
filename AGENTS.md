@@ -71,6 +71,8 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
 | `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `mac-test-vm`, `release` |
 
+After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches.
+
 The procedures are skills in `.claude/skills/`; agents that do not load skills read the `SKILL.md` directly.
 
 The rest of Vox Nubis's docs (SPEC.md, WORKFLOWS.md, SECURITY.md, CREDITS.md) are added
