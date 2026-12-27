@@ -77,7 +77,7 @@ Left:
   against the lab accounts and compare the answers' shapes with the mocks', so a change at Proton's servers shows
   before a person meets it. The reads Cera builds itself done (2026-12-26, `cera_core::contract`, `cera-dev
   contract <account> [record]`): settings, calendars, a calendar's bootstrap, events, one event, its change log and
-  alarms, and a series' chain by its UID, nine reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
+  alarms, a series' chain by its UID, and a page of the contacts' cards (2026-12-27, for their fill), ten reads, each answer read with Cera's type and its shape (keys and JSON types, no values) compared
   with the one recorded in `shared/cera-core/tests/contract/`; the calendar tests check their mocks fit the
   recorded shapes. Recorded from lab account A, and clean on a second run. Cera's event writes the same day (`cera-dev
   contract <account> writes`: one event made a month ahead in the first calendar and deleted, both sync answers
@@ -87,6 +87,27 @@ Left:
 - **Which SDK revisions to follow:** decided 2026-12-25, Proton's release tags (`mail-uniffi-v…`), never `main`
   between them, each update through a beta first since the SDK's migrations cannot be undone. Cera stays on 2ecb794
   (`main`, 2026-06-24, newer than the last tag) until a tag newer than it appears (`third_party/README.md`).
+
+## Caching: the store fills a little ahead (docs/design/caching.md)
+
+The maintainer's direction of 2026-12-27, decided in `docs/design/caching.md`. Built: step 1, every contact's card
+kept on this computer (ARCHITECTURE.md, "Contacts"); checked on the fake Proton and the export's answer against lab
+account A, not yet on the VM (both lab accounts held every card already, so the fill there asked nothing). Left, in
+this order, each with its request-budget test in `tests/core/guard.rs`:
+2. **The calendar's year around today:** the warm fill widened to three months back and twelve ahead for the shown
+   calendars, paced, the days the store lacks only (32 requests a calendar at most, none again), so Calendar search
+   and Go To's events reach it. Waits for the maintainer's word (below, "To decide").
+3. **The refresh indicator:** a spinner in the pane's header, "Updating…", when what is shown is being asked afresh
+   and the answer takes more than a second; never for a background fill.
+4. **Content search, turned on by the person** per account in Preferences, Privacy and Security: the SDK's
+   `mail-search` given its `historic_indexing_provider`, an SDK patch so its fill fetches bodies twenty to a request
+   (`POST mail/v4/messages/batch`) one at a time at the fill's pace, its progress with Pause, and the search field
+   listing content matches. To check first: that the SDK's message types read the batch answer, and the index's size
+   on disk for 10,000 messages.
+5. **A cap on kept bodies** (2 GB an account, oldest message first, never a draft's or the outbox's), only once the
+   stores are measured on real use to need it.
+Also left for step 1: a fill when an account is added while Cera runs (today, the next start), and Preferences
+showing how many cards are kept, if wanted.
 
 ## Priority: the app icon
 
@@ -945,6 +966,14 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
     the SDK; where Proton's apps show mail waiting to be sent.
 
 ## To decide with the maintainer
+
+- **Caching (docs/design/caching.md), three answers.** (1) The contacts' fill uses Proton's export
+  (`contacts/v4/contacts/export`, fifty cards a request), which the web app calls only when the person exports:
+  fifty times fewer requests than opening each card, so chosen over one request per contact (built; to confirm).
+  (2) Step 2 widens the calendar's start-up fill from the mini month's six weeks to fifteen months (32 requests a
+  calendar at most, once): "the weeks around today" read widely; recommended, as a smaller step than "Searching every
+  week of the calendar" below. (3) Content search fetches the whole mailbox once, only for an account whose person
+  turns it on, as Proton's web app does; recommended, at 30 requests a minute.
 
 - **Searching every week of the calendar.** Calendar search reads the weeks already looked at, because Proton cannot
   search events on its server (they are sealed; DESIGN.md, "The Calendar window", Search). The web calendar answers by

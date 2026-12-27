@@ -1,0 +1,120 @@
+# Caching: what Cera keeps of Proton's data, and when it asks
+
+Decided 2026-12-27 from the maintainer's direction ("cache as much as possible for a good experience, within reason;
+don't rebuild what is there; search must reach content"), within AGENTS.md's rule "Never more requests than the
+person's own use", as amended the same day: the store is a cache, not an archive, and may fetch a little ahead.
+ARCHITECTURE.md holds what is built; this note holds the plan and its reasons. ROADMAP.md, "Caching", holds the steps
+left, in order.
+
+## Where the direction and the rule meet
+
+- **A little ahead** is what the person very likely opens next, a few at a time: the newest mail's bodies, the weeks
+  around today, and the cards of their own address book. **A paced, one-time fill of what the person has is a little
+  ahead** when it is small and bounded by what they keep (contacts: one request per fifty; a year of calendar: a few
+  requests per calendar). After it, the event loop keeps it fresh, and nothing is fetched again.
+- **An archive is not.** Downloading every message is a request per message (or per twenty) the person's own use would
+  never make. Cera does it only for **content search, a feature the person turns on**, as in Proton's web app
+  ("Enable message content search": "we need to download a copy of your messages"), and it is off until they do.
+- **Disk is cheap, Proton's requests are not.** A few gigabytes kept is fine; what is kept is never fetched twice, and
+  a store change never causes a fetch (ARCHITECTURE.md, "Using the SDK").
+
+## What exists (2026-12-27)
+
+All in one SQLCipher store per account (`data/accounts/<user>.db`, Cera's patch 0008), so anything kept is encrypted
+at rest and goes with the account.
+
+| Kind | Kept | Fetched | Kept fresh | Pruned |
+|---|---|---|---|---|
+| Mail metadata (messages, conversations, labels, counts) | SDK's tables | each page as a list scrolls (`mail_scroller`) | the mail event loop: changed IDs fetched by ID, counts after each change | never by age or size; only a Delete event, a self-destructing message's expiry, tombstones after a day |
+| Mail bodies | SDK's `raw_message_body`, decrypted inside the encrypted store | on opening; **prefetched** for every row of a list's first page from Proton and for each message a Create event brings (`prefetch_message`, one at a time, lowest priority; patch 0010: one fetch per body) | an Update event deletes the body, fetched again when next opened or prefetched | never |
+| Attachments | SDK's `attachment_cache`, decrypted files under `cache/mail/attachments` | on opening; inline pictures with a conversation's prefetch | by ID, never stale | SDK's score eviction above 512 MiB (`core.rs`, `CACHE_SIZE`); Cera clears the folder at each start and stop. Being reworked (R13, `review-mail-robustness.md`): not touched here |
+| Calendar events | Cera's tables beside the SDK's, sealed as Proton keeps them | by range as a view reads it; the mini month's six weeks and the invitations' half year filled 10 s after start (`warm_calendar`) | each calendar's change log (`calendar::Follower`, at the mail loop's pace while shown, every 5 minutes otherwise) | never |
+| Contacts list (names, addresses, groups) | SDK's `contacts`, `contact_emails` | all of it once, at the account's first opening (pages of 1000) | the contacts event loop: a changed contact fetched whole | a Refresh from Proton replaces it all |
+| Contact cards | SDK's `contact_cards`, as Proton sends them (signed or encrypted), opened on each read | **step 1:** every card, at start-up, paced; before it, only on opening a card | the contacts event loop: a Create or Update event fetches the contact whole, cards included (`ContactEventSourceV6::fetch_event_data`) | a Refresh from Proton empties them all; the next start fills them again |
+
+**Search today:** mail search is Proton's server search (subjects, senders, recipients); the field's suggestions also
+match the mail already on this computer by subject and sender. Calendar search reads the store's ranges only
+(Proton cannot search sealed events). Contacts search is the store's list.
+
+**Content search in the SDK, built and off:** `mail-search` (Proton's own engine, `proton-foundation-search`, Rust,
+already compiled into Cera) keeps an index in the account's store (`search_index_blobs`); storing a body queues it
+to be indexed and deleting one removes it; `MailScroller::search` asks the local index first, then Proton
+(`HybridSearchScrollerSource`). Its historic fill (`mail-historic-ephemeral-load`) walks All Mail newest first, twenty
+to a batch, fetching each body by itself (`GET mail/v4/messages/{id}`) eight at a time with no pace, and indexes them
+without keeping the bodies. Cera passes no `historic_indexing_provider` (`core.rs`), so it is all off.
+
+**Proton's web app** downloads for content search only when the person enables it; its newer engine is the same
+foundation search compiled to WASM, fetching a metadata page of 60 then bodies twenty to a request (`POST
+mail/v4/messages/batch`), newest first, at the lowest priority (`Priority: u=7`), with no pause offline, hidden or
+metered. It keeps the contact list and addresses across reloads, and fetches a card only when it is opened.
+
+## The strategy, per kind
+
+| Kind | Cached | Fetched | Fresh | Pruned |
+|---|---|---|---|---|
+| Mail metadata | as now | as now (a list's pages); content search walks the rest when on | the event loop, as now | as now (small) |
+| Mail bodies | as now | on opening, and the SDK's prefetch as now: the first page of a list and each new message, which is the newest mail "a little ahead"; the whole mailbox only with content search on | an Update event drops the body, as now | step 5: kept bodies above a cap (2 GB an account) dropped oldest message first, never a draft's or an outbox's; they are fetched again on opening |
+| Attachments | as now | on opening only | as now | as now (R13 decides the rest) |
+| Calendar | as now | step 2: the warm fill widened to three months back and twelve ahead for the shown calendars, paced, the days the store lacks only | the change log, as now | never (events are small) |
+| Contacts list | as now | as now | as now | as now |
+| Contact cards | every card | **step 1 (built):** the cards the store lacks, 30 s after start, by Proton's export pages of fifty (`contacts/v4/contacts/export`), or each by itself when fewer are missing than the pages would ask | the event loop, as now, at no extra request | only by Proton's Refresh, and filled again at the next start |
+
+**Reused as-is:** the SDK's stores, its prefetch, its event loops (mail, contacts), the calendar warm fill and change
+log, the request guard, and, for step 4, `mail-search` and its hybrid search. **Cera adds:** the contacts' fill
+(step 1), a wider calendar fill (step 2), the refresh indicator (step 3), the content-search switch, a paced body
+fetch for its fill and its progress (step 4), and the body cap (step 5).
+
+## Pacing every background fill
+
+- **One fill at a time per account,** accounts one after another, each started a while after start-up so the
+  person's own first reads go first (Calendar at 10 s, contacts at 30 s).
+- **One request every 2 s at most** (`contacts::FILL_GAP`; 30 a minute, a tenth of the web app's own export pace,
+  far under the request guard's limits of 1200 of a kind and 1800 in all a minute). Content search's fill keeps to
+  the same 30 a minute while a window is in use and pauses behind it (no window, Run in Background).
+- **Not started** while the request guard has stopped anything, or on a metered connection (GNOME's
+  `GNetworkMonitor::network-metered`; the Mac's `NWPath.isExpensive` or `isConstrained`). Content search also waits
+  in Power Saver.
+- **Stopped at the first failure** (offline, Proton refusing, the guard): nothing is retried in a loop; what was
+  written is kept, and the next start (content search: the network coming back, then once after the guard's stop has
+  passed) goes on from there, asking only for what is still missing.
+
+## Content search (step 4)
+
+- **Off until the person turns it on,** in Preferences, Privacy and Security, "Search Message Content", per account,
+  with Proton's own words: "To search your messages' content, Cera downloads a copy of them to this computer. The
+  first download may take a while." Turned off, the index is deleted.
+- **The index is the SDK's `mail-search`** (Proton's foundation search, in Rust, in the account's encrypted store):
+  no crate of Cera's own and no second index. Cera hands the SDK a `historic_indexing_provider` only for an account
+  with it on.
+- **Its fill is patched to be paced** (an SDK patch): bodies fetched twenty to a request as the web app's are (`POST
+  mail/v4/messages/batch`), one request at a time, at the pace above, rather than one per message eight at a time.
+  About two requests per twenty messages: 10,000 messages are about 1,000 requests, some 35 minutes at 30 a minute.
+  New mail needs nothing more: the SDK's prefetch of each new message stores its body, which queues it for the index.
+- **Progress** in Preferences beside the switch, the web app's words: "Downloading messages: 4,210 of 10,000",
+  "About 20 minutes left", Pause and Resume.
+- **The search field** then lists content matches from the index at once, among the local results, and the note
+  "Proton searches subjects, senders and recipients" becomes "Searching message content on this computer".
+
+## The refresh indicator (step 3)
+
+Only when it is slow and only for what is on screen: when a view shows what the store had and Proton is asked
+for something newer (a card opened whose contact the event loop is fetching, a list's first page asked afresh, a
+week whose change log is due), and the answer takes more than one second, a small spinner shows in that pane's
+header with "Updating…" as its tooltip, and goes when the store rings. Never for a background fill, never a full
+pane spinner, and the content stays usable (DESIGN.md, "States": show what is there, never block).
+
+## Each step's request budget (`tests/core/guard.rs`)
+
+| Step | First time | Again, nothing changed |
+|---|---|---|
+| 1. Contacts' cards | one request per fifty contacts and one more (120 contacts: 3), or one per missing contact when fewer are missing than that | 0 |
+| 2. Calendar's year | per shown calendar, four kinds per 62-day part the store lacks: 32 for fifteen months at most | 0; the change log as now |
+| 3. Refresh indicator | 0 | 0 |
+| 4. Content search | about one per ten messages, newest first, once | 0; new mail adds none |
+| 5. Body cap | 0 | 0; a dropped body opened again is 1, as any opening |
+
+## Flatpak impact
+
+None for any step: every request is Proton's through the sandbox's network, everything kept is in the account's
+store under the app's own data folder, and the metered state comes from GIO's network monitor, which reads the
+network portal inside a sandbox.
