@@ -189,9 +189,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
         });
         column.append(&button);
     }
-    if occurrence.waiting {
-        column.append(&line("document-open-recent-symbolic", "Waiting to be sent: Cera sends the change once it is online", "Waiting"));
-    }
+    super::marks::popover_lines(window, item, column, line);
 }
 
 /// At most this many attendees are listed each with their answer; more are counted.

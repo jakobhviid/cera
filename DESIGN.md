@@ -945,7 +945,12 @@ dragging mail in.
   of them. Times in the desktop's clock format and the system's zone, followed while the window is open (a change of
   zone shows within a few minutes, every time moved into it). An event is its calendar's
   light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
-  one hidden, one waiting offline with a clock. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
+  one hidden, one waiting offline with a clock (its popover: "Waiting to be sent"), one whose change made offline
+  Proton refused once back put back as Proton keeps it and marked with an exclamation in the warning colour, its
+  tooltip and popover saying Proton's reason with Dismiss (which takes the mark off and asks Proton nothing; a later
+  change Proton takes does too), the refusal said once in a toast as the window hears of it ("Proton refused a
+  change made offline, so the event is as it was: …"; an event made offline and refused is only told, being gone).
+  A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
   is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
   Calendar), "Calendar Settings for Work" (kind Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
@@ -1065,8 +1070,9 @@ dragging mail in.
   nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
   first, so two quick ones never cross), and a toast says it with Undo ("Moved “Lunch”, Friday 5 February, 14:15");
   Ctrl+Z undoes the last, the window's after a text field's own: an event made is deleted, a change written back, a
-  deleted one made again, an occurrence deleted alone put back; a change to following events, or a series deleted
-  from one of its events on or whole, says it cannot be undone; undoing a change to an event with invitees asks
+  deleted one made again, an occurrence deleted alone put back, a change to an event and those after it, or their
+  deletion, joined back into the series as it was (its rule again, the new series gone, the single edits from there
+  made again, in one request); a series deleted whole says it cannot be undone; undoing a change to an event with invitees asks
   before mailing them again. Copy (Ctrl+C) and Paste (Ctrl+V) make the event again at the empty time chosen, its
   length kept (in Month at its time that day), else at its own time on the day shown; Duplicate (Ctrl+D) at the same
   time; Delete deletes the event selected (the grid's key); Alt+Shift+Up and Down move it 15 minutes, Left and Right a

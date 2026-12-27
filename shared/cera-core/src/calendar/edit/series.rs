@@ -36,6 +36,17 @@ pub enum Occurrences {
 
 const WITH_ATTENDEES: &str = "changing a repeating event with attendees";
 
+/// What a change to an occurrence and those after it, or their deletion, took from the series, so Undo can join it
+/// back ([`OpenAccount::rejoin`]): the series, its rule before it was ended, and the single edits deleted from the
+/// cut on, each with its moment and what it said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split {
+    pub series_id: String,
+    /// The series' rule as it was, an RRULE's value.
+    pub rule: String,
+    pub edits: Vec<(Moment, EventFields)>,
+}
+
 impl OpenAccount {
     /// What the occurrence at `moment` of the event `event_id` says, its own times included, for a window to change
     /// and give to [`Self::update_occurrences`]. Its rule is the series'.
@@ -63,6 +74,17 @@ impl OpenAccount {
         moment: Moment,
         which: Occurrences,
     ) -> Result<(), MailError> {
+        self.delete_occurrences_split(calendar_id, event_id, moment, which).await.map(drop)
+    }
+
+    /// [`Self::delete_occurrences`], giving what a deletion from an occurrence on took from the series, for Undo.
+    pub(in crate::calendar) async fn delete_occurrences_split(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        moment: Moment,
+        which: Occurrences,
+    ) -> Result<Option<Split>, MailError> {
         let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
@@ -74,6 +96,7 @@ impl OpenAccount {
         let moment = edited.unwrap_or(moment);
         let uid = uid_text(&given.vevent);
         let mut items = Vec::new();
+        let mut split = None;
 
         if which == Occurrences::This {
             // `deleteSingleRecurrence`: an EXDATE on the series, and a single edit deleted.
@@ -103,9 +126,9 @@ impl OpenAccount {
             match (series, recurrence) {
                 (Some(series), Some(recurrence)) if which == Occurrences::ThisAndFollowing && !recurrence.is_first(moment) => {
                     // `deleteFutureRecurrence`.
-                    for id in self.edits_from(&pgp, &keys, &bootstrap, &chain, moment).await? {
-                        items.push(delete_item(&id));
-                    }
+                    let edits = self.edits_from(&pgp, &keys, &bootstrap, &chain, moment).await?;
+                    items.extend(edits.iter().map(|(id, _, _)| delete_item(id)));
+                    split = series_split(&series, edits);
                     let mut event = series.vevent.clone();
                     ended(&mut event, moment, &recurrence, &zone)?;
                     event.dtstamp = Some(now_stamp()?);
@@ -123,7 +146,7 @@ impl OpenAccount {
         if !items.is_empty() {
             self.sync_all(calendar_id, &bootstrap, items).await?;
         }
-        Ok(())
+        Ok(split)
     }
 
     /// Changes the occurrence at `moment` of the event `event_id` to say `fields`, or it and the following ones,
@@ -138,6 +161,18 @@ impl OpenAccount {
         which: Occurrences,
         fields: &EventFields,
     ) -> Result<String, MailError> {
+        self.update_occurrences_split(calendar_id, event_id, moment, which, fields).await.map(|(id, _)| id)
+    }
+
+    /// [`Self::update_occurrences`], giving also what a change from an occurrence on took from the series, for Undo.
+    pub(in crate::calendar) async fn update_occurrences_split(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        moment: Moment,
+        which: Occurrences,
+        fields: &EventFields,
+    ) -> Result<(String, Option<Split>), MailError> {
         let event_id = &self.resolved(calendar_id, event_id).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
@@ -150,9 +185,9 @@ impl OpenAccount {
         if which == Occurrences::This {
             if edited.is_some() || given.vevent.rrule.is_none() {
                 self.rewrite(calendar_id, &bootstrap, &pgp, &keys, given, fields, None).await?;
-                return Ok(event_id.to_owned());
+                return Ok((event_id.to_owned(), None));
             }
-            return self.single_edit(calendar_id, &bootstrap, &pgp, &keys, given, moment, fields).await;
+            return self.single_edit(calendar_id, &bootstrap, &pgp, &keys, given, moment, fields).await.map(|id| (id, None));
         }
 
         let chain = self.chain(calendar_id, &uid_text(&given.vevent)).await?;
@@ -162,7 +197,7 @@ impl OpenAccount {
                 None => {
                     // A single edit whose series is gone is all there is.
                     self.rewrite(calendar_id, &bootstrap, &pgp, &keys, given, fields, Some(&chain)).await?;
-                    return Ok(event_id.to_owned());
+                    return Ok((event_id.to_owned(), None));
                 }
             }
         } else {
@@ -171,7 +206,7 @@ impl OpenAccount {
         let series_id = series.raw["ID"].as_str().unwrap_or_default().to_owned();
         if series.vevent.rrule.is_none() {
             self.rewrite(calendar_id, &bootstrap, &pgp, &keys, series, fields, Some(&chain)).await?;
-            return Ok(series_id);
+            return Ok((series_id, None));
         }
         let cut = edited.unwrap_or(moment);
         let recurrence = Recurrence::new(&series.vevent, &zone).map_err(sdk)?;
@@ -190,14 +225,14 @@ impl OpenAccount {
             let mut whole = fields.clone();
             whole.when = shifted(&series.vevent, &occurrence.when, &fields.when)?;
             self.rewrite(calendar_id, &bootstrap, &pgp, &keys, series, &whole, Some(&chain)).await?;
-            return Ok(series_id);
+            return Ok((series_id, None));
         }
 
         // `createFutureRecurrence` and `deleteFutureRecurrence`: the series ends before `cut`, a new one starts there.
         let mut items = Vec::new();
-        for id in self.edits_from(&pgp, &keys, &bootstrap, &chain, cut).await? {
-            items.push(delete_item(&id));
-        }
+        let edits = self.edits_from(&pgp, &keys, &bootstrap, &chain, cut).await?;
+        items.extend(edits.iter().map(|(id, _, _)| delete_item(id)));
+        let split = series_split(&series, edits);
         let mut old = series.vevent.clone();
         let sequence = old.sequence.as_ref().map_or(0, |sequence| sequence.value);
         old.sequence = Some(ical::Sequence::from(sequence + 1));
@@ -217,7 +252,40 @@ impl OpenAccount {
         let notifications = notifications(&series.raw);
         items.push(update_item(&pgp, &keys, series, &old, notifications)?);
         items.push(create_item(&pgp, &keys, &new, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), false)?);
-        made(&self.sync_all(calendar_id, &bootstrap, items).await?)
+        Ok((made(&self.sync_all(calendar_id, &bootstrap, items).await?)?, split))
+    }
+
+    /// Joins a series split by a change to its occurrences from one on, or ended by their deletion, back as it was:
+    /// the new series from the cut on deleted (`made`, none for a deletion), the series given its rule again, and
+    /// the single edits deleted from the cut on made again, all in one request. What undoes
+    /// [`Self::update_occurrences`] and [`Self::delete_occurrences`] with [`Occurrences::ThisAndFollowing`].
+    pub async fn rejoin(&self, calendar_id: &str, split: &Split, made: Option<&str>) -> Result<(), MailError> {
+        let series_id = &self.resolved(calendar_id, &split.series_id).await?;
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let raw = self.stored_event(calendar_id, series_id).await?;
+        let series = self.open_event(&pgp, &keys, &bootstrap, raw, WITH_ATTENDEES).await?;
+        let mut items = Vec::new();
+        if let Some(made) = made {
+            items.push(delete_item(&self.resolved(calendar_id, made).await?));
+        }
+        let mut event = series.vevent.clone();
+        event.rrule = Some(super::rule(&split.rule)?);
+        let sequence = event.sequence.as_ref().map_or(0, |sequence| sequence.value);
+        event.sequence = Some(ical::Sequence::from(sequence + 1));
+        event.dtstamp = Some(now_stamp()?);
+        let conference = series.conference.clone();
+        let notifications = notifications(&series.raw);
+        items.push(update_item(&pgp, &keys, series, &event, notifications)?);
+        let recurrence = Recurrence::new(&event, &floating()).map_err(sdk)?;
+        for (moment, fields) in &split.edits {
+            // An occurrence the series no longer has (taken out since) gets no edit back.
+            let Some(occurrence) = recurrence.occurrence_at(*moment).map_err(sdk)? else { continue };
+            items.push(edit_item(&pgp, &keys, &event, conference.as_ref(), *moment, &occurrence, fields)?);
+        }
+        self.sync_all(calendar_id, &bootstrap, items).await?;
+        Ok(())
     }
 
     /// Who the occurrence at `moment` of the event `event_id` is, for putting it back once deleted alone: its
@@ -281,31 +349,17 @@ impl OpenAccount {
         let recurrence = Recurrence::new(&series.vevent, &zone).map_err(sdk)?;
         let occurrence = found(&recurrence, moment)?;
         let mut parent = series.vevent.clone();
-        let mut child = parent.clone();
-        written(&mut child, fields)?;
-        child.rrule = None;
-        child.exdates.clear();
-        child.recurrence_id = Some(ical::RecurrenceId::from(at_moment(&parent, moment, &zone)?));
-        // `withUpdatedDtstampAndSequence`, against the occurrence as the series has it.
-        let moved = !same_times(&fields.when, &occurrence.when);
-        let sequence = parent.sequence.as_ref().map_or(0, |sequence| sequence.value);
-        child.sequence = Some(ical::Sequence::from(if moved { sequence + 1 } else { sequence }));
-        child.dtstamp = Some(now_stamp()?);
-        // `getHasUpdatedInviteData`: the same words and times as the series make it personal.
-        let personal = !moved
-            && child.summary == parent.summary
-            && child.description == parent.description
-            && child.location == parent.location
-            && fields.conference == series.conference;
-
         let mut items = Vec::new();
         if parent.sequence.is_none() {
             // "We need to add the sequence to the old event as well, otherwise the API will complain."
             parent.sequence = Some(ical::Sequence::from(0));
             let notifications = notifications(&series.raw);
+            let conference = series.conference.clone();
             items.push(update_item(pgp, keys, series, &parent, notifications)?);
+            items.push(edit_item(pgp, keys, &parent, conference.as_ref(), moment, &occurrence, fields)?);
+        } else {
+            items.push(edit_item(pgp, keys, &parent, series.conference.as_ref(), moment, &occurrence, fields)?);
         }
-        items.push(create_item(pgp, keys, &child, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), personal)?);
         made(&self.sync_all(calendar_id, bootstrap, items).await?)
     }
 
@@ -323,7 +377,8 @@ impl OpenAccount {
         }
     }
 
-    /// The IDs of a chain's single edits for occurrences at `cut` or later.
+    /// A chain's single edits for occurrences at `cut` or later: each one's ID, its occurrence's moment and what it
+    /// says, for Undo to make it again.
     async fn edits_from<P: PGPProviderSync>(
         &self,
         pgp: &P,
@@ -331,17 +386,17 @@ impl OpenAccount {
         bootstrap: &CalendarBootstrap,
         chain: &[Linked],
         cut: Moment,
-    ) -> Result<Vec<String>, MailError> {
+    ) -> Result<Vec<(String, Moment, EventFields)>, MailError> {
         let zone = floating();
-        let mut ids = Vec::new();
+        let mut edits = Vec::new();
         for linked in chain.iter().filter(|linked| linked.recurrence_id) {
             let event: CalendarEvent = serde_json::from_value(linked.raw.clone()).map_err(sdk)?;
-            let vevent = keys.decrypt(self, pgp, bootstrap, &event).await?;
-            if Recurrence::overridden_moment(&vevent, &zone).map_err(sdk)?.is_some_and(|moment| moment >= cut) {
-                ids.push(linked.id.clone());
+            let (vevent, texts) = keys.decrypt_parts(self, pgp, bootstrap, &event).await?;
+            if let Some(moment) = Recurrence::overridden_moment(&vevent, &zone).map_err(sdk)?.filter(|moment| *moment >= cut) {
+                edits.push((linked.id.clone(), moment, fields_of(&vevent, &linked.raw, &texts)?));
             }
         }
-        Ok(ids)
+        Ok(edits)
     }
 }
 
@@ -360,6 +415,45 @@ fn found(recurrence: &Recurrence, moment: Moment) -> Result<Occurrence, MailErro
 
 fn notifications(raw: &Value) -> Value {
     raw.get("Notifications").cloned().unwrap_or(Value::Null)
+}
+
+/// What ending `series` at a cut takes from it: its rule, and the single edits `edits` deleted from the cut on.
+fn series_split<P: PGPProviderSync>(series: &Opened<P>, edits: Vec<(String, Moment, EventFields)>) -> Option<Split> {
+    let rule = series.vevent.rrule.clone().map(super::rule_text)?;
+    let series_id = series.raw["ID"].as_str()?.to_owned();
+    Some(Split { series_id, rule, edits: edits.into_iter().map(|(_, moment, fields)| (moment, fields)).collect() })
+}
+
+/// The change that makes the single edit of `parent`'s occurrence at `moment` (`occurrence` as the series has it)
+/// say `fields`: the series' UID, a RECURRENCE-ID naming the occurrence, no rule (`createSingleRecurrence`).
+#[allow(clippy::too_many_arguments, reason = "the parts of one change, each made once by the caller")]
+fn edit_item<P: PGPProviderSync>(
+    pgp: &P,
+    keys: &Keys<P>,
+    parent: &ical::VEvent,
+    parent_conference: Option<&cera_calendar::conference::Conference>,
+    moment: Moment,
+    occurrence: &Occurrence,
+    fields: &EventFields,
+) -> Result<Value, MailError> {
+    let zone = floating();
+    let mut child = parent.clone();
+    written(&mut child, fields)?;
+    child.rrule = None;
+    child.exdates.clear();
+    child.recurrence_id = Some(ical::RecurrenceId::from(at_moment(parent, moment, &zone)?));
+    // `withUpdatedDtstampAndSequence`, against the occurrence as the series has it.
+    let moved = !same_times(&fields.when, &occurrence.when);
+    let sequence = parent.sequence.as_ref().map_or(0, |sequence| sequence.value);
+    child.sequence = Some(ical::Sequence::from(if moved { sequence + 1 } else { sequence }));
+    child.dtstamp = Some(now_stamp()?);
+    // `getHasUpdatedInviteData`: the same words and times as the series make it personal.
+    let personal = !moved
+        && child.summary == parent.summary
+        && child.description == parent.description
+        && child.location == parent.location
+        && fields.conference.as_ref() == parent_conference;
+    create_item(pgp, keys, &child, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), personal)
 }
 
 /// An occurrence's times as a window writes them.

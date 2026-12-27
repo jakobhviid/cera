@@ -15,6 +15,9 @@ use crate::mail::{MailError, sdk};
 /// The table of kept events, which a window's watch follows (`poll`).
 pub(crate) const EVENTS: &str = "cera_calendar_events";
 
+/// The table of events marked with a refused change, which the watch follows too.
+pub(crate) const REFUSED: &str = "cera_calendar_refused";
+
 /// The end of a repeating event's span: it may touch any range from its start on.
 const OPEN_END: i64 = i64::MAX;
 
@@ -74,6 +77,14 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
             .await?;
             tx.execute(
                 "CREATE TABLE IF NOT EXISTS cera_calendar_refusals (seq INTEGER PRIMARY KEY AUTOINCREMENT, refusal TEXT NOT NULL)",
+                vec![],
+            )
+            .await?;
+            // The events a refused change was undone on, each marked with why until the person dismisses it or
+            // changes the event again.
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_refused (calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, \
+                 why TEXT NOT NULL, PRIMARY KEY (calendar_id, event_id))",
                 vec![],
             )
             .await?;
@@ -745,6 +756,63 @@ pub(crate) async fn keep_refusal(tether: &mut Tether, refusal: &Value) -> Result
         })
         .await
         .map_err(sdk)
+}
+
+/// Marks `event_id` of `calendar_id` as having had a change refused, for `why`.
+pub(crate) async fn mark_refused(tether: &mut Tether, calendar_id: &str, event_id: &str, why: &str) -> Result<(), MailError> {
+    tables(tether).await?;
+    let values = params(vec![Box::new(calendar_id.to_owned()), Box::new(event_id.to_owned()), Box::new(why.to_owned())]);
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("INSERT OR REPLACE INTO cera_calendar_refused (calendar_id, event_id, why) VALUES (?, ?, ?)", values).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The events of `calendar_id` marked refused, each with why.
+pub(crate) async fn refused_marks(tether: &mut Tether, calendar_id: &str) -> Result<std::collections::HashMap<String, String>, MailError> {
+    tables(tether).await?;
+    let rows = tether
+        .query_values::<_, String>(
+            "SELECT json_array(event_id, why) AS value FROM cera_calendar_refused WHERE calendar_id = ?",
+            params(vec![Box::new(calendar_id.to_owned())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let row: Value = serde_json::from_str(&row).ok()?;
+            Some((row[0].as_str()?.to_owned(), row[1].as_str()?.to_owned()))
+        })
+        .collect())
+}
+
+/// Takes the refused mark off `event_ids` of `calendar_id`; whether one had it.
+pub(crate) async fn unmark_refused(tether: &mut Tether, calendar_id: &str, event_ids: &[String]) -> Result<bool, MailError> {
+    if event_ids.is_empty() {
+        return Ok(false);
+    }
+    tables(tether).await?;
+    let marked = refused_marks(tether, calendar_id).await?;
+    let gone: Vec<String> = event_ids.iter().filter(|id| marked.contains_key(*id)).cloned().collect();
+    if gone.is_empty() {
+        return Ok(false);
+    }
+    let calendar_id = calendar_id.to_owned();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            for id in gone {
+                let values = params(vec![Box::new(calendar_id.clone()), Box::new(id)]);
+                tx.execute("DELETE FROM cera_calendar_refused WHERE calendar_id = ? AND event_id = ?", values).await?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(sdk)?;
+    Ok(true)
 }
 
 /// The refusals kept, oldest first, forgotten as they are given.

@@ -125,6 +125,9 @@ const NEW_EVENT_DISMISSED: Budget = Budget { first: 0, again: 0 };
 /// A new event dragged out and changed (titled, a note, a time): what making an event asks today. The first one of a
 /// run also reads the calendar's bootstrap (its keys); each one after it is the one sync that writes it.
 const NEW_EVENT_CHANGED: Budget = Budget { first: 2, again: 1 };
+/// Undo of a change to an occurrence and those after it, or of their deletion: the one sync that joins the series
+/// back (the new series deleted, the rule given back, the single edits made again), its parts read from the store.
+const FOLLOWING_UNDONE: Budget = Budget { first: 1, again: 1 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -2427,6 +2430,34 @@ async fn a_new_event_dismissed_asks_nothing_and_changed_asks_one_request() {
     // The same requests an event made without a draft asks.
     account.make(CALENDAR, &fields("Lunch", 10, 11)).await.expect("made");
     assert_eq!(settled_count(&fake).await - last, asked[1], "a draft asks what an event made asks");
+}
+
+/// Undo of a change to following events, and of their deletion, is one request each: what Proton keeps of the series
+/// is read from the store, not asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_change_to_following_events_is_one_request() {
+    use cera_core::calendar::{Occurrences, Target};
+    use crate::calendar::{chained, moment, next_made, weekly_with_an_edit};
+    let mut asked = Vec::new();
+    for deleting in [false, true] {
+        let fake = calendar().await;
+        let (_core, account) = fake.sign_in().await;
+        let (series, edit) = weekly_with_an_edit(&fake, &account).await;
+        chained(&fake, &[&series, &edit]).await;
+        next_made(&fake, "ev9", series["SharedKeyPacket"].clone()).await;
+        let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: Some(moment(2)) };
+        let done = if deleting {
+            account.remove(&target, Occurrences::ThisAndFollowing).await.expect("deleted")
+        } else {
+            let mut third = account.occurrence(CALENDAR, "ev1", moment(2)).await.expect("the third");
+            third.title = "Lab weekly, new room".to_owned();
+            account.change(&target, Occurrences::ThisAndFollowing, &third).await.expect("split")
+        };
+        let before = settled_count(&fake).await;
+        account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("following events undone", &FOLLOWING_UNDONE, asked[0], asked[1]);
 }
 
 /// Messages asked for from Proton as lists (not one message's body): the pages a list asks.

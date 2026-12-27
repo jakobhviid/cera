@@ -13,6 +13,7 @@ mod edit;
 mod form;
 pub mod goto;
 mod invitations;
+mod marks;
 mod meet;
 mod placeholder;
 mod popover;
@@ -994,6 +995,7 @@ impl CalendarWindow {
             inner.ring_first.set(None);
             this.read();
             this.read_invitations_on_ring();
+            marks::tell(&this);
         });
         inner.ring_timer.replace(Some(timer));
     }

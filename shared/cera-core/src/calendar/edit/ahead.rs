@@ -128,6 +128,9 @@ impl OpenAccount {
         }
         let answers: Vec<Answer> = synced.responses.into_iter().map(|item| item.response).collect();
         self.keep_answers(calendar_id, &deleted, &answers).await?;
+        // A change Proton took clears a refusal's mark on the events it touched.
+        let touched: Vec<String> = items.iter().filter_map(|item| item["ID"].as_str().map(str::to_owned)).collect();
+        store::unmark_refused(&mut tether, calendar_id, &touched).await?;
         Ok(answers)
     }
 
@@ -173,6 +176,11 @@ impl OpenAccount {
                                 why: error.to_string(),
                             };
                             store::keep_refusal(&mut tether, &serde_json::to_value(&refusal).map_err(sdk)?).await?;
+                            // An event changed or deleted is back as Proton keeps it, marked with why until the person
+                            // dismisses it or changes it again; one made offline is gone, and only told.
+                            if kind != OfflineChange::Made && !refusal.event_id.is_empty() {
+                                store::mark_refused(&mut tether, calendar_id, &refusal.event_id, &refusal.why).await?;
+                            }
                         }
                     }
                 }
@@ -307,6 +315,19 @@ impl OpenAccount {
     /// holding the ID a change gave finds the event under it); any other as it is.
     pub async fn event_id_now(&self, calendar_id: &str, event_id: &str) -> Result<String, MailError> {
         self.resolved(calendar_id, event_id).await
+    }
+
+    /// Takes the mark of a refused change off the event `event_id` (the popover's Dismiss): what Proton keeps of it
+    /// stays as it is. Asks Proton nothing; the store's watch rings, so the windows show it unmarked.
+    pub async fn dismiss_refusal(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        let mut tether = self.context().user_stash().connection();
+        store::unmark_refused(&mut tether, calendar_id, &[event_id.to_owned()]).await.map(drop)
+    }
+
+    /// Why a change to each event of `calendar_id` made offline was refused, by the event's ID, for the windows to
+    /// mark it.
+    pub(crate) async fn refused_events(&self, calendar_id: &str) -> Result<std::collections::HashMap<String, String>, MailError> {
+        store::refused_marks(&mut self.context().user_stash().connection(), calendar_id).await
     }
 
     pub async fn refused_calendar_changes(&self) -> Result<Vec<RefusedChange>, MailError> {

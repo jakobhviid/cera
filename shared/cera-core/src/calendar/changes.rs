@@ -4,12 +4,13 @@
 //!
 //! The window names an event as a view shows it ([`Target`]), reads what it says ([`OpenAccount::read_target`]),
 //! and gives back the fields as the person changed them; the core makes the change and answers with the [`Undo`]
-//! that puts it back, where one can: a change to following occurrences, or a series deleted from one of them on,
-//! has none, as its single edits are gone with it.
+//! that puts it back, where one can: a change to following occurrences, or a series deleted from one of them on, is
+//! joined back (the series' rule as it was, the new series deleted, the single edits from there made again); a
+//! series with invitees deleted, or one deleted whole, has none.
 
 use cera_calendar::recurrence::Moment;
 
-use super::edit::{EventFields, Occurrences, When, same_address};
+use super::edit::{EventFields, Occurrences, Split, When, same_address};
 use crate::core::OpenAccount;
 use crate::mail::MailError;
 
@@ -35,6 +36,9 @@ pub enum Undo {
     Restore { calendar_id: String, uid: String, moment: Moment, edit: Option<EventFields> },
     /// Move the event back to the calendar it came from.
     MoveBack { calendar_id: String, event_id: String, to: String },
+    /// Join a series split from one occurrence on back as it was: `made`, the series the change started there, is
+    /// deleted (none for a deletion from there on), the series given its rule again and its single edits made again.
+    Rejoin { calendar_id: String, split: Split, made: Option<String> },
 }
 
 impl Undo {
@@ -44,7 +48,8 @@ impl Undo {
         match self {
             Undo::Rewrite { fields, .. } | Undo::Remake { fields, .. } => fields.attendees.len(),
             Undo::Restore { edit, .. } => edit.as_ref().map_or(0, |edit| edit.attendees.len()),
-            Undo::Delete { .. } | Undo::MoveBack { .. } => 0,
+            // Only a series with no one invited is split; one with invitees changes as a whole.
+            Undo::Delete { .. } | Undo::MoveBack { .. } | Undo::Rejoin { .. } => 0,
         }
     }
 }
@@ -86,7 +91,8 @@ impl OpenAccount {
     }
 
     /// Changes the event `target` names to say `fields`: for one that repeats, the occurrences `which` says, as the
-    /// web calendar changes them. Undone by writing back what it said, or deleting the single edit the change made.
+    /// web calendar changes them. Undone by writing back what it said, deleting the single edit the change made, or
+    /// joining back a series split from the occurrence on.
     pub async fn change(&self, target: &Target, which: Occurrences, fields: &EventFields) -> Result<Done, MailError> {
         let Target { calendar_id, event_id, moment } = target;
         let Some(moment) = *moment else {
@@ -113,10 +119,13 @@ impl OpenAccount {
             (Occurrences::All, false) => Some(self.event(calendar_id, event_id).await?),
             _ => None,
         };
-        let now = self.update_occurrences(calendar_id, event_id, moment, which, fields).await?;
-        let undo = match (which, single_edit, before) {
-            (Occurrences::This, false, _) => Some(Undo::Delete { calendar_id: calendar_id.clone(), event_id: now.clone() }),
-            (Occurrences::This, true, Some(before)) | (Occurrences::All, false, Some(before)) => {
+        let (now, split) = self.update_occurrences_split(calendar_id, event_id, moment, which, fields).await?;
+        let undo = match (which, single_edit, before, split) {
+            (Occurrences::ThisAndFollowing, _, _, Some(split)) => {
+                Some(Undo::Rejoin { calendar_id: calendar_id.clone(), split, made: Some(now.clone()) })
+            }
+            (Occurrences::This, false, _, _) => Some(Undo::Delete { calendar_id: calendar_id.clone(), event_id: now.clone() }),
+            (Occurrences::This, true, Some(before), _) | (Occurrences::All, false, Some(before), _) => {
                 Some(Undo::Rewrite { calendar_id: calendar_id.clone(), event_id: now.clone(), fields: before })
             }
             _ => None,
@@ -133,8 +142,8 @@ impl OpenAccount {
     }
 
     /// Deletes the event `target` names: for one that repeats, the occurrences `which` says. Undone by making it
-    /// again (one with no invitees), or putting the occurrence back; a series deleted from an occurrence on, or whole,
-    /// is not put back.
+    /// again (one with no invitees), putting the occurrence back, or giving a series ended at the occurrence its rule
+    /// again; a series deleted whole, or one with invitees, is not put back.
     pub async fn remove(&self, target: &Target, which: Occurrences) -> Result<Done, MailError> {
         let Target { calendar_id, event_id, moment } = target;
         let done = |undo| Done { calendar_id: calendar_id.clone(), event_id: event_id.clone(), undo };
@@ -147,11 +156,12 @@ impl OpenAccount {
         if which != Occurrences::This {
             let shown = self.occurrence(calendar_id, event_id, moment).await?;
             if shown.attendees.is_empty() {
-                self.delete_occurrences(calendar_id, event_id, moment, which).await?;
-            } else {
-                // A series with attendees goes whole, cancelled for them first.
-                self.delete_event(calendar_id, event_id).await?;
+                let split = self.delete_occurrences_split(calendar_id, event_id, moment, which).await?;
+                let undo = split.filter(|_| which == Occurrences::ThisAndFollowing).map(|split| Undo::Rejoin { calendar_id: calendar_id.clone(), split, made: None });
+                return Ok(done(undo));
             }
+            // A series with attendees goes whole, cancelled for them first.
+            self.delete_event(calendar_id, event_id).await?;
             return Ok(done(None));
         }
         let (uid, own, single_edit, _) = self.occurrence_named(calendar_id, event_id, moment).await?;
@@ -168,6 +178,7 @@ impl OpenAccount {
             Undo::Remake { calendar_id, fields } => self.create_event(calendar_id, fields).await.map(drop),
             Undo::Restore { calendar_id, uid, moment, edit } => self.restore_occurrence(calendar_id, uid, *moment, edit.as_ref()).await,
             Undo::MoveBack { calendar_id, event_id, to } => self.move_event(calendar_id, event_id, to).await.map(drop),
+            Undo::Rejoin { calendar_id, split, made } => self.rejoin(calendar_id, split, made.as_deref()).await,
         }
     }
 }

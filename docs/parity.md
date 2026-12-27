@@ -30,8 +30,8 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 92 | 0 |
-| Partly | 47 | 0 |
+| Built | 93 | 0 |
+| Partly | 46 | 0 |
 | Designed | 66 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
@@ -205,7 +205,7 @@ Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Working hours tinted, where Proton has them | Built | Designed | on purpose: Proton keeps no working hours, so GNOME tints the hours outside Preferences' Day Starts and Day Ends (Cera's own, 08:00 to 18:00 at first) and opens scrolled to the start; not yet: the Mac (M3) |
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
 | Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline, declined ones hidden, or faded and struck through with Preferences' Show Declined Events (Cera's own, off); the Mac (M3) |
-| Events waiting offline or refused, marked | Partly | Designed | not yet: on GNOME an event waiting offline has a clock and says so; one Proton refused with changing events; the Mac (M3) |
+| Events waiting offline or refused, marked | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME an event waiting offline has a clock and says so; one whose change made offline Proton refused once back is put back as Proton keeps it, said once in a toast in Proton's words, and marked with an exclamation and the reason (the popover's line with Dismiss) until dismissed or changed again; one made offline and refused is only told, as there is no event left |
 | Drag to make, move, resize, copy | Partly | Designed | on purpose: Ctrl copies on GNOME, ⌥ on the Mac. Not yet: built on GNOME (across empty time and a double click, each a placeholder on this computer that is made at Proton only once something is changed, an event moved across days and times, onto the all-day row and back, in Month to another day, its bottom edge, Ctrl to copy, a ghost with its time, springing at the grid's side, over ‹ › and the mini month, Escape); onto another calendar or account, out of the window, the top edge, the view control's spring later; the Mac (M3) |
 | Move a selected event by keys | Partly | Designed | on purpose: Alt+Shift+arrows on GNOME (its Ctrl+Alt+arrows switch workspaces), ⌃⌥ arrows on the Mac. Not yet: built on GNOME, a burst of presses one change; the Mac (M3) |
 | New Event in natural language, parsed by the core, English and Danish first | Partly | Designed | not yet: built on GNOME (the header's "+" and Ctrl+N open one line, read live in the core: title, time, place and invitees from contacts, shown part by part before Return; Add Details… opens the form filled in; Go To's "New Event “…”" row in the Calendar window); the same row in Mail's Go To, date ranges and "tonight" later; the Mac (M3) |
@@ -215,7 +215,7 @@ Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Per-event time zones | Partly | Designed | not yet: on GNOME the form's Time Zone (one for the event, among the zones Proton keeps); a zone per end and the Mac later |
 | Repeating events: this, all future, all | Partly | Designed | not yet: built on GNOME, each change and delete asking as the web calendar offers (no All Future Events from the first event); the Mac (M3) |
 | Invitees told before an update or delete is mailed | Partly | Designed | not yet: built on GNOME, asking what the change mails ("Send Invitation to 1 Invitee?", "Send Update to 3 Invitees?", "Send Cancellation to 1 Invitee?", "Send Mail to 4 Invitees?", nothing for a change that mails no one), "Delete and Notify", a repeating one with invitees both in one alert, Undo asking again; the Mac (M3) |
-| Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone; not a change to following events or a series deleted whole); the Mac (M3) |
+| Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone, a change to an event and those after it or their deletion, joined back into the series; not a series deleted whole); the Mac (M3) |
 | Copy and Paste, Duplicate of events | Partly | Designed | not yet: built on GNOME (Ctrl+C, Ctrl+V at the empty time chosen, Ctrl+D); the Mac (M3) |
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
 | Reminders by notification or email | Partly | Designed | not yet: the Mac (M3). On GNOME an event's own reminders set in the form (or the calendar's), and the notifications posted at their time from Proton's alarms |

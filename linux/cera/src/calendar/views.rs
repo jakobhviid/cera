@@ -368,8 +368,8 @@ fn spoken(item: &Item, zone: &TimeZone) -> String {
     if item.declined() {
         parts.push("declined".to_owned());
     }
-    if item.occurrence.waiting {
-        parts.push("waiting to be sent".to_owned());
+    if let Some(mark) = super::marks::spoken(item) {
+        parts.push(mark.to_owned());
     }
     if item.occurrence.cancelled {
         parts.push("cancelled".to_owned());
@@ -391,11 +391,8 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     let zone = window.zone_of();
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Start).build();
     let line = gtk::Box::builder().spacing(4).build();
-    if item.occurrence.waiting {
-        let clock = gtk::Image::from_icon_name("document-open-recent-symbolic");
-        clock.set_pixel_size(12);
-        clock.set_tooltip_text(Some("Waiting to be sent"));
-        line.append(&clock);
+    if let Some(mark) = super::marks::mark(item, Some(12)) {
+        line.append(&mark);
     }
     let mut title = title_of(item);
     if compact && timed_prefix && let When::Timed { start, .. } = &item.occurrence.occurrence.when {
@@ -1002,10 +999,8 @@ pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow
     let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
     dot.add_css_class(&style::class(&item.calendar.color));
     row.add_prefix(&dot);
-    if item.occurrence.waiting {
-        let clock = gtk::Image::from_icon_name("document-open-recent-symbolic");
-        clock.set_tooltip_text(Some("Waiting to be sent"));
-        row.add_suffix(&clock);
+    if let Some(mark) = super::marks::mark(item, None) {
+        row.add_suffix(&mark);
     }
     row.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&spoken(item, zone))]);
     row

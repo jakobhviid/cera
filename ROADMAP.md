@@ -934,7 +934,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   `cera-dev`. Seen only in code: springing (the VM's synthetic drag cannot hold a second), Escape during a drag, a
   change asking about invitees (the lab adds none). Left: dragging onto another calendar
   or account and out of the window, the top edge, springing over the view control; Repeat's Custom…; a zone per end;
-  Undo of a change to following events; the Mac.
+  the Mac.
 - **The Calendar window's third part, invitations,** built on 2026-12-27 (`linux/cera/src/calendar/`: `answers`,
   `invitations`, the popover, the form, Go To; `linux/cera/src/invitation_card.rs`; DESIGN.md, "Invitations", "Built
   on GNOME"): Accept, Maybe and Decline in the popover, an event's "›" list and Go To's commands, the Invitations row

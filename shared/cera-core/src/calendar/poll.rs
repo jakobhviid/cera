@@ -103,7 +103,7 @@ impl OpenAccount {
     }
 
     /// A watch on the calendar's store: rings after each change to the events kept (a poll, Cera's own change, a
-    /// range fetched), so a window reads its range again. Dropping it stops it.
+    /// range fetched) or to their marks of a refused change, so a window reads its range again. Dropping it stops it.
     pub async fn watch_calendar_store(&self) -> Result<WatcherHandle, MailError> {
         let mut tether = self.context().user_stash().connection();
         store::tables(&mut tether).await?;
@@ -127,7 +127,7 @@ struct EventsTable {
 
 impl TableObserver for EventsTable {
     fn tables(&self) -> Vec<String> {
-        vec![store::EVENTS.to_owned()]
+        vec![store::EVENTS.to_owned(), store::REFUSED.to_owned()]
     }
 
     fn on_tables_changed(&self, _: &BTreeSet<String>) {

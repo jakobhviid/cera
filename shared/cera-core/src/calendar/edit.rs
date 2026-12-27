@@ -13,7 +13,7 @@ mod invite;
 mod reply;
 mod series;
 pub use answer::Answered;
-pub use series::Occurrences;
+pub use series::{Occurrences, Split};
 pub use reply::{Reply, ReplyState};
 pub use ahead::{OfflineChange, RefusedChange};
 pub(super) use invite::{people, same_address};

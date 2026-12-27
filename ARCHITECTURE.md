@@ -814,7 +814,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   changed or deleted by itself waits in the calendar's outbox, sealed, and goes first at the next change or poll,
   in order (the last change wins, as at Proton); a change to an event still waiting is folded into the one that
   makes it, and an ID of Cera's own is read as Proton's once Proton made the event. One Proton refuses once back
-  is undone and kept for a window to tell (`refused_calendar_changes`). A change that needs Proton
+  is undone and kept for a window to tell once (`refused_calendar_changes`); an event changed or deleted that way is
+  also marked with Proton's reason (`EventOccurrence::refused`, the store's `cera_calendar_refused`, which the
+  window's watch follows) until the person dismisses it (`dismiss_refusal`, no request) or Proton takes a later
+  change to it. A change that needs Proton
   (attendees, other occurrences) is refused offline. An event to change is read from the store when it is kept
   whole, as the web calendar reads its cache.
 - **Its own event loop:** the SDK's loop polls core, mail and contacts only. Proton's web calendar polls each
@@ -930,8 +933,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   back; the core makes the change (`make`, `change`, `move_to`, `remove`) and answers with the `Undo` that puts it
   back: an event made is deleted, a change written back, a deleted event made again (one with no invitees), an
   occurrence deleted alone put back without its EXDATE and with its single edit made again (`restore_occurrence`);
-  a change to following occurrences, or a series deleted from one on or whole, has none, as its single edits go
-  with it. A repeating event with attendees changes and goes as a whole (the core refuses one occurrence of it): its
+  a change to following occurrences, or a series deleted from one on, joined back (`rejoin`, `Undo::Rejoin`: the
+  series' rule and the single edits from the cut on are kept by the split, so Undo deletes the new series, gives the
+  series its rule again and makes those edits again, in one request, nothing read from Proton first); a series
+  deleted whole, or one with attendees, has none. A repeating event with attendees changes and goes as a whole (the core refuses one occurrence of it): its
   series moved as far as the occurrence was, as the web calendar's `updateAllRecurrence`. What a change asks first is
   the core's (`question`: which occurrences, offered as the web calendar offers them, and the invitees told, both
   in one alert), and so is what the window's gestures mean in time (`cera_calendar::editing`: a drag across empty

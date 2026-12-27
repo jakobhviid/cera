@@ -114,7 +114,7 @@ pub(crate) fn kept(sent: &Value, key_packet: &Value) -> Value {
 }
 
 /// One event of a change as Proton would keep it, with its key packet.
-fn kept_event(event: &Value, key_packet: &Value) -> Value {
+pub(crate) fn kept_event(event: &Value, key_packet: &Value) -> Value {
     let authored = |cards: &Value| -> Value {
         cards.as_array().expect("cards").iter().map(|card| {
             let mut card = card.clone();
@@ -385,7 +385,7 @@ async fn an_event_moves_to_another_calendar() {
 }
 
 /// Proton's stored `event`, as `GET calendar/v1/{CALENDAR}/events/{id}` gives it.
-async fn stored(fake: &FakeProton, event: &Value) {
+pub(crate) async fn stored(fake: &FakeProton, event: &Value) {
     let id = event["ID"].as_str().expect("an ID");
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events/{id}")))
@@ -395,7 +395,7 @@ async fn stored(fake: &FakeProton, event: &Value) {
 }
 
 /// Proton lists `events` for the next ask by UID.
-async fn chained(fake: &FakeProton, events: &[&Value]) {
+pub(crate) async fn chained(fake: &FakeProton, events: &[&Value]) {
     Mock::given(method("GET"))
         .and(path("/api/calendar/v1/events"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": events })))
@@ -406,7 +406,7 @@ async fn chained(fake: &FakeProton, events: &[&Value]) {
 }
 
 /// A weekly event from Monday 28 December 2026, 10 to 11 in Copenhagen, as Proton keeps it.
-async fn weekly(fake: &FakeProton, account: &cera_core::core::OpenAccount) -> Value {
+pub(crate) async fn weekly(fake: &FakeProton, account: &cera_core::core::OpenAccount) -> Value {
     let weekly = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..fields("Lab weekly", 10, 11) };
     account.create_event(CALENDAR, &weekly).await.expect("made");
     let created = sent(fake, 0).await;
@@ -416,15 +416,15 @@ async fn weekly(fake: &FakeProton, account: &cera_core::core::OpenAccount) -> Va
 }
 
 /// 10:00 in Copenhagen on a day `weeks` weeks after the series' first.
-fn week(weeks: i64) -> Zoned {
+pub(crate) fn week(weeks: i64) -> Zoned {
     at(10).checked_add(jiff::Span::new().weeks(weeks)).expect("a time")
 }
 
-fn moment(weeks: i64) -> cera_calendar::recurrence::Moment {
+pub(crate) fn moment(weeks: i64) -> cera_calendar::recurrence::Moment {
     cera_calendar::recurrence::Moment::At(week(weeks).timestamp())
 }
 
-fn signed(event: &Value) -> String {
+pub(crate) fn signed(event: &Value) -> String {
     event["SharedEventContent"][0]["Data"].as_str().expect("the signed part").to_owned()
 }
 
@@ -617,6 +617,109 @@ async fn a_series_is_split_and_moved() {
     let clear = signed(&items[2]["Event"]);
     assert!(clear.contains("DTSTART;TZID=Europe/Copenhagen:20261228T110000") && clear.contains("DTEND;TZID=Europe/Copenhagen:20261228T120000"), "{clear}");
     assert!(clear.contains("SEQUENCE:1") && clear.contains("RRULE:FREQ=WEEKLY\r\n"), "{clear}");
+}
+
+/// Proton answers the next change as it does, with each event as it now keeps it: a changed one under its ID (sealed
+/// with `key_packet`, the series' own), one made under `id`, as a split makes the new series.
+pub(crate) async fn next_made(fake: &FakeProton, id: &'static str, key_packet: Value) {
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let responses: Vec<Value> = body["Events"]
+                .as_array()
+                .expect("changes")
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    let event = item.get("Event")?;
+                    let key = if event["SharedKeyPacket"].is_string() { event["SharedKeyPacket"].clone() } else { key_packet.clone() };
+                    let mut kept = kept_event(event, &key);
+                    kept["ID"] = item.get("ID").cloned().unwrap_or_else(|| json!(id));
+                    Some(json!({ "Index": index, "Response": { "Code": 1000, "Event": kept } }))
+                })
+                .collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// A weekly series with its fifth occurrence changed on its own, as Proton keeps them both.
+pub(crate) async fn weekly_with_an_edit(fake: &FakeProton, account: &cera_core::core::OpenAccount) -> (Value, Value) {
+    use cera_core::calendar::Occurrences;
+    let series = weekly(fake, account).await;
+    let mut fifth = account.occurrence(CALENDAR, "ev1", moment(4)).await.expect("the fifth");
+    fifth.location = "Room 2".to_owned();
+    account.update_occurrences(CALENDAR, "ev1", moment(4), Occurrences::This, &fifth).await.expect("changed");
+    let made = sent(fake, 1).await;
+    let mut edit = kept_event(&made["Events"][0]["Event"], &made["Events"][0]["Event"]["SharedKeyPacket"]);
+    edit["ID"] = json!("edit4");
+    edit["RecurrenceID"] = json!(week(4).timestamp().as_second());
+    stored(fake, &edit).await;
+    (series, edit)
+}
+
+/// A change from one occurrence on is undone (DESIGN.md, "Making and changing events": Ctrl+Z and the toast's Undo):
+/// in one request the new series is deleted, the series given its rule again and the single edit the split deleted
+/// made again, as it said, for its own occurrence. A deletion from one occurrence on is undone the same way, with no
+/// new series to delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_series_is_joined_back_by_undo() {
+    use cera_core::calendar::{Occurrences, Target, Undo};
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let (series, edit) = weekly_with_an_edit(&fake, &account).await;
+
+    chained(&fake, &[&series, &edit]).await;
+    next_made(&fake, "ev9", series["SharedKeyPacket"].clone()).await;
+    let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: Some(moment(2)) };
+    let mut third = account.occurrence(CALENDAR, "ev1", moment(2)).await.expect("the third");
+    third.title = "Lab weekly, new room".to_owned();
+    let done = account.change(&target, Occurrences::ThisAndFollowing, &third).await.expect("split");
+    assert_eq!(done.event_id, "ev9", "the new series says it now");
+    let Some(Undo::Rejoin { split, made, .. }) = &done.undo else { panic!("joined back: {:?}", done.undo) };
+    assert_eq!((split.series_id.as_str(), split.rule.as_str(), made.as_deref()), ("ev1", "FREQ=WEEKLY", Some("ev9")));
+    assert_eq!(split.edits.len(), 1);
+    assert_eq!((split.edits[0].0, split.edits[0].1.location.as_str()), (moment(4), "Room 2"));
+    assert_eq!(done.undo.as_ref().map(Undo::invitees), Some(0), "a series with no one invited mails no one");
+
+    let syncs = || async { fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len() };
+    let before = syncs().await;
+    account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+    assert_eq!(syncs().await, before + 1, "one request");
+    let back = sent(&fake, before).await;
+    let items = back["Events"].as_array().expect("changes");
+    assert_eq!(items.len(), 3, "{back}");
+    assert_eq!(items[0], json!({ "ID": "ev9", "DeletionReason": 0 }));
+    assert_eq!(items[1]["ID"], "ev1");
+    let series_back = signed(&items[1]["Event"]);
+    assert!(series_back.contains("RRULE:FREQ=WEEKLY\r\n") && !series_back.contains("UNTIL"), "its rule as it was: {series_back}");
+    assert!(series_back.contains("SEQUENCE:2"), "a version after the split's: {series_back}");
+    assert_eq!(fake.requests("GET", "/calendar/v1/events").await.len(), 1, "the chain asked once, by the split; the undo reads the store");
+    assert!(items[2].get("ID").is_none(), "the single edit made again");
+    let edit_back = signed(&items[2]["Event"]);
+    assert!(edit_back.contains("RECURRENCE-ID;TZID=Europe/Copenhagen:20270125T100000") && !edit_back.contains("RRULE"), "{edit_back}");
+
+    // Deleted from the fourth on, then undone: the series' rule back, and the fifth's change made again.
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let (series, edit) = weekly_with_an_edit(&fake, &account).await;
+    chained(&fake, &[&series, &edit]).await;
+    next_made(&fake, "ev9", series["SharedKeyPacket"].clone()).await;
+    let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: Some(moment(3)) };
+    let done = account.remove(&target, Occurrences::ThisAndFollowing).await.expect("deleted");
+    let Some(Undo::Rejoin { made: None, split, .. }) = &done.undo else { panic!("joined back: {:?}", done.undo) };
+    assert_eq!(split.edits.len(), 1);
+    account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+    let back = sent(&fake, 3).await;
+    let items = back["Events"].as_array().expect("changes");
+    assert_eq!(items.len(), 2, "{back}");
+    assert_eq!(items[0]["ID"], "ev1");
+    assert!(!signed(&items[0]["Event"]).contains("UNTIL"), "its rule as it was");
+    assert!(signed(&items[1]["Event"]).contains("RECURRENCE-ID"), "the fifth's change made again");
 }
 
 /// A range read once is kept: read again, Proton is not asked. The calendar's change log keeps it current: a changed
@@ -824,6 +927,15 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     assert_eq!((refused[0].event_id.as_str(), refused[0].kind), ("ev1", cera_core::calendar::OfflineChange::Deleted));
     assert!(refused[0].why.contains("Not allowed"), "{refused:?}");
     assert!(account.refused_calendar_changes().await.expect("refusals").is_empty(), "given once");
+    // The event the refused deletion was undone on is back, marked with why until dismissed, which asks Proton nothing.
+    let marked = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read");
+    let back = marked.iter().find(|found| found.event_id == "ev1").expect("back in the grid");
+    assert!(back.refused.as_deref().is_some_and(|why| why.contains("Not allowed")), "{:?}", back.refused);
+    assert!(marked.iter().filter(|found| found.event_id != "ev1").all(|found| found.refused.is_none()), "only the one refused");
+    let asked_before = fake.server().received_requests().await.expect("recorded").len();
+    account.dismiss_refusal(CALENDAR, "ev1").await.expect("dismissed");
+    assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").iter().all(|found| found.refused.is_none()), "dismissed");
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), asked_before, "a dismissal asks Proton nothing");
 
     // Deleted at Proton: Cera's own ID for it goes too, and is not asked of Proton.
     account.delete_event(CALENDAR, "ev2").await.expect("deleted");

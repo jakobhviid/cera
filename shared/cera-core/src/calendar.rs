@@ -37,7 +37,7 @@ mod user_settings;
 mod warm;
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use draft::{Draft, UNNAMED};
-pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
+pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
 pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
@@ -229,6 +229,9 @@ pub struct EventOccurrence {
     /// When Proton put the event in this calendar (its `CreateTime`, seconds since the Unix epoch): for an
     /// invitation, about when it came (`cera_core::notify`).
     pub created: i64,
+    /// A change to it made offline that Proton refused once it went, in Proton's words: the event is as Proton keeps
+    /// it, marked until the person dismisses it ([`OpenAccount::dismiss_refusal`]) or changes it again.
+    pub refused: Option<String>,
 }
 
 /// What the store holds for a search: the occurrences, and the span of time the ranges already fetched cover (none
@@ -627,6 +630,7 @@ impl OpenAccount {
         let (bootstrap, keys) = self.unlocked(&pgp, calendar_id).await?;
         let zone = from.time_zone().clone();
         let waiting = self.waiting_events(calendar_id).await?;
+        let refused = self.refused_events(calendar_id).await?;
 
         // Each event decrypted once: read again unchanged, it is taken from memory (`Unlocked`).
         let kept = self.calendar_unlocked();
@@ -696,6 +700,7 @@ impl OpenAccount {
             let id = event.id.to_string();
             let is_waiting = waiting.contains(&id);
             let created = raw["CreateTime"].as_i64().unwrap_or_default();
+            let refusal = refused.get(&id).cloned();
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),
@@ -714,6 +719,7 @@ impl OpenAccount {
                     conference: has_conference,
                     waiting: is_waiting,
                     created,
+                    refused: refusal.clone(),
                 });
             }
         }
