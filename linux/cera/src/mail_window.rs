@@ -1525,14 +1525,14 @@ impl MailWindow {
         content_header.pack_start(&show_places);
         let compose = gtk::Button::builder()
             .icon_name("mail-message-new-symbolic")
-            .tooltip_text("New Message (Ctrl+N)")
+            .tooltip_text(crate::tooltips::mail("new-message", "New Message"))
             .action_name("win.new-message")
             .build();
         content_header.pack_start(&compose);
         let filter = gtk::MenuButton::builder()
             .icon_name("view-sort-descending-symbolic")
             .menu_model(&self.filter_menu())
-            .tooltip_text("Filter and Sort (Ctrl+L)")
+            .tooltip_text(crate::tooltips::mail("filter", "Filter and Sort"))
             .build();
         content_header.pack_end(&filter);
         // The search field, always in sight over the list, its suggestions under it (DESIGN.md, "Search").
@@ -1600,12 +1600,13 @@ impl MailWindow {
         reading_header.pack_start(&reply);
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
         // menu, as are Move to… and Label As…; Reply before them. Snooze comes with Snooze.
-        for (icon, tip, action) in [
-            ("package-x-generic-symbolic", "Archive", "win.archive"),
-            ("user-trash-symbolic", "Move to Trash", "win.trash"),
-            ("folder-symbolic", "Move to… (Ctrl+Shift+M)", "win.move-to"),
-            ("user-bookmarks-symbolic", "Label As… (Ctrl+B)", "win.label-as"),
+        for (icon, command, title, action) in [
+            ("package-x-generic-symbolic", "archive", "Archive", "win.archive"),
+            ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
+            ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
+            ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as"),
         ] {
+            let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
             reading_header.pack_start(&button);
         }
@@ -1617,10 +1618,11 @@ impl MailWindow {
             .build();
         reading_header.pack_end(&reading_menu_button);
         // `pack_end` stacks from the edge inwards: the menu at the end, then Next, then Previous, so they read ↑ ↓ ….
-        for (icon, tip, action) in [
-            ("go-down-symbolic", "Next Message (Alt+Down)", "win.next-message"),
-            ("go-up-symbolic", "Previous Message (Alt+Up)", "win.previous-message"),
+        for (icon, command, title, action) in [
+            ("go-down-symbolic", "next-message", "Next Message", "win.next-message"),
+            ("go-up-symbolic", "previous-message", "Previous Message", "win.previous-message"),
         ] {
+            let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder()
                 .icon_name(icon)
                 .tooltip_text(tip)
@@ -1698,14 +1700,16 @@ fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences
     match default {
         DefaultReply::Reply => {
             button.set_icon_name("mail-reply-sender-symbolic");
-            button.set_tooltip_text(Some("Reply (Ctrl+R)"));
+            let tip = crate::tooltips::mail("reply", "Reply");
+            button.set_tooltip_text(Some(&tip));
             button.set_dropdown_tooltip("Reply All, Forward, Forward as Attachment");
             button.set_action_name(Some("win.reply"));
             answers.append(Some("Reply All"), Some("win.reply-all"));
         }
         DefaultReply::ReplyAll => {
             button.set_icon_name("mail-reply-all-symbolic");
-            button.set_tooltip_text(Some("Reply All (Ctrl+Shift+R)"));
+            let tip = crate::tooltips::mail("reply-all", "Reply All");
+            button.set_tooltip_text(Some(&tip));
             button.set_dropdown_tooltip("Reply, Forward, Forward as Attachment");
             button.set_action_name(Some("win.reply-all"));
             answers.append(Some("Reply"), Some("win.reply"));

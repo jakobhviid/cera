@@ -22,6 +22,7 @@ mod settings;
 mod sidebar;
 mod sign_in;
 mod tasks;
+mod tooltips;
 mod triage;
 
 use gtk::glib;

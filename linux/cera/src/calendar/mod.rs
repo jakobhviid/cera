@@ -232,8 +232,16 @@ impl CalendarWindow {
             host: gtk::Overlay::new(),
             ghost_layer: gtk::Fixed::builder().can_target(false).build(),
             drag: RefCell::default(),
-            previous: gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Previous (Alt+Left)").action_name("win.previous").build(),
-            next: gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next (Alt+Right)").action_name("win.next").build(),
+            previous: gtk::Button::builder()
+                .icon_name("go-previous-symbolic")
+                .tooltip_text(crate::tooltips::calendar("previous", "Previous"))
+                .action_name("win.previous")
+                .build(),
+            next: gtk::Button::builder()
+                .icon_name("go-next-symbolic")
+                .tooltip_text(crate::tooltips::calendar("next", "Next"))
+                .action_name("win.next")
+                .build(),
             week_numbers: Cell::new(false),
             calendar_settings: RefCell::default(),
             undo: RefCell::default(),
@@ -334,10 +342,17 @@ impl CalendarWindow {
             });
         }
 
-        let show_sidebar = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Sidebar (F9)").build();
+        let show_sidebar = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text(crate::tooltips::calendar("sidebar", "Show Sidebar"))
+            .build();
         inner.split.bind_property("show-sidebar", &show_sidebar, "active").bidirectional().sync_create().build();
         inner.header.pack_start(&show_sidebar);
-        let today_button = gtk::Button::builder().label("Today").tooltip_text("Today (Ctrl+T)").action_name("win.today").build();
+        let today_button = gtk::Button::builder()
+            .label("Today")
+            .tooltip_text(crate::tooltips::calendar("today", "Today"))
+            .action_name("win.today")
+            .build();
         inner.header.pack_start(&today_button);
         let arrows = gtk::Box::builder().css_classes(["linked"]).build();
         arrows.append(&inner.previous);

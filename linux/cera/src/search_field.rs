@@ -98,7 +98,7 @@ impl SearchField {
     pub fn new(hooks: Hooks) -> Self {
         let entry = gtk::SearchEntry::builder()
             .placeholder_text("Search Mail")
-            .tooltip_text("Search Mail (Ctrl+Shift+K)")
+            .tooltip_text(crate::tooltips::mail("search-messages", "Search Mail"))
             .hexpand(true)
             .build();
         let chips = gtk::Box::builder().spacing(4).visible(false).build();
