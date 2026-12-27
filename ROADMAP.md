@@ -24,9 +24,8 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-1. **The rest of the composer** (step 5; the window and its drafts are built, below): (b) recipients as tokens
-   completed from Contacts, with Proton's encryption state, behind the plain fields' seam
-   (`linux/cera/src/composer/recipients.rs`); (c) Send through the action queue with Undo Send and Schedule Send,
+1. **The rest of the composer** (step 5; the window and its drafts are built, below; recipients as tokens built,
+   below): (c) Send through the action queue with Undo Send and Schedule Send,
    and the inline reply at the top of the conversation (Reply, Reply All, Forward); then attachments (DESIGN.md,
    "The composer"; the core has `drafts`, `composer` and `send` already).
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
@@ -457,6 +456,13 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   draft made was deleted. The coordinator's answers to the review's questions wait for the maintainer to confirm.
   Password, Expiration and the row above the body are built as the window's parts and wait for the core to hold
   them on a draft.
+- Step 5's recipients built 2026-12-27 (DESIGN.md, "The composer"): To, Cc and Bcc as token fields completed from
+  every open account's contacts and groups on Go To's engine and rules, each token with Proton's encryption state
+  from the SDK's own checks (`cera_core::recipients`, the mapping unit-tested, the guards tested against the fake:
+  ARCHITECTURE.md, "Using the SDK"), Edit, Copy Address and Remove, a pasted list as tokens, Backspace, a draft
+  opened with its tokens; Send's tooltip saying when no recipient can be sent to. Left: Show
+  Contact and the person popover (with the Contacts window), tokens dragged between fields, picks learned (with
+  Forget in Privacy), "Password protected" on a token (with Password), the Mac.
 - Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
   has one address); the composer folded to a pushed page in a
   narrow Mail window; a draft's inline pictures shown, but not put in or taken out (with attachments); Plain Text and
@@ -645,6 +651,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   and works it out (`cera_calendar::alarms`) only without one.
 - Contact groups against Proton: needs an account with a paid Mail plan (the lab's are free); the label calls'
   answers' shape is assumed from the web app, which reads none of it.
+- Whether Drafts and Sent list messages in conversation mode, as Proton's web app does (`ALWAYS_MESSAGE_LABELS` in
+  WebClients' `packages/mail/helpers/location.ts`: Drafts, All Drafts, Sent, All Sent), rather than conversations as
+  now (for the maintainer).
 - What Proton's web composer (RoosterJS) actually writes in a draft, with a lab account: if its paragraphs carry
   spans of the default font or list items hold `<div>`s, the composer's model keeps them as blocks it cannot edit,
   and its reading should widen to them.

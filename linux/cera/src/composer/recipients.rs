@@ -1,76 +1,807 @@
-//! One of the composer's recipient fields, To, Cc or Bcc: for now a plain entry taking addresses separated by commas
-//! (or semicolons), read into the draft's list. Recipients as tokens with Proton's encryption state replace what is
-//! inside (DESIGN.md, "The composer"); the composer knows a field only by what is here.
+//! One of the composer's recipient fields, To, Cc or Bcc, as tokens (DESIGN.md, "The composer"): a person or a
+//! contact group each, showing Proton's encryption state as the core reads it (`cera_core::recipients::Protection`),
+//! and a field at the end to type in. The composer knows a field only by what is here.
+//!
+//! - **Completion** under the field is a list on Go To's engine (`quickpick`) and follows Go To's rules (DESIGN.md,
+//!   "What Go To is for, and its rules"): the contacts of every open account and their groups, ranked by what is
+//!   typed; the first row highlighted; Up and Down (Page Up, Page Down) move; Enter or a click takes the highlighted
+//!   row; Escape closes the list, and only then is the composer's. Typed text that is an address no row has shows
+//!   as a row of its own, last, saying what it was read as. No checkboxes: a recipient is one pick.
+//! - **Typing**: Return takes the highlighted row, or makes a token of an address typed when no row shows; a comma
+//!   or a semicolon after an address makes it a token; a pasted list becomes tokens, what in it is no address left
+//!   as text. Leaving the field makes a token of an address typed in it.
+//! - **A token**: a click selects it; Backspace at the field's start selects the last, a second removes it; Delete
+//!   too; Left and Right move between tokens. Its menu (a secondary click, the Menu key or Shift+F10): Edit, Copy
+//!   Address, Remove.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::SystemTime;
 
 use adw::prelude::*;
+use cera_core::recipients::{self, Address, Field, Person, Protection, Suggestion, SuggestionKind, Token, Wanted};
+use gtk::{gdk, gio, glib};
+use quickpick::{Candidate, Entry, Kind, Query, Ranker};
+
+/// At most this many rows show under the field.
+const ROWS: usize = 8;
 
 /// A recipient field.
 #[derive(Clone)]
 pub struct Recipients {
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    field: Field,
+    root: adw::WrapBox,
     entry: gtk::Entry,
+    tokens: RefCell<Vec<Shown>>,
+    /// What can be completed, as gathered when the composer opened, and folded for the engine.
+    suggestions: RefCell<Rc<Vec<Suggestion>>>,
+    candidates: RefCell<Rc<Vec<Candidate>>>,
+    popover: gtk::Popover,
+    list: gtk::ListBox,
+    /// The rows shown, as `list` holds them.
+    choices: RefCell<Vec<Choice>>,
+    changed: RefCell<Vec<Rc<dyn Fn()>>>,
+    /// The field's text is being set from here: its change is not the person's.
+    setting: Cell<bool>,
+}
+
+/// A token shown: what it asks for, and how mail to it goes.
+struct Shown {
+    wanted: Wanted,
+    protection: Protection,
+    /// Each member's, for a group's tooltip.
+    members: Vec<Person>,
+    widget: gtk::Box,
+}
+
+/// A row under the field.
+#[derive(Clone)]
+enum Choice {
+    Suggestion(Suggestion),
+    /// The text typed, read as this address.
+    Typed(Address),
 }
 
 impl Recipients {
-    /// A field named `name` for the screen reader ("To", "Cc", "Bcc").
-    pub fn new(name: &str) -> Self {
-        let entry = gtk::Entry::builder().hexpand(true).has_frame(false).input_purpose(gtk::InputPurpose::Email).build();
+    /// The field `field`, named for the screen reader ("To", "Cc", "Bcc").
+    pub fn new(field: Field, name: &str) -> Self {
+        let entry = gtk::Entry::builder()
+            .hexpand(true)
+            .has_frame(false)
+            .width_chars(16)
+            .input_purpose(gtk::InputPurpose::Email)
+            .valign(gtk::Align::Center)
+            .build();
         entry.update_property(&[gtk::accessible::Property::Label(name)]);
-        Self { entry }
+        let root = adw::WrapBox::builder().child_spacing(4).line_spacing(4).hexpand(true).build();
+        root.append(&entry);
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .activate_on_single_click(true)
+            .width_request(360)
+            .build();
+        list.add_css_class("navigation-sidebar");
+        list.update_property(&[gtk::accessible::Property::Label(&format!("{name}: suggestions"))]);
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .propagate_natural_width(true)
+            .max_content_height(360)
+            .build();
+        let popover = gtk::Popover::builder()
+            .child(&scrolled)
+            .autohide(false)
+            .has_arrow(false)
+            .can_focus(false)
+            .position(gtk::PositionType::Bottom)
+            .halign(gtk::Align::Start)
+            .build();
+        popover.add_css_class("cera-completion");
+        popover.set_parent(&entry);
+        // A popover is not a child GTK takes away with its parent.
+        let held = popover.clone();
+        entry.connect_destroy(move |_| held.unparent());
+        let inner = Rc::new(Inner {
+            field,
+            root,
+            entry,
+            tokens: RefCell::default(),
+            suggestions: RefCell::default(),
+            candidates: RefCell::default(),
+            popover,
+            list,
+            choices: RefCell::default(),
+            changed: RefCell::default(),
+            setting: Cell::new(false),
+        });
+        let this = Self { inner };
+        this.follow();
+        this
     }
 
     pub fn widget(&self) -> &gtk::Widget {
-        self.entry.upcast_ref()
+        self.inner.root.upcast_ref()
     }
 
-    /// The addresses written, each once, in order.
+    /// The field of the composer it is: To, Cc or Bcc.
+    pub fn field(&self) -> Field {
+        self.inner.field
+    }
+
+    /// What the field holds, token by token.
+    pub fn wanted(&self) -> Vec<Wanted> {
+        self.inner.tokens.borrow().iter().map(|shown| shown.wanted.clone()).collect()
+    }
+
+    /// The addresses it goes to, each once, in order (a group's members each).
     pub fn addresses(&self) -> Vec<String> {
-        parse(&self.entry.text())
+        let mut found: Vec<String> = Vec::new();
+        for shown in self.inner.tokens.borrow().iter() {
+            let emails = match &shown.wanted {
+                Wanted::Person(address) => vec![address.email.clone()],
+                Wanted::Group { members, .. } => members.iter().map(|member| member.email.clone()).collect(),
+            };
+            for email in emails {
+                if !found.iter().any(|known| known.eq_ignore_ascii_case(&email)) {
+                    found.push(email);
+                }
+            }
+        }
+        found
     }
 
-    pub fn set_addresses(&self, addresses: &[String]) {
-        self.entry.set_text(&addresses.join(", "));
+    /// Whether one token at least is one mail can go to: what Send waits for.
+    pub fn can_send(&self) -> bool {
+        self.inner.tokens.borrow().iter().any(|shown| match &shown.wanted {
+            Wanted::Person(_) => shown.protection.can_send(),
+            Wanted::Group { .. } => shown.members.iter().any(|member| member.protection.can_send()),
+        })
     }
 
-    /// Calls `changed` each time what the field says changes.
+    /// Shows `tokens`, as a draft opened says them; the person changed nothing.
+    pub fn set_tokens(&self, tokens: &[Token]) {
+        let inner = &self.inner;
+        for shown in inner.tokens.borrow_mut().drain(..) {
+            inner.root.remove(&shown.widget);
+        }
+        for token in tokens {
+            let wanted = match token {
+                Token::Person(person) => Wanted::Person(Address { name: person.name.clone(), email: person.email.clone() }),
+                Token::Group { name, members, total } => Wanted::Group {
+                    name: name.clone(),
+                    members: members.iter().map(|member| Address { name: member.name.clone(), email: member.email.clone() }).collect(),
+                    total: *total,
+                },
+            };
+            let members = match token {
+                Token::Group { members, .. } => members.clone(),
+                Token::Person(_) => Vec::new(),
+            };
+            self.insert(wanted, token.protection(), members);
+        }
+    }
+
+    /// Takes up how mail to each token goes, from the SDK's checks: a person by its address, a group by its name.
+    /// Tokens the draft does not hold yet keep theirs.
+    pub fn update(&self, tokens: &[Token]) {
+        let mut shown = self.inner.tokens.borrow_mut();
+        for one in shown.iter_mut() {
+            let found = tokens.iter().find(|token| match (token, &one.wanted) {
+                (Token::Person(person), Wanted::Person(address)) => person.email.eq_ignore_ascii_case(&address.email),
+                (Token::Group { name, .. }, Wanted::Group { name: wanted, .. }) => name == wanted,
+                _ => false,
+            });
+            if let Some(token) = found {
+                one.protection = token.protection();
+                if let Token::Group { members, .. } = token {
+                    one.members = members.clone();
+                }
+                show_token(&one.widget, &one.wanted, &one.protection, &one.members);
+            }
+        }
+    }
+
+    /// What can be completed: every open account's contacts and groups, gathered once.
+    pub fn set_suggestions(&self, suggestions: Rc<Vec<Suggestion>>) {
+        let candidates = suggestions
+            .iter()
+            .enumerate()
+            .map(|(at, suggestion)| {
+                let entry = Entry::new(at.to_string(), Kind::Place, suggestion.name.clone());
+                let entry = match &suggestion.kind {
+                    SuggestionKind::Person { email, .. } => entry.detail(email.clone()).aliases([email.clone()]),
+                    SuggestionKind::Group { members } => {
+                        entry.detail(members_count(members.len())).terms(members.iter().map(|member| member.email.clone()))
+                    }
+                };
+                Candidate::new(entry)
+            })
+            .collect();
+        self.inner.candidates.replace(Rc::new(candidates));
+        self.inner.suggestions.replace(suggestions);
+    }
+
+    /// Calls `changed` each time the tokens change (not as one types: text typed is no recipient yet).
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
-        self.entry.connect_changed(move |_| changed());
+        self.inner.changed.borrow_mut().push(Rc::new(changed));
     }
 
     pub fn grab_focus(&self) {
-        self.entry.grab_focus();
+        self.inner.entry.grab_focus();
+    }
+
+    /// Makes a token of an address typed and not yet one: before the draft is saved for the last time.
+    pub fn finish(&self) {
+        self.tokenize_text();
+    }
+
+    // --- Inside.
+
+    fn weak(&self) -> Weak<Inner> {
+        Rc::downgrade(&self.inner)
+    }
+
+    fn from(weak: &Weak<Inner>) -> Option<Self> {
+        weak.upgrade().map(|inner| Self { inner })
+    }
+
+    fn emit(&self) {
+        let handlers: Vec<Rc<dyn Fn()>> = self.inner.changed.borrow().clone();
+        for handler in handlers {
+            handler();
+        }
+    }
+
+    fn follow(&self) {
+        let inner = &self.inner;
+        let weak = self.weak();
+        inner.entry.connect_changed(move |_| {
+            if let Some(this) = Self::from(&weak) {
+                this.typed();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.weak();
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let Some(this) = Self::from(&weak) else { return glib::Propagation::Proceed };
+            this.key(key, modifiers)
+        });
+        inner.entry.add_controller(keys);
+        let focus = gtk::EventControllerFocus::new();
+        let weak = self.weak();
+        focus.connect_leave(move |_| {
+            if let Some(this) = Self::from(&weak) {
+                this.inner.popover.popdown();
+                this.tokenize_text();
+            }
+        });
+        inner.entry.add_controller(focus);
+        let weak = self.weak();
+        inner.list.connect_row_activated(move |_, row| {
+            if let Some(this) = Self::from(&weak) {
+                this.take(row.index());
+            }
+        });
+        // A click in the field's empty room is a click in its text.
+        let click = gtk::GestureClick::new();
+        let entry = inner.entry.clone();
+        click.connect_released(move |gesture, _, x, y| {
+            if let Some(root) = gesture.widget()
+                && root.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|picked| picked == root)
+            {
+                entry.grab_focus();
+            }
+        });
+        inner.root.add_controller(click);
+    }
+
+    /// The field's keys while its text has the focus.
+    fn key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+        let inner = &self.inner;
+        let plain = !modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK);
+        let open = inner.popover.is_visible() && !inner.choices.borrow().is_empty();
+        let at_start = inner.entry.position() == 0 && inner.entry.selection_bounds().is_none();
+        match key {
+            gdk::Key::Down | gdk::Key::Up | gdk::Key::Page_Down | gdk::Key::Page_Up if open && plain => {
+                let step: i32 = match key {
+                    gdk::Key::Down => 1,
+                    gdk::Key::Up => -1,
+                    gdk::Key::Page_Down => 5,
+                    _ => -5,
+                };
+                self.move_highlight(step);
+                glib::Propagation::Stop
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter if plain && !modifiers.contains(gdk::ModifierType::SHIFT_MASK) => {
+                if open {
+                    let at = inner.list.selected_row().map_or(0, |row| row.index());
+                    self.take(at);
+                    glib::Propagation::Stop
+                } else if self.tokenize_text() {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+            gdk::Key::Escape if open => {
+                inner.popover.popdown();
+                glib::Propagation::Stop
+            }
+            gdk::Key::BackSpace | gdk::Key::Left if plain && at_start => {
+                if let Some(last) = inner.tokens.borrow().last() {
+                    last.widget.grab_focus();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    }
+
+    /// The text changed: a comma, a semicolon or a line end after addresses makes tokens of them (as typed or
+    /// pasted); then the list under the field follows what is left.
+    fn typed(&self) {
+        let inner = &self.inner;
+        if inner.setting.get() {
+            return;
+        }
+        let text = inner.entry.text().to_string();
+        if let Some((head, tail)) = split_last(&text) {
+            let (found, rest) = recipients::addresses(head);
+            if !found.is_empty() {
+                for address in found {
+                    self.add(Wanted::Person(address));
+                }
+                let mut left = rest.join(", ");
+                if !left.is_empty() {
+                    left.push_str(", ");
+                }
+                left.push_str(tail.trim_start());
+                self.set_text(&left);
+                self.emit();
+            }
+        }
+        self.show_choices();
+    }
+
+    fn set_text(&self, text: &str) {
+        let entry = &self.inner.entry;
+        self.inner.setting.set(true);
+        entry.set_text(text);
+        entry.set_position(-1);
+        self.inner.setting.set(false);
+    }
+
+    /// Makes a token of the text typed when it is an address; gives whether it did.
+    fn tokenize_text(&self) -> bool {
+        let Some(address) = recipients::address(&self.inner.entry.text()) else { return false };
+        self.add(Wanted::Person(address));
+        self.set_text("");
+        self.inner.popover.popdown();
+        self.emit();
+        true
+    }
+
+    /// The rows for the text typed: the contacts and groups it matches, ranked by the engine, those already in the
+    /// field left out; then, last, the address typed if no row is it.
+    fn choices(&self, text: &str) -> Vec<Choice> {
+        let query = Query::parse(text);
+        if text.trim().is_empty() || query.commands_only {
+            return Vec::new();
+        }
+        let suggestions = Rc::clone(&self.inner.suggestions.borrow());
+        let candidates = Rc::clone(&self.inner.candidates.borrow());
+        let store = quickpick::Store::new();
+        let hits = Ranker::new(&store, SystemTime::now()).rank(&query, &candidates);
+        let held = self.addresses();
+        let held_groups: Vec<String> = self
+            .inner
+            .tokens
+            .borrow()
+            .iter()
+            .filter_map(|shown| match &shown.wanted {
+                Wanted::Group { name, .. } => Some(name.clone()),
+                Wanted::Person(_) => None,
+            })
+            .collect();
+        let mut rows: Vec<Choice> = hits
+            .iter()
+            .filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| suggestions.get(at)))
+            .filter(|suggestion| match &suggestion.kind {
+                SuggestionKind::Person { email, .. } => !held.iter().any(|known| known.eq_ignore_ascii_case(email)),
+                SuggestionKind::Group { .. } => !held_groups.contains(&suggestion.name),
+            })
+            .take(ROWS)
+            .cloned()
+            .map(Choice::Suggestion)
+            .collect();
+        if let Some(address) = recipients::address(text) {
+            let listed = rows.iter().any(|row| {
+                matches!(row, Choice::Suggestion(Suggestion { kind: SuggestionKind::Person { email, .. }, .. })
+                    if email.eq_ignore_ascii_case(&address.email))
+            });
+            if !listed && !held.iter().any(|known| known.eq_ignore_ascii_case(&address.email)) {
+                rows.push(Choice::Typed(address));
+            }
+        }
+        rows
+    }
+
+    fn show_choices(&self) {
+        let inner = &self.inner;
+        let rows = self.choices(&inner.entry.text());
+        inner.list.remove_all();
+        for choice in &rows {
+            inner.list.append(&choice_row(choice));
+        }
+        let any = !rows.is_empty();
+        inner.choices.replace(rows);
+        if any {
+            if let Some(first) = inner.list.row_at_index(0) {
+                inner.list.select_row(Some(&first));
+            }
+            if !inner.popover.is_visible() && inner.entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) {
+                inner.popover.popup();
+            }
+        } else {
+            inner.popover.popdown();
+        }
+    }
+
+    fn move_highlight(&self, step: i32) {
+        let inner = &self.inner;
+        let count = inner.choices.borrow().len() as i32;
+        if count == 0 {
+            return;
+        }
+        let now = inner.list.selected_row().map_or(0, |row| row.index());
+        let next = (now + step).clamp(0, count - 1);
+        if let Some(row) = inner.list.row_at_index(next) {
+            inner.list.select_row(Some(&row));
+            // Seen, if the list scrolls.
+            if let Some(adjustment) = inner.list.adjustment()
+                && let Some(bounds) = row.compute_bounds(&inner.list)
+            {
+                let (top, bottom) = (f64::from(bounds.y()), f64::from(bounds.y() + bounds.height()));
+                if top < adjustment.value() {
+                    adjustment.set_value(top);
+                } else if bottom > adjustment.value() + adjustment.page_size() {
+                    adjustment.set_value(bottom - adjustment.page_size());
+                }
+            }
+        }
+    }
+
+    /// Takes the row at `at`: a token of it, the text cleared.
+    fn take(&self, at: i32) {
+        let Some(choice) = usize::try_from(at).ok().and_then(|at| self.inner.choices.borrow().get(at).cloned()) else { return };
+        let wanted = match choice {
+            Choice::Typed(address) => Wanted::Person(address),
+            Choice::Suggestion(suggestion) => match suggestion.kind {
+                SuggestionKind::Person { email, .. } => {
+                    let name = if suggestion.name.eq_ignore_ascii_case(&email) { String::new() } else { suggestion.name };
+                    Wanted::Person(Address { name, email })
+                }
+                SuggestionKind::Group { members } => {
+                    let total = members.len() as u64;
+                    Wanted::Group { name: suggestion.name, members, total }
+                }
+            },
+        };
+        self.add(wanted);
+        self.set_text("");
+        self.inner.popover.popdown();
+        self.inner.entry.grab_focus();
+        self.emit();
+    }
+
+    /// A new token, being checked, unless the field goes to every address of it already.
+    fn add(&self, wanted: Wanted) {
+        let held = self.addresses();
+        let new = |email: &str| !held.iter().any(|known| known.eq_ignore_ascii_case(email));
+        let fresh = match &wanted {
+            Wanted::Person(address) => new(&address.email),
+            Wanted::Group { members, .. } => members.iter().any(|member| new(&member.email)),
+        };
+        if fresh {
+            let members = match &wanted {
+                Wanted::Group { members, .. } => members
+                    .iter()
+                    .map(|member| Person { name: member.name.clone(), email: member.email.clone(), protection: Protection::Checking })
+                    .collect(),
+                Wanted::Person(_) => Vec::new(),
+            };
+            self.insert(wanted, Protection::Checking, members);
+        }
+    }
+
+    /// Puts a token last, before the text.
+    fn insert(&self, wanted: Wanted, protection: Protection, members: Vec<Person>) {
+        let inner = &self.inner;
+        let widget = gtk::Box::builder().spacing(4).focusable(true).valign(gtk::Align::Center).build();
+        widget.add_css_class("cera-token");
+        show_token(&widget, &wanted, &protection, &members);
+        let after = inner.entry.prev_sibling();
+        inner.root.insert_child_after(&widget, after.as_ref());
+        inner.tokens.borrow_mut().push(Shown { wanted, protection, members, widget: widget.clone() });
+        self.follow_token(&widget);
+    }
+
+    fn index_of(&self, widget: &gtk::Box) -> Option<usize> {
+        self.inner.tokens.borrow().iter().position(|shown| &shown.widget == widget)
+    }
+
+    fn remove(&self, widget: &gtk::Box) {
+        let Some(at) = self.index_of(widget) else { return };
+        let shown = self.inner.tokens.borrow_mut().remove(at);
+        self.inner.root.remove(&shown.widget);
+        self.emit();
+    }
+
+    /// A token's keys, clicks and menu.
+    fn follow_token(&self, widget: &gtk::Box) {
+        let keys = gtk::EventControllerKey::new();
+        let (weak, token) = (self.weak(), widget.downgrade());
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return glib::Propagation::Proceed };
+            this.token_key(&token, key, modifiers)
+        });
+        widget.add_controller(keys);
+        let click = gtk::GestureClick::builder().button(0).build();
+        let (weak, token) = (self.weak(), widget.downgrade());
+        click.connect_pressed(move |gesture, _, x, y| {
+            let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
+            token.grab_focus();
+            if gesture.current_button() == gdk::BUTTON_SECONDARY {
+                this.menu(&token, Some((x, y)));
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        widget.add_controller(click);
+        let actions = gio::SimpleActionGroup::new();
+        for name in ["edit", "copy", "remove"] {
+            let action = gio::SimpleAction::new(name, None);
+            let (weak, token) = (self.weak(), widget.downgrade());
+            action.connect_activate(move |action, _| {
+                let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
+                match action.name().as_str() {
+                    "edit" => this.edit(&token),
+                    "copy" => this.copy(&token),
+                    _ => {
+                        this.remove(&token);
+                        this.inner.entry.grab_focus();
+                    }
+                }
+            });
+            actions.add_action(&action);
+        }
+        widget.insert_action_group("token", Some(&actions));
+    }
+
+    fn token_key(&self, token: &gtk::Box, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+        let tokens: Vec<gtk::Box> = self.inner.tokens.borrow().iter().map(|shown| shown.widget.clone()).collect();
+        let Some(at) = tokens.iter().position(|widget| widget == token) else { return glib::Propagation::Proceed };
+        let plain = !modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK);
+        match key {
+            gdk::Key::BackSpace | gdk::Key::Delete | gdk::Key::KP_Delete if plain => {
+                // Delete goes on to the token after; Backspace, and a last token, back to the text.
+                let after = (key != gdk::Key::BackSpace).then(|| tokens.get(at + 1).cloned()).flatten();
+                self.remove(token);
+                match after {
+                    Some(widget) => widget.grab_focus(),
+                    None => self.inner.entry.grab_focus(),
+                };
+                glib::Propagation::Stop
+            }
+            gdk::Key::Left if plain => {
+                if let Some(before) = at.checked_sub(1).and_then(|at| tokens.get(at)) {
+                    before.grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Right if plain => {
+                match tokens.get(at + 1) {
+                    Some(after) => after.grab_focus(),
+                    None => self.inner.entry.grab_focus(),
+                };
+                glib::Propagation::Stop
+            }
+            gdk::Key::Menu => {
+                self.menu(token, None);
+                glib::Propagation::Stop
+            }
+            gdk::Key::F10 if modifiers.contains(gdk::ModifierType::SHIFT_MASK) => {
+                self.menu(token, None);
+                glib::Propagation::Stop
+            }
+            _ => {
+                // A letter typed on a token goes to the text.
+                if plain && let Some(letter) = key.to_unicode().filter(|letter| !letter.is_control()) {
+                    let entry = &self.inner.entry;
+                    entry.grab_focus();
+                    let mut at = entry.text().chars().count() as i32;
+                    entry.insert_text(&letter.to_string(), &mut at);
+                    entry.set_position(-1);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            }
+        }
+    }
+
+    /// The token's menu: Edit, Copy Address, Remove. Show Contact comes with the Contacts window.
+    fn menu(&self, token: &gtk::Box, at: Option<(f64, f64)>) {
+        let Some(index) = self.index_of(token) else { return };
+        let group = matches!(self.inner.tokens.borrow()[index].wanted, Wanted::Group { .. });
+        let model = gio::Menu::new();
+        let first = gio::Menu::new();
+        first.append(Some("Edit"), Some("token.edit"));
+        first.append(Some(if group { "Copy Addresses" } else { "Copy Address" }), Some("token.copy"));
+        model.append_section(None, &first);
+        let last = gio::Menu::new();
+        last.append(Some("Remove"), Some("token.remove"));
+        model.append_section(None, &last);
+        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        popover.set_parent(token);
+        popover.set_has_arrow(false);
+        if let Some((x, y)) = at {
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    }
+
+    /// Edit: the token back as text, to change and finish again.
+    fn edit(&self, token: &gtk::Box) {
+        let Some(at) = self.index_of(token) else { return };
+        let wanted = self.inner.tokens.borrow()[at].wanted.clone();
+        let text = match &wanted {
+            Wanted::Person(address) => written(address),
+            Wanted::Group { members, .. } => members.iter().map(written).collect::<Vec<_>>().join(", "),
+        };
+        self.remove(token);
+        self.inner.entry.grab_focus();
+        self.set_text(&text);
+        self.show_choices();
+    }
+
+    fn copy(&self, token: &gtk::Box) {
+        let Some(at) = self.index_of(token) else { return };
+        let text = match &self.inner.tokens.borrow()[at].wanted {
+            Wanted::Person(address) => address.email.clone(),
+            Wanted::Group { members, .. } => members.iter().map(|member| member.email.clone()).collect::<Vec<_>>().join(", "),
+        };
+        token.clipboard().set_text(&text);
     }
 }
 
-/// The addresses in what a field says: split at commas and semicolons, trimmed, a name's angle brackets taken off
-/// ("Anna <anna@example.com>"), each once. Only what looks like an address (something, "@", something) is taken:
-/// one being typed is not a recipient yet.
-pub fn parse(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for part in text.split([',', ';']) {
-        let part = part.trim();
-        let address = match (part.rfind('<'), part.ends_with('>')) {
-            (Some(open), true) => &part[open + 1..part.len() - 1],
-            _ => part,
-        }
-        .trim();
-        let looks_like = address
-            .split_once('@')
-            .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !address.contains(char::is_whitespace));
-        if looks_like && !found.iter().any(|known| known.eq_ignore_ascii_case(address)) {
-            found.push(address.to_owned());
+/// An address as one would type it: "Anna Berg <anna@example.com>", or the address alone.
+fn written(address: &Address) -> String {
+    if address.name.is_empty() { address.email.clone() } else { format!("{} <{}>", address.name, address.email) }
+}
+
+fn members_count(count: usize) -> String {
+    if count == 1 { "1 member".to_owned() } else { format!("{count} members") }
+}
+
+/// `text` split at its last comma, semicolon or line end outside quotes and angle brackets, if it has one.
+fn split_last(text: &str) -> Option<(&str, &str)> {
+    let (mut quoted, mut angled) = (false, false);
+    let mut last = None;
+    for (at, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angled = true,
+            '>' if !quoted => angled = false,
+            ',' | ';' | '\n' | '\r' if !quoted && !angled => last = Some(at),
+            _ => {}
         }
     }
-    found
+    last.map(|at| (&text[..at], &text[at + 1..]))
+}
+
+/// A token as it shows: the lock, the warning or the error at its start, or a spinner while being checked; the name
+/// (or the address); dimmed while being checked or not checked; the address and how mail to it goes in its tooltip.
+fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person]) {
+    while let Some(child) = widget.first_child() {
+        widget.remove(&child);
+    }
+    let icon = match protection {
+        Protection::EndToEnd { .. } => Some(("channel-secure-symbolic", "lock")),
+        Protection::Problem(_) => Some(("dialog-warning-symbolic", "warning")),
+        Protection::Invalid(_) => Some(("dialog-error-symbolic", "error")),
+        Protection::Checking | Protection::NotChecked | Protection::Plain { .. } => None,
+    };
+    if *protection == Protection::Checking {
+        widget.append(&adw::Spinner::builder().width_request(12).height_request(12).build());
+    } else if let Some((name, class)) = icon {
+        let image = gtk::Image::from_icon_name(name);
+        image.add_css_class(class);
+        widget.append(&image);
+    }
+    let (title, detail) = match wanted {
+        Wanted::Person(address) if address.name.is_empty() => (address.email.clone(), address.email.clone()),
+        Wanted::Person(address) => (address.name.clone(), written(address)),
+        Wanted::Group { name, members: wanted, .. } => {
+            let detail = if members.is_empty() {
+                wanted.iter().map(written).collect::<Vec<_>>().join("\n")
+            } else {
+                members.iter().map(|member| format!("{}: {}", member.email, member.protection.words())).collect::<Vec<_>>().join("\n")
+            };
+            (format!("{name} ({})", wanted.len()), detail)
+        }
+    };
+    widget.append(&gtk::Label::builder().label(&title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(32).build());
+    let tooltip = match wanted {
+        Wanted::Group { .. } => detail,
+        Wanted::Person(_) => format!("{detail}\n{}", protection.words()),
+    };
+    widget.set_tooltip_text(Some(&tooltip));
+    for name in ["waiting", "invalid"] {
+        widget.remove_css_class(name);
+    }
+    match protection {
+        Protection::Checking | Protection::NotChecked => widget.add_css_class("waiting"),
+        Protection::Invalid(_) => widget.add_css_class("invalid"),
+        _ => {}
+    }
+    let spoken = format!("{title}, {}", protection.words());
+    widget.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+}
+
+/// A row under the field: the name, the address under it, and its kind, dimly, at the end.
+fn choice_row(choice: &Choice) -> gtk::ListBoxRow {
+    let (title, detail, kind) = match choice {
+        Choice::Suggestion(suggestion) => match &suggestion.kind {
+            SuggestionKind::Person { email, .. } => {
+                let title = if suggestion.name.is_empty() { email.clone() } else { suggestion.name.clone() };
+                let detail = (!title.eq_ignore_ascii_case(email)).then(|| email.clone());
+                (title, detail, "Person")
+            }
+            SuggestionKind::Group { members } => (suggestion.name.clone(), Some(members_count(members.len())), "Group"),
+        },
+        Choice::Typed(address) if address.name.is_empty() => (address.email.clone(), None, "Address"),
+        Choice::Typed(address) => (address.name.clone(), Some(address.email.clone()), "Address"),
+    };
+    let title_label = gtk::Label::builder().label(&title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+    texts.append(&title_label);
+    if let Some(detail) = &detail {
+        let label = gtk::Label::builder().label(detail).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        label.add_css_class("dimmed");
+        label.add_css_class("caption");
+        texts.append(&label);
+    }
+    let kind_label = gtk::Label::new(Some(kind));
+    kind_label.add_css_class("dimmed");
+    kind_label.add_css_class("caption");
+    let row_box = gtk::Box::builder().spacing(12).build();
+    row_box.append(&texts);
+    row_box.append(&kind_label);
+    let row = gtk::ListBoxRow::builder().child(&row_box).focusable(false).build();
+    let spoken = [Some(title.as_str()), detail.as_deref(), Some(kind)].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    row
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::split_last;
 
     #[test]
-    fn addresses_are_read_as_written() {
-        assert_eq!(parse("anna@example.com, Bo <bo@example.org>; anna@EXAMPLE.com"), ["anna@example.com", "bo@example.org"]);
-        assert_eq!(parse(" , anna@, @x, half typed, c@d"), ["c@d"]);
-        assert!(parse("").is_empty());
+    fn a_separator_inside_a_name_is_no_separator() {
+        assert_eq!(split_last("anna@example.com, bo"), Some(("anna@example.com", " bo")));
+        assert_eq!(split_last("\"Berg, Anna\" <anna@example.com>"), None);
+        assert_eq!(split_last("a@x.ch; b@x.ch\n"), Some(("a@x.ch; b@x.ch", "")));
+        assert_eq!(split_last("anna"), None);
     }
 }

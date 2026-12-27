@@ -5,9 +5,10 @@
 //! Open to open it again), and one with nothing written is thrown away. Delete Draft asks only for a draft Proton has.
 //!
 //! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
-//! so the view goes into another container (the inline reply) as it is. Recipients are plain fields for now
-//! (`recipients.rs`), and Send, Attach, Password and Expiration are shown but not yet built: tokens with Proton's
-//! encryption state, and Send through the action queue with Undo Send, come next (ROADMAP.md).
+//! so the view goes into another container (the inline reply) as it is. Recipients are tokens with Proton's
+//! encryption state (`recipients.rs`), each put on the draft as it is made, so the SDK checks it at once; Send,
+//! Attach, Password and Expiration are shown but not yet built: Send through the action queue with Undo Send comes
+//! next (ROADMAP.md).
 
 mod body;
 mod recipients;
@@ -16,6 +17,8 @@ mod table;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +27,7 @@ use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, OpenDraft, SenderAddress};
+use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
 use gtk::{gdk, gio, glib};
 
 use self::body::{Body, Formats, Mark};
@@ -36,6 +40,9 @@ use crate::tasks;
 const SAVE_AFTER: Duration = Duration::from_millis(1500);
 /// How long a save is waited for before asking whether the account is offline.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// Work on the draft that must happen in the order asked: recipients put on it, then a save of them.
+type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// A field row's height within its margins: every row the same, its label on the first line when the row grows.
 const ROW: i32 = 36;
 /// Below this width the footer folds Password and Expiration into its menu.
@@ -105,6 +112,10 @@ pub struct Composer {
     body: Body,
     status: gtk::Label,
     status_icon: gtk::Image,
+    /// The box around Send, which carries its tooltip.
+    send_box: gtk::Box,
+    /// The draft's work in order (`Job`), one at a time.
+    jobs: async_channel::Sender<Job>,
     format_toggle: gtk::ToggleButton,
     extras: ExtrasView,
     shown_extras: RefCell<Extras>,
@@ -120,8 +131,6 @@ pub struct Composer {
     loading: Cell<bool>,
     /// Closing has begun (or the draft was deleted): nothing more is saved from here.
     closing: Cell<bool>,
-    /// Who a new message is to as it opens.
-    to_begin: RefCell<Vec<String>>,
 }
 
 thread_local! {
@@ -135,13 +144,17 @@ impl Composer {
     /// thrown away when closed.
     pub fn new_message(mail: &MailWindow, account: usize, to: Vec<String>) {
         let Some(this) = Self::build(mail) else { return };
-        this.to_begin.replace(to);
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
                 let draft = open.new_draft().await.map_err(|error| error.to_string())?;
+                // The person's address goes on the draft before it is read, so it comes as a token the SDK checks.
+                let wanted: Vec<Wanted> = to.iter().filter_map(|text| cera_core::recipients::address(text)).map(Wanted::Person).collect();
+                if !wanted.is_empty() {
+                    draft.set_recipients(Field::To, &wanted).await.map_err(|error| error.to_string())?;
+                }
                 Ok::<_, String>((open, draft))
             },
             move |made| {
@@ -239,7 +252,7 @@ impl Composer {
         from_button.add_css_class("cera-from");
         from_button.update_property(&[gtk::accessible::Property::Label("From")]);
         let from_row = row("From", from_button.upcast_ref());
-        let to = Recipients::new("To");
+        let to = Recipients::new(Field::To, "To");
         let to_row = row("To", to.widget());
         let cc_button = gtk::Button::builder().label("Cc").action_name("composer.show-cc").tooltip_text("Show Cc (Ctrl+Alt+C)").build();
         let bcc_button = gtk::Button::builder().label("Bcc").action_name("composer.show-bcc").tooltip_text("Show Bcc (Ctrl+Alt+B)").build();
@@ -251,10 +264,10 @@ impl Composer {
             quiet.append(button);
         }
         to_row.append(&quiet);
-        let cc = Recipients::new("Cc");
+        let cc = Recipients::new(Field::Cc, "Cc");
         let cc_row = row("Cc", cc.widget());
         cc_row.set_visible(false);
-        let bcc = Recipients::new("Bcc");
+        let bcc = Recipients::new(Field::Bcc, "Bcc");
         let bcc_row = row("Bcc", bcc.widget());
         bcc_row.set_visible(false);
         // A field shown needs no button.
@@ -277,7 +290,14 @@ impl Composer {
         fields_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         fields_box.set_sensitive(false);
 
-        let (footer, format_toggle, status, status_icon, extras) = footer();
+        let (footer, format_toggle, status, status_icon, extras, send_box) = footer();
+        let (jobs, work) = async_channel::unbounded::<Job>();
+        // Ends once the window and its last save are gone.
+        tasks::runtime().spawn(async move {
+            while let Ok(job) = work.recv().await {
+                job.await;
+            }
+        });
         let extras_line = gtk::Separator::new(gtk::Orientation::Horizontal);
         extras.row.bind_property("visible", &extras_line, "visible").sync_create().build();
         let body = Body::new();
@@ -325,6 +345,8 @@ impl Composer {
             body,
             status,
             status_icon,
+            send_box,
+            jobs,
             format_toggle,
             extras,
             shown_extras: RefCell::default(),
@@ -336,7 +358,6 @@ impl Composer {
             generation: Cell::new(0),
             loading: Cell::new(true),
             closing: Cell::new(false),
-            to_begin: RefCell::default(),
         });
         this.add_actions();
         this.add_keys();
@@ -452,6 +473,11 @@ impl Composer {
                 for account in &accounts {
                     senders.push(account.sending_addresses().await.unwrap_or_default());
                 }
+                let mut tokens = Vec::new();
+                for field in Field::ALL {
+                    tokens.push(draft.tokens(field).await.map_err(|error| error.to_string())?);
+                }
+                let suggestions = merged_suggestions(&accounts).await;
                 let mut pictures = Vec::new();
                 for line in fields.body.lines() {
                     for inline in &line.content {
@@ -462,12 +488,12 @@ impl Composer {
                         }
                     }
                 }
-                Ok::<_, String>((fields, sender, plain, senders, pictures))
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures)) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions)) => {
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
                             if let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(data)) {
@@ -476,7 +502,13 @@ impl Composer {
                         }
                         drop(textures);
                         this.senders.replace(senders);
+                        let suggestions = Rc::new(suggestions);
+                        for (field, tokens) in this.recipient_fields().into_iter().zip(&tokens) {
+                            field.set_tokens(tokens);
+                            field.set_suggestions(Rc::clone(&suggestions));
+                        }
                         this.show(&fields, &sender, plain, new);
+                        this.watch_recipients();
                     }
                     Err(problem) => this.cannot_open(&problem),
                 }
@@ -487,11 +519,6 @@ impl Composer {
     /// Shows what the draft says, from `sender`.
     fn show(&self, fields: &DraftFields, sender: &str, plain: bool, new: bool) {
         self.loading.set(true);
-        let begun = self.to_begin.take();
-        let to_given = new && fields.to.is_empty() && !begun.is_empty();
-        self.to.set_addresses(if to_given { &begun } else { &fields.to });
-        self.cc.set_addresses(&fields.cc);
-        self.bcc.set_addresses(&fields.bcc);
         self.cc_row.set_visible(!fields.cc.is_empty() || self.cc_row.is_visible());
         self.bcc_row.set_visible(!fields.bcc.is_empty() || self.bcc_row.is_visible());
         self.subject.set_text(&fields.subject);
@@ -507,11 +534,13 @@ impl Composer {
             self.initial.replace(Some(self.fields()));
         }
         self.show_extras(&Extras::default());
+        self.show_send();
         self.fields_box.set_sensitive(true);
         self.set_state(if new { "" } else { "Saved" }, false);
         self.loading.set(false);
         self.show_title();
-        if to_given {
+        // A new message to someone (a person's New Message in Go To) starts at its subject.
+        if new && !fields.to.is_empty() && fields.subject.is_empty() {
             self.subject.grab_focus();
         } else if fields.to.is_empty() {
             self.to.grab_focus();
@@ -588,7 +617,13 @@ impl Composer {
             }
         };
         for field in [&self.to, &self.cc, &self.bcc] {
-            field.connect_changed(changed.clone());
+            let weak = Rc::downgrade(self);
+            let which = field.field();
+            field.connect_changed(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.recipients_changed(which);
+                }
+            });
         }
         let subject = changed.clone();
         self.subject.connect_changed(move |_| subject());
@@ -640,9 +675,16 @@ impl Composer {
         self.generation.set(generation);
         self.set_state("Saving…", false);
         let (tell, told) = async_channel::unbounded::<Saving>();
+        let (queued, take_queued) = tokio::sync::oneshot::channel();
+        let saving = Arc::clone(&draft);
+        self.job(self.recipients_job(&draft, async move {
+            let saved = saving.save(&fields).await;
+            let _ = queued.send(saved.map(|pending| (saving, pending)));
+        }));
         tasks::runtime().spawn(async move {
-            let mut pending = match draft.save(&fields).await {
-                Ok(pending) => pending,
+            let Ok(queued) = take_queued.await else { return };
+            let (draft, mut pending) = match queued {
+                Ok(queued) => queued,
                 Err(error) => {
                     let _ = tell.send(Saving::Failed(error.to_string())).await;
                     return;
@@ -687,6 +729,12 @@ impl Composer {
     /// The window closed: the draft saved and kept, with "Draft saved" and Open in the Mail window (closing was not
     /// destructive, so there is nothing to undo); or, with nothing written in a new message, thrown away.
     fn closed(&self) {
+        // An address typed and not yet a token is one now, so it is saved.
+        if !self.closing.get() && !self.loading.get() {
+            for field in self.recipient_fields() {
+                field.finish();
+            }
+        }
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.remove();
         }
@@ -716,11 +764,14 @@ impl Composer {
             });
             return;
         }
-        tasks::runtime().spawn(async move {
-            if let Ok(pending) = draft.save(&fields).await {
-                let _ = pending.done(Duration::from_secs(60)).await;
+        let saving = Arc::clone(&draft);
+        self.job(self.recipients_job(&draft, async move {
+            if let Ok(pending) = saving.save(&fields).await {
+                tasks::runtime().spawn(async move {
+                    let _ = pending.done(Duration::from_secs(60)).await;
+                });
             }
-        });
+        }));
         let mail = self.mail.clone();
         let id = self.draft_id.get();
         let again = RefCell::new(Some(held));
@@ -729,6 +780,104 @@ impl Composer {
                 Composer::reopen(&mail, held.account, held.open, held.draft, held.began_here, id);
             }
         });
+    }
+
+    // --- Recipients.
+
+    fn recipient_fields(&self) -> [&Recipients; 3] {
+        [&self.to, &self.cc, &self.bcc]
+    }
+
+    fn recipient_field(&self, field: Field) -> &Recipients {
+        match field {
+            Field::To => &self.to,
+            Field::Cc => &self.cc,
+            Field::Bcc => &self.bcc,
+        }
+    }
+
+    /// Queues `job` behind the draft's work before it.
+    fn job(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let _ = self.jobs.try_send(Box::pin(job));
+    }
+
+    /// `then`, after every field's tokens are put on `draft` as they stand now.
+    fn recipients_job(&self, draft: &Arc<OpenDraft>, then: impl Future<Output = ()> + Send + 'static) -> impl Future<Output = ()> + Send + 'static {
+        let wanted: Vec<(Field, Vec<Wanted>)> = self.recipient_fields().iter().map(|field| (field.field(), field.wanted())).collect();
+        let draft = Arc::clone(draft);
+        async move {
+            for (field, wanted) in wanted {
+                if let Err(error) = draft.set_recipients(field, &wanted).await {
+                    glib::g_warning!("cera", "The recipients could not be put on the draft: {error}");
+                }
+            }
+            then.await;
+        }
+    }
+
+    /// A field's tokens changed: they go on the draft at once, so the SDK checks what is new, and the draft is saved
+    /// once the person stops.
+    fn recipients_changed(self: &Rc<Self>, field: Field) {
+        self.show_send();
+        if self.loading.get() || self.closing.get() {
+            return;
+        }
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let wanted = self.recipient_field(field).wanted();
+        self.job(async move {
+            if let Err(error) = draft.set_recipients(field, &wanted).await {
+                glib::g_warning!("cera", "The recipients could not be put on the draft: {error}");
+            }
+        });
+        self.changed();
+    }
+
+    /// Follows the SDK's checks of the held draft's recipients, each token taking up its state, until the window
+    /// closes or the draft is another (From moved it to another account).
+    fn watch_recipients(self: &Rc<Self>) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let (tell, told) = async_channel::unbounded::<Vec<(Field, Vec<Token>)>>();
+        let watched = Arc::clone(&draft);
+        tasks::runtime().spawn(async move {
+            let mut watch = watched.watch_recipients();
+            loop {
+                tokio::select! {
+                    change = watch.next() => {
+                        let Some(change) = change else { break };
+                        if tell.send(change).await.is_err() {
+                            break;
+                        }
+                    }
+                    // A window gone stops the watch, though the draft says nothing more.
+                    () = tokio::time::sleep(Duration::from_secs(5)) => if tell.is_closed() { break },
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(change) = told.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                let current = this.held.borrow().as_ref().is_some_and(|held| Arc::ptr_eq(&held.draft, &draft));
+                if !current || this.closing.get() {
+                    break;
+                }
+                for (field, tokens) in change {
+                    this.recipient_field(field).update(&tokens);
+                }
+                this.show_send();
+            }
+        });
+    }
+
+    /// Send's tooltip says why it is not offered: no recipient mail can go to, or sending not built yet.
+    fn show_send(&self) {
+        let any = self.recipient_fields().iter().any(|field| field.can_send());
+        let tip = if any {
+            "Send (Ctrl+Return): sending is not built yet"
+        } else {
+            "Send (Ctrl+Return): add a recipient mail can go to first"
+        };
+        self.send_box.set_tooltip_text(Some(tip));
     }
 
     // --- Commands.
@@ -1023,6 +1172,11 @@ impl Composer {
                     Ok((open, moved, body)) => {
                         this.held.replace(Some(Held { account, open, draft: Arc::new(moved), began_here: began_here || saved }));
                         this.draft_id.set(None);
+                        // The recipients go with the draft, checked again for the new sender.
+                        if let Some(draft) = this.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) {
+                            this.job(this.recipients_job(&draft, async {}));
+                        }
+                        this.watch_recipients();
                         this.loading.set(true);
                         this.body.load(&body, &this.pictures.borrow());
                         this.loading.set(false);
@@ -1158,7 +1312,7 @@ fn expiration_menu() -> gio::Menu {
 
 /// The footer: at the start "Aa", Attach, Password, Expiration and the menu; at the end the draft's state and Send,
 /// with Schedule Send's choices on its arrow.
-fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView) {
+fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView, gtk::Box) {
     let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
     format_toggle.add_css_class("flat");
     let attach = gtk::Button::builder()
@@ -1217,7 +1371,8 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     send.add_css_class("suggested-action");
     let end = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     end.append(&state);
-    end.append(&explained(&send, "Send (Ctrl+Return): sending is not built yet"));
+    let send_box = explained(&send, "Send (Ctrl+Return): add a recipient mail can go to first");
+    end.append(&send_box);
 
     let footer = gtk::CenterBox::builder().start_widget(&start).end_widget(&end).build();
     footer.add_css_class("toolbar");
@@ -1232,7 +1387,26 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
         row.append(&button);
     }
     let extras = ExtrasView { password, password_label, expiration, expiration_label, menu, row, text };
-    (footer, format_toggle, status, status_icon, extras)
+    (footer, format_toggle, status, status_icon, extras, send_box)
+}
+
+/// What the recipient fields complete from: every open account's contacts and groups (the SDK's suggestions, from
+/// the store), an address once, a group's name once, the first account's first.
+async fn merged_suggestions(accounts: &[Arc<OpenAccount>]) -> Vec<Suggestion> {
+    let mut merged: Vec<Suggestion> = Vec::new();
+    for account in accounts {
+        for suggestion in account.recipient_suggestions().await.unwrap_or_default() {
+            let known = merged.iter().any(|known| match (&known.kind, &suggestion.kind) {
+                (SuggestionKind::Person { email: a, .. }, SuggestionKind::Person { email: b, .. }) => a.eq_ignore_ascii_case(b),
+                (SuggestionKind::Group { .. }, SuggestionKind::Group { .. }) => known.name == suggestion.name,
+                _ => false,
+            });
+            if !known {
+                merged.push(suggestion);
+            }
+        }
+    }
+    merged
 }
 
 /// `widget` in a box carrying `tip`: GTK shows no tooltip for an insensitive widget, and a button disabled until

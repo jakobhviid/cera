@@ -402,6 +402,29 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
   with its reason for a key problem, "Password protected" once a password is set. A token's menu: Edit, Copy
   Address, Show Contact, Remove; a click opens the person popover. A pasted list becomes tokens.
+- **Recipients, built on GNOME (2026-12-27):** To, Cc and Bcc are token fields (`linux/cera/src/composer/
+  recipients.rs`). Typing completes from the contacts of every open account and their contact groups, the SDK's
+  suggestions for a composer (Proton addresses first, then the most recently written to: Proton keeps when each was
+  last written to and, with its "save contacts" setting, makes a contact of each new recipient, so recent
+  recipients are among them), ranked by Go To's engine on what is typed. The list under the field is a list on the
+  engine and keeps Go To's rules: the first row highlighted, Up and Down (Page Up, Page Down) move, Enter or a click
+  takes the highlighted row, Escape closes the list and only a second Escape is the composer's; each row a person
+  (name, the address under it, "Person" dim at the end) or a group ("3 members", "Group"); an address typed that no
+  row has shows as the last row ("Address"), so what Enter makes is on the screen; no checkboxes. Return makes a
+  token of an address typed when no row shows; a comma or a semicolon after an address makes it a token; a pasted
+  list becomes tokens, anything in it that is no address left as text; leaving the field makes a token of an
+  address typed in it. An address already in the field is not added again. A token is a pill: the lock (end to end;
+  its tooltip says Proton's words, "End-to-end encrypted to verified recipient" for a pinned key), no icon for
+  plain, a warning with the reason for a key problem, an error and the error colour where mail cannot go to it (not
+  an address, no such Proton address), a spinner while being checked, dimmed when not checked (offline; checked once
+  online); a group shows its worst member's and lists each member's in its tooltip. A click selects a token;
+  Backspace at the field's start selects the last, a second removes it, Delete too; Left and Right move between
+  tokens; a letter typed goes back to the text. Its menu on a secondary click, the Menu key or Shift+F10: Edit (the
+  token back as text), Copy Address, Remove. Show Contact waits for the Contacts window, and the person popover with
+  it. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
+  "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
+  first" until one is there. Not learned yet: picks in the list are not remembered, since what is learned must go
+  with Forget in Privacy (for the maintainer).
 - **Send** with a menu: **Schedule Send** (Tomorrow at 08:00, Monday at 08:00, Custom…). **Attach.** A **format
   bar** hidden behind "Aa" (Apple Mail's; the keys work without it): Bold, Italic, Underline, Strikethrough; the
   lists, Indent and Outdent; the quote level; Link…; Remove Formatting.

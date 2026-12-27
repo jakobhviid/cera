@@ -110,7 +110,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Senders by name, the address on hover | Built | Not built | not yet (M3) |
 | Each account's folders (nested) and labels, with live counts | Built | Not built | not yet (M3) |
 | A message read | Designed | Designed | |
-| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar (flat, wrapping, its choice remembered), drafts saved as one types with a failure shown as one, Delete Draft, a draft opened from Drafts; the layout from the review (`docs/design/review-composer.md`): title and close above, everything about sending in one bottom bar with Send at its end; recipients as tokens, Send and Undo Send, the inline reply, attachments and Proton's extras not yet (Send, Attach, Password and Expiration shown, insensitive). The Mac's layout differs on purpose (Mail's toolbar) |
+| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar (flat, wrapping, its choice remembered), drafts saved as one types with a failure shown as one, Delete Draft, a draft opened from Drafts; the layout from the review (`docs/design/review-composer.md`): title and close above, everything about sending in one bottom bar with Send at its end; recipients as tokens with Proton's encryption state; Send and Undo Send, the inline reply, attachments and Proton's extras not yet (Send, Attach, Password and Expiration shown, insensitive; Send's tooltip says when no recipient can be sent to). The Mac's layout differs on purpose (Mail's toolbar) |
 | Merged places with a disclosure to each account, shown on hover and focus and while open | Built | Not built | not yet (M3) |
 | Account sections: a heading with the account's avatar that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |
@@ -157,7 +157,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | New message in a window of its own | Designed | Designed | |
 | From: every address and alias, grouped by account | Designed | Designed | |
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |
-| Recipient tokens with encryption state and a menu | Designed | Designed | |
+| Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address and Remove; Show Contact and the person popover with the Contacts window |
 | Schedule Send: Tomorrow at 08:00, Monday at 08:00, Custom… | Designed | Designed | on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac |
 | Format bar behind "Aa", keys work without it | Designed | Designed | |
 | Password protection for outside recipients | Designed | Designed | on purpose: a footer toggle and dialog on GNOME; a toolbar item and sheet on the Mac |

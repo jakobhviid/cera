@@ -289,6 +289,7 @@ yet.
 | A conversation scroller does not give a row again when only its labels change: a list's rows still showed a label taken off or put on moments before (seen on the VM, 2026-12-27), so a count made from them would make Label As… say "Label As Travel" on rows that have it | Go To and Label As… read the labels of the rows selected from the store as they open (`label_counts`), never from the list's rows; the store has the change at once (tested on the fake) |
 | A folder or label just made has no counts in the SDK's store until Proton's event telling of it arrives (the SDK makes them from that event), and moving or labelling mail into it before then fails in the store ("Failed to apply destination label") | `OpenAccount::made` waits until Proton has the place, then, if its counts are missing, catches up once (one poll, which the event loop would make a little later anyway); New Folder and New Label go through it (tested: the move fails before, works after, one poll) |
 | *Open:* a draft deleted moments after its first save showed again in Drafts until the next poll (seen once on the VM, 2026-12-26): the discard leaves the store, then Proton's event of the draft made brings it back, and its deletion's event takes it away | Not guarded: the poll a moment later puts it right, and catching up at once would be a request the event loop makes anyway. Worth a test on the fake before guarding |
+| *Open:* a message sent from a reply's draft can stay in one computer's store as a draft (seen 2026-12-27: lab account B's "Re: Cera lab test 1" listed in All Drafts and All Sent there, a sent message at Proton, and in no other store), so that computer lists a draft Proton does not have; opening it as a draft fetched Proton's copy and put the store right | Not guarded yet: how the store came to keep the label is not known (the reply was sent from `cera-dev` on 2026-12-25). Worth a test on the fake of a reply's draft sent, and its labels after |
 | *Open:* the SDK labels, unlabels and moves conversations one per request (`split_request(ids, 1, …)`; messages go 150 at a time), so twenty conversations moved or labelled are twenty requests, though the endpoint takes a list | Not changed: how the SDK asks is Proton's, and a patch should know why it asks one at a time. Seen on the fake (`tests/core/pickers.rs`); worth asking Proton |
 
 ### What Cera adds in Rust
@@ -671,8 +672,13 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   the first composer opens, as Vox Nubis does, so the tarball runs where the system lacks them, with GTK's own text
   view. GTK's undo puts text back without its tags, so the body keeps the marks of the text deleted lately and gives
   them back to text put back where it was; GTK's text views take Ctrl+Shift+Delete (delete to the line's end), so
-  Delete Draft's key is caught before them. **Flatpak impact:** none for the window; the Flatpak carries libspelling
-  beside the GNOME runtime's GtkSourceView, as Vox Nubis's does.
+  Delete Draft's key is caught before them. The recipient fields are token fields (`composer/recipients.rs`): an
+  `AdwWrapBox` of tokens and an entry, the suggestions in a popover that never takes the focus, ranked by
+  `quickpick`. The draft's work goes through one queue per window, in order: tokens put on the draft
+  (`OpenDraft::set_recipients`), then each save of them, so a save never races the tokens it follows; the SDK's
+  checks come back through `OpenDraft::watch_recipients`, each token taking up its state. **Flatpak impact:** none
+  for the window (the clipboard is GTK's); the Flatpak carries libspelling beside the GNOME runtime's GtkSourceView,
+  as Vox Nubis's does.
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
   stays in `cera-dev`, out of every app's reach.

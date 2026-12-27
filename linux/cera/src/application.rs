@@ -117,6 +117,16 @@ button.cera-quiet { font-weight: normal; min-height: 24px; min-width: 0; padding
 button.cera-letter label { font-size: 15px; min-width: 16px; }
 .cera-on { color: @accent_color; }
 .cera-extras { background-color: alpha(@accent_bg_color, 0.08); }
+/* A recipient's token: a quiet pill; selected, the accent; being checked or not checked, dimmed; mail that cannot go
+   to it, the error colour; the lock in the accent colour, a key problem's warning in the warning colour. */
+.cera-token { background-color: alpha(currentColor, 0.08); border-radius: 999px; padding: 2px 8px; min-height: 22px; }
+.cera-token:focus, .cera-token.selected { background-color: @accent_bg_color; color: @accent_fg_color; outline: none; }
+.cera-token.waiting { opacity: 0.55; }
+.cera-token.invalid { background-color: alpha(@error_color, 0.12); color: @error_color; }
+.cera-token image.lock { color: @accent_color; }
+.cera-token image.warning { color: @warning_color; }
+.cera-token.selected image, .cera-token:focus image { color: inherit; }
+popover.cera-completion row { padding: 4px 6px; }
 /* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
 .cera-shaped { color: @accent_color; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;
