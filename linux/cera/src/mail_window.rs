@@ -49,6 +49,8 @@ struct Content {
     /// Over search results: where they come from, All Mailboxes or the place they replaced (DESIGN.md, "Search").
     scope_bar: gtk::Box,
     scope: adw::ToggleGroup,
+    /// The banner naming the accounts that must sign in again, while there is one.
+    banner: Rc<RefCell<Option<adw::Banner>>>,
 }
 
 /// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
@@ -148,6 +150,30 @@ const TEXT_KEYS: [&str; 15] = [
     "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
     "reply-all", "forward", "open-draft",
 ];
+
+/// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
+const NEEDS_ACCOUNT: [&str; 6] = ["new-message", "undo", "go-to", "search", "filter", "clear-filter"];
+
+/// For each account that was open (by user ID), its place among the accounts open now; none when it is not.
+fn moved(before: &[String], now: &[String]) -> Vec<Option<usize>> {
+    before.iter().map(|user_id| now.iter().position(|known| known == user_id)).collect()
+}
+
+/// What the toast says of an account Proton signed out: the messages being written from it closed, with how many
+/// of their drafts Proton has.
+fn signed_out_words(name: &str, closed: usize, drafts: usize) -> String {
+    let saved = match (closed, drafts) {
+        (0, _) | (_, 0) => String::new(),
+        (1, _) => ", and the draft is in Drafts".to_owned(),
+        (n, d) if d == n => ", and their drafts are in Drafts".to_owned(),
+        (_, d) => format!(", and {d} drafts are in Drafts"),
+    };
+    match closed {
+        0 => format!("{name} was signed out"),
+        1 => format!("{name} was signed out; its message was closed{saved}"),
+        n => format!("{name} was signed out; its {n} messages were closed{saved}"),
+    }
+}
 
 impl MailWindow {
     /// The window's widget name, by which a test finds it (GTK's inspector, accessibility tools).
@@ -252,6 +278,7 @@ impl MailWindow {
             this.window.add_breakpoint(breakpoint);
         }
         this.set_page(&waiting("Opening…"), None);
+        this.account_actions();
         this
     }
 
@@ -807,11 +834,8 @@ impl MailWindow {
         let merged = self.opened.borrow().len() > 1;
         let places: Vec<(Arc<OpenAccount>, u64)> = searched.iter().map(|target| (Arc::clone(&target.account), 0)).collect();
         let names: Vec<Option<String>> = searched.iter().map(|target| merged.then(|| target.label.clone())).collect();
-        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = searched
-            .iter()
-            .zip(&names)
-            .map(|(target, name)| (target.opened, Arc::clone(&target.account), 0, name.clone()))
-            .collect();
+        let accounts: Vec<(Arc<OpenAccount>, u64, Option<String>)> =
+            searched.iter().zip(&names).map(|(target, name)| (Arc::clone(&target.account), 0, name.clone())).collect();
         content.title.set_title("Search");
         content.title.set_subtitle(&format!("{} in {}", query.describe(), targets.scope.words()));
         content.page.set_title("Search");
@@ -1028,7 +1052,7 @@ impl MailWindow {
     }
 
     /// The selection changed: one row opens, several say so, none leaves the pane empty; the triage commands follow.
-    fn chosen(&self, rows: &[FeedRow], accounts: &[(usize, Arc<OpenAccount>, u64, Option<String>)]) {
+    fn chosen(&self, rows: &[FeedRow], accounts: &[(Arc<OpenAccount>, u64, Option<String>)]) {
         self.triage_follows(rows);
         if rows.len() != 1 || self.kind() == Some(Kind::Drafts) {
             self.skip_read_on_open.set(false);
@@ -1044,14 +1068,19 @@ impl MailWindow {
                 }
             }
             [one] if self.kind() == Some(Kind::Drafts) => {
-                if let Some((account, open, _, _)) = accounts.get(one.account) {
-                    self.show_draft(*account, Arc::clone(open), one.row.clone());
+                // The account's place now, not as the list was made: the accounts may have moved since.
+                if let Some((open, _, _)) = accounts.get(one.account)
+                    && let Some(account) = self.account_index(open)
+                {
+                    self.show_draft(account, Arc::clone(open), one.row.clone());
                 }
             }
             [one] => {
-                if let Some((account, open, place, name)) = accounts.get(one.account) {
+                if let Some((open, place, name)) = accounts.get(one.account)
+                    && let Some(account) = self.account_index(open)
+                {
                     let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone() };
-                    self.open_conversation(*account, opening);
+                    self.open_conversation(account, opening);
                 }
             }
             several => self.show_several(several),
@@ -1131,7 +1160,9 @@ impl MailWindow {
     }
 
     fn enable(&self, name: &str, enabled: bool) {
-        let enabled = enabled && !(self.typing.get() && TEXT_KEYS.contains(&name));
+        let enabled = enabled
+            && !(self.typing.get() && TEXT_KEYS.contains(&name))
+            && !(NEEDS_ACCOUNT.contains(&name) && self.opened.borrow().is_empty());
         if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(enabled);
         }
@@ -1363,7 +1394,7 @@ impl MailWindow {
     pub fn reload(&self) {
         let model = self.model.borrow().clone();
         if let Some(model) = model {
-            self.show(model);
+            self.show_as(model, true);
         }
     }
 
@@ -1376,19 +1407,39 @@ impl MailWindow {
     }
 
     /// What the model has: the sign-in while no account is open, the mail otherwise, with a banner naming any account
-    /// that must sign in again.
+    /// that must sign in again. An account closing while the mail shows updates it in place (`update_in_place`); the
+    /// first showing, and the mail again after a sign-in page, build it.
     pub fn show(&self, model: Rc<Model>) {
+        self.show_as(model, false);
+    }
+
+    /// `show`, built anew whatever is shown (`anew`).
+    fn show_as(&self, model: Rc<Model>, anew: bool) {
         self.model.replace(Some(Rc::clone(&model)));
-        self.stop_following();
         let open = model.open_accounts();
         let closed = model.closed_accounts();
-        self.list.replace(None);
+        let before: Vec<String> = self.opened.borrow().iter().map(|(account, _)| account.user_id.clone()).collect();
+        self.forget_closed(&open);
         if open.is_empty() {
+            self.stop_following();
+            self.list.replace(None);
+            self.forget_accounts();
             crate::application::ready(crate::application::Opens::Mail, false);
             self.set_page(&sign_in::page(self, Rc::clone(&model), &closed), None);
             return;
         }
+        let in_place = !anew && self.can_update(&open);
+        let now: Vec<String> = open.iter().map(|(account, _)| account.user_id.clone()).collect();
+        let moved = moved(&before, &now);
+        self.reindex(&moved);
         self.opened.replace(open);
+        self.account_actions();
+        if in_place {
+            self.update_in_place(&moved, &model, &closed);
+            return;
+        }
+        self.stop_following();
+        self.list.replace(None);
         let window = self.clone();
         let menus = window.clone();
         let sidebar = Sidebar::new(move |selected| window.open_list(selected, true), move |action, row| place_menus::run(&menus, action, row));
@@ -1397,6 +1448,163 @@ impl MailWindow {
         self.follow_places(sidebar);
         self.read_people();
         crate::application::ready(crate::application::Opens::Mail, true);
+    }
+
+    /// The mail shows, and every account that is open now is open as it was: the window can take the change as it is
+    /// (an account closing) without being built anew.
+    fn can_update(&self, open: &[(Account, Arc<OpenAccount>)]) -> bool {
+        let before = self.opened.borrow();
+        !before.is_empty()
+            && self.content.borrow().is_some()
+            && self.sidebar.borrow().is_some()
+            && self.list.borrow().is_some()
+            && self.places.borrow().len() == before.len()
+            && open.iter().all(|(_, now)| before.iter().any(|(_, was)| Arc::ptr_eq(was, now)))
+    }
+
+    /// An account closed with the mail shown (DESIGN.md, "The Mail window"): the places, the list and the
+    /// conversation of the accounts that stay stay. The sidebar is kept, its rows found under the accounts' new
+    /// places; the list is kept when every place it shows is of an account still open, else made again on the same
+    /// row (search results again for the accounts left), the conversation shown selected again once it is listed.
+    fn update_in_place(&self, moved: &[Option<usize>], model: &Rc<Model>, closed: &[(Account, String)]) {
+        let (Some(content), Some(sidebar)) = (self.content.borrow().clone(), self.sidebar.borrow().clone()) else { return };
+        let to_new = |at: usize| moved.get(at).copied().flatten();
+        // The conversation, its place among the accounts now; gone with its account.
+        let shown_of_closed = self.showing.borrow().is_some_and(|(at, _, _)| to_new(at).is_none());
+        if shown_of_closed {
+            self.clear_reading();
+        }
+        if let Some(key) = self.showing.borrow_mut().as_mut() {
+            key.0 = to_new(key.0).unwrap_or(key.0);
+        }
+        if let Some((at, _)) = self.opening.borrow_mut().as_mut() {
+            *at = to_new(*at).unwrap_or(*at);
+        }
+        let shown_row = self.opening.borrow().as_ref().map(|(_, opening)| (Arc::clone(&opening.account), opening.row.id, opening.row.conversation));
+        // The places as last read, in the accounts' order now.
+        let mut places: Vec<Option<Places>> = vec![None; self.opened.borrow().len()];
+        for (was, place) in self.places.take().into_iter().enumerate() {
+            if let Some(now) = to_new(was) {
+                places[now] = Some(place);
+            }
+        }
+        let places: Vec<Places> = places.into_iter().flatten().collect();
+        self.places.replace(places.clone());
+        let names: Vec<String> = self.opened.borrow().iter().map(|(account, _)| label(account)).collect();
+        // Over the messages: the banner for the account that must sign in again, and the filter's accounts.
+        if let Some(old) = content.banner.take() {
+            content.toolbar.remove(&old);
+        }
+        if let Some(banner) = self.signed_out_banner(model, closed) {
+            content.toolbar.add_top_bar(&banner);
+            content.banner.replace(Some(banner));
+        }
+        content.filter.set_menu_model(Some(&self.filter_menu()));
+        // The sidebar, then what follows its places: the readings of the closed account end.
+        self.stop_following();
+        let named: Vec<(String, Places)> = names.into_iter().zip(places).collect();
+        let chosen = sidebar.show_moved(&named, Some(moved));
+        let current = chosen.clone().or_else(|| sidebar.current());
+        self.selected.replace(current.clone());
+        self.follow_places(sidebar);
+        self.read_people();
+        let stays = self.list.borrow().as_ref().is_some_and(|list| {
+            let opened = self.opened.borrow();
+            list.places().iter().all(|(account, _)| opened.iter().any(|(_, open)| Arc::ptr_eq(open, account)))
+        });
+        if stays && chosen.is_none() {
+            return;
+        }
+        let searching = self.searching.borrow().clone();
+        match (searching, current) {
+            // Results for the accounts left, unless the place they were narrowed to is gone too.
+            (Some(query), _) if !(self.narrow.get() && chosen.is_some()) => self.search(query),
+            (_, Some(current)) => self.open_list(&current, false),
+            _ => {}
+        }
+        if chosen.is_none()
+            && let Some((account, id, conversation)) = shown_row
+        {
+            self.with_list(|list| {
+                if let Some(at) = list.places().iter().position(|(listed, _)| Arc::ptr_eq(listed, &account)) {
+                    list.select_when_listed((at, id, conversation));
+                }
+            });
+        }
+    }
+
+    /// Forgets what the window holds of accounts no longer open (Proton signed them out): their changes to undo, their
+    /// inline replies and composers, closed without saving (the draft is at Proton if it was saved), and the draft
+    /// selected; one toast names each account.
+    fn forget_closed(&self, open: &[(Account, Arc<OpenAccount>)]) {
+        let live: Vec<Arc<OpenAccount>> = open.iter().map(|(_, open)| Arc::clone(open)).collect();
+        let kept = self.undos.borrow().len();
+        self.undos.borrow_mut().retain_mut(|undo| undo.keep_open(&live));
+        if self.undos.borrow().len() != kept
+            && let Some(toast) = self.undo_toast.take()
+        {
+            toast.dismiss();
+        }
+        let gone: Vec<Account> = self
+            .opened
+            .borrow()
+            .iter()
+            .filter(|(account, _)| !open.iter().any(|(now, _)| now.user_id == account.user_id))
+            .map(|(account, _)| account.clone())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let drafted = self.draft.borrow().as_ref().is_some_and(|(_, account, _)| !live.iter().any(|open| Arc::ptr_eq(open, account)));
+        if drafted {
+            self.draft.replace(None);
+            self.enable("open-draft", false);
+        }
+        for account in gone {
+            let (closed, kept) = Composer::close_for(&account.user_id);
+            self.toast(&signed_out_words(&label(&account), closed, kept));
+        }
+    }
+
+    /// The accounts' places among the open accounts moved (`moved`: each one's place before, its place now): what
+    /// the window keeps by place follows, the inline replies and the draft selected.
+    fn reindex(&self, moved: &[Option<usize>]) {
+        let to_new = |at: usize| moved.get(at).copied().flatten();
+        self.replies.borrow_mut().retain_mut(|(key, reply)| {
+            let Some(at) = to_new(key.0) else { return false };
+            key.0 = at;
+            reply.set_reply_key(*key);
+            true
+        });
+        let kept = self.draft.borrow_mut().take().and_then(|(at, account, row)| to_new(at).map(|at| (at, account, row)));
+        self.draft.replace(kept);
+    }
+
+    /// No account open: nothing the window held of one is left, and its commands are off.
+    fn forget_accounts(&self) {
+        self.opened.replace(Vec::new());
+        self.places.replace(Vec::new());
+        self.people.replace(Vec::new());
+        self.draft.replace(None);
+        self.undos.replace(Vec::new());
+        self.replies.replace(Vec::new());
+        if let Some(toast) = self.undo_toast.take() {
+            toast.dismiss();
+        }
+        self.sidebar.replace(None);
+        self.selected.replace(None);
+        self.searching.replace(None);
+        self.opening.replace(None);
+        self.kind.set(None);
+        self.triage_follows(&[]);
+        self.account_actions();
+    }
+
+    /// The commands that need an account are on while one is open.
+    fn account_actions(&self) {
+        for name in NEEDS_ACCOUNT {
+            self.enable(name, true);
+        }
     }
 
     /// Whether the window has shown what the core has, and with an account open (`application::when_open`).
@@ -1508,12 +1716,8 @@ impl MailWindow {
         content.page.set_title(&selected.title);
         self.show_shape(&saved);
         let window = self.clone();
-        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = shown
-            .iter()
-            .zip(&places)
-            .zip(&names)
-            .map(|((&(account, _), (open, place)), name)| (account, Arc::clone(open), *place, name.clone()))
-            .collect();
+        let accounts: Vec<(Arc<OpenAccount>, u64, Option<String>)> =
+            places.iter().zip(&names).map(|((open, place), name)| (Arc::clone(open), *place, name.clone())).collect();
         let list = MessageList::new(self, places, names, selected.recipients, Source::Places(saved.shape), move |rows| {
             window.chosen(rows, &accounts)
         });
@@ -1777,12 +1981,21 @@ impl MailWindow {
         content_toolbar.add_top_bar(&content_header);
         content_toolbar.add_top_bar(field.widget());
         content_toolbar.add_top_bar(&scope_bar);
-        if let Some(banner) = banner {
-            content_toolbar.add_top_bar(&banner);
+        if let Some(banner) = &banner {
+            content_toolbar.add_top_bar(banner);
         }
         content_toolbar.set_content(Some(&waiting("Loading…")));
         let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
-        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone(), field, filter, scope_bar, scope }));
+        self.content.replace(Some(Content {
+            toolbar: content_toolbar,
+            title,
+            page: content.clone(),
+            field,
+            filter,
+            scope_bar,
+            scope,
+            banner: Rc::new(RefCell::new(banner)),
+        }));
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();
@@ -1949,4 +2162,34 @@ pub fn about(window: &adw::ApplicationWindow) {
         .license_type(gtk::License::Agpl30Only)
         .build();
     dialog.present(Some(window));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// An account closing moves the ones after it up, and says which went: what the window keeps by place follows.
+    #[test]
+    fn accounts_move_by_user_id() {
+        let before = ids(&["a", "b", "c"]);
+        assert_eq!(moved(&before, &ids(&["a", "b", "c"])), [Some(0), Some(1), Some(2)]);
+        assert_eq!(moved(&before, &ids(&["a", "c"])), [Some(0), None, Some(1)]);
+        assert_eq!(moved(&before, &ids(&["c"])), [None, None, Some(0)]);
+        assert_eq!(moved(&before, &[]), [None, None, None]);
+        assert_eq!(moved(&[], &ids(&["a"])), [] as [Option<usize>; 0]);
+    }
+
+    #[test]
+    fn the_toast_for_an_account_signed_out_says_what_closed() {
+        assert_eq!(signed_out_words("Jane", 0, 0), "Jane was signed out");
+        assert_eq!(signed_out_words("Jane", 1, 1), "Jane was signed out; its message was closed, and the draft is in Drafts");
+        assert_eq!(signed_out_words("Jane", 1, 0), "Jane was signed out; its message was closed");
+        assert_eq!(signed_out_words("Jane", 2, 2), "Jane was signed out; its 2 messages were closed, and their drafts are in Drafts");
+        assert_eq!(signed_out_words("Jane", 3, 2), "Jane was signed out; its 3 messages were closed, and 2 drafts are in Drafts");
+        assert_eq!(signed_out_words("Jane", 2, 0), "Jane was signed out; its 2 messages were closed");
+    }
 }

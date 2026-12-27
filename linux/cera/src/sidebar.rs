@@ -192,8 +192,24 @@ impl Sidebar {
     /// Shows the accounts' places (named as given), keeping what was open and selected; selects the first place when
     /// nothing was, or the row selected is gone, and says which.
     pub fn show(&self, accounts: &[(String, Places)]) -> Option<Selected> {
+        self.show_moved(accounts, None)
+    }
+
+    /// As [`Sidebar::show`], the accounts having moved: `moved` gives each account's place before, its place now (none
+    /// when it closed), so the rows open and the row selected are found under their new keys.
+    pub fn show_moved(&self, accounts: &[(String, Places)], moved: Option<&[Option<usize>]>) -> Option<Selected> {
         let entries = entries(accounts);
-        let open = self.open_keys();
+        let rename = |key: String| match moved {
+            Some(moved) => renumber_key(&key, moved),
+            None => Some(key),
+        };
+        let open: HashSet<String> = self.open_keys().into_iter().filter_map(rename).collect();
+        if moved.is_some() {
+            let known: HashSet<String> = self.known.borrow().iter().cloned().filter_map(rename).collect();
+            self.known.replace(known);
+            let current = self.current.borrow().clone().and_then(rename);
+            self.current.replace(current);
+        }
         self.building.set(true);
         let items: Vec<glib::BoxedAnyObject> = entries.into_iter().map(glib::BoxedAnyObject::new).collect();
         self.root.splice(0, self.root.n_items(), &items);
@@ -231,6 +247,12 @@ impl Sidebar {
             self.current.replace(Some(chosen.key.clone()));
         }
         chosen
+    }
+
+    /// The row selected, as it lists now; none while none is.
+    pub fn current(&self) -> Option<Selected> {
+        let key = self.current.borrow().clone()?;
+        self.places().into_iter().find(|selected| selected.key == key)
     }
 
     /// Every row that lists something, closed sections' too, for Go To.
@@ -840,6 +862,20 @@ fn parts(line: &gtk::Widget) -> Parts {
     )
 }
 
+/// A row's key once the accounts have moved (an account closed, the ones after it moving up): `moved` gives each
+/// account's place before, its place now. Keys of a closed account's rows are gone; keys of rows that are every
+/// account's ("all/Inbox") stay.
+pub fn renumber_key(key: &str, moved: &[Option<usize>]) -> Option<String> {
+    let now = |account: &str| -> Option<Option<usize>> { account.parse::<usize>().ok().map(|at| moved.get(at).copied().flatten()) };
+    let parts: Vec<&str> = key.split('/').collect();
+    match parts.as_slice() {
+        ["account", account] => Some(format!("account/{}", now(account)??)),
+        ["place", account, rest] => Some(format!("place/{}/{rest}", now(account)??)),
+        ["all", kind, account] => Some(format!("all/{kind}/{}", now(account)??)),
+        _ => Some(key.to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -951,5 +987,44 @@ mod tests {
         assert_eq!(entries[1].name, "Sent");
         assert_eq!(entries[1].clone().selected().subtitle, None, "one account: no subtitle");
         assert_eq!(entries[2].count, 3);
+    }
+
+    /// An account closing moves the ones after it up: their rows' keys follow, the closed one's go, and the ones that
+    /// are every account's stay, so the sidebar finds what was selected and open again.
+    #[test]
+    fn keys_follow_the_accounts_that_move() {
+        let moved = [None, Some(0), Some(1)];
+        assert_eq!(renumber_key("account/1", &moved).as_deref(), Some("account/0"));
+        assert_eq!(renumber_key("place/2/17", &moved).as_deref(), Some("place/1/17"));
+        assert_eq!(renumber_key("all/Inbox/1", &moved).as_deref(), Some("all/Inbox/0"));
+        assert_eq!(renumber_key("all/Inbox", &moved).as_deref(), Some("all/Inbox"));
+        assert_eq!(renumber_key("account/0", &moved), None, "the closed account's section is gone");
+        assert_eq!(renumber_key("place/0/9", &moved), None);
+        assert_eq!(renumber_key("all/Sent/0", &moved), None);
+        assert_eq!(renumber_key("account/7", &moved), None, "an account never known");
+    }
+
+    /// The keys of two accounts' rows, moved as the first closes, are the keys the sidebar makes for the second alone.
+    #[test]
+    fn the_keys_moved_are_the_keys_made() {
+        let both = entries(&[("Jane".into(), places(1)), ("John".into(), places(100))]);
+        let alone = entries(&[("John".into(), places(100))]);
+        fn keys(entries: &[Entry], into: &mut Vec<String>) {
+            for entry in entries {
+                into.push(entry.key.clone());
+                keys(&entry.children, into);
+            }
+        }
+        let (mut made, mut moved) = (Vec::new(), Vec::new());
+        keys(&alone, &mut made);
+        let mut before = Vec::new();
+        keys(&both, &mut before);
+        moved.extend(before.iter().filter_map(|key| renumber_key(key, &[None, Some(0)])));
+        // "all/Inbox/1" and "all/Inbox/0" are the merged rows' children, which one account has none of.
+        made.sort();
+        moved.retain(|key| !key.starts_with("all/") || key.matches('/').count() == 1);
+        moved.sort();
+        moved.dedup();
+        assert_eq!(moved, made);
     }
 }

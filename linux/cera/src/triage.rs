@@ -51,6 +51,29 @@ pub enum Undo {
     Send(u64),
 }
 
+impl Undo {
+    /// Drops what belongs to an account that is not among `open` (Proton signed it out: its session cannot take
+    /// anything back); false when nothing is left to take back.
+    pub fn keep_open(&mut self, open: &[Arc<OpenAccount>]) -> bool {
+        match self {
+            Self::TakeBack { back, .. } => {
+                retain_open(back, open, |(account, _)| account);
+                !back.is_empty()
+            }
+            Self::Marks { groups, .. } => {
+                retain_open(groups, open, |group| &group.account);
+                !groups.is_empty()
+            }
+            Self::Send(_) => true,
+        }
+    }
+}
+
+/// Keeps of `items` those whose account (by identity, as the window tells accounts apart) is among `open`.
+pub fn retain_open<T, U>(items: &mut Vec<U>, open: &[Arc<T>], account: impl Fn(&U) -> &Arc<T>) {
+    items.retain(|item| open.iter().any(|known| Arc::ptr_eq(known, account(item))));
+}
+
 /// The selected rows of one account and one kind (conversations or messages), and the place they are listed in.
 #[derive(Clone)]
 pub struct Group {
@@ -617,5 +640,17 @@ mod tests {
         assert_eq!(moved_words(Kind::Archive, 1, true), "Conversation archived");
         assert_eq!(moved_words(Kind::Trash, 3, false), "3 messages moved to Trash");
         assert_eq!(counted(1, false, true), "The message");
+    }
+
+    /// An account signed out takes its undo entries with it; the others' stay, in their order.
+    #[test]
+    fn undo_entries_of_a_closed_account_go() {
+        let (jane, john) = (Arc::new("Jane"), Arc::new("John"));
+        let mut entries = vec![(Arc::clone(&jane), 1), (Arc::clone(&john), 2), (Arc::clone(&jane), 3), (Arc::clone(&john), 4)];
+        retain_open(&mut entries, &[Arc::clone(&john)], |(account, _)| account);
+        assert_eq!(entries.iter().map(|(_, id)| *id).collect::<Vec<_>>(), [2, 4]);
+        retain_open(&mut entries, &[], |(account, _)| account);
+        assert!(entries.is_empty(), "no account open: nothing to take back");
+        assert!(Undo::Send(7).keep_open(&[]), "a send on its way is not an account's session");
     }
 }

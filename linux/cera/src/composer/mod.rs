@@ -361,6 +361,40 @@ impl Composer {
         this.take(Held { account, open, draft, began_here }, false);
     }
 
+    /// Closes every composer writing from the account `user_id`, which Proton signed out: nothing more is saved (its
+    /// session is gone), no "Draft saved" is offered, and a draft Proton already has stays there. Gives how many
+    /// closed, and how many of those had their draft at Proton.
+    pub fn close_for(user_id: &str) -> (usize, usize) {
+        let writing: Vec<Rc<Composer>> = OPEN.with(|open| {
+            open.borrow()
+                .iter()
+                .filter_map(Weak::upgrade)
+                .filter(|composer| composer.held.borrow().as_ref().is_some_and(|held| composer.accounts[held.account].0.user_id == user_id))
+                .collect()
+        });
+        let mut kept = 0;
+        for composer in &writing {
+            composer.closing.set(true);
+            if let Some(timer) = composer.timer.borrow_mut().take() {
+                timer.remove();
+            }
+            if let Some(held) = composer.held.borrow_mut().take()
+                && held.draft.at_proton()
+            {
+                kept += 1;
+            }
+            composer.close();
+        }
+        (writing.len(), kept)
+    }
+
+    /// The conversation an inline reply answers moved in the Mail window's accounts (another account closed).
+    pub fn set_reply_key(&self, key: ReplyKey) {
+        if self.reply_key.get().is_some() {
+            self.reply_key.set(Some(key));
+        }
+    }
+
     fn find(user_id: &str, id: u64) -> Option<Rc<Composer>> {
         OPEN.with(|open| {
             let mut open = open.borrow_mut();

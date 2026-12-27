@@ -198,6 +198,15 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
 - **On the Mac:** `NavigationSplitView` of three columns; below about 860 points the sidebar hides by itself, as
   Mail's.
 
+- **Accounts closing (GNOME, 2026-12-27).** When Proton signs an account out with the mail shown, the window is not
+  built again: the sidebar, the place shown, the list and the conversation of the accounts still open stay (a merged
+  list the account was in is listed again on the same row, with the conversation shown selected again once it is
+  listed; the banner names the account that must sign in again). What belonged to the closed account goes: Ctrl+Z's
+  changes, the inline replies, and the messages being written, which close without saving (a draft Proton has stays in
+  Drafts) while one toast per account says so ("Jane was signed out; its message was closed, and the draft is in
+  Drafts"). With no account left the window shows the sign-in, and New Message, Ctrl+Z, Go To, search and the filter
+  are off until one is signed in. A sign-in builds the mail as before.
+
 ### The sidebar
 
 Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged places are Cera's point):
