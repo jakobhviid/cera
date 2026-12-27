@@ -7,7 +7,8 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 use jiff::Zoned;
 use mail_common::datatypes::{ContextualConversation, ReadFilter};
@@ -22,6 +23,7 @@ use super::shape::{Shape, stored_rows};
 use crate::core::OpenAccount;
 use crate::finding::Query;
 use crate::mail::{MailError, MessageRow, conversation_row, row, sdk};
+use crate::problem::Problem;
 
 /// A message row's fingerprint: what a list shows of it, so a row whose look changed is changed in place.
 pub(crate) fn fingerprint(row: &MessageRow) -> u64 {
@@ -29,6 +31,33 @@ pub(crate) fn fingerprint(row: &MessageRow) -> u64 {
     (&row.from, &row.from_name, &row.to, &row.subject, row.time, row.unread, row.messages, row.starred, row.attachments)
         .hash(&mut hasher);
     hasher.finish()
+}
+
+/// Why a list asks Proton for no more, and shows what this computer has: Proton out of reach, or Cera's own request
+/// guard stopping the kind (ARCHITECTURE.md, "Offline, and the request guard"). A window says it in one banner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// The SDK's network monitor has the account offline.
+    Offline,
+    /// The request guard stopped the kind; it asks again once the cool-down ends.
+    Stopped,
+}
+
+impl Held {
+    /// The hold an error puts on a list, if it is one: other errors are failures to say.
+    fn of(error: &MailError) -> Option<Self> {
+        match error {
+            MailError::Proton(Problem::Offline) => Some(Self::Offline),
+            MailError::Proton(Problem::Stopped(_)) => Some(Self::Stopped),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the SDK's network monitor knows the account to be offline (no request is made to know it).
+fn offline(context: &Weak<mail_common::MailUserContext>) -> bool {
+    use mail_core_api::connection_status::ConnectionStatus;
+    context.upgrade().is_some_and(|context| context.network_monitor_service().combined_status() != ConnectionStatus::Online)
 }
 
 /// One account's scroller: of conversations or of messages, as the account's Proton setting has it; or none, for a
@@ -124,6 +153,15 @@ pub struct PlaceView {
     stalled: bool,
     /// A stored place the store does not hold whole yet: how many it has, of how many.
     partial: Option<(u64, u64)>,
+    /// The last ask failed because Proton was out of reach or the guard stopped it: nothing more is asked until that
+    /// is over ([`PlaceView::release`]), and when it began.
+    held: Option<(Held, Instant)>,
+    /// A hold has just ended, and the ask that followed it has not yet brought rows: the SDK gives a page it fetched
+    /// to the ask after the one that fetched it, so one more ask (of the store, no request) follows.
+    after_hold: bool,
+    again: bool,
+    /// For knowing whether the account is offline, without keeping it open.
+    context: Weak<mail_common::MailUserContext>,
 }
 
 impl OpenAccount {
@@ -140,7 +178,7 @@ impl OpenAccount {
         let conversations = self.reading().await?.conversations;
         if !shape.paged() {
             let (updates, forwarder) = read_stored(Arc::clone(self.context()), place, conversations, shape);
-            return Ok(PlaceView::new(Scroller::Stored, updates, forwarder));
+            return Ok(PlaceView::new(Scroller::Stored, updates, forwarder, Arc::downgrade(self.context())));
         }
         let filter = if shape.unread { ReadFilter::Unread } else { ReadFilter::All };
         let (scroller, (updates, forwarder)) = if conversations {
@@ -158,7 +196,7 @@ impl OpenAccount {
             (Scroller::Messages(scroller), forward(handle, row))
         };
         scroller.fetch_more()?;
-        Ok(PlaceView::new(scroller, updates, forwarder))
+        Ok(PlaceView::new(scroller, updates, forwarder, Arc::downgrade(self.context())))
     }
 
     /// Opens Proton's search for `query` (its dates read as of `now`) over every mailbox, or in `place` alone (the
@@ -168,7 +206,7 @@ impl OpenAccount {
         let scroller = Scroller::Messages(scroller);
         let (updates, forwarder) = forward(handle, row);
         scroller.fetch_more()?;
-        Ok(PlaceView::new(scroller, updates, forwarder))
+        Ok(PlaceView::new(scroller, updates, forwarder, Arc::downgrade(self.context())))
     }
 }
 
@@ -221,9 +259,54 @@ impl Drop for PlaceView {
 }
 
 impl PlaceView {
-    fn new(scroller: Scroller, updates: mpsc::UnboundedReceiver<Change>, forwarder: AbortHandle) -> Self {
+    fn new(
+        scroller: Scroller,
+        updates: mpsc::UnboundedReceiver<Change>,
+        forwarder: AbortHandle,
+        context: Weak<mail_common::MailUserContext>,
+    ) -> Self {
         let stored = matches!(scroller, Scroller::Stored);
-        Self { scroller, updates, forwarder, rows: Vec::new(), complete: false, asking: !stored, stalled: false, partial: None }
+        Self {
+            scroller,
+            updates,
+            forwarder,
+            rows: Vec::new(),
+            complete: false,
+            asking: !stored,
+            stalled: false,
+            partial: None,
+            held: None,
+            after_hold: false,
+            again: false,
+            context,
+        }
+    }
+
+    /// Why the list asks for no more, if it does not.
+    pub fn held(&self) -> Option<Held> {
+        self.held.map(|(held, _)| held)
+    }
+
+    /// Ends the hold when what caused it is over (the account is online again, or the guard's cool-down has passed),
+    /// so the list may ask once more, and says whether it ended. Asks Proton nothing itself.
+    pub async fn release(&mut self) -> Result<bool, MailError> {
+        // An ask that brought nothing is a stall like any other until the account is known offline; from then it is a
+        // hold, which ends when the account is back (the SDK answers such an ask with no error at all).
+        if self.held.is_none() && self.stalled && !self.complete && offline(&self.context) {
+            self.held = Some((Held::Offline, Instant::now()));
+        }
+        let over = match self.held {
+            None => return Ok(false),
+            Some((Held::Offline, _)) => !offline(&self.context),
+            Some((Held::Stopped, since)) => since.elapsed() >= crate::guard::LIMITS.cool_down,
+        };
+        if over {
+            self.held = None;
+            self.stalled = false;
+            self.after_hold = true;
+            self.complete = !self.scroller.has_more().await?;
+        }
+        Ok(over)
     }
 
     /// A stored place the store does not hold whole yet: how many rows it has, of how many Proton says.
@@ -252,15 +335,31 @@ impl PlaceView {
         self.take(update).await?;
         let found = changes(&before, &self.keyed());
         self.answered(&found);
+        if self.again {
+            self.load_more().await?;
+        }
         Ok(found)
     }
 
     /// Notes what an update brought, for [`PlaceView::load_more`].
     fn answered(&mut self, found: &Changes) {
         if !found.inserted.is_empty() {
+            self.after_hold = false;
             self.stalled = false;
+            // Rows came in from Proton by the SDK's own doing once it was back: the hold is over.
+            if matches!(self.held, Some((Held::Offline, _))) && !offline(&self.context) {
+                self.held = None;
+            }
+        } else if self.asking && self.after_hold {
+            // The ask after a hold brought nothing yet: the page it fetched comes with the next ask.
+            self.after_hold = false;
+            self.again = true;
         } else if self.asking {
             self.stalled = true;
+            // Offline, an ask that brought nothing is a hold, not the end of the place.
+            if offline(&self.context) && self.held.is_none() {
+                self.held = Some((Held::Offline, Instant::now()));
+            }
         }
         self.asking = false;
     }
@@ -279,7 +378,17 @@ impl PlaceView {
             }
             Change::Failed(error) => {
                 self.complete = true;
-                return Err(error);
+                self.asking = false;
+                self.stalled = true;
+                // Proton out of reach, or stopped by the guard: not a failure to tell of, a hold the window shows
+                // once, and the list asks again when it is over.
+                return match Held::of(&error) {
+                    Some(held) => {
+                        self.held = Some((held, Instant::now()));
+                        Ok(())
+                    }
+                    None => Err(error),
+                };
             }
             Change::Stored { rows, have, total } => {
                 self.rows = rows;
@@ -295,6 +404,11 @@ impl PlaceView {
     /// end. The scroller pages by being asked: a page Proton sent waits in the store for the next ask. Whether it
     /// asked.
     pub async fn load_more(&mut self) -> Result<bool, MailError> {
+        self.again = false;
+        // Held, nothing is asked until its cause is over.
+        if self.held.is_some() && !self.release().await? {
+            return Ok(false);
+        }
         if self.asking || self.stalled || !self.scroller.has_more().await? {
             return Ok(false);
         }
@@ -413,13 +527,39 @@ impl MergedView {
         let place_found = changes(&place_before, &self.places[account].keyed());
         self.places[account].answered(&place_found);
         let after = self.keyed();
+        let retried = if self.places[account].again { self.places[account].load_more().await } else { Ok(false) };
         taken.map_err(|error| AccountFailed { account, error })?;
+        retried.map_err(|error| AccountFailed { account, error })?;
         Ok(changes(&before, &after))
     }
 
     /// Every account's rows are loaded.
     pub fn complete(&self) -> bool {
         self.places.iter().all(PlaceView::complete)
+    }
+
+    /// Whether some list is held, or stalled and so may become held: the feed looks again, asking nothing.
+    pub fn waiting(&self) -> bool {
+        self.places.iter().any(|place| place.held.is_some() || (place.stalled && !place.complete))
+    }
+
+    /// Why some account's list asks for no more: offline first, as it is what the person can mend.
+    pub fn held(&self) -> Option<Held> {
+        let held: Vec<Held> = self.places.iter().filter_map(PlaceView::held).collect();
+        held.iter().find(|held| **held == Held::Offline).or(held.first()).copied()
+    }
+
+    /// Asks once, of each list that was held, now that what held it is over (the account back online, the guard's
+    /// cool-down passed); nothing of the others, nothing while it lasts. Whether any list was released.
+    pub async fn release(&mut self) -> Result<bool, AccountFailed> {
+        let mut any = false;
+        for (account, place) in self.places.iter_mut().enumerate() {
+            if place.release().await.map_err(|error| AccountFailed { account, error })? {
+                any = true;
+                place.load_more().await.map_err(|error| AccountFailed { account, error })?;
+            }
+        }
+        Ok(any)
     }
 
     /// Asks the account holding the list back for its next page. Whether one was asked.

@@ -2199,3 +2199,115 @@ async fn a_new_event_dismissed_asks_nothing_and_changed_asks_one_request() {
     account.make(CALENDAR, &fields("Lunch", 10, 11)).await.expect("made");
     assert_eq!(settled_count(&fake).await - last, asked[1], "a draft asks what an event made asks");
 }
+
+/// Messages asked for from Proton as lists (not one message's body): the pages a list asks.
+async fn pages_asked(fake: &FakeProton) -> usize {
+    fake.requests("GET", "/mail/v4/messages").await.len()
+}
+
+/// A list whose page failed offline asks Proton nothing while the account is offline, however often it is asked or
+/// looked at, and asks once, for its next page, when the account is back online (ARCHITECTURE.md, "Offline, and the
+/// request guard"; the robustness review, R4). A conversation is read from the store offline, with no request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_held_offline_asks_nothing_and_asks_once_when_back() {
+    use cera_core::views::live::Held;
+    let messages: Vec<_> = (0..30).map(|n| inbox_message(&format!("m{n:02}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false)).collect();
+    let fake = inbox_with(messages.clone()).await;
+    // Proton gives ten at a time (the fixture above gives all thirty at once, so the store would have them already).
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("LabelID")))
+        .respond_with(move |request: &wiremock::Request| {
+            // A page after the first starts at the message the SDK names by its time (the anchor), which it includes.
+            let anchor = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "Anchor")
+                .and_then(|(_, time)| time.parse::<u64>().ok());
+            let start = anchor
+                .and_then(|time| messages.iter().position(|message| message.time <= time))
+                .unwrap_or(0);
+            let end = (start + if start == 0 { 10 } else { 11 }).min(messages.len());
+            ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+                total: messages.len() as u64,
+                messages: messages[start..end].to_vec(),
+                tasks_running: RunningTasks::none(),
+                stale: false,
+            })
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let line = crate::common::Line::to(fake.server()).await;
+    let (_core, account) = fake.sign_in_through(&line).await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 10).await;
+    assert_eq!(view.rows().len(), 10, "one page");
+
+    // The line is cut: what the SDK already holds still pages in; the page it does not hold fails, and the list holds.
+    // The SDK answers an ask it could not make with nothing at all; once it knows the account is offline, the list
+    // holds.
+    line.cut();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while view.held().is_none() {
+            let _ = view.load_more().await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), view.next_change()).await;
+            let _ = view.release().await;
+        }
+    })
+    .await
+    .expect("the list never held");
+    assert_eq!(view.held(), Some(Held::Offline));
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was offline");
+
+    // Offline: nothing is asked, however often.
+    let asked = settled_count(&fake).await;
+    for _ in 0..20 {
+        assert!(!view.load_more().await.expect("nothing asked"), "asked while offline");
+        assert!(!view.release().await.expect("looked"), "released while offline");
+    }
+    assert_eq!(settled_count(&fake).await, asked, "an offline spell asks nothing");
+    assert_eq!(view.held(), Some(Held::Offline));
+    let kept = view.rows().len();
+    assert!((10..30).contains(&kept), "what this computer has stays: {kept}");
+
+    // Back online: the list goes on, as the feed makes it (looking, asking Proton nothing, until the account is back,
+    // then one ask for each held list), and Proton is asked for the page once, not again and again.
+    let pages_before = pages_asked(&fake).await;
+    line.mend();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was back");
+    tokio::time::timeout(WAIT * 3, async {
+        while view.rows().len() < kept + 10 {
+            if view.release().await.expect("looked") {
+                let _ = view.load_more().await.expect("asked");
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(1), view.next_change()).await;
+        }
+    })
+    .await
+    .expect("the next page came");
+    assert!(view.held().is_none(), "no longer held");
+    let _ = settled_count(&fake).await;
+    // The page: the SDK's own try again of the one it was waiting for, its read-ahead of the next, and the one ask
+    // (three at most, measured); then looking and asking again, as often as a window does, asks nothing more.
+    let asked_back = pages_asked(&fake).await - pages_before;
+    assert!((1..=3).contains(&asked_back), "{asked_back} pages asked once back");
+    let now = settled_count(&fake).await;
+    for _ in 0..20 {
+        let _ = view.release().await.expect("looked");
+        let _ = view.load_more().await.expect("asked");
+    }
+    assert_eq!(settled_count(&fake).await, now, "nothing more asked once the list went on");
+}

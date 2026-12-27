@@ -1615,6 +1615,14 @@ Show what is there, say what is awaited, never block.
   was fetched. Actions still apply at once and queue, each queued item with a clock and "Waiting to send". What
   Proton must decide (sending, invitations, events with invitees, other occurrences) is refused offline with the
   reason, never queued to surprise later.
+- **Offline in Mail, and Cera stopping (GNOME, 2026-12-27):** a list that cannot ask Proton for more (offline, or the
+  request guard stopping the kind) keeps the rows this computer has and says so in one banner over it, not a toast for
+  each page: "Offline: showing what this computer has. More loads once Cera is back online." or "Cera stopped asking
+  Proton for a while: showing what this computer has." It asks nothing meanwhile, and asks once more when the account
+  is back (or the stop's cool-down has passed), by itself. A conversation not on this computer says "Offline" with
+  Try Again, and opens by itself once the account is back, if still shown; a body that could not open says why in
+  words with Try Again. Try Again is offered only where trying again can help (offline, Proton busy, Cera's stop), never
+  with the SDK's own wording ("No connection").
 - **Proton slow or refusing:** "Proton asked Cera to wait. Trying again at 14:05", no repeated attempts in the
   person's face; in maintenance, the same with no button; Proton refusing this version: "Proton no longer accepts this
   version of Cera" with Update.

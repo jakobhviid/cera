@@ -69,6 +69,21 @@ pub struct MessageList {
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
+/// What the banner over a list says of a hold on it (empty and hidden when there is none).
+fn say_held(banner: &adw::Banner, held: Option<cera_core::views::live::Held>) {
+    use cera_core::views::live::Held;
+    match held {
+        Some(Held::Offline) => {
+            banner.set_title("Offline: showing what this computer has. More loads once Cera is back online.");
+        }
+        Some(Held::Stopped) => {
+            banner.set_title("Cera stopped asking Proton for a while: showing what this computer has.");
+        }
+        None => {}
+    }
+    banner.set_revealed(held.is_some());
+}
+
 impl MessageList {
     /// The list of `places`, each an account's place, merged; `names` names each place's account on its rows (none
     /// with one account open, ARCHITECTURE.md, "Accounts"); with `recipients`, rows name who the mail went to.
@@ -158,7 +173,11 @@ impl MessageList {
             note.set_label(CONTENT_NOTE);
             note.set_visible(true);
         }
+        // Offline, or Proton stopped by Cera's own guard: the list shows what this computer has, said once here rather
+        // than in a toast for each failed page (DESIGN.md, "Offline, and when Cera stops asking").
+        let held_banner = adw::Banner::builder().revealed(false).build();
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        column.append(&held_banner);
         column.append(&note);
         column.append(&scrolled);
         let widget = gtk::Stack::new();
@@ -213,7 +232,7 @@ impl MessageList {
                         while wakes.recv().await.is_ok() {
                             let Some(feed) = feed.upgrade() else { break };
                             let Some(taken) = feed.borrow().as_ref().map(Feed::take) else { break };
-                            let complete = taken.complete;
+                            let (complete, held) = (taken.complete, taken.held);
                             match taken.partial {
                                 Some((have, total)) => {
                                     note.set_label(&format!(
@@ -223,6 +242,7 @@ impl MessageList {
                                 }
                                 None => note.set_visible(searching),
                             }
+                            say_held(&held_banner, held);
                             for failed in &taken.failed {
                                 window.toast(&format!("Some mail could not load: {}", failed.error));
                             }
@@ -253,7 +273,9 @@ impl MessageList {
                             }
                             // Rows still to come: the page stays as it is (the spinner if it came, else the empty list).
                             match (store.n_items(), complete) {
-                                (0, true) => shown.set_visible_child_name("empty"),
+                                // Held (offline), a list with nothing yet is not "No Messages": the banner says why.
+                                (0, true) if held.is_none() => shown.set_visible_child_name("empty"),
+                                (0, true) => shown.set_visible_child_name("list"),
                                 (0, false) => {}
                                 _ => shown.set_visible_child_name("list"),
                             }
@@ -948,6 +970,7 @@ mod tests {
             complete: true,
             failed: Vec::new(),
             partial: None,
+            held: None,
         };
         apply(&store, first);
         assert_eq!(subjects(&store), ["c", "b", "a"]);
@@ -960,13 +983,14 @@ mod tests {
             complete: true,
             failed: Vec::new(),
             partial: None,
+            held: None,
         };
         apply(&store, next);
         assert_eq!(subjects(&store), ["d", "c", "a, read"]);
     }
 
     fn taken(changes: Changes, rows: Vec<(usize, FeedRow)>, count: usize) -> Taken {
-        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None }
+        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None, held: None }
     }
 
     /// A row being read that moves (removed from its old place, inserted at its new one) stays selected, and the

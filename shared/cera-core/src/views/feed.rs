@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use super::diff::{Changes, changes};
-use super::live::{AccountFailed, MergedView, fingerprint};
+use super::live::{AccountFailed, Held, MergedView, fingerprint};
 use crate::mail::MessageRow;
 
 /// One row of a feed, with its account (its place in the views the feed was made from).
@@ -35,13 +35,20 @@ pub struct Taken {
     pub failed: Vec<AccountFailed>,
     /// A list read from the store that does not hold the place whole yet: how many rows it has, of how many.
     pub partial: Option<(u64, u64)>,
+    /// A list that asks Proton for no more, and why: offline, or the request guard's stop. One banner says it, and the
+    /// feed asks again once it is over.
+    pub held: Option<Held>,
 }
+
+/// How often a held feed looks, asking Proton nothing, whether what held it is over.
+const HELD_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
 struct Shared {
     /// The rows now.
     latest: Vec<FeedRow>,
     complete: bool,
     partial: Option<(u64, u64)>,
+    held: Option<Held>,
     /// The rows as last taken, by key and fingerprint.
     taken: Vec<((usize, u64), u64)>,
     /// The window was woken and has not taken since.
@@ -66,6 +73,7 @@ impl Feed {
             latest: Vec::new(),
             complete: false,
             partial: None,
+            held: None,
             taken: Vec::new(),
             woken: false,
             failed: Vec::new(),
@@ -92,6 +100,7 @@ impl Feed {
             complete: shared.complete,
             failed: std::mem::take(&mut shared.failed),
             partial: shared.partial,
+            held: shared.held,
         }
     }
 
@@ -114,6 +123,8 @@ fn keyed(rows: &[FeedRow]) -> Vec<((usize, u64), u64)> {
 
 async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut asked: mpsc::UnboundedReceiver<()>) {
     publish(&view, &shared, &wake, None);
+    let mut look = tokio::time::interval(HELD_LOOK_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             update = view.next_update() => match update {
@@ -126,11 +137,15 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
                     break;
                 }
             },
+            // Held, whether what held it is over; the one ask for each held list goes when it is.
+            _ = look.tick(), if view.waiting() => {
+                let failed = view.release().await.err();
+                publish(&view, &shared, &wake, failed);
+            }
             ask = asked.recv() => match ask {
                 Some(()) => {
-                    if let Err(failed) = view.load_more().await {
-                        publish(&view, &shared, &wake, Some(failed));
-                    }
+                    let failed = view.load_more().await.err();
+                    publish(&view, &shared, &wake, failed);
                 }
                 None => break,
             },
@@ -143,15 +158,18 @@ fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Optio
     let latest: Vec<FeedRow> = view.rows().into_iter().map(|(account, row)| FeedRow { account, row }).collect();
     let complete = view.complete();
     let partial = view.partial();
+    let held = view.held();
     let wakes = {
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
         let moved = keyed(&latest) != keyed(&shared.latest)
             || complete != shared.complete
             || partial != shared.partial
+            || held != shared.held
             || failed.is_some();
         shared.latest = latest;
         shared.complete = complete;
         shared.partial = partial;
+        shared.held = held;
         shared.failed.extend(failed);
         let wakes = moved && !shared.woken;
         shared.woken |= wakes;

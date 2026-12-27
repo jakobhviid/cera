@@ -18,6 +18,7 @@ use mail_stash::orm::Model as _;
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, Sent, row, sdk, send_and_wait};
+use crate::problem::Problem;
 
 /// A thread as the store has it ([`OpenAccount::stored_thread`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,7 +114,17 @@ impl OpenAccount {
     /// Mail, so the account's own replies are in it.
     ///
     /// A thread Proton no longer has, or has with no message in it, is [`MailError::Gone`], never an ID.
+    ///
+    /// Known offline, Proton is not asked (a request out of reach takes seconds to fail): the thread is what the
+    /// store has of it, or [`Problem::Offline`] when the store has none of its messages yet.
     pub async fn thread(&self, id: u64) -> Result<Vec<MessageRow>, MailError> {
+        if self.known_offline() {
+            return match self.stored_thread(id, true).await? {
+                Stored::Messages(messages) if !messages.is_empty() => Ok(messages),
+                Stored::Gone => Err(MailError::Gone),
+                Stored::Messages(_) => Err(MailError::Proton(Problem::Offline)),
+            };
+        }
         let mut messages: Vec<MessageRow> = self.thread_messages(id).await?.into_iter().map(row).collect();
         if messages.is_empty() {
             return Err(MailError::Gone);

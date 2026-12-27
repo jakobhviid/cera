@@ -218,6 +218,7 @@ impl ConversationView {
         let (shown, window) = (widget.clone(), window.clone());
         let loading = Arc::clone(&account);
         let first = Rc::clone(&pane);
+        let closed_after = Rc::clone(&closed);
         tasks::run(
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
@@ -279,12 +280,12 @@ impl ConversationView {
                     say_gone(&first);
                 }
                 Err(error) => {
-                    let page = adw::StatusPage::builder()
-                        .icon_name("dialog-warning-symbolic")
-                        .title("The Message Could Not Open")
-                        .description(error.to_string())
-                        .build();
                     answered.set(true);
+                    let (window, account) = {
+                        let pane = first.borrow();
+                        (pane.window.clone(), Arc::clone(&pane.account))
+                    };
+                    let page = failed_page(&window, &account, &error, &closed_after);
                     shown.add_named(&page, Some("failed"));
                     shown.set_visible_child_name("failed");
                 }
@@ -779,6 +780,66 @@ fn fill_recipients(
     line.append(&wrap);
 }
 
+/// Whether trying again as it is may help: Proton out of reach, busy or slowing Cera down, or Cera's request guard
+/// having stopped the kind for a while.
+fn retry_helps(error: &MailError) -> bool {
+    cera_core::calendar::out_of_reach(error)
+}
+
+/// Why a conversation or a body did not open, in words (never the SDK's own "No connection" or an ID).
+fn open_words(error: &MailError) -> String {
+    use cera_core::problem::Problem;
+    match error {
+        MailError::Proton(Problem::Offline) => "Cera is offline, and this is not on this computer yet.".to_owned(),
+        MailError::Proton(Problem::Stopped(_)) => {
+            "Cera stopped asking Proton for a while, so this cannot be fetched now.".to_owned()
+        }
+        other => crate::sending::words(other),
+    }
+}
+
+/// The page for a conversation that could not open: what is wrong in words, and Try Again where trying again can
+/// help. Offline, it tries once by itself when the account is back online, if the pane is still shown.
+fn failed_page(window: &MailWindow, account: &Arc<OpenAccount>, error: &MailError, closed: &Rc<Cell<bool>>) -> adw::StatusPage {
+    let offline = matches!(error, MailError::Proton(cera_core::problem::Problem::Offline));
+    let page = adw::StatusPage::builder()
+        .icon_name(if offline { "network-offline-symbolic" } else { "dialog-warning-symbolic" })
+        .title(if offline { "Offline" } else { "The Message Could Not Open" })
+        .description(open_words(error))
+        .build();
+    if retry_helps(error) {
+        let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Center).build();
+        again.add_css_class("pill");
+        again.add_css_class("suggested-action");
+        {
+            let window = window.clone();
+            again.connect_clicked(move |_| window.reopen_conversation());
+        }
+        page.set_child(Some(&again));
+        if offline {
+            try_again_when_back(account, &again, Some(Rc::clone(closed)));
+        }
+    }
+    page
+}
+
+/// Presses `again` once, when the account is back online, if it is still shown (and the pane not closed): checked
+/// every few seconds, asking Proton nothing.
+fn try_again_when_back(account: &Arc<OpenAccount>, again: &gtk::Button, closed: Option<Rc<Cell<bool>>>) {
+    let (account, again) = (Arc::clone(account), again.downgrade());
+    glib::timeout_add_seconds_local(3, move || {
+        let Some(again) = again.upgrade() else { return glib::ControlFlow::Break };
+        if closed.as_ref().is_some_and(|closed| closed.get()) || again.root().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        if account.offline() {
+            return glib::ControlFlow::Continue;
+        }
+        again.emit_clicked();
+        glib::ControlFlow::Break
+    });
+}
+
 /// Opens the body as `showing` says and puts it in the card, with its notices above and the quote's button below.
 fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, view: BodyView, showing: Showing) {
     let (window, account, area) = (window.clone(), Arc::clone(account), area.clone());
@@ -803,7 +864,7 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
             }
             Err(error) => {
                 let label = gtk::Label::builder()
-                    .label(format!("The message could not open: {error}"))
+                    .label(format!("The message could not open: {}", open_words(&error)))
                     .wrap(true)
                     .xalign(0.0)
                     .margin_start(12)
@@ -811,6 +872,19 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
                     .margin_bottom(12)
                     .build();
                 area.append(&label);
+                // Where trying again can help (offline, Proton busy or stopped by the guard), the way to.
+                if retry_helps(&error) {
+                    let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Start).margin_start(12).margin_bottom(12).build();
+                    {
+                        let (window, account, area, view) = (window.clone(), Arc::clone(&account), area.clone(), view.clone());
+                        again.connect_clicked(move |_| load(&window, &account, id, &area, view.clone(), showing));
+                    }
+                    area.append(&again);
+                    // Offline, once the account is back, still shown: it tries by itself, once.
+                    if matches!(error, MailError::Proton(cera_core::problem::Problem::Offline)) {
+                        try_again_when_back(&account, &again, None);
+                    }
+                }
             }
         }
     });
