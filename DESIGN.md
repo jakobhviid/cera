@@ -1639,6 +1639,17 @@ Ctrl+Z and the toast's Undo as any triage:
   default, the one before when none is after), so a run of messages is handled without leaving the keys.
 - ↑ and ↓ move in the list, Shift extends the selection, ⌘A or Ctrl+A selects all; Return opens, Escape goes back.
 - Every triage action is undone with ⌘Z or Ctrl+Z (on GNOME also by the toast's Undo).
+- **Undo is bounded and honest** (review-mail-robustness.md, R12). A change is taken back by Ctrl+Z for ten minutes
+  (`cera_core::actions::UNDO_FOR`; the toast's Undo is gone long before), thirty changes at most; after that Ctrl+Z
+  goes to the next change that can still be undone, or says "Nothing to undo". Before a move or a change of labels is
+  undone the store is asked, with no request to Proton, whether its rows are still where the change left them
+  (`OpenAccount::undoable`): if one was moved elsewhere since, had its labels changed, or was deleted, nothing is
+  undone, never half, and a toast says why ("Not undone: the conversation was moved elsewhere since"), since Proton's
+  own undo would pull the row back from wherever it is now. A mark (read, star) is set back on the rows the store
+  still has, and a toast says so when some are gone ("Undone for 2 of 3 rows: the rest were deleted since"). Each
+  undo of a move or label change says what it did ("Archive undone: the conversation is back where it was"), since the
+  row may be in a place not shown. An account closed takes its entries with it, as above. A send's Undo is its own
+  (while its toast shows).
 - The keyboard areas (sidebar, list, message, composer) as Vox Nubis's: one key each, the focus always visible.
 
 ## Keyboard shortcuts

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::actions::{Act, Pending, TakeBack};
+use cera_core::actions::{Act, NotUndone, Pending, TakeBack};
 use cera_core::core::OpenAccount;
 use cera_core::goto::{Held, Way, toggled};
 use cera_core::mail::MailError;
@@ -23,7 +23,7 @@ use crate::tasks;
 
 /// How long a change may wait for Proton's answer before the window stops listening (the queue keeps trying).
 const WAIT: Duration = Duration::from_secs(120);
-/// How many changes Ctrl+Z can take back.
+/// How many changes Ctrl+Z can take back, each for [`cera_core::actions::UNDO_FOR`] after it was made.
 pub const KEPT: usize = 30;
 
 /// A triage command, over the rows selected.
@@ -43,8 +43,9 @@ pub enum Verb {
 /// What Ctrl+Z takes back.
 pub enum Undo {
     /// Moves and changes of labels, taken back by the SDK (cancelled if Proton has not got them yet); the first row
-    /// moved is selected again once it is back.
-    TakeBack { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey> },
+    /// moved is selected again once it is back. `name` is the change ("Archive", "Move to Trash", "Label change"),
+    /// for the toast that says what was undone or why it was not (R12).
+    TakeBack { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey>, name: String, count: usize, threads: bool },
     /// Marks, taken back by the opposite mark.
     Marks { groups: Vec<Group>, act: Act },
     /// A message on its way (`crate::sending`), while its toast offers Undo.
@@ -359,6 +360,10 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
         To::System(kind) => moved_words(*kind, count, threads),
         To::Each { name, .. } | To::New(name) => format!("{} moved to {}", counted(count, threads, false), name.trim()),
     };
+    let name = match &to {
+        To::System(kind) => move_name(*kind).to_owned(),
+        To::Each { name, .. } | To::New(name) => format!("Move to {}", name.trim()),
+    };
     tasks::run(
         async move {
             let mut back = Vec::new();
@@ -399,7 +404,7 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
                 window.toast(&format!("Could not move the mail: {problem}"));
             }
             if !back.is_empty() {
-                window.push_undo(Undo::TakeBack { back, first });
+                window.push_undo(Undo::TakeBack { back, first, name, count, threads });
                 window.toast_with_undo(&words);
             }
             hear(&window, pending);
@@ -418,6 +423,7 @@ pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option
     }
     // Undo selects the first row again when it comes back, as after a move.
     let first = if leaving { keys.first().copied() } else { None };
+    let (count, threads) = (keys.len(), groups.iter().all(|(group, _)| group.threads));
     let window = window.clone();
     tasks::run(
         async move {
@@ -453,7 +459,7 @@ pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option
                 window.toast(&format!("Could not label the mail: {problem}"));
             }
             if !back.is_empty() {
-                window.push_undo(Undo::TakeBack { back, first });
+                window.push_undo(Undo::TakeBack { back, first, name: "Label change".to_owned(), count, threads });
                 window.toast_with_undo(&words);
             }
             hear(&window, pending);
@@ -502,32 +508,103 @@ fn delete(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, threads: b
     dialog.present(Some(window.window()));
 }
 
-/// Takes back the last change.
+/// Takes back the last change that can still be taken back, and says what was undone, or why nothing was (R12): a
+/// change older than [`cera_core::actions::UNDO_FOR`] is no longer offered, and a move whose rows the store no longer
+/// has where the move put them (moved on, or deleted, elsewhere) is not undone at all, since Proton's own undo would
+/// put them back from wherever they are now.
 pub fn undo(window: &MailWindow) {
-    let Some(last) = window.pop_undo() else { return };
+    let Some(last) = window.pop_undo() else {
+        window.toast("Nothing to undo");
+        return;
+    };
     match last {
-        Undo::TakeBack { back, first } => {
-            if let Some(first) = first {
-                window.with_list(|list| list.select_when_listed(first));
-            }
+        Undo::TakeBack { back, first, name, count, threads } => {
             let window = window.clone();
             tasks::run(
                 async move {
-                    for (account, take_back) in back {
-                        account.take_back(take_back).await.map_err(|error| error.to_string())?;
+                    // Every account's rows are looked at before any is undone: nothing is half done.
+                    for (account, take_back) in &back {
+                        account.undoable(take_back).await.map_err(Refused::Not)?;
                     }
-                    Ok::<_, String>(())
+                    for (account, take_back) in back {
+                        account.take_back(take_back).await.map_err(|error| Refused::Failed(error.to_string()))?;
+                    }
+                    Ok::<_, Refused>(())
                 },
-                move |undone| {
-                    if let Err(problem) = undone {
-                        window.toast(&format!("Could not undo: {problem}"));
+                move |undone| match undone {
+                    Ok(()) => {
+                        if let Some(first) = first {
+                            window.with_list(|list| list.select_when_listed(first));
+                        }
+                        window.toast(&undone_words(&name, count, threads));
+                    }
+                    Err(Refused::Not(why)) => window.toast(&not_undone_words(count, threads, why)),
+                    Err(Refused::Failed(problem)) => window.toast(&format!("Could not undo: {problem}")),
+                },
+            );
+        }
+        Undo::Marks { groups, act } => {
+            let window = window.clone();
+            tasks::run(
+                async move {
+                    // A mark is set back on the rows the store still has: the rest were deleted elsewhere.
+                    let (mut kept, mut total, mut left) = (Vec::new(), 0, 0);
+                    for mut group in groups {
+                        total += group.ids.len();
+                        if let Ok(existing) = group.account.existing(group.threads, &group.ids).await {
+                            group.ids = existing;
+                        }
+                        left += group.ids.len();
+                        if !group.ids.is_empty() {
+                            kept.push(group);
+                        }
+                    }
+                    (kept, total, left)
+                },
+                move |(kept, total, left)| {
+                    if left < total {
+                        window.toast(&if left == 0 {
+                            format!("Not undone: {}", if total == 1 { "it was deleted since" } else { "they were deleted since" })
+                        } else {
+                            format!("Undone for {left} of {total} rows: the rest were deleted since")
+                        });
+                    }
+                    if !kept.is_empty() {
+                        mark(&window, kept, act, None);
                     }
                 },
             );
         }
-        Undo::Marks { groups, act } => mark(window, groups, act, None),
         Undo::Send(key) => crate::sending::undo(key),
     }
+}
+
+/// Why an undo did not happen: the store says the rows are no longer as the change left them, or the SDK failed.
+enum Refused {
+    Not(NotUndone),
+    Failed(String),
+}
+
+/// A move's name for the toast that undoes it: "Archive", "Move to Trash".
+fn move_name(kind: Kind) -> String {
+    match kind {
+        Kind::Archive => "Archive".to_owned(),
+        Kind::Trash => "Move to Trash".to_owned(),
+        Kind::Spam => "Move to Spam".to_owned(),
+        Kind::Inbox => "Move to Inbox".to_owned(),
+        _ => "Move".to_owned(),
+    }
+}
+
+/// What an undo did, in words: "Archive undone: the conversation is back where it was".
+fn undone_words(name: &str, count: usize, threads: bool) -> String {
+    let (what, back) = if count == 1 { (counted(count, threads, true).to_lowercase(), "is back where it was") } else { (counted(count, threads, true), "are back where they were") };
+    format!("{name} undone: {what} {back}")
+}
+
+/// Why an undo did not happen, in words: "Not undone: the conversation was moved elsewhere since".
+fn not_undone_words(count: usize, threads: bool, why: NotUndone) -> String {
+    format!("Not undone: {} {}", counted(count, threads, true).to_lowercase(), why.why(count > 1))
 }
 
 /// Listens for Proton's answers to changes, and says so if Proton refused one (the SDK has put the store back).
@@ -636,6 +713,16 @@ mod tests {
         assert!(!changes(Act::Read, &row(false, false)), "a read row stays read after Undo");
         assert!(changes(Act::Unstar, &row(false, true)));
         assert!(!changes(Act::Star, &row(false, true)));
+    }
+
+    #[test]
+    fn an_undo_says_what_it_did_or_why_it_did_not() {
+        assert_eq!(undone_words("Archive", 1, true), "Archive undone: the conversation is back where it was");
+        assert_eq!(undone_words("Move to Trash", 3, false), "Move to Trash undone: 3 messages are back where they were");
+        assert_eq!(not_undone_words(1, true, NotUndone::Moved), "Not undone: the conversation was moved elsewhere since");
+        assert_eq!(not_undone_words(2, false, NotUndone::Deleted), "Not undone: 2 messages were deleted since");
+        assert_eq!(move_name(Kind::Spam), "Move to Spam");
+        assert_eq!(move_name(Kind::Archive), "Archive");
     }
 
     #[test]

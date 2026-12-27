@@ -1,6 +1,7 @@
 //! What the person does to messages: read and unread, star, move, label, delete. The SDK applies each to its store at
 //! once, so the lists change before Proton answers, and sends it to Proton from its queue, trying again while offline.
 
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -98,20 +99,100 @@ pub struct Pending {
     id: Option<ActionId>,
     failed: Failed,
     undo: Option<Undo>,
+    /// Where the change left its rows, for [`OpenAccount::undoable`].
+    standing: Option<Standing>,
 }
 
-/// What takes a move or a change of labels back ([`OpenAccount::take_back`]), for the window's Undo.
-pub struct TakeBack(Undo);
+/// What takes a move or a change of labels back ([`OpenAccount::take_back`]), for the window's Undo, and where the
+/// change left its rows, which [`OpenAccount::undoable`] reads the store against.
+pub struct TakeBack {
+    undo: Undo,
+    standing: Standing,
+}
+
+/// How long Ctrl+Z can take a change back (review-mail-robustness.md, R12): the toast offering Undo is gone long
+/// before, and an hour on a person cannot see what Ctrl+Z would do, nor is the row likely to be where it was.
+pub const UNDO_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// Whether a change made `age` ago is past [`UNDO_FOR`].
+pub fn undo_expired(age: Duration) -> bool {
+    age >= UNDO_FOR
+}
+
+/// Where a move or a change of labels left its rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Standing {
+    /// The rows are conversations (else messages).
+    conversations: bool,
+    ids: Vec<u64>,
+    what: Left,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Left {
+    /// Moved to this place.
+    In(u64),
+    /// Given these labels and taken off these.
+    Labelled { add: Vec<u64>, remove: Vec<u64> },
+}
+
+/// Why a change can no longer be taken back (a store read says it, no request): what has happened to its rows
+/// since, as the store has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotUndone {
+    /// A row was deleted, here or elsewhere.
+    Deleted,
+    /// A row is no longer in the place the move put it.
+    Moved,
+    /// A row's labels are no longer as the change left them.
+    Relabelled,
+}
+
+impl NotUndone {
+    /// The reason for a toast, after "The conversation", "3 messages" and so on: `plural` for several rows.
+    pub fn why(self, plural: bool) -> &'static str {
+        match (self, plural) {
+            (Self::Deleted, false) => "was deleted since",
+            (Self::Deleted, true) => "were deleted since",
+            (Self::Moved, false) => "was moved elsewhere since",
+            (Self::Moved, true) => "were moved elsewhere since",
+            (Self::Relabelled, false) => "had its labels changed elsewhere since",
+            (Self::Relabelled, true) => "had their labels changed elsewhere since",
+        }
+    }
+}
+
+impl Standing {
+    /// Whether the rows stand as the change left them, given the labels the store holds of each row (`held`; a row it
+    /// does not hold is deleted). A row gone is said first, as nothing can be done about it.
+    fn verdict(&self, held: &HashMap<u64, HashSet<u64>>) -> Result<(), NotUndone> {
+        if self.ids.iter().any(|id| !held.contains_key(id)) {
+            return Err(NotUndone::Deleted);
+        }
+        match &self.what {
+            Left::In(place) => {
+                if self.ids.iter().all(|id| held[id].contains(place)) { Ok(()) } else { Err(NotUndone::Moved) }
+            }
+            Left::Labelled { add, remove } => {
+                let stands = self
+                    .ids
+                    .iter()
+                    .all(|id| add.iter().all(|label| held[id].contains(label)) && !remove.iter().any(|label| held[id].contains(label)));
+                if stands { Ok(()) } else { Err(NotUndone::Relabelled) }
+            }
+        }
+    }
+}
 
 impl Pending {
     /// A change queued as `id`, its end heard by `finished` (made before it was queued).
     pub(crate) fn new(finished: Finished, id: ActionId, failed: Failed) -> Self {
-        Self { finished, id: Some(id), failed, undo: None }
+        Self { finished, id: Some(id), failed, undo: None, standing: None }
     }
 
     /// A change that needed nothing done: done already.
     pub(crate) fn none(finished: Finished, failed: Failed) -> Self {
-        Self { finished, id: None, failed, undo: None }
+        Self { finished, id: None, failed, undo: None, standing: None }
     }
 
     /// Waits up to `wait` for Proton's answer: none when it has not come, and it can be waited for again (a window
@@ -131,7 +212,8 @@ impl Pending {
 
     /// What takes the change back, for a move or a change of labels; taken once.
     pub fn take_back(&mut self) -> Option<TakeBack> {
-        self.undo.take().map(TakeBack)
+        let (undo, standing) = (self.undo.take()?, self.standing.take()?);
+        Some(TakeBack { undo, standing })
     }
 
     /// Waits until Proton has the change, or refused it (the SDK then puts the store back as it was).
@@ -177,8 +259,10 @@ impl OpenAccount {
         let queue = self.context().action_queue();
         // Listening before the action is queued, so its end cannot be missed.
         let finished = Finished::new(self.context());
+        let raw_ids = ids.to_vec();
         let ids: Vec<LocalMessageId> = ids.iter().map(|&id| LocalMessageId::from(id)).collect();
         let mut undo = None;
+        let mut standing = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
             Act::Read => {
                 let queued = Message::action_mark_read(queue, ids).await.map_err(|error| failed::<Read>(&error))?;
@@ -208,6 +292,7 @@ impl OpenAccount {
                     _ => None,
                 };
                 undo = moved;
+                standing = Some(Standing { conversations: false, ids: raw_ids.clone(), what: Left::In(place) });
                 (id, failed::<Move>)
             }
             Act::Delete { from } => {
@@ -216,7 +301,7 @@ impl OpenAccount {
                 (Some(queued.id), failed::<Delete>)
             }
         };
-        Ok(Pending { finished, id, failed, undo })
+        Ok(Pending { finished, id, failed, undo, standing })
     }
 
     /// Does `act` to the threads `ids` ([`crate::threads::ThreadRow::id`]) as shown in the place `shown_in` (reading
@@ -225,8 +310,10 @@ impl OpenAccount {
     pub async fn act_on_threads(&self, act: Act, shown_in: u64, ids: &[u64]) -> Result<Pending, MailError> {
         let queue = self.context().action_queue();
         let finished = Finished::new(self.context());
+        let raw_ids = ids.to_vec();
         let ids: Vec<LocalConversationId> = ids.iter().map(|&id| LocalConversationId::from(id)).collect();
         let mut undo = None;
+        let mut standing = None;
         let (id, failed): (Option<ActionId>, Failed) = match act {
             Act::Read => {
                 let queued = Conversation::action_mark_read(queue, shown_in.into(), ids)
@@ -259,6 +346,7 @@ impl OpenAccount {
                     _ => None,
                 };
                 undo = moved;
+                standing = Some(Standing { conversations: true, ids: raw_ids.clone(), what: Left::In(place) });
                 (id, failed::<threads::Move>)
             }
             Act::Delete { from } => {
@@ -268,7 +356,7 @@ impl OpenAccount {
                 (Some(queued.id), failed::<threads::Delete>)
             }
         };
-        Ok(Pending { finished, id, failed, undo })
+        Ok(Pending { finished, id, failed, undo, standing })
     }
 
     /// How many of the rows `ids` (conversations when `conversations`) have each label, from the store: a label on no
@@ -315,7 +403,7 @@ impl OpenAccount {
         let finished = Finished::new(self.context());
         let failed: Failed = if conversations { failed::<threads::LabelAs> } else { failed::<LabelAs> };
         if ids.is_empty() || (add.is_empty() && remove.is_empty()) {
-            return Ok(Pending { finished, id: None, failed, undo: None });
+            return Ok(Pending { finished, id: None, failed, undo: None, standing: None });
         }
         let tether = self.context().user_stash().connection();
         let every = Label::local_ids_by_kind(LabelType::Label, &tether).await.map_err(sdk)?;
@@ -333,7 +421,12 @@ impl OpenAccount {
         }
         .map_err(sdk)?;
         let id = output.undo.as_ref().map(Undo::action_id);
-        Ok(Pending { finished, id, failed, undo: output.undo })
+        let standing = Standing {
+            conversations,
+            ids: ids.to_vec(),
+            what: Left::Labelled { add: add.to_vec(), remove: remove.to_vec() },
+        };
+        Ok(Pending { finished, id, failed, undo: output.undo, standing: Some(standing) })
     }
 
     /// The unread mail in the place `place`, from the store: one read, no request to Proton.
@@ -393,6 +486,106 @@ impl OpenAccount {
     /// as it was) or labelled as before otherwise. Returns once the store has it.
     pub async fn take_back(&self, take_back: TakeBack) -> Result<(), MailError> {
         let mut tether = self.context().user_stash().connection();
-        take_back.0.undo(self.context().action_queue(), &mut tether).await.map_err(sdk)
+        take_back.undo.undo(self.context().action_queue(), &mut tether).await.map_err(sdk)
+    }
+
+    /// Whether `take_back` can still be done, from the store alone (no request): the rows must still be where the
+    /// change left them. A move Proton has is undone as labels from the time of the move, whatever happened since, so
+    /// a conversation moved to Trash elsewhere after being archived here would come back to the Inbox; this says it
+    /// would, and nothing is undone then (R12). Every row is looked at: nothing is half done.
+    pub async fn undoable(&self, take_back: &TakeBack) -> Result<(), NotUndone> {
+        // A read of the store that failed says nothing: the SDK is left to say its own words, as before.
+        let Ok(held) = self.labels_held(take_back.standing.conversations, &take_back.standing.ids).await else {
+            return Ok(());
+        };
+        take_back.standing.verdict(&held)
+    }
+
+    /// The rows of `ids` the store still has (not deleted), of those given: for a window to say which rows an undo of
+    /// a mark can still reach. One read of the store.
+    pub async fn existing(&self, conversations: bool, ids: &[u64]) -> Result<Vec<u64>, MailError> {
+        let held = self.labels_held(conversations, ids).await?;
+        Ok(ids.iter().copied().filter(|id| held.contains_key(id)).collect())
+    }
+
+    /// The labels (system, folders and labels) each of `ids` has in the store, by row; a row the store lacks or has
+    /// deleted is not in the map. One query of plain columns, no request to Proton.
+    async fn labels_held(&self, conversations: bool, ids: &[u64]) -> Result<HashMap<u64, HashSet<u64>>, MailError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let tether = self.context().user_stash().connection();
+        let listed = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let query = if conversations {
+            format!(
+                "SELECT conversations.local_id || ',' || ifnull(conversation_labels.local_label_id, 0) \
+                 FROM conversations LEFT JOIN conversation_labels \
+                 ON conversations.local_id = conversation_labels.local_conversation_id AND conversation_labels.deleted = 0 \
+                 WHERE conversations.deleted = 0 AND conversations.local_id IN ({listed})"
+            )
+        } else {
+            format!(
+                "SELECT messages.local_id || ',' || ifnull(message_labels.local_label_id, 0) \
+                 FROM messages LEFT JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                 WHERE messages.deleted = 0 AND messages.local_id IN ({listed})"
+            )
+        };
+        let lines: Vec<String> = tether.query_values(query, Vec::new()).await.map_err(sdk)?;
+        let mut held: HashMap<u64, HashSet<u64>> = HashMap::new();
+        for line in lines {
+            if let Some((row, label)) = line.split_once(',')
+                && let (Ok(row), Ok(label)) = (row.parse::<u64>(), label.parse::<u64>())
+            {
+                held.entry(row).or_default().insert(label);
+            }
+        }
+        Ok(held)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(rows: &[(u64, &[u64])]) -> HashMap<u64, HashSet<u64>> {
+        rows.iter().map(|(id, labels)| (*id, labels.iter().copied().collect())).collect()
+    }
+
+    fn moved(ids: &[u64], to: u64) -> Standing {
+        Standing { conversations: true, ids: ids.to_vec(), what: Left::In(to) }
+    }
+
+    #[test]
+    fn a_change_is_undone_for_ten_minutes() {
+        assert!(!undo_expired(Duration::from_secs(9 * 60 + 59)));
+        assert!(undo_expired(Duration::from_secs(10 * 60)));
+    }
+
+    #[test]
+    fn a_move_is_undone_only_while_its_rows_are_where_it_put_them() {
+        let archive = 6;
+        assert_eq!(moved(&[1, 2], archive).verdict(&held(&[(1, &[archive, 5]), (2, &[archive])])), Ok(()));
+        assert_eq!(
+            moved(&[1, 2], archive).verdict(&held(&[(1, &[archive]), (2, &[3])])),
+            Err(NotUndone::Moved),
+            "one of two moved on: none is undone, not half"
+        );
+        assert_eq!(moved(&[1, 2], archive).verdict(&held(&[(1, &[archive])])), Err(NotUndone::Deleted), "one is gone");
+        assert_eq!(moved(&[1], archive).verdict(&held(&[])), Err(NotUndone::Deleted));
+    }
+
+    #[test]
+    fn labels_are_undone_only_while_they_stand_as_the_change_left_them() {
+        let change = Standing { conversations: false, ids: vec![1, 2], what: Left::Labelled { add: vec![20], remove: vec![21] } };
+        assert_eq!(change.verdict(&held(&[(1, &[20, 4]), (2, &[20])])), Ok(()));
+        assert_eq!(change.verdict(&held(&[(1, &[20]), (2, &[4])])), Err(NotUndone::Relabelled), "the label was taken off elsewhere");
+        assert_eq!(change.verdict(&held(&[(1, &[20]), (2, &[20, 21])])), Err(NotUndone::Relabelled), "the removed one is back");
+    }
+
+    #[test]
+    fn the_reasons_are_said_in_words() {
+        assert_eq!(NotUndone::Moved.why(false), "was moved elsewhere since");
+        assert_eq!(NotUndone::Deleted.why(true), "were deleted since");
+        assert_eq!(NotUndone::Relabelled.why(true), "had their labels changed elsewhere since");
     }
 }

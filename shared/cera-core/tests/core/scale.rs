@@ -101,9 +101,11 @@ async fn a_write_in_another_place_leaves_a_stored_list_alone() {
     let (models, signatures) = by_subject.stored_cost().expect("a stored list");
     assert_eq!(models, 300, "the first read builds every row once");
 
+    let asked = fake.requests("GET", "/mail/v4/messages").await.len();
     read(&account, archive, &archived.rows()[0]).await;
     let change = tokio::time::timeout(Duration::from_secs(2), by_subject.next_change()).await;
     assert!(change.is_err(), "the list was given a change for a write elsewhere");
+    assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), asked, "a store read asked Proton for mail");
     let (models_after, signatures_after) = by_subject.stored_cost().expect("a stored list");
     assert_eq!(models_after, models, "no row was built again");
     assert!(signatures_after > signatures, "the write was looked at: by signatures, not by models");

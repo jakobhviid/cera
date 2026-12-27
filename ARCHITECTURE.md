@@ -744,6 +744,17 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
   as every filter Proton's pages lack (`views::shape`). Addresses are compared as Proton compares mailboxes
   (`mail::canonical`).
+- **Undo is bounded and checked against the store** (review-mail-robustness.md, R12). The window keeps each change
+  Ctrl+Z can take back with the time it was made (`MailWindow::undos`) and drops it after `actions::UNDO_FOR`, ten
+  minutes (`undo_expired`; a send's own entry is not timed). A move or a change of labels carries where it left its rows
+  (`actions::TakeBack`: the rows, and the place or the labels), and `OpenAccount::undoable` reads the store (one query
+  of plain columns, `labels_held`; no request) and says `NotUndone::Moved`, `Relabelled` or `Deleted`, which the window
+  turns into a toast. The SDK takes a move Proton has back as the labels from the time of the move, whatever happened
+  since, so without the check a conversation moved to Trash elsewhere would return to the Inbox. Every account's rows
+  are checked before any is undone. A mark is set back on the rows `OpenAccount::existing` still finds. Tested:
+  `a_move_moved_on_since_is_not_undone`, `the_rows_the_store_still_has_are_told`, the verdict's unit tests
+  (`actions.rs`) and the toast words (`triage.rs`); the checks ask Proton nothing (the first test counts the requests).
+  Flatpak impact: none.
 - **A list Cera sorts or filters is kept, not read again** (the review `docs/design/review-mail-robustness.md`, P5,
   R8). Any shape that is not Proton's pages (`Shape::paged`) is read from the store, and the store's watcher says only
   that the account's messages or conversations changed (it carries no row IDs, and a write to any place wakes it).

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use cera_core::actions::Act;
+use cera_core::actions::{Act, NotUndone};
 use cera_core::core::OpenAccount;
 use cera_core::mail::MailError;
 use cera_core::places::Kind;
@@ -141,7 +141,11 @@ async fn moving_a_thread_to_the_trash_reaches_proton() {
     let threads = account.threads(10, WAIT).await.expect("the threads");
 
     let (inbox, trash) = (place_id(&account, Kind::Inbox).await, place_id(&account, Kind::Trash).await);
-    account.act_on_threads(Act::MoveTo(trash), inbox, &[threads[0].id]).await.expect("moved").done(WAIT).await.expect("Proton has it");
+    let mut pending = account.act_on_threads(Act::MoveTo(trash), inbox, &[threads[0].id]).await.expect("moved");
+    let take_back = pending.take_back().expect("a move of a thread can be taken back");
+    pending.done(WAIT).await.expect("Proton has it");
+    account.undoable(&take_back).await.expect("the thread is in the trash, where the move put it");
+    assert_eq!(account.existing(true, &[threads[0].id]).await.expect("the store"), [threads[0].id]);
 }
 
 /// Waits until Proton was asked `PUT path` `times` times.
@@ -169,12 +173,51 @@ async fn a_move_is_taken_back() {
     pending.done(WAIT).await.expect("Proton has it");
     assert_eq!(place_count(&account, Kind::Inbox).await, 0);
 
+    account.undoable(&take_back).await.expect("the message is still in the archive, where the move put it");
     account.take_back(take_back).await.expect("taken back");
     assert_eq!(place_count(&account, Kind::Inbox).await, 1, "back in the inbox, unread");
     // The SDK takes it back as Archive's label removed and Inbox's added. (Archiving left it unread, so nothing
     // marks it unread again.)
     asked(&fake, "/mail/v4/messages/unlabel", 1).await;
     asked(&fake, "/mail/v4/messages/label", 2).await;
+}
+
+/// A move that something else moved on since is not undone: Undo would put the message back in the inbox from the
+/// trash (the SDK takes a move back as the labels of the time of the move), and says so in the store, with no request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_moved_on_since_is_not_undone() {
+    let (fake, message) = one_unread().await;
+    fake.proton.mock_label_messages(&LabelId::archive(), vec![message.id.clone()]).await;
+    fake.proton.mock_label_messages(&LabelId::trash(), vec![message.id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let id = inbox[0].id;
+
+    let (archive, trash) = (place_id(&account, Kind::Archive).await, place_id(&account, Kind::Trash).await);
+    let mut archived = account.act(Act::MoveTo(archive), &[id]).await.expect("archived");
+    let archived_back = archived.take_back().expect("a move can be taken back");
+    archived.done(WAIT).await.expect("Proton has it");
+    account.undoable(&archived_back).await.expect("in the archive still");
+
+    // Moved on to the trash (by the web app, here by a second move): the archive's undo no longer applies.
+    let mut trashed = account.act(Act::MoveTo(trash), &[id]).await.expect("trashed");
+    let trashed_back = trashed.take_back().expect("a move can be taken back");
+    trashed.done(WAIT).await.expect("Proton has it");
+    assert_eq!(account.undoable(&archived_back).await, Err(NotUndone::Moved));
+    account.undoable(&trashed_back).await.expect("the last move is still where it put the message");
+    let before = fake.requests("PUT", "/mail/v4/messages/label").await.len();
+    assert_eq!(before, 2, "the two moves, and the check asked nothing");
+}
+
+/// Which of some rows the store still has, for an undo of a mark: a row it lacks is not among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rows_the_store_still_has_are_told() {
+    let (fake, _message) = one_unread().await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    assert_eq!(account.existing(false, &[inbox[0].id, 987_654]).await.expect("the store"), [inbox[0].id]);
+    assert!(account.existing(false, &[]).await.expect("nothing asked").is_empty());
+    assert!(account.existing(true, &[987_654]).await.expect("the store").is_empty());
 }
 
 /// Three unread messages in the inbox, each in a thread of its own, and one already read.

@@ -189,6 +189,7 @@ async fn a_label_row_adds_or_takes_off_its_label_and_leaves_the_rest_alone() {
     assert_eq!(asked(&fake, true).await, [("l-bills".to_owned(), both.clone())], "Later is not taken off First");
     assert!(asked(&fake, false).await.is_empty(), "nothing added");
 
+    account.undoable(&take_back).await.expect("the rows still stand as the change left them");
     account.take_back(take_back).await.expect("taken back");
     assert_eq!(counts(&account, &ids).await, [("Bills".to_owned(), 2), ("Later".to_owned(), 1)]);
     wait_for(&fake, false, 2).await;

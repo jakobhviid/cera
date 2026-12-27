@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use adw::prelude::*;
 use cera_core::core::{Account, OpenAccount};
@@ -108,7 +109,7 @@ pub struct MailWindow {
     /// What the list shown is (Spam, Trash, a folder), for what triage offers there.
     kind: Rc<Cell<Option<Kind>>>,
     /// What Ctrl+Z takes back, the last change last.
-    undos: Rc<RefCell<Vec<Undo>>>,
+    undos: Rc<RefCell<Vec<(Undo, Instant)>>>,
     /// The toast offering Undo for the last move, dismissed once that is undone.
     undo_toast: Rc<RefCell<Option<adw::Toast>>>,
     /// The sidebar shown, and its row whose list shows (or showed, under search results).
@@ -644,7 +645,7 @@ impl MailWindow {
             searching: self.searching.borrow().is_some(),
             shape: saved.shape,
             shaped: !saved.is_default(),
-            can_undo: !self.undos.borrow().is_empty(),
+            can_undo: self.has_undo(),
             unread_here: self.selected.borrow().as_ref().map_or(0, |selected| selected.unread as usize),
             conversation: self.conversation.borrow().is_some(),
         };
@@ -1064,14 +1065,25 @@ impl MailWindow {
             toast.dismiss();
         }
         let mut undos = self.undos.borrow_mut();
-        undos.push(undo);
+        undos.push((undo, Instant::now()));
         let over = undos.len().saturating_sub(triage::KEPT);
         undos.drain(..over);
     }
 
+    /// Drops the changes Ctrl+Z no longer offers for age (a send has its own toast and goes with it).
+    fn expire_undos(&self) {
+        self.undos.borrow_mut().retain(|(undo, made)| matches!(undo, Undo::Send(_)) || !cera_core::actions::undo_expired(made.elapsed()));
+    }
+
+    /// Whether Ctrl+Z has a change to take back that is not too old.
+    fn has_undo(&self) -> bool {
+        self.expire_undos();
+        !self.undos.borrow().is_empty()
+    }
+
     /// Takes out of Ctrl+Z's list what `which` names: a send's Undo, once its toast is gone.
     pub fn forget_undo(&self, which: impl Fn(&Undo) -> bool) {
-        self.undos.borrow_mut().retain(|undo| !which(undo));
+        self.undos.borrow_mut().retain(|(undo, _)| !which(undo));
     }
 
     /// Shows `toast` over the window.
@@ -1083,7 +1095,8 @@ impl MailWindow {
         if let Some(toast) = self.undo_toast.take() {
             toast.dismiss();
         }
-        self.undos.borrow_mut().pop()
+        self.expire_undos();
+        self.undos.borrow_mut().pop().map(|(undo, _)| undo)
     }
 
     /// A toast with Undo, which takes back the last change, as Ctrl+Z does.
@@ -1628,7 +1641,7 @@ impl MailWindow {
     fn forget_closed(&self, open: &[(Account, Arc<OpenAccount>)]) {
         let live: Vec<Arc<OpenAccount>> = open.iter().map(|(_, open)| Arc::clone(open)).collect();
         let kept = self.undos.borrow().len();
-        self.undos.borrow_mut().retain_mut(|undo| undo.keep_open(&live));
+        self.undos.borrow_mut().retain_mut(|(undo, _)| undo.keep_open(&live));
         if self.undos.borrow().len() != kept
             && let Some(toast) = self.undo_toast.take()
         {
