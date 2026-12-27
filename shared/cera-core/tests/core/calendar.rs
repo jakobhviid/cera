@@ -1404,6 +1404,8 @@ async fn a_period_says_who_is_invited_and_asks_proton_within_its_limits() {
         email: email.to_owned(),
         owner: email.to_owned(),
         shown_at_proton: true,
+        member_id: "member1".to_owned(),
+        writable: true,
     };
     let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
     let read = account.period(&[info(TEST_OTHER_USER_EMAIL)], &week.0, &week.1).await.expect("read");
@@ -1434,4 +1436,159 @@ async fn a_period_says_who_is_invited_and_asks_proton_within_its_limits() {
         let (start, end): (i64, i64) = (query["Start"].parse().expect("a start"), query["End"].parse().expect("an end"));
         assert!(end - start <= cera_core::calendar::LONGEST_FETCH.as_secs(), "within Proton's limit");
     }
+}
+
+/// Proton's sync answering a delete with no event, once.
+async fn delete_answered(fake: &FakeProton) {
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [] })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// A window's changes each come with what puts them back (`cera_core::calendar::changes`): an event made is deleted,
+/// a change written back as it was, a deleted event made again.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_change_is_undone() {
+    use cera_core::calendar::{Occurrences, Target, Undo};
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+
+    let done = account.make(CALENDAR, &fields("Cera lab test", 10, 11)).await.expect("made");
+    assert_eq!(done.undo, Some(Undo::Delete { calendar_id: CALENDAR.into(), event_id: "ev1".into() }));
+    let made = sent(&fake, 0).await;
+    let first = kept(&made, &made["Events"][0]["Event"]["SharedKeyPacket"]);
+    stored(&fake, &first).await;
+
+    let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: None };
+    let done = account.change(&target, Occurrences::All, &fields("Cera lab test, later", 12, 13)).await.expect("changed");
+    let Some(Undo::Rewrite { fields: before, event_id, .. }) = &done.undo else { panic!("written back: {:?}", done.undo) };
+    assert_eq!((event_id.as_str(), before.title.as_str()), ("ev1", "Cera lab test"));
+    assert_eq!(before.when, fields("", 10, 11).when);
+    assert!(signed(&sent(&fake, 1).await["Events"][0]["Event"]).contains("T120000"), "the change went");
+    account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+    let back = sent(&fake, 2).await;
+    assert_eq!(back["Events"][0]["ID"], "ev1");
+    assert!(signed(&back["Events"][0]["Event"]).contains("DTSTART;TZID=Europe/Copenhagen:20261228T100000"), "back as it was");
+
+    delete_answered(&fake).await;
+    let done = account.remove(&target, Occurrences::All).await.expect("deleted");
+    assert_eq!(sent(&fake, 3).await["Events"][0], json!({ "ID": "ev1", "DeletionReason": 0 }));
+    let Some(Undo::Remake { fields: gone, .. }) = &done.undo else { panic!("made again: {:?}", done.undo) };
+    assert_eq!(gone.title, "Cera lab test");
+    account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+    let again = sent(&fake, 4).await;
+    assert!(again["Events"][0].get("ID").is_none() && again["Events"][0]["Event"]["SharedKeyPacket"].is_string(), "a new event");
+}
+
+/// An occurrence of a weekly event deleted alone is put back by Undo: its EXDATE taken off the series, the rule kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_occurrence_is_put_back() {
+    use cera_core::calendar::{Occurrences, Target, Undo};
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let series = weekly(&fake, &account).await;
+    let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: Some(moment(2)) };
+    let done = account.remove(&target, Occurrences::This).await.expect("deleted");
+    let deleted = sent(&fake, 1).await;
+    assert!(signed(&deleted["Events"][0]["Event"]).contains("EXDATE;TZID=Europe/Copenhagen:20270111T100000"));
+    let Some(Undo::Restore { moment: kept_moment, edit, .. }) = &done.undo else { panic!("put back: {:?}", done.undo) };
+    assert_eq!((*kept_moment, edit.is_none()), (moment(2), true));
+
+    let with_exdate = kept_event(&deleted["Events"][0]["Event"], &series["SharedKeyPacket"]);
+    chained(&fake, &[&with_exdate]).await;
+    account.undo(done.undo.as_ref().expect("an undo")).await.expect("undone");
+    let restored = signed(&sent(&fake, 2).await["Events"][0]["Event"]);
+    assert!(!restored.contains("EXDATE") && restored.contains("RRULE:FREQ=WEEKLY"), "{restored}");
+}
+
+/// An event's times in a zone Proton refuses ("The time zone is not supported") are written in the zone Proton keeps
+/// for it, at the same moment, as the web calendar writes them: `Etc/UTC`, a Linux system's with no zone chosen, as
+/// UTC, and `Etc/GMT-1` as Paris.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zone_proton_refuses_is_written_as_the_one_it_keeps() {
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    for zone in ["Etc/UTC", "Etc/GMT-1"] {
+        let zone = jiff::tz::TimeZone::get(zone).expect("a zone");
+        let start = jiff::civil::date(2027, 2, 1).at(9, 0, 0, 0).to_zoned(zone).expect("a time");
+        let end = start.checked_add(jiff::Span::new().hours(1)).expect("later");
+        account.create_event(CALENDAR, &EventFields { when: When::Timed { start, end }, ..fields("Cera lab test", 10, 11) }).await.expect("made");
+    }
+    for (n, written) in ["DTSTART:20270201T090000Z", "DTSTART;TZID=Europe/Paris:20270201T090000"].into_iter().enumerate() {
+        let clear = signed(&sent(&fake, n).await["Events"][0]["Event"]);
+        assert!(clear.contains(written) && !clear.contains("Etc/"), "{clear}");
+    }
+}
+
+/// The calendar settings Cera follows are Proton's, asked once and kept; Show Week Numbers and a calendar's `Display`
+/// are written as the web calendar writes them, and a value Proton has already asks it nothing. The mock fits
+/// Proton's recorded answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn week_numbers_and_shown_calendars_are_protons() {
+    use cera_core::settings::ProtonSetting;
+    use wiremock::matchers::body_json;
+    let fake = FakeProton::new().await;
+    let settings = |week_numbers: u8| {
+        json!({ "Code": 1000, "CalendarUserSettings": {
+            "AutoAddConferenceLink": { "DisplayNotification": 1, "Provider": 1 }, "AutoDetectPrimaryTimezone": 1, "AutoImportInvite": 0,
+            "DefaultCalendarID": "first", "DisplaySecondaryTimezone": 0, "DisplayWeekNumber": week_numbers, "InviteLocale": null,
+            "PrimaryTimezone": "Europe/Copenhagen", "SecondaryTimezone": null, "ShareBusySchedule": 1, "ShowCancelled": 1, "ShowDeclined": 1,
+            "ViewPreference": 2, "WeekLength": 7 } })
+    };
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
+    let recorded = cera_core::contract::recorded(&folder, "calendar-user-settings").expect("a recorded shape");
+    assert!(cera_core::contract::fits(&recorded, &cera_core::contract::shape(&settings(1))).is_empty());
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(settings(1)))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .and(body_json(json!({ "DisplayWeekNumber": 0 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(settings(0)))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let calendar = |id: &str, display: u8| {
+        json!({ "ID": id, "Type": 0, "CreateTime": 1, "Owner": { "Email": me }, "Members": [{
+            "ID": format!("m-{id}"), "CalendarID": id, "AddressID": "a1", "Email": me, "Name": id, "Color": "#273EB2",
+            "Description": "", "Display": display, "Flags": 1, "Permissions": 127, "Priority": 1 }] })
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [calendar("first", 1), calendar("second", 0)] })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/second/members/m-second"))
+        .and(body_json(json!({ "Display": 1 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let read = account.calendar_settings().await.expect("read");
+    assert_eq!((read.week_numbers, read.default_calendar.as_deref()), (true, Some("first")));
+    assert!(account.set_week_numbers(true).await.expect("so already").week_numbers, "nothing asked");
+    assert!(!account.set_week_numbers(false).await.expect("changed").week_numbers);
+    assert!(!account.calendar_settings().await.expect("kept").week_numbers, "kept from Proton's answer");
+    assert_eq!(account.set_proton(ProtonSetting::WeekNumbers(false)).await.expect("so already").week_numbers, Some(false));
+
+    let calendars = account.calendars().await.expect("listed");
+    assert!(calendars.iter().all(|calendar| calendar.writable && calendar.member_id == format!("m-{}", calendar.id)));
+    account.set_calendar_shown("first", true).await.expect("shown already");
+    account.set_calendar_shown("second", true).await.expect("shown");
+    let calendars = account.calendars().await.expect("kept");
+    assert!(calendars.iter().all(|calendar| calendar.shown_at_proton), "kept in the list");
+    let default = cera_core::calendar::default_calendar(&calendars, Some(&read)).map(|calendar| calendar.id.clone());
+    assert_eq!(default.as_deref(), Some("first"));
 }

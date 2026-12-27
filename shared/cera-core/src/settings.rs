@@ -66,6 +66,9 @@ pub struct ProtonSettings {
     pub block_trackers: bool,
     /// "Collect Usage Diagnostics" (`UserSettings.Telemetry`).
     pub usage_diagnostics: bool,
+    /// "Show Week Numbers" (the calendar settings' `DisplayWeekNumber`); none while Proton's calendar settings
+    /// could not be read.
+    pub week_numbers: Option<bool>,
 }
 
 /// A change to one of [`ProtonSettings`].
@@ -81,6 +84,7 @@ pub enum ProtonSetting {
     EmbeddedImages(bool),
     BlockTrackers(bool),
     UsageDiagnostics(bool),
+    WeekNumbers(bool),
 }
 
 impl ProtonSetting {
@@ -97,6 +101,7 @@ impl ProtonSetting {
             Self::EmbeddedImages(on) => settings.embedded_images == on,
             Self::BlockTrackers(on) => settings.block_trackers == on,
             Self::UsageDiagnostics(on) => settings.usage_diagnostics == on,
+            Self::WeekNumbers(on) => settings.week_numbers == Some(on),
         }
     }
 
@@ -125,7 +130,7 @@ impl ProtonSetting {
                 .filter(|bit| image_proxy & bit != 0)
                 .map(|bit| ("imageproxy", json!({ "ImageProxy": bit, "Action": 0 })))
                 .collect(),
-            Self::UsageDiagnostics(_) => Vec::new(),
+            Self::UsageDiagnostics(_) | Self::WeekNumbers(_) => Vec::new(),
         }
     }
 }
@@ -170,7 +175,8 @@ impl OpenAccount {
         })
     }
 
-    /// The account's settings at Proton that Preferences show, from the SDK's store: asks Proton nothing.
+    /// The account's settings at Proton that Preferences show, from the SDK's store, and the calendar's as kept
+    /// (`calendar_settings`, asked of Proton once in a few minutes).
     pub async fn proton_settings(&self) -> Result<ProtonSettings, MailError> {
         let settings = MailSettings::get_or_default(&self.context().user_stash().connection()).await;
         Ok(ProtonSettings {
@@ -184,6 +190,7 @@ impl OpenAccount {
             embedded_images: !settings.hide_embedded_images,
             block_trackers: settings.image_proxy.0 & PROXY != 0,
             usage_diagnostics: self.usage_diagnostics().await?,
+            week_numbers: self.calendar_settings().await.ok().map(|calendar| calendar.week_numbers),
         })
     }
 
@@ -191,6 +198,10 @@ impl OpenAccount {
     /// settings as they now stand. A value the account has already asks Proton nothing; one change at a time per
     /// account. Proton refusing it leaves the setting as it was.
     pub async fn set_proton(&self, setting: ProtonSetting) -> Result<ProtonSettings, MailError> {
+        if let ProtonSetting::WeekNumbers(on) = setting {
+            self.set_week_numbers(on).await?;
+            return self.proton_settings().await;
+        }
         let _one_at_a_time = self.settings_lock().lock().await;
         let now = self.proton_settings().await?;
         if setting.is_in(&now) {

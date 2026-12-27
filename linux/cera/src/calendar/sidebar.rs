@@ -40,6 +40,8 @@ struct Inner {
     scrolled: gtk::ScrolledWindow,
     month: gtk::Label,
     weekdays: Vec<gtk::Label>,
+    /// Each of the six weeks' numbers, in a column before the days, shown with Proton's Show Week Numbers.
+    week_numbers: Vec<gtk::Label>,
     days: Vec<Day>,
     dates: RefCell<Vec<Date>>,
     shown: RefCell<Option<Date>>,
@@ -71,6 +73,13 @@ impl Sidebar {
                 label
             })
             .collect();
+        let week_numbers: Vec<gtk::Label> = (0..6)
+            .map(|week| {
+                let label = gtk::Label::builder().css_classes(["caption", "dimmed", "cera-week-number"]).visible(false).build();
+                grid.attach(&label, -1, 1 + week, 1, 1);
+                label
+            })
+            .collect();
         let days: Vec<Day> = (0..42)
             .map(|at| {
                 let number = gtk::Label::new(None);
@@ -93,6 +102,7 @@ impl Sidebar {
             scrolled,
             month,
             weekdays,
+            week_numbers,
             days,
             dates: RefCell::default(),
             shown: RefCell::default(),
@@ -140,8 +150,14 @@ impl Sidebar {
         self.0.on_month.replace(Some(Rc::new(chosen)));
     }
 
-    /// Shows the six weeks of `mini`, `selected` and `today` marked.
-    pub fn set_month(&self, mini: &Period, selected: Date, today: Date) {
+    /// The day of the mini month whose button `widget` is or is inside, for a drag springing there.
+    pub fn date_at(&self, widget: &gtk::Widget) -> Option<Date> {
+        let at = self.0.days.iter().position(|day| widget == day.button.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&day.button))?;
+        self.0.dates.borrow().get(at).copied()
+    }
+
+    /// Shows the six weeks of `mini`, `selected` and `today` marked, with `week_numbers` each week's number first.
+    pub fn set_month(&self, mini: &Period, selected: Date, today: Date, week_numbers: bool) {
         let inner = &self.0;
         let before = inner.shown.replace(Some(mini.anchor));
         // Another month's dots are not this one's: none until it is read.
@@ -149,6 +165,12 @@ impl Sidebar {
             self.set_busy(&[false; 42]);
         }
         inner.month.set_label(&mini.anchor.strftime("%B %Y").to_string());
+        for (week, label) in inner.week_numbers.iter().enumerate() {
+            let number = cera_calendar::editing::week_number(mini.day(week as i64 * 7), 7);
+            label.set_label(&number.to_string());
+            label.update_property(&[gtk::accessible::Property::Label(&format!("Week {number}"))]);
+            label.set_visible(week_numbers);
+        }
         for (column, label) in inner.weekdays.iter().enumerate() {
             let date = mini.day(column as i64);
             label.set_label(&date.strftime("%a").to_string().chars().take(2).collect::<String>());

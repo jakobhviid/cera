@@ -65,10 +65,20 @@ async fn mock_put(fake: &FakeProton, name: &str, body: serde_json::Value, answer
         .await;
 }
 
-/// Preferences read the account's settings from the store, as Proton gave them, with no request of their own.
+/// Preferences read the account's mail settings from the store, as Proton gave them, with no request of their own;
+/// the calendar's are asked once and kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_accounts_settings_read_as_proton_has_them() {
     let fake = FakeProton::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000,
+            "CalendarUserSettings": { "DisplayWeekNumber": 1, "DefaultCalendarID": null, "WeekLength": 7 },
+        })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
     let (_core, account) = fake.sign_in().await;
     // Only requests for settings count: the account's work in the background goes on meanwhile.
     let asked = async || {
@@ -90,9 +100,11 @@ async fn the_accounts_settings_read_as_proton_has_them() {
             embedded_images: true,
             block_trackers: false,
             usage_diagnostics: false,
+            week_numbers: Some(true),
         }
     );
     assert_eq!(asked().await, before, "nothing asked of Proton");
+    account.proton_settings().await.expect("the settings again");
 }
 
 /// Each change is the web app's request, asked once; Proton's answer is kept, so the settings read back changed, and

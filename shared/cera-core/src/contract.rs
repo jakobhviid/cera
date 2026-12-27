@@ -164,6 +164,10 @@ impl OpenAccount {
         let settings = self.calendar_get("/core/v4/settings").await?;
         probes.push(probe("user-settings", "GET core/v4/settings", &settings, reads::<Answer>(&settings)));
 
+        let calendar_settings = self.calendar_get("/calendar/v1/user-settings").await?;
+        let read = reads::<crate::calendar::CalendarUserSettingsAnswer>(&calendar_settings);
+        probes.push(probe("calendar-user-settings", "GET calendar/v1/user-settings", &calendar_settings, read));
+
         let calendars = self.calendar_get("/calendar/v1").await?;
         probes.push(probe("calendars", "GET calendar/v1", &calendars, reads::<Calendars>(&calendars)));
         let Some(calendar) = calendars["Calendars"][0]["ID"].as_str().map(str::to_owned) else {

@@ -1,0 +1,611 @@
+//! The Calendar window's changes to events (DESIGN.md, "Making and changing events"): each through the core at once
+//! (`cera_core::calendar::changes`), asking first what the core's question says (which of a repeating event's
+//! occurrences, and that invitees are mailed, both in one alert), said in a toast with Undo and undone with Ctrl+Z,
+//! the last change first. A new event goes to the account's default calendar (Proton's, else the first of the
+//! person's own that shows), its popover opening on the title. Copy and Paste, Duplicate, Delete, the empty time the
+//! keys choose and the keys that move an event are here too; what each means in time is the core's
+//! (`cera_calendar::editing`).
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::future::Future;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use cera_calendar::editing;
+use cera_calendar::layout::MINUTES_PER_DAY;
+use cera_calendar::recurrence::When as Times;
+use cera_calendar::view::{View, event_of, start_of};
+use cera_core::calendar::{CalendarKind, Doing, Done, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, question};
+use cera_core::core::OpenAccount;
+use cera_core::mail::MailError;
+use gtk::{gdk, glib};
+
+use super::views::{AreaKind, title_of, when_text};
+use super::{CalendarWindow, Item, today};
+use crate::tasks;
+
+/// A change Ctrl+Z puts back: its account, what it was ("Move"), and how.
+pub struct Undoable {
+    pub account: Arc<OpenAccount>,
+    pub what: &'static str,
+    pub undo: Undo,
+}
+
+/// The event Ctrl+C copied: its account and calendar, what it says, and its title.
+pub struct Copied {
+    pub user_id: String,
+    pub calendar_id: String,
+    pub fields: EventFields,
+    pub title: String,
+}
+
+/// The open account of `user_id`.
+pub fn account(window: &CalendarWindow, user_id: &str) -> Option<Arc<OpenAccount>> {
+    window.accounts().into_iter().find(|calendars| calendars.account.user_id == user_id).map(|calendars| calendars.open)
+}
+
+/// The event `item` shows, as the core names it: one that repeats (or one of a series' changed occurrences) by the
+/// occurrence too.
+pub fn target(item: &Item) -> Target {
+    let occurrence = &item.occurrence;
+    Target {
+        calendar_id: occurrence.calendar_id.clone(),
+        event_id: occurrence.event_id.clone(),
+        moment: (occurrence.recurring || occurrence.changed_occurrence).then_some(occurrence.occurrence.moment),
+    }
+}
+
+/// Whether the person may change `item`'s event, else why not, in the words a tooltip or toast says.
+pub fn editable(item: &Item) -> Result<(), &'static str> {
+    if item.occurrence.invited.is_some() {
+        return Err("Only the organiser can change this event");
+    }
+    if !item.calendar.writable {
+        return Err(match item.calendar.kind {
+            CalendarKind::Subscribed => "A subscribed calendar is read-only",
+            CalendarKind::Holidays => "A holiday calendar is read-only",
+            _ => "This calendar is shared with you to see only",
+        });
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// A change is on its way; the changes asked for meanwhile wait their turn.
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+    static WAITING: RefCell<VecDeque<Box<dyn FnOnce()>>> = RefCell::new(VecDeque::new());
+}
+
+/// Runs `job` once the changes before it are done: one change at a time, each read after the last is written, so two
+/// quick changes (a title, then a place) never cross on their way to Proton. A job calls [`next`] when it is done,
+/// whatever came of it.
+fn queued(job: impl FnOnce() + 'static) {
+    if BUSY.with(|busy| busy.replace(true)) {
+        WAITING.with(|waiting| waiting.borrow_mut().push_back(Box::new(job)));
+    } else {
+        job();
+    }
+}
+
+/// The change on its way is done: the next one waiting starts.
+fn next() {
+    match WAITING.with(|waiting| waiting.borrow_mut().pop_front()) {
+        Some(job) => job(),
+        None => BUSY.with(|busy| busy.set(false)),
+    }
+}
+
+/// Asks `question`, if there is one, then calls `then` with the occurrences the answer changes; with none, at once
+/// for all (a one-off event, which Undo puts back). Cancel, Escape or closing the alert gives none.
+pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnce(Option<Occurrences>) + 'static) {
+    let Some(question) = question else {
+        then(Some(Occurrences::All));
+        return;
+    };
+    let dialog = adw::AlertDialog::new(Some(&question.heading), Some(&question.body));
+    dialog.add_response("cancel", "_Cancel");
+    for (at, (_, words)) in question.answers.iter().enumerate() {
+        dialog.add_response(&at.to_string(), words);
+    }
+    if let Some((at, _)) = question.answers.iter().enumerate().next_back() {
+        let destructive = question.heading.starts_with("Delete");
+        dialog.set_response_appearance(&at.to_string(), if destructive { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
+    }
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let then = Rc::new(RefCell::new(Some(then)));
+    let answers: Vec<Occurrences> = question.answers.iter().map(|(which, _)| *which).collect();
+    dialog.connect_response(None, move |_, response| {
+        let which = response.parse::<usize>().ok().and_then(|at| answers.get(at).copied());
+        if let Some(then) = then.borrow_mut().take() {
+            then(which);
+        }
+    });
+    dialog.present(Some(window.window()));
+}
+
+/// Runs `change` for `open`'s account; once made, keeps its Undo (named `what`), says `said` in a toast with Undo, and
+/// reads the period again. Proton refusing it says why. The next change waiting starts after it.
+fn run<F>(window: &CalendarWindow, open: &Arc<OpenAccount>, what: &'static str, said: String, change: F, after: impl FnOnce(&Done) + 'static)
+where
+    F: Future<Output = Result<Done, MailError>> + Send + 'static,
+{
+    let (window, open) = (window.clone(), Arc::clone(open));
+    tasks::run(change, move |done| match done {
+        Ok(done) => {
+            match done.undo.clone() {
+                Some(undo) => {
+                    window.undo_stack().borrow_mut().push(Undoable { account: open, what, undo });
+                    let toast = adw::Toast::builder().title(&said).button_label("Undo").action_name("win.undo").build();
+                    window.add_toast(toast);
+                }
+                None => window.toast(&format!("{said}. This change cannot be undone")),
+            }
+            after(&done);
+            window.read();
+            next();
+        }
+        Err(problem) => {
+            window.toast(&format!("Proton did not take the change: {problem}"));
+            window.read();
+            next();
+        }
+    });
+}
+
+/// Changes `item`'s event as `change` says, asking first what the core's question says; `what` names it for Undo
+/// ("Move"), `said` in the toast once made. `new_rule`: the change gives it another rule.
+pub fn change(window: &CalendarWindow, item: &Item, what: &'static str, said: String, new_rule: bool, change: impl FnOnce(&mut EventFields) + 'static) {
+    change_then(window, item, what, said, new_rule, change, |_| {});
+}
+
+/// [`change`], then `after` once Proton has it.
+pub fn change_then(
+    window: &CalendarWindow,
+    item: &Item,
+    what: &'static str,
+    said: String,
+    new_rule: bool,
+    change: impl FnOnce(&mut EventFields) + 'static,
+    after: impl FnOnce(&Done) + 'static,
+) {
+    if let Err(why) = editable(item) {
+        window.toast(why);
+        return;
+    }
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, title) = (target(item), title_of(item));
+    let window = window.clone();
+    queued(move || {
+        let reading = (Arc::clone(&open), target.clone());
+        tasks::run(async move { reading.0.asking(&reading.1, Doing::Change, new_rule).await }, move |read| match read {
+            Err(problem) => {
+                window.toast(&format!("The event could not be read: {problem}"));
+                next();
+            }
+            Ok((asking, mut fields)) => {
+                change(&mut fields);
+                let asked = question(asking, &title);
+                let this = window.clone();
+                ask(&window, asked, move |which| {
+                    let Some(which) = which else {
+                        this.read();
+                        next();
+                        return;
+                    };
+                    let writing = Arc::clone(&open);
+                    run(&this, &open, what, said, async move { writing.change(&target, which, &fields).await }, after);
+                });
+            }
+        });
+    });
+}
+
+/// Moves `item`'s event to `when` (its occurrence's new times), or with `copy` makes a copy there.
+pub fn retime(window: &CalendarWindow, item: &Item, when: Times, copy: bool) {
+    let zone = window.zone_of();
+    let said = format!("{} {}, {}", if copy { "Copied" } else { "Moved" }, quoted(&title_of(item)), day_and_time(&when, &zone));
+    if copy {
+        copy_to(window, item, when, said);
+        return;
+    }
+    change(window, item, "Move", said, false, move |fields| fields.when = when.into());
+}
+
+/// A copy of `item`'s event made at `when`, in its calendar: a single event, no one invited.
+fn copy_to(window: &CalendarWindow, item: &Item, when: Times, said: String) {
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, calendar_id) = (target(item), item.calendar.id.clone());
+    let window = window.clone();
+    queued(move || {
+        let reading = (Arc::clone(&open), target);
+        tasks::run(async move { reading.0.read_target(&reading.1).await }, move |read| match read {
+            Err(problem) => {
+                window.toast(&format!("The event could not be read: {problem}"));
+                next();
+            }
+            Ok(fields) => {
+                let copy = EventFields { when: when.into(), ..copied(&fields) };
+                let writing = Arc::clone(&open);
+                run(&window, &open, "Copy", said, async move { writing.make(&calendar_id, &copy).await }, |_| {});
+            }
+        });
+    });
+}
+
+/// "Friday 5 February, 14:15" or "Friday 5 February" for all day.
+fn day_and_time(when: &Times, zone: &jiff::tz::TimeZone) -> String {
+    match when {
+        Times::AllDay { first, .. } => first.strftime("%A %-d %B").to_string(),
+        Times::Timed { start, .. } => {
+            let here = start.with_time_zone(zone.clone());
+            format!("{}, {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
+        }
+    }
+}
+
+fn quoted(title: &str) -> String {
+    format!("“{title}”")
+}
+
+/// The calendar a new event goes to: of the first account with one that shows and can be written, its default (Proton's,
+/// else the first of the person's own).
+fn new_event_calendar(window: &CalendarWindow) -> Option<(String, String)> {
+    window.accounts().into_iter().find_map(|calendars| {
+        let user = calendars.account.user_id.clone();
+        let shown: Vec<_> = calendars.calendars.iter().filter(|calendar| window.is_shown(&user, calendar)).cloned().collect();
+        let settings = window.calendar_settings_of(&user);
+        default_calendar(&shown, settings.as_ref()).map(|calendar| (user.clone(), calendar.id.clone()))
+    })
+}
+
+/// Makes an event at `when` titled "New Event" in the default calendar, then opens its popover with the title to be
+/// typed, as Calendar.app does on a drag across empty time.
+pub fn new_event(window: &CalendarWindow, when: Times) {
+    let Some((user_id, calendar_id)) = new_event_calendar(window) else {
+        window.toast("No calendar shown can take new events");
+        return;
+    };
+    let Some(open) = account(window, &user_id) else { return };
+    let zone = window.zone_of();
+    let start = event_of(&when, &zone).start;
+    let date = super::views::first_day(&when, &zone);
+    let fields = EventFields {
+        title: "New Event".to_owned(),
+        location: String::new(),
+        description: String::new(),
+        when: when.into(),
+        repeat: None,
+        reminders: None,
+        attendees: Vec::new(),
+    };
+    let (this, window) = (window.clone(), window.clone());
+    let writing = Arc::clone(&open);
+    let calendar = calendar_id.clone();
+    queued(move || {
+        run(&window, &open, "New Event", "Made “New Event”".to_owned(), async move { writing.make(&calendar, &fields).await }, move |done| {
+            let key = format!("{user_id}/{calendar_id}/{}/{start}", done.event_id);
+            this.select(Some(key.clone()));
+            this.open_when_shown(key, date, true);
+        });
+    });
+}
+
+/// New Event (Ctrl+N, Go To): an event over the empty time chosen, else an hour from the next whole hour on the day
+/// shown. The one-line field that reads "Lunch Friday 12:30" comes later (ROADMAP.md).
+pub fn new_event_now(window: &CalendarWindow) {
+    let zone = window.zone_of();
+    if let Some((start, end)) = window.slot().get() {
+        if window.period().view == View::Month {
+            let day = editing::civil(start).date();
+            new_event(window, Times::AllDay { first: day, last: day });
+            return;
+        }
+        if let Ok(when) = editing::timed(start, end, &zone) {
+            new_event(window, when);
+            return;
+        }
+    }
+    let period = window.period();
+    let now = jiff::Timestamp::now().to_zoned(zone.clone());
+    let day = if period.contains(now.date()) { now.date() } else { period.anchor };
+    let hour = if day == now.date() { (i64::from(now.hour()) + 1).min(23) } else { 9 };
+    let start = start_of(day) + hour * 60;
+    if let Ok(when) = editing::timed(start, start + editing::DEFAULT_LENGTH, &zone) {
+        new_event(window, when);
+    }
+}
+
+/// Deletes `item`'s event, asking first for one that repeats or has invitees; a one-off is undone instead.
+pub fn delete(window: &CalendarWindow, item: &Item) {
+    if let Err(why) = editable(item) {
+        window.toast(why);
+        return;
+    }
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, title) = (target(item), title_of(item));
+    let window = window.clone();
+    queued(move || {
+        let reading = (Arc::clone(&open), target.clone());
+        tasks::run(async move { reading.0.asking(&reading.1, Doing::Delete, false).await }, move |read| match read {
+            Err(problem) => {
+                window.toast(&format!("The event could not be read: {problem}"));
+                next();
+            }
+            Ok((asking, _)) => {
+                let asked = question(asking, &title);
+                let this = window.clone();
+                ask(&window, asked, move |which| {
+                    let Some(which) = which else {
+                        next();
+                        return;
+                    };
+                    let writing = Arc::clone(&open);
+                    let said = format!("Deleted {}", quoted(&title));
+                    this.select(None);
+                    run(&this, &open, "Delete", said, async move { writing.remove(&target, which).await }, |_| {});
+                });
+            }
+        });
+    });
+}
+
+/// Moves `item`'s event (every occurrence of one that repeats) to another calendar of its account.
+pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &str) {
+    if let Err(why) = editable(item) {
+        window.toast(why);
+        return;
+    }
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, to) = (target(item), to.to_owned());
+    let said = format!("Moved {} to {name}", quoted(&title_of(item)));
+    let writing = Arc::clone(&open);
+    let window = window.clone();
+    queued(move || run(&window, &open, "Calendar Change", said, async move { writing.move_to(&target, &to).await }, |_| {}));
+}
+
+/// Duplicate (Ctrl+D): a copy at the same time, in the same calendar.
+pub fn duplicate(window: &CalendarWindow, item: &Item) {
+    let said = format!("Duplicated {}", quoted(&title_of(item)));
+    copy_to(window, item, item.occurrence.occurrence.when.clone(), said);
+}
+
+/// Copy (Ctrl+C): what the event says, for Paste.
+pub fn copy(window: &CalendarWindow, item: &Item) {
+    let Some(open) = account(window, &item.user_id) else { return };
+    let target = target(item);
+    let (title, user_id, calendar_id) = (title_of(item), item.user_id.clone(), item.calendar.id.clone());
+    let window = window.clone();
+    tasks::run(async move { open.read_target(&target).await }, move |read| match read {
+        Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
+        Ok(fields) => {
+            window.toast(&format!("Copied {}", quoted(&title)));
+            window.copied().replace(Some(Copied { user_id, calendar_id, fields: copied(&fields), title }));
+        }
+    });
+}
+
+/// Paste (Ctrl+V): the event copied, made at the empty time chosen (its length kept), else at its own time on the day
+/// shown; in its own calendar while that shows, else the default.
+pub fn paste(window: &CalendarWindow) {
+    let Some((user_id, calendar_id, fields, title)) =
+        window.copied().borrow().as_ref().map(|copied| (copied.user_id.clone(), copied.calendar_id.clone(), copied.fields.clone(), copied.title.clone()))
+    else {
+        window.toast("Copy an event first");
+        return;
+    };
+    let zone = window.zone_of();
+    let times: Times = fields.when.clone().into();
+    let period = window.period();
+    let first = super::views::first_day(&times, &zone);
+    let when = match window.slot().get().filter(|(start, _)| period.contains(editing::civil(*start).date())) {
+        // In Month the time chosen is a day: the event keeps its time of day there.
+        Some((start, _)) if period.view == View::Month => {
+            editing::by_days(&times, (editing::civil(start).date() - first).get_days().into(), &zone)
+        }
+        Some((start, _)) => editing::starting_at(&times, start, &zone),
+        None => {
+            let day = if period.view == View::Day || !period.contains(first) { period.anchor } else { first };
+            editing::by_days(&times, (day - first).get_days().into(), &zone)
+        }
+    };
+    let Ok(when) = when else { return };
+    let shown = window
+        .accounts()
+        .into_iter()
+        .find(|calendars| calendars.account.user_id == user_id)
+        .and_then(|calendars| calendars.calendars.into_iter().find(|calendar| calendar.id == calendar_id))
+        .is_some_and(|calendar| calendar.writable && window.is_shown(&user_id, &calendar));
+    let (user_id, calendar_id) = if shown { (user_id, calendar_id) } else {
+        let Some(chosen) = new_event_calendar(window) else {
+            window.toast("No calendar shown can take new events");
+            return;
+        };
+        chosen
+    };
+    let Some(open) = account(window, &user_id) else { return };
+    let said = format!("Pasted {}, {}", quoted(&title), day_and_time(&when, &zone));
+    let pasted = EventFields { when: when.into(), ..fields };
+    let writing = Arc::clone(&open);
+    let window = window.clone();
+    queued(move || run(&window, &open, "Paste", said, async move { writing.make(&calendar_id, &pasted).await }, |_| {}));
+}
+
+/// Ctrl+Z: puts the last change back, once the changes on their way are done; one that would mail invitees again
+/// asks first.
+pub fn undo(window: &CalendarWindow) {
+    let window = window.clone();
+    queued(move || undo_last(&window));
+}
+
+fn undo_last(window: &CalendarWindow) {
+    let Some(last) = window.undo_stack().borrow_mut().pop() else {
+        window.toast("Nothing to undo");
+        next();
+        return;
+    };
+    let invitees = last.undo.invitees();
+    let asked = (invitees > 0).then(|| Question {
+        heading: format!("Send Update to {}?", if invitees == 1 { "1 Invitee".to_owned() } else { format!("{invitees} Invitees") }),
+        body: "Undoing the change sends those invited the event as it was, by mail.".to_owned(),
+        answers: vec![(Occurrences::All, "Undo and Send".to_owned())],
+    });
+    let this = window.clone();
+    ask(window, asked, move |which| {
+        if which.is_none() {
+            this.undo_stack().borrow_mut().push(last);
+            next();
+            return;
+        }
+        let Undoable { account, what, undo } = last;
+        let window = this.clone();
+        tasks::run(async move { account.undo(&undo).await }, move |done| {
+            match done {
+                Ok(()) => window.toast(&format!("Undid {what}")),
+                Err(problem) => window.toast(&format!("Proton did not take the undo: {problem}")),
+            }
+            window.read();
+            next();
+        });
+    });
+}
+
+/// How the keys move an event.
+#[derive(Clone, Copy)]
+pub enum Nudge {
+    Minutes(i64),
+    Days(i64),
+}
+
+/// A move by the keys waiting to go, so a burst of presses is one change to Proton.
+struct Nudging {
+    key: String,
+    item: Item,
+    when: Times,
+    timer: Option<glib::SourceId>,
+}
+
+thread_local! {
+    static NUDGING: RefCell<Option<Nudging>> = const { RefCell::new(None) };
+}
+
+/// How long the keys may rest before their moves go to Proton as one change.
+const NUDGE_REST: Duration = Duration::from_millis(700);
+
+/// Alt+Shift+arrows: moves `item`'s event 15 minutes or a day, shown at once where it goes and said by the screen
+/// reader; the presses of a burst go to Proton as one change once the keys rest.
+pub fn nudge(window: &CalendarWindow, item: &Item, by: Nudge) {
+    if let Err(why) = editable(item) {
+        window.toast(why);
+        return;
+    }
+    let zone = window.zone_of();
+    let key = item.key();
+    let previous = NUDGING.with(|nudging| nudging.borrow_mut().take());
+    let from = match previous {
+        Some(mut waiting) if waiting.key == key => {
+            if let Some(timer) = waiting.timer.take() {
+                timer.remove();
+            }
+            waiting.when
+        }
+        Some(other) => {
+            commit(window, other);
+            item.occurrence.occurrence.when.clone()
+        }
+        None => item.occurrence.occurrence.when.clone(),
+    };
+    let moved = match by {
+        Nudge::Minutes(minutes) => editing::by_minutes(&from, minutes, &zone),
+        Nudge::Days(days) => editing::by_days(&from, days, &zone),
+    };
+    let Ok(when) = moved else { return };
+    super::drag::show_ghost(window, item, &when);
+    let words = format!("{}, {}", day_and_time(&when, &zone), when_text(&when, &zone));
+    window.window().upcast_ref::<gtk::Widget>().announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+    let this = window.clone();
+    let timer = glib::timeout_add_local_once(NUDGE_REST, move || {
+        if let Some(mut waiting) = NUDGING.with(|nudging| nudging.borrow_mut().take()) {
+            waiting.timer = None;
+            commit(&this, waiting);
+        }
+    });
+    NUDGING.with(|nudging| nudging.replace(Some(Nudging { key, item: item.clone(), when, timer: Some(timer) })));
+}
+
+fn commit(window: &CalendarWindow, waiting: Nudging) {
+    if let Some(timer) = waiting.timer {
+        timer.remove();
+    }
+    super::drag::clear_ghost(window);
+    if waiting.when != waiting.item.occurrence.occurrence.when {
+        retime(window, &waiting.item, waiting.when, false);
+    }
+}
+
+/// The keys on a grid with the focus: the arrows choose an empty time (Up and Down half an hour, Left and Right a
+/// day; in Month a day or a week), Shift+Up and Shift+Down make it shorter or longer by 15 minutes, Return makes an
+/// event over it.
+pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+    if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
+        return glib::Propagation::Proceed;
+    }
+    let zone = window.zone_of();
+    let period = window.period();
+    let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+    let month = kind == AreaKind::Month;
+    let (start, end) = window.slot().get().filter(|(start, _)| period.contains(editing::civil(*start).date())).unwrap_or_else(|| {
+        let day = if period.contains(today(&zone)) { today(&zone) } else { period.first };
+        if month { (start_of(day), start_of(day)) } else { editing::hour_at(start_of(day) + 9 * 60) }
+    });
+    let length = end - start;
+    let moved = match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => {
+            let when = if month {
+                let day = editing::civil(start).date();
+                Ok(Times::AllDay { first: day, last: day })
+            } else {
+                editing::timed(start, end, &zone)
+            };
+            if let Ok(when) = when {
+                new_event(window, when);
+            }
+            return glib::Propagation::Stop;
+        }
+        gdk::Key::Up if shift && !month => (start, (end - editing::SNAP).max(start + editing::SNAP)),
+        gdk::Key::Down if shift && !month => (start, (end + editing::SNAP).min(start_of(editing::civil(start).date()) + MINUTES_PER_DAY)),
+        gdk::Key::Up if month => (start - 7 * MINUTES_PER_DAY, end - 7 * MINUTES_PER_DAY),
+        gdk::Key::Down if month => (start + 7 * MINUTES_PER_DAY, end + 7 * MINUTES_PER_DAY),
+        gdk::Key::Up => {
+            let day = start_of(editing::civil(start).date());
+            let new_start = (start - 30).max(day);
+            (new_start, new_start + length)
+        }
+        gdk::Key::Down => {
+            let day = start_of(editing::civil(start).date());
+            let new_start = (start + 30).min(day + MINUTES_PER_DAY - length.max(editing::SNAP));
+            (new_start, new_start + length)
+        }
+        gdk::Key::Left => (start - MINUTES_PER_DAY, end - MINUTES_PER_DAY),
+        gdk::Key::Right => (start + MINUTES_PER_DAY, end + MINUTES_PER_DAY),
+        _ => return glib::Propagation::Proceed,
+    };
+    window.set_slot(Some(moved));
+    let date = editing::civil(moved.0).date();
+    if !period.contains(date) {
+        window.go_to_date(date);
+    } else if let Some(view) = window.shown_view().as_ref() {
+        view.reveal(moved.0, moved.1);
+    }
+    let words = if month {
+        date.strftime("%A %-d %B").to_string()
+    } else {
+        let (from, to) = (editing::civil(moved.0), editing::civil(moved.1));
+        format!("{}, {} to {}", date.strftime("%A %-d %B"), super::views::clock(from.time()), super::views::clock(to.time()))
+    };
+    window.window().upcast_ref::<gtk::Widget>().announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+    glib::Propagation::Stop
+}

@@ -163,6 +163,15 @@ Facts and their sources are in section 12; anything not read there is marked unv
 - **On GNOME** the grid is custom drawing with a `GtkGestureDrag`, not a system drag, inside the window; a drag
   that leaves the window becomes a `GtkDragSource` drag carrying the event (to a composer, Files). **On the Mac** an
   `NSView` with `NSDraggingSource` once it leaves the grid, the same.
+- **Built on GNOME (2026-12-27):** one `GtkGestureDrag` on the view's lasting holder, in the capture phase, which
+  takes a press on an event that can be changed or on empty ground and leaves the rest (a day's number, "3 more", an
+  event that cannot be changed, whose click opens its popover); a press that does not move is a click. Across empty
+  time, an event moved (across days and times, onto the all-day row and back, in Month to another day), its bottom
+  edge, Ctrl as it drops to copy, the ghost with its time, the hours scrolling near their edge, springing after a
+  second at the grid's side, over ‹ › and over a mini-month day, Escape cancelling, a repeating event's question and
+  the invitees' after the drop, and Undo. The times are the core's (`cera_calendar::editing`). Not yet: onto another
+  calendar or account, out of the window, the top edge, springing over the view control, and the drag image's line
+  naming the calendar.
 - **Copy on GNOME is Ctrl, not Alt** as DESIGN.md has it: Files and the compositors copy with Ctrl, Mutter gives
   Alt to Ask, and Alt with a drag moves the window on several desktops (Xfce; Plasma before 6; GNOME when its
   window modifier is set to Alt).
@@ -339,8 +348,8 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
-| Calendar spring-loading over the views, ‹ ›, mini month, edges | Designed | Designed | |
-| Calendar copy-drag | Designed | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac |
+| Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month; the view control and the Mac later |
+| Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
 | Drag out written only when asked; staging | Designed | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac |
 | Expiring messages kept from drag out | Designed | Designed | |

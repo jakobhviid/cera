@@ -68,7 +68,11 @@ usage:
                                 a thread's messages, oldest first
   cera-dev reply <account> <message> <body>
                                 reply to a message's sender, in its thread
-  cera-dev calendars <account>  the account's calendars
+  cera-dev calendars <account>  the account's calendars, each with whether Proton shows it and whether it can be written
+  cera-dev calendar-settings <account> [week-numbers on|off]
+                                the account's calendar settings at Proton Cera follows, or change Show Week Numbers
+  cera-dev show-calendar <account> <calendar> on|off
+                                show or hide a calendar at Proton (its Display, as the web calendar's check writes it)
   cera-dev create-calendar <account> [<name> <colour>]
                                 makes a calendar (#rrggbb), or without a name the account's first
                                 one as Proton's web calendar makes it; prints its ID
@@ -217,6 +221,11 @@ fn main() -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["calendars", account] => run(calendars(account)),
+        ["calendar-settings", account] => run(calendar_settings(account, None)),
+        ["calendar-settings", account, "week-numbers", "on"] => run(calendar_settings(account, Some(true))),
+        ["calendar-settings", account, "week-numbers", "off"] => run(calendar_settings(account, Some(false))),
+        ["show-calendar", account, calendar, "on"] => run(show_calendar(account, calendar, true)),
+        ["show-calendar", account, calendar, "off"] => run(show_calendar(account, calendar, false)),
         ["create-calendar", account] => run(create_calendar(account, None)),
         ["create-calendar", account, name, colour] => run(create_calendar(account, Some((name, colour)))),
         ["week", account] => run(week(account, None)),
@@ -850,9 +859,30 @@ async fn calendars(which: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
     for calendar in account.calendars().await.map_err(|error| error.to_string())? {
-        println!("{}  {}  {}", calendar.id, calendar.color, calendar.name);
+        let shown = if calendar.shown_at_proton { "shown" } else { "hidden" };
+        let writable = if calendar.writable { "writable" } else { "read-only" };
+        println!("{}  {}  {}  ({shown} at Proton, {writable})", calendar.id, calendar.color, calendar.name);
     }
     Ok(())
+}
+
+async fn calendar_settings(which: &str, week_numbers: Option<bool>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    if let Some(on) = week_numbers {
+        account.set_week_numbers(on).await.map_err(|error| error.to_string())?;
+    }
+    let settings = account.calendar_settings().await.map_err(|error| error.to_string())?;
+    println!("week-numbers: {}", if settings.week_numbers { "on" } else { "off" });
+    println!("default-calendar: {}", settings.default_calendar.as_deref().unwrap_or("(none)"));
+    Ok(())
+}
+
+async fn show_calendar(which: &str, calendar: &str, shown: bool) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.set_calendar_shown(calendar, shown).await.map_err(|error| error.to_string())?;
+    calendars(which).await
 }
 
 async fn week(which: &str, range: Option<(&str, &str)>) -> Result<(), String> {
@@ -1392,6 +1422,7 @@ fn parse_proton_setting(name: &str, value: &str) -> Option<cera_core::settings::
         "embedded-images" => ProtonSetting::EmbeddedImages(on?),
         "block-trackers" => ProtonSetting::BlockTrackers(on?),
         "usage-diagnostics" => ProtonSetting::UsageDiagnostics(on?),
+        "week-numbers" => ProtonSetting::WeekNumbers(on?),
         "undo-send" => ProtonSetting::UndoSendSeconds(value.parse().ok()?),
         _ => return None,
     })
@@ -1417,6 +1448,7 @@ async fn mail_settings(which: &str, change: Option<cera_core::settings::ProtonSe
     println!("embedded-images: {}", said(settings.embedded_images));
     println!("block-trackers: {}", said(settings.block_trackers));
     println!("usage-diagnostics: {}", said(settings.usage_diagnostics));
+    println!("week-numbers: {}", settings.week_numbers.map_or("unread", said));
     Ok(())
 }
 

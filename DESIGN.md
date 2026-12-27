@@ -33,7 +33,10 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
    things without leaving.
 4. **Proton's words for Proton's features.** Labels, folders, Snooze, Schedule Send, Almost All Mail, booking pages,
    Categories, as Proton names them. A setting Proton keeps is read from and written to Proton and says so ("Saved
-   in your Proton account, the same on every device"); Cera keeps none of its own copy.
+   in your Proton account, the same on every device"); Cera keeps none of its own copy. One departure, the
+   maintainer's (2026-12-27): which calendars the Calendar window shows is kept on this computer, a calendar not yet
+   chosen following Proton's, with "Show and Hide Calendars on Every Device" to keep them in step with Proton instead
+   ("The Calendar window").
 5. **Better than the web app where a desktop can be:** accounts merged, windows side by side, drag and drop with the
    file manager and between the windows, the keyboard for everything, notifications that withdraw themselves,
    reminders with no window open, the desktop's search. Never a feature that makes Cera a second store or decides
@@ -691,7 +694,7 @@ dragging mail in.
   now-line in the accent colour. Invitations as a sidebar row under the mini month.
 - **On the Mac:** Calendar.app's toolbar (segmented control, ‹ Today ›, search field); Invitations as a toolbar button
   (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
-- **Built on GNOME (2026-12-27), reading only:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
+- **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
   open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them ("Week 4,
   January 2027", "Monday 25 January 2027"), Day, Week and Month as the toggle group in the centre; at most 1000sp the
@@ -699,13 +702,18 @@ dragging mail in.
   Week's and Month's place (the month's days with events, and today), Day staying. Year waits, as above. A week has 7
   days from the person's week start (Proton's setting, else the locale's); 5 days come with Days per Week. The mini
   month's day goes to that day in the view shown, as Calendar.app's and GNOME Calendar's do, and its arrows move it
-  alone; a day's head in Week, a day's number in Month and "3 more" open that day in Day. The calendars' checks are
-  kept on this computer, a calendar not yet chosen showing as Proton's web calendar shows it (decided by the
-  coordinator's agent, 2026-12-27, for the maintainer to confirm: Proton keeps a `Display` per calendar, which the web
-  calendar's own checks write). Times in the desktop's clock format and the system's zone. An event is its calendar's
+  alone; a day's head in Week, a day's number in Month and "3 more" open that day in Day. **Which calendars show
+  (maintainer, 2026-12-27):** the checks are kept on this computer, a calendar not yet chosen showing as Proton's web
+  calendar shows it (Proton's `Display`, which the web calendar's own checks write), so hiding one here leaves the
+  person's other devices as they were, as Calendar.app's checks do; Preferences, Calendar has the opposite as an
+  option, **Show and Hide Calendars on Every Device** (off), which when on reads the checks from Proton's `Display`
+  and writes each show and hide there, only a calendar Proton shows otherwise costing a request. **Week numbers**
+  follow Proton's Show Week Numbers (its calendar settings' `DisplayWeekNumber`, whatever Proton has; on where any
+  open account has it on): a column before the mini month's days, a narrow column at the start of each week in
+  Month, and "Week 5" in Week's title, each the ISO week of the row's Monday as the web calendar numbers it; off, none
+  of them. Times in the desktop's clock format and the system's zone. An event is its calendar's
   light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
-  one hidden, one waiting offline with a clock. The popover reads only; its editing comes with making and changing
-  events. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
+  one hidden, one waiting offline with a clock. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
   is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
   Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
@@ -736,6 +744,50 @@ dragging mail in.
   Event at its foot; "Attendees" as GNOME Calendar names them.
 - **On the Mac:** the form is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
   Get Info (⌘I); "Invitees" as Calendar.app names them.
+- **Built on GNOME (2026-12-27):** a drag across empty time in Day or Week makes an event of the quarters it
+  touches, its ghost in the default calendar's colour showing its time as it goes ("10:00 to 11:30"); across the
+  all-day row or Month's days an all-day event; a double click on empty time an hour from the quarter clicked, in
+  Month or the all-day row an all-day event; a click chooses that hour (in Month the day), which the arrows move
+  (Up and Down half an hour, Left and Right a day; in Month a day or a week), Shift+Up and Shift+Down shorten or
+  lengthen by 15 minutes, and Return makes an event over (Ctrl+N too). A new event is made at once, titled "New
+  Event", in the default calendar (Proton's default calendar where the person may write to it and it shows, else the
+  first of their own that shows, of the first account with one), and its popover opens with the title selected to
+  be typed over. An event that can be changed drags to move it, across days and times, snapped to quarters, its
+  ghost showing where it goes; onto the all-day row it becomes all day, an all-day one dropped in the hours an hour's
+  event; in Month to another day at its time; its bottom edge (the pointer shows it) changes its end; Ctrl as it drops
+  makes a copy there instead (a single event, no one invited). Held a second at the grid's side, over ‹ › or over a
+  day of the mini month, a drag springs to the next period or that day and goes on; the hours scroll near their edge;
+  Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
+  calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
+  is a click, opening the popover. The popover edits in place: the title, All Day, the start's and end's date (a
+  calendar) and time (typed as people type it: "14:30", "2pm"), the calendar (the account's that can be written), the
+  place and the notes, each saved as one leaves it (Return, or the focus moving on); an event that repeats or has
+  invitees keeps its changes until the popover closes and asks once. Its menu: Edit…, Duplicate, Delete (Delete… for
+  one that repeats). The view behind waits while a popover or the form is open, so the popover stays on its event.
+  The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
+  event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
+  there; only the zones Proton keeps); Repeat (Never, Every Day, Every Week, Every Month, Every Year, and Custom for
+  a rule of its own, kept as it is); Calendar; Notifications (The Calendar's Own, or the event's own reminders, each
+  a choice and Notification or Email, Remove, Add Notification); Attendees read only, saying inviting and removing
+  come later; Notes; Delete Event at the foot; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A change to a repeating
+  event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event, All Future Events (not
+  from its first event) and All Events (one giving it a new rule not for one event); one with invitees "Send Update
+  to 3 Invitees?" (Send) or "Delete and Notify 3 Invitees?"; a repeating one with invitees both in one alert, changing
+  or deleting all its events together, as Proton changes such a series as a whole. A one-off with no invitees asks
+  nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
+  first, so two quick ones never cross), and a toast says it with Undo ("Moved “Lunch”, Friday 5 February, 14:15");
+  Ctrl+Z undoes the last, the window's after a text field's own: an event made is deleted, a change written back, a
+  deleted one made again, an occurrence deleted alone put back; a change to following events, or a series deleted
+  from one of its events on or whole, says it cannot be undone; undoing a change to an event with invitees asks
+  before mailing them again. Copy (Ctrl+C) and Paste (Ctrl+V) make the event again at the empty time chosen, its
+  length kept (in Month at its time that day), else at its own time on the day shown; Duplicate (Ctrl+D) at the same
+  time; Delete deletes the event selected (the grid's key); Alt+Shift+Up and Down move it 15 minutes, Left and Right a
+  day, shown at once with a ghost and said by the screen reader, a burst going to Proton as one change once the keys
+  rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
+  Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
+  (2026-12-27). Left: New Event's one-line field; dragging onto another calendar or account and out of the window;
+  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours; editing
+  invitees (the form shows them); Repeat's Custom…; answering invitations in the popover.
 
 **Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
 Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the
@@ -922,7 +974,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
-| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
+| Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
@@ -939,9 +991,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account open with its address, one
   that must sign in again marked so, and Add Account…; the rest of an account's page, and Sign Out…, later), **Mail**
-  (Reading and Composing) and **Privacy and Security**. General waits for Open at Login, Run in Background and the
-  top bar's icon (the tray's work), Calendar and Notifications for their window and posting, Appearance for App
-  Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Show Newest
+  (Reading and Composing), **Calendar** (View: Show Week Numbers, Proton's; Calendars: Show and Hide Calendars on
+  Every Device, Cera's own, off; the rest of the Calendar group later) and **Privacy and Security**. General waits for
+  Open at Login, Run in Background and the top bar's icon (the tray's work), Notifications for posting, Appearance for
+  App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
   To, Move to… and Label As… list their rows as on the first run). A change shows at once: the conversation shown
@@ -950,7 +1003,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   opens and written to Proton as it changes, Proton's answer kept: Group Messages into Conversations and Show Sender
   Images (Reading), Undo Send (Off, 5, 10 or 20 seconds), Sign Messages to Outside Recipients, Attach Public Key
   and Format for New Messages (Rich Text, Plain Text; Proton's draft type) (Composing), Load Remote Content, Load Embedded Images and Block Email Trackers (Privacy and Security, Messages),
-  and Collect Usage Diagnostics (Privacy and Security, Proton). With one account a row says "Saved in your Proton
+  Collect Usage Diagnostics (Privacy and Security, Proton) and Show Week Numbers (Calendar, View; the Calendar window
+  follows a change at once). With one account a row says "Saved in your Proton
   account, the same on every device"; with two or more it opens to one row per account, named by the account's
   label, its second line saying each account's value ("On for every account", "On for Work, off for Private"), so
   none speaks as if there were one account (decided by the coordinator's agent, 2026-12-27, for the maintainer to

@@ -1,0 +1,22 @@
+{
+  "CalendarUserSettings": {
+    "AutoAddConferenceLink": {
+      "DisplayNotification": "number",
+      "Provider": "number"
+    },
+    "AutoDetectPrimaryTimezone": "number",
+    "AutoImportInvite": "number",
+    "DefaultCalendarID": "string",
+    "DisplaySecondaryTimezone": "number",
+    "DisplayWeekNumber": "number",
+    "InviteLocale": "null",
+    "PrimaryTimezone": "string",
+    "SecondaryTimezone": "null",
+    "ShareBusySchedule": "number",
+    "ShowCancelled": "number",
+    "ShowDeclined": "number",
+    "ViewPreference": "number",
+    "WeekLength": "number"
+  },
+  "Code": "number"
+}

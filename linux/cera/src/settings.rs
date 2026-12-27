@@ -39,4 +39,9 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     if let Some(mail) = crate::application::mail() {
         mail.settings_changed(&before, &after);
     }
+    if before.calendars_on_every_device != after.calendars_on_every_device
+        && let Some(calendar) = crate::calendar::open_window()
+    {
+        calendar.relist();
+    }
 }

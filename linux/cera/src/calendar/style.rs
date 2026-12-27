@@ -73,4 +73,9 @@ pub const STYLE: &str = "
 .cera-dot { min-width: 10px; min-height: 10px; border-radius: 999px; }
 .cera-agenda-day { font-weight: bold; padding: 12px 12px 4px 12px; }
 .cera-agenda-day.today { color: @accent_color; }
+.cera-event.cera-dragging { opacity: 0.4; }
+.cera-ghost { padding: 2px 6px; box-shadow: 0 2px 6px alpha(black, 0.25); font-size: 0.9em; }
+.cera-week-number { font-size: 0.75em; padding-top: 2px; }
+.cera-popover-title { font-size: 1.25em; font-weight: bold; }
+.cera-time-entry { min-width: 0; }
 ";

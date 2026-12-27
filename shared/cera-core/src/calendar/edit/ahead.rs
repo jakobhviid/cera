@@ -303,6 +303,12 @@ impl OpenAccount {
         Ok(waiting)
     }
 
+    /// The ID an event goes by now: for one made under an ID of Cera's own, Proton's once Proton made it (a window
+    /// holding the ID a change gave finds the event under it); any other as it is.
+    pub async fn event_id_now(&self, calendar_id: &str, event_id: &str) -> Result<String, MailError> {
+        self.resolved(calendar_id, event_id).await
+    }
+
     pub async fn refused_calendar_changes(&self) -> Result<Vec<RefusedChange>, MailError> {
         let kept = store::take_refusals(&mut self.context().user_stash().connection()).await?;
         Ok(kept.into_iter().filter_map(|refusal| serde_json::from_value(refusal).ok()).collect())

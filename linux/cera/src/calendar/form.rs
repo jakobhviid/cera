@@ -1,0 +1,591 @@
+//! The full form (DESIGN.md, "Making and changing events": Edit…, Ctrl+E), GNOME Calendar's `AdwDialog` editor:
+//! title and place; All Day, Starts and Ends, the time zone where the event's differs from this computer's (or the
+//! person asks); Repeat in Proton's choices, a rule of its own kept as Custom; the calendar, among the account's that
+//! can be written; notifications, the calendar's own or the event's (each "10 minutes before", by notification or
+//! email); the attendees, read only in this part; notes; Delete Event at its foot. Save (Ctrl+S, Ctrl+Return) makes
+//! the change through the core, asking first as any change does; Escape or Cancel leaves the event as it was.
+//!
+//! The times are edited with [`WhenEditor`], which the popover uses too: dates from a calendar, times typed as people
+//! type them (`cera_calendar::editing::parse_clock`), shown in a zone, each end keeping its own.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use cera_calendar::editing::{self, ALL_DAY_REMINDERS, Repeat, TIMED_REMINDERS, parse_clock, reminder_words};
+use cera_calendar::recurrence::When as Times;
+use cera_core::calendar::{EventFields, Reminder};
+use gtk::glib;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+
+use super::views::{clock, title_of};
+use super::{CalendarWindow, Item, edit};
+use crate::tasks;
+
+type Changed = Rc<RefCell<Option<Rc<dyn Fn(&Times)>>>>;
+
+/// An event's times as a person edits them: All Day, the start's and end's date and time, shown in a zone.
+#[derive(Clone)]
+pub struct WhenEditor {
+    pub all_day: gtk::Switch,
+    pub start_date: gtk::MenuButton,
+    pub start_time: gtk::Entry,
+    pub end_date: gtk::MenuButton,
+    pub end_time: gtk::Entry,
+    when: Rc<RefCell<Times>>,
+    zone: Rc<RefCell<TimeZone>>,
+    changed: Changed,
+    quiet: Rc<Cell<bool>>,
+}
+
+/// A date's button: its day, and a calendar to choose another.
+fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
+    let calendar = gtk::Calendar::new();
+    let popover = gtk::Popover::builder().child(&calendar).build();
+    let button = gtk::MenuButton::builder().popover(&popover).valign(gtk::Align::Center).build();
+    let popped = popover.clone();
+    calendar.connect_day_selected(move |calendar| {
+        let date = calendar.date();
+        let (year, month, day) = (date.year(), date.month(), date.day_of_month());
+        if let Ok(date) = jiff::civil::Date::new(i16::try_from(year).unwrap_or(2000), i8::try_from(month).unwrap_or(1), i8::try_from(day).unwrap_or(1)) {
+            popped.popdown();
+            on_day(date);
+        }
+    });
+    button
+}
+
+fn show_date(button: &gtk::MenuButton, date: Date) {
+    button.set_label(&date.strftime("%a %-d %b %Y").to_string());
+    button.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B %Y").to_string())]);
+    if let Some(calendar) = button.popover().and_then(|popover| popover.child()).and_downcast::<gtk::Calendar>()
+        && let Ok(day) = glib::DateTime::from_local(i32::from(date.year()), i32::from(date.month()), i32::from(date.day()), 12, 0, 0.0)
+    {
+        calendar.select_day(&day);
+    }
+}
+
+fn time_entry(spoken: &str) -> gtk::Entry {
+    let entry = gtk::Entry::builder().width_chars(7).max_width_chars(8).valign(gtk::Align::Center).css_classes(["cera-time-entry"]).build();
+    entry.update_property(&[gtk::accessible::Property::Label(spoken)]);
+    entry
+}
+
+impl WhenEditor {
+    /// An editor of `when`, shown in `zone`.
+    pub fn new(when: &Times, zone: &TimeZone) -> Self {
+        let editor = Self {
+            all_day: gtk::Switch::builder().valign(gtk::Align::Center).build(),
+            start_date: gtk::MenuButton::new(),
+            start_time: time_entry("Start time"),
+            end_date: gtk::MenuButton::new(),
+            end_time: time_entry("End time"),
+            when: Rc::new(RefCell::new(when.clone())),
+            zone: Rc::new(RefCell::new(zone.clone())),
+            changed: Rc::default(),
+            quiet: Rc::new(Cell::new(false)),
+        };
+        let editor = Self {
+            start_date: {
+                let this = editor.clone();
+                date_button(move |date| this.set_start_date(date))
+            },
+            end_date: {
+                let this = editor.clone();
+                date_button(move |date| this.set_end_date(date))
+            },
+            ..editor
+        };
+        editor.all_day.update_property(&[gtk::accessible::Property::Label("All Day")]);
+        {
+            let this = editor.clone();
+            editor.all_day.connect_active_notify(move |switch| this.set_all_day(switch.is_active()));
+        }
+        for (entry, start) in [(&editor.start_time, true), (&editor.end_time, false)] {
+            let this = editor.clone();
+            entry.connect_activate(move |entry| this.typed(entry, start));
+            let focus = gtk::EventControllerFocus::new();
+            let (this, typed) = (editor.clone(), entry.clone());
+            focus.connect_leave(move |_| this.typed(&typed, start));
+            entry.add_controller(focus);
+        }
+        editor.show();
+        editor
+    }
+
+    /// What is called with the times each time they change.
+    pub fn on_changed(&self, changed: impl Fn(&Times) + 'static) {
+        self.changed.replace(Some(Rc::new(changed)));
+    }
+
+    pub fn when(&self) -> Times {
+        self.when.borrow().clone()
+    }
+
+    pub fn zone(&self) -> TimeZone {
+        self.zone.borrow().clone()
+    }
+
+    /// Shows the times in `zone`, the same on the clock there (Time Zone in the form: "10:00 in Tokyo").
+    pub fn set_zone(&self, zone: &TimeZone) {
+        let moved = match &*self.when.borrow() {
+            Times::Timed { start, end } => {
+                let old = self.zone();
+                let again = |at: &jiff::Zoned| at.with_time_zone(old.clone()).datetime().to_zoned(zone.clone());
+                match (again(start), again(end)) {
+                    (Ok(start), Ok(end)) => Some(Times::Timed { start, end }),
+                    _ => None,
+                }
+            }
+            Times::AllDay { .. } => None,
+        };
+        self.zone.replace(zone.clone());
+        if let Some(moved) = moved {
+            self.set(moved);
+        } else {
+            self.show();
+        }
+    }
+
+    fn set(&self, when: Times) {
+        let same = self.when() == when;
+        self.when.replace(when);
+        self.show();
+        if !same {
+            let changed = self.changed.borrow().clone();
+            if let Some(changed) = changed {
+                changed(&self.when());
+            }
+        }
+    }
+
+    fn show(&self) {
+        self.quiet.set(true);
+        let zone = self.zone();
+        // Read first: setting the widgets calls back (a calendar's day chosen), which reads the times again.
+        let when = self.when();
+        match &when {
+            Times::AllDay { first, last } => {
+                self.all_day.set_active(true);
+                show_date(&self.start_date, *first);
+                show_date(&self.end_date, *last);
+                self.start_time.set_visible(false);
+                self.end_time.set_visible(false);
+            }
+            Times::Timed { start, end } => {
+                self.all_day.set_active(false);
+                let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
+                show_date(&self.start_date, start.date());
+                show_date(&self.end_date, end.date());
+                self.start_time.set_text(&clock(start.time()));
+                self.end_time.set_text(&clock(end.time()));
+                self.start_time.set_visible(true);
+                self.end_time.set_visible(true);
+                self.start_time.remove_css_class("error");
+                self.end_time.remove_css_class("error");
+            }
+        }
+        self.quiet.set(false);
+    }
+
+    fn set_all_day(&self, on: bool) {
+        if self.quiet.get() {
+            return;
+        }
+        let zone = self.zone();
+        let now = self.when();
+        let changed = match (&now, on) {
+            (Times::Timed { start, end }, true) => {
+                let (first, last) = (start.with_time_zone(zone.clone()).date(), end.with_time_zone(zone.clone()).date());
+                // An event to midnight ends the day before.
+                let last = if end.with_time_zone(zone.clone()).time() == jiff::civil::Time::midnight() && last > first { last.yesterday().unwrap_or(last) } else { last };
+                Some(Times::AllDay { first, last: last.max(first) })
+            }
+            (Times::AllDay { first, .. }, false) => {
+                let start = cera_calendar::view::start_of(*first) + 9 * 60;
+                editing::timed(start, start + editing::DEFAULT_LENGTH, &zone).ok()
+            }
+            _ => None,
+        };
+        if let Some(changed) = changed {
+            self.set(changed);
+        }
+    }
+
+    fn set_start_date(&self, date: Date) {
+        if self.quiet.get() {
+            return;
+        }
+        let zone = self.zone();
+        let when = self.when();
+        let moved = match &when {
+            Times::AllDay { first, .. } => editing::by_days(&when, i64::from((date - *first).get_days()), &zone),
+            Times::Timed { start, .. } => editing::by_days(&when, i64::from((date - start.with_time_zone(zone.clone()).date()).get_days()), &zone),
+        };
+        if let Ok(moved) = moved {
+            self.set(moved);
+        }
+    }
+
+    fn set_end_date(&self, date: Date) {
+        if self.quiet.get() {
+            return;
+        }
+        let zone = self.zone();
+        let when = self.when();
+        let changed = match &when {
+            Times::AllDay { first, .. } => Ok(Times::AllDay { first: *first, last: date.max(*first) }),
+            Times::Timed { end, .. } => {
+                let time = end.with_time_zone(zone.clone()).time();
+                editing::ending_at(&when, cera_calendar::view::minutes_of(date.to_datetime(time)), &zone)
+            }
+        };
+        if let Ok(changed) = changed {
+            self.set(changed);
+        }
+    }
+
+    /// A time typed in the start's or end's field: the start moves the event, the end changes its length. One that
+    /// cannot be read is marked and put back.
+    fn typed(&self, entry: &gtk::Entry, start: bool) {
+        if self.quiet.get() || !WidgetExt::is_visible(entry) {
+            return;
+        }
+        let zone = self.zone();
+        let when = self.when();
+        let Times::Timed { start: from, end: to } = &when else { return };
+        let Some(time) = parse_clock(&entry.text()) else {
+            entry.add_css_class("error");
+            let this = self.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || this.show());
+            return;
+        };
+        let at = if start { from } else { to }.with_time_zone(zone.clone());
+        let minutes = cera_calendar::view::minutes_of(at.date().to_datetime(time));
+        let changed = if start { editing::starting_at(&when, minutes, &zone) } else { editing::ending_at(&when, minutes, &zone) };
+        match changed {
+            Ok(changed) => self.set(changed),
+            Err(_) => self.show(),
+        }
+    }
+}
+
+/// The zones a form offers: those Proton keeps (`cera_calendar::zones`), by name.
+fn zones() -> Vec<String> {
+    let mut names: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name.contains('/') && !name.starts_with("Etc/") && cera_calendar::zones::proton_zone(name) == name)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// A row of a reminder in the form: its choice and kind, and Remove.
+struct ReminderRow {
+    row: adw::ActionRow,
+    choice: gtk::DropDown,
+    kind: gtk::DropDown,
+    choices: Vec<i64>,
+}
+
+impl ReminderRow {
+    fn new(reminder: Reminder, all_day: bool) -> Self {
+        let mut choices: Vec<i64> = if all_day { ALL_DAY_REMINDERS.to_vec() } else { TIMED_REMINDERS.to_vec() };
+        if !choices.contains(&reminder.minutes_before) {
+            choices.push(reminder.minutes_before);
+            choices.sort_unstable();
+        }
+        let words: Vec<String> = choices.iter().map(|minutes| reminder_words(*minutes, all_day, clock)).collect();
+        let choice = gtk::DropDown::from_strings(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        choice.set_valign(gtk::Align::Center);
+        choice.set_selected(choices.iter().position(|minutes| *minutes == reminder.minutes_before).unwrap_or(0) as u32);
+        let kind = gtk::DropDown::from_strings(&["Notification", "Email"]);
+        kind.set_valign(gtk::Align::Center);
+        kind.set_selected(u32::from(reminder.by_email));
+        let row = adw::ActionRow::builder().title("Reminder").build();
+        row.add_suffix(&choice);
+        row.add_suffix(&kind);
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Remove").build();
+        remove.update_property(&[gtk::accessible::Property::Label("Remove Reminder")]);
+        {
+            let row = row.clone();
+            remove.connect_clicked(move |_| {
+                row.set_widget_name("removed");
+                row.set_visible(false);
+            });
+        }
+        row.add_suffix(&remove);
+        Self { row, choice, kind, choices }
+    }
+
+    fn reminder(&self) -> Reminder {
+        Reminder {
+            minutes_before: self.choices.get(self.choice.selected() as usize).copied().unwrap_or(0),
+            by_email: self.kind.selected() == 1,
+        }
+    }
+}
+
+/// Opens the form for `item`'s event, read first; one that cannot be changed is said so instead.
+pub fn show(window: &CalendarWindow, item: &Item) {
+    if let Err(why) = edit::editable(item) {
+        window.toast(why);
+        return;
+    }
+    let Some(open) = edit::account(window, &item.user_id) else { return };
+    let target = edit::target(item);
+    let (window, item) = (window.clone(), item.clone());
+    tasks::run(async move { open.read_target(&target).await }, move |read| match read {
+        Ok(fields) => build(&window, &item, fields),
+        Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
+    });
+}
+
+fn build(window: &CalendarWindow, item: &Item, fields: EventFields) {
+    let original = fields.clone();
+    let times: Times = fields.when.clone().into();
+    let person = window.zone_of();
+    let own = match &times {
+        Times::Timed { start, .. } => start.time_zone().clone(),
+        Times::AllDay { .. } => person.clone(),
+    };
+    let differs = own.iana_name().is_some() && !super::views::same_zone(&own, &person);
+    let editor = WhenEditor::new(&times, if differs { &own } else { &person });
+
+    let page = adw::PreferencesPage::new();
+    let words = adw::PreferencesGroup::new();
+    let title = adw::EntryRow::builder().title("Title").text(&fields.title).build();
+    let place = adw::EntryRow::builder().title("Place").text(&fields.location).build();
+    words.add(&title);
+    words.add(&place);
+    page.add(&words);
+
+    let when = adw::PreferencesGroup::new();
+    let all_day = adw::ActionRow::builder().title("All Day").activatable_widget(&editor.all_day).build();
+    all_day.add_suffix(&editor.all_day);
+    let starts = adw::ActionRow::builder().title("Starts").build();
+    starts.add_suffix(&editor.start_date);
+    starts.add_suffix(&editor.start_time);
+    let ends = adw::ActionRow::builder().title("Ends").build();
+    ends.add_suffix(&editor.end_date);
+    ends.add_suffix(&editor.end_time);
+    when.add(&all_day);
+    when.add(&starts);
+    when.add(&ends);
+    // The time zone, where the event's differs from this computer's or the person asks for it.
+    let names = zones();
+    let zone_names = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let zone_row = adw::ComboRow::builder().title("Time Zone").model(&zone_names).enable_search(true).build();
+    zone_row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
+    let current_zone = editor.zone().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_default();
+    if let Some(at) = names.iter().position(|name| *name == current_zone) {
+        zone_row.set_selected(at as u32);
+    }
+    {
+        let (editor, names) = (editor.clone(), names.clone());
+        zone_row.connect_selected_notify(move |row| {
+            if let Some(zone) = names.get(row.selected() as usize).and_then(|name| TimeZone::get(name).ok()) {
+                editor.set_zone(&zone);
+            }
+        });
+    }
+    let ask_zone = adw::ButtonRow::builder().title("Set Time Zone…").build();
+    zone_row.set_visible(differs);
+    ask_zone.set_visible(!differs && matches!(times, Times::Timed { .. }));
+    {
+        let (zone_row, button) = (zone_row.clone(), ask_zone.clone());
+        ask_zone.connect_activated(move |_| {
+            button.set_visible(false);
+            zone_row.set_visible(true);
+            zone_row.grab_focus();
+        });
+    }
+    when.add(&zone_row);
+    when.add(&ask_zone);
+    page.add(&when);
+
+    // Repeat, and the calendar.
+    let more = adw::PreferencesGroup::new();
+    let mut repeats: Vec<Repeat> = Repeat::CHOICES.to_vec();
+    let now = Repeat::of(fields.repeat.as_deref());
+    if let Repeat::Custom(_) = now {
+        repeats.push(now.clone());
+    }
+    let repeat_words: Vec<&str> = repeats.iter().map(Repeat::title).collect();
+    let repeat = adw::ComboRow::builder().title("Repeat").model(&gtk::StringList::new(&repeat_words)).build();
+    repeat.set_selected(repeats.iter().position(|choice| *choice == now).unwrap_or(0) as u32);
+    more.add(&repeat);
+    let calendars: Vec<(String, String)> = window
+        .accounts()
+        .into_iter()
+        .filter(|calendars| calendars.account.user_id == item.user_id)
+        .flat_map(|calendars| calendars.calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)))
+        .collect();
+    let calendar_words: Vec<&str> = calendars.iter().map(|(_, name)| name.as_str()).collect();
+    let calendar = adw::ComboRow::builder().title("Calendar").model(&gtk::StringList::new(&calendar_words)).build();
+    calendar.set_tooltip_text(Some("The account's calendars: Proton cannot move an event to another account"));
+    calendar.set_selected(calendars.iter().position(|(id, _)| *id == item.calendar.id).unwrap_or(0) as u32);
+    more.add(&calendar);
+    page.add(&more);
+
+    // Notifications.
+    let notifications = adw::PreferencesGroup::builder().title("Notifications").build();
+    let defaults = adw::SwitchRow::builder().title("The Calendar's Own").subtitle("The notifications the calendar gives its events").active(fields.reminders.is_none()).build();
+    notifications.add(&defaults);
+    let rows: Rc<RefCell<Vec<ReminderRow>>> = Rc::default();
+    let all_day_now = matches!(times, Times::AllDay { .. });
+    for reminder in fields.reminders.clone().unwrap_or_default() {
+        let row = ReminderRow::new(reminder, all_day_now);
+        notifications.add(&row.row);
+        rows.borrow_mut().push(row);
+    }
+    let add = adw::ButtonRow::builder().title("Add Notification").start_icon_name("list-add-symbolic").build();
+    notifications.add(&add);
+    let refresh = {
+        let (rows, add, defaults) = (Rc::clone(&rows), add.clone(), defaults.clone());
+        Rc::new(move || {
+            let own = !defaults.is_active();
+            add.set_visible(own);
+            for row in rows.borrow().iter().filter(|row| row.row.widget_name() != "removed") {
+                row.row.set_visible(own);
+            }
+        })
+    };
+    refresh();
+    {
+        let refresh = Rc::clone(&refresh);
+        defaults.connect_active_notify(move |_| refresh());
+    }
+    {
+        let (rows, group, add_row, editor) = (Rc::clone(&rows), notifications.clone(), add.clone(), editor.clone());
+        add.connect_activated(move |_| {
+            let all_day = matches!(editor.when(), Times::AllDay { .. });
+            let reminder = Reminder { minutes_before: if all_day { ALL_DAY_REMINDERS[1] } else { 10 }, by_email: false };
+            let row = ReminderRow::new(reminder, all_day);
+            group.remove(&add_row);
+            group.add(&row.row);
+            group.add(&add_row);
+            rows.borrow_mut().push(row);
+        });
+    }
+    page.add(&notifications);
+
+    // The attendees, read only for now.
+    if !fields.attendees.is_empty() {
+        let attendees = adw::PreferencesGroup::builder()
+            .title("Attendees")
+            .description("Each is sent the change by mail. Inviting and removing attendees comes in a later version.")
+            .build();
+        for invitee in &fields.attendees {
+            let answer = match invitee.answer {
+                Some(cera_core::invitations::Answer::Yes) => "Going",
+                Some(cera_core::invitations::Answer::Maybe) => "Maybe",
+                Some(cera_core::invitations::Answer::No) => "Not going",
+                None => "Not answered",
+            };
+            attendees.add(&adw::ActionRow::builder().title(glib::markup_escape_text(&invitee.email)).subtitle(answer).build());
+        }
+        page.add(&attendees);
+    }
+
+    let notes_group = adw::PreferencesGroup::builder().title("Notes").build();
+    let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).top_margin(8).bottom_margin(8).left_margin(8).right_margin(8).build();
+    notes.buffer().set_text(&fields.description);
+    notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
+    let frame = gtk::Frame::builder().child(&notes).height_request(96).css_classes(["view"]).build();
+    notes_group.add(&frame);
+    page.add(&notes_group);
+
+    let foot = adw::PreferencesGroup::new();
+    let delete = adw::ButtonRow::builder().title("Delete Event").css_classes(["destructive-action"]).build();
+    foot.add(&delete);
+    page.add(&foot);
+
+    let cancel = gtk::Button::with_mnemonic("_Cancel");
+    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).tooltip_text("Save (Ctrl+S)").build();
+    let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
+    header.pack_start(&cancel);
+    header.pack_end(&save);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&page));
+    let dialog = adw::Dialog::builder().title(title_of(item)).content_width(520).content_height(720).child(&toolbar).build();
+    window.set_editing(true);
+    {
+        let window = window.clone();
+        dialog.connect_closed(move |_| window.set_editing(false));
+    }
+    {
+        let dialog = dialog.clone();
+        cancel.connect_clicked(move |_| {
+            dialog.close();
+        });
+    }
+    {
+        let (window, item, dialog) = (window.clone(), item.clone(), dialog.clone());
+        delete.connect_activated(move |_| {
+            dialog.close();
+            edit::delete(&window, &item);
+        });
+    }
+    let saving = {
+        let (window, item, dialog, editor, rows) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows));
+        let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
+        Rc::new(move || {
+            let buffer = notes.buffer();
+            let reminders = (!defaults.is_active()).then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
+            let chosen = repeats.get(repeat.selected() as usize).cloned().unwrap_or(Repeat::Never);
+            let changed = EventFields {
+                title: title.text().to_string(),
+                location: place.text().to_string(),
+                description: buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string(),
+                when: editor.when().into(),
+                repeat: chosen.rule(),
+                reminders,
+                attendees: original.attendees.clone(),
+            };
+            let to = calendars.get(calendar.selected() as usize).cloned().filter(|(to, _)| *to != item.calendar.id);
+            dialog.close();
+            if changed == original {
+                if let Some((to, name)) = to {
+                    edit::move_to_calendar(&window, &item, &to, &name);
+                }
+                return;
+            }
+            let new_rule = changed.repeat != original.repeat;
+            let said = format!("Saved “{}”", changed.title.trim());
+            // The calendar after the rest, so the two do not cross on their way to Proton.
+            let (this, moving) = (window.clone(), item.clone());
+            edit::change_then(&window, &item, "Change", said, new_rule, move |fields| *fields = changed, move |done| {
+                if let Some((to, name)) = to {
+                    let mut moved = moving.clone();
+                    moved.occurrence.event_id.clone_from(&done.event_id);
+                    edit::move_to_calendar(&this, &moved, &to, &name);
+                }
+            });
+        })
+    };
+    {
+        let saving = Rc::clone(&saving);
+        save.connect_clicked(move |_| saving());
+    }
+    let keys = gtk::ShortcutController::new();
+    keys.set_scope(gtk::ShortcutScope::Managed);
+    for trigger in ["<Control>s", "<Control>Return"] {
+        let saving = Rc::clone(&saving);
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string(trigger),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                saving();
+                glib::Propagation::Stop
+            })),
+        ));
+    }
+    dialog.add_controller(keys);
+    dialog.set_default_widget(Some(&save));
+    dialog.present(Some(window.window()));
+    title.grab_focus();
+}

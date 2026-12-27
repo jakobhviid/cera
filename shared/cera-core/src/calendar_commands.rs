@@ -9,8 +9,8 @@ use crate::commands::Platform;
 use crate::goto::{Row, RowKind};
 
 /// What the window shows, which the rows are decided over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Context {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Context<'a> {
     pub view: View,
     /// Agenda takes Week's and Month's place (at most 700sp on GNOME).
     pub narrow: bool,
@@ -20,7 +20,16 @@ pub struct Context {
     pub sidebar: bool,
     /// How many calendars are hidden.
     pub hidden: usize,
+    /// The title of the event selected, which the event's commands act on, if it can be changed.
+    pub selected: Option<&'a str>,
+    /// The event selected repeats, so deleting it asks which of its events first.
+    pub selected_repeats: bool,
+    /// The title of the event copied, which Paste makes again.
+    pub copied: Option<&'a str>,
+    /// What Undo puts back ("Move", "New Event").
+    pub undo: Option<&'a str>,
 }
+
 
 /// A command as the table has it.
 pub struct Definition {
@@ -29,7 +38,7 @@ pub struct Definition {
     pub aliases: &'static [&'static str],
     pub linux: &'static [&'static str],
     pub mac: Option<&'static str>,
-    pub title: fn(&Context) -> Option<String>,
+    pub title: fn(&Context<'_>) -> Option<String>,
 }
 
 impl Definition {
@@ -57,8 +66,106 @@ fn plain(title: &str) -> Option<String> {
     Some(title.to_owned())
 }
 
+/// The commands whose keys are the grid's, after a text field's own (Ctrl+C in a field copies its text): GNOME puts
+/// them on the window's content rather than among the application's accelerators.
+pub const GRID_KEYS: &[&str] = &[
+    "undo",
+    "copy-event",
+    "paste-event",
+    "duplicate-event",
+    "delete-event",
+    "event-earlier",
+    "event-later",
+    "event-day-earlier",
+    "event-day-later",
+];
+
+fn quoted(title: &str) -> String {
+    format!("“{title}”")
+}
+
 /// Every command, in the order `>` lists them before any is used.
 pub const COMMANDS: &[Definition] = &[
+    Definition {
+        name: "new-event",
+        aliases: &["add event", "create"],
+        linux: &["<Control>n"],
+        mac: Some("⌘N"),
+        title: |_| plain("New Event"),
+    },
+    Definition {
+        name: "undo",
+        aliases: &["take back", "revert"],
+        linux: &["<Control>z"],
+        mac: Some("⌘Z"),
+        title: |context| context.undo.map(|what| format!("Undo {what}")),
+    },
+    Definition {
+        name: "edit-event",
+        aliases: &["change event", "details", "form"],
+        linux: &["<Control>e"],
+        mac: Some("⌘E"),
+        title: |context| context.selected.map(|title| format!("Edit {}…", quoted(title))),
+    },
+    Definition {
+        name: "duplicate-event",
+        aliases: &["copy of"],
+        linux: &["<Control>d"],
+        mac: Some("⌘D"),
+        title: |context| context.selected.map(|title| format!("Duplicate {}", quoted(title))),
+    },
+    Definition {
+        name: "copy-event",
+        aliases: &[],
+        linux: &["<Control>c"],
+        mac: Some("⌘C"),
+        title: |context| context.selected.map(|title| format!("Copy {}", quoted(title))),
+    },
+    Definition {
+        name: "paste-event",
+        aliases: &[],
+        linux: &["<Control>v"],
+        mac: Some("⌘V"),
+        title: |context| context.copied.map(|title| format!("Paste {}", quoted(title))),
+    },
+    Definition {
+        name: "delete-event",
+        aliases: &["remove", "cancel event"],
+        linux: &["Delete"],
+        mac: Some("⌫"),
+        title: |context| {
+            let more = if context.selected_repeats { "…" } else { "" };
+            context.selected.map(|title| format!("Delete {}{more}", quoted(title)))
+        },
+    },
+    Definition {
+        name: "event-earlier",
+        aliases: &["sooner"],
+        linux: &["<Alt><Shift>Up"],
+        mac: Some("⌃⌥↑"),
+        title: |context| context.selected.map(|title| format!("Move {} 15 Minutes Earlier", quoted(title))),
+    },
+    Definition {
+        name: "event-later",
+        aliases: &["postpone"],
+        linux: &["<Alt><Shift>Down"],
+        mac: Some("⌃⌥↓"),
+        title: |context| context.selected.map(|title| format!("Move {} 15 Minutes Later", quoted(title))),
+    },
+    Definition {
+        name: "event-day-earlier",
+        aliases: &["day before"],
+        linux: &["<Alt><Shift>Left"],
+        mac: Some("⌃⌥←"),
+        title: |context| context.selected.map(|title| format!("Move {} a Day Earlier", quoted(title))),
+    },
+    Definition {
+        name: "event-day-later",
+        aliases: &["day after"],
+        linux: &["<Alt><Shift>Right"],
+        mac: Some("⌃⌥→"),
+        title: |context| context.selected.map(|title| format!("Move {} a Day Later", quoted(title))),
+    },
     Definition {
         name: "today",
         aliases: &["now", "this week"],
@@ -156,8 +263,19 @@ mod tests {
 
     #[test]
     fn rows_say_what_enter_does_as_the_window_stands() {
-        let week = Context { view: View::Week, narrow: false, today_shown: true, sidebar: true, hidden: 0 };
+        let week = Context { view: View::Week, narrow: false, today_shown: true, sidebar: true, hidden: 0, ..Context::default() };
         let shown = titles(&week);
+        for absent in ["Undo", "Edit", "Duplicate", "Copy", "Paste", "Delete", "Move"] {
+            assert!(!shown.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on");
+        }
+        assert!(shown.contains(&"New Event".to_owned()));
+        let selected = titles(&Context { selected: Some("Standup"), selected_repeats: true, copied: Some("Lunch"), undo: Some("Move"), ..week });
+        for present in ["Undo Move", "Edit “Standup”…", "Duplicate “Standup”", "Copy “Standup”", "Paste “Lunch”", "Delete “Standup”…", "Move “Standup” a Day Later"] {
+            assert!(selected.contains(&present.to_owned()), "{present}");
+        }
+        let one_off = titles(&Context { selected: Some("Lunch"), ..week });
+        assert!(one_off.contains(&"Delete “Lunch”".to_owned()), "a one-off asks nothing, so no ellipsis");
+        assert!(GRID_KEYS.iter().all(|name| definition(name).is_some()));
         assert!(shown.contains(&"Next Week".to_owned()) && shown.contains(&"Previous Week".to_owned()));
         for absent in ["Today", "Week View", "Agenda View", "Show All Calendars", "Show Sidebar"] {
             assert!(!shown.contains(&absent.to_owned()), "{absent} would do nothing");

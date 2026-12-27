@@ -170,7 +170,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app | verified |
+| New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app. On GNOME over the empty time chosen, else an hour from the next whole hour; the one-line field comes later | verified; GNOME's built (2026-12-27) |
+| Undo the last change to an event | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, after a text field's own (its text's undo) | GNOME verified (VM, 2026-12-27) |
 | Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda; Ctrl+4 waits for Year | Mac verified; GNOME's Ctrl+1 to Ctrl+3 on the VM (2026-12-27) |
 | Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar | GNOME verified (built 2026-12-27) |
 | Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app. Home is the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
@@ -178,16 +179,16 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app. Page Up and Down are the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Select next, previous event | Tab, Shift+Tab; arrows | Tab, ⇧Tab; arrows | Calendar.app | Mac verified |
 | Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by Tab | GNOME verified (VM, 2026-12-27) |
-| Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's | Mac verified |
+| Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's. Opens the form for the event selected | verified (GNOME on the VM, 2026-12-27) |
 | Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app | verified |
 | Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
-| Save the form; cancel | Ctrl+S or Ctrl+Return; Escape | saves as made; Return or Escape closes | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return; Calendar.app | Mac verified |
-| Duplicate | Ctrl+D | ⌘D | Finder's ⌘D, Calendar.app's Edit menu | unverified |
-| Copy, Paste an event (at the focused slot) | Ctrl+C, Ctrl+V | ⌘C, ⌘V | Calendar.app's; `docs/design/drag-and-drop.md` | unverified |
-| New event on the focused empty slot; lengthen it first | Return; Shift+Up, Shift+Down | Return; ⇧↑, ⇧↓ | new; the keyboard's drag across empty time | unverified |
-| Delete Event… | Delete | ⌫ | the Delete idea | unverified |
-| Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces | Mac verified |
-| Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | Mac verified |
+| Save the form; cancel | Ctrl+S or Ctrl+Return; Escape | saves as made; Return or Escape closes | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return; Calendar.app | verified (GNOME's Ctrl+S on the VM, 2026-12-27) |
+| Duplicate | Ctrl+D | ⌘D | Finder's ⌘D, Calendar.app's Edit menu. On GNOME the window's, after a text field's own | GNOME built (2026-12-27; the popover menu's Duplicate checked on the VM) |
+| Copy, Paste an event (at the focused slot) | Ctrl+C, Ctrl+V | ⌘C, ⌘V | Calendar.app's; `docs/design/drag-and-drop.md`. On GNOME the window's, after a text field's own; Paste at the empty time chosen, else at the event's own time on the day shown | GNOME verified (VM, 2026-12-27) |
+| Choose an empty time in the grid; lengthen or shorten it; an event over it | arrows (Up and Down half an hour, Left and Right a day; in Month a day or a week); Shift+Up, Shift+Down; Return | arrows; ⇧↑, ⇧↓; Return | new; the keyboard's drag across empty time. A click on empty time chooses an hour there | GNOME verified (VM, 2026-12-27) |
+| Delete Event… | Delete | ⌫ | the Delete idea. On GNOME the grid's (never from the sidebar); asks first for a repeating event or one with invitees, else Undo puts it back | GNOME verified (VM, 2026-12-27) |
+| Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces. A burst of presses goes to Proton as one change once the keys rest | Mac verified; GNOME built (2026-12-27) |
+| Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | verified (GNOME on the VM, 2026-12-27) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid | unverified |
 | Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key | unverified |

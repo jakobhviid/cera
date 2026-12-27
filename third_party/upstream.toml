@@ -322,6 +322,41 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/user_settings.rs"
+source = "webclients"
+how = "follows"
+# The calendar settings Cera follows, read and changed with the web calendar's requests (Show Week Numbers), and a
+# calendar's Display written as its sidebar's check writes it; which calendars can be written.
+paths = [
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/interfaces/calendar/Calendar.ts",
+    "packages/calendar-settings/settings/CalendarLayoutSection.tsx",
+    "packages/calendar/calendars/actions.ts",
+    "packages/calendar/calendar.ts",
+    "packages/calendar/permissions.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/editing.rs"
+source = "webclients"
+how = "follows"
+# Repeating's choices as the web calendar's form writes them, and the week's number as its grid shows it.
+paths = [
+    "applications/calendar/src/app/components/eventModal/eventForm/modelToFrequencyProperties.ts",
+    "applications/calendar/src/app/components/calendar/DayGrid.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/changes.rs"
+source = "webclients"
+how = "follows"
+# Which occurrences a change or a delete of a repeating event offers.
+paths = [
+    "applications/calendar/src/app/containers/calendar/eventActions/getRecurringSaveType.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/getRecurringDeleteType.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/drafts.rs"
 source = "webclients"
 how = "follows"

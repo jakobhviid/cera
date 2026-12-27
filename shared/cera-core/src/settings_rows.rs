@@ -60,12 +60,12 @@ impl Page {
         }
     }
 
-    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), Mail and Privacy and
-    /// Security. The others wait for what they hold: General for Open at Login, Run in Background and the top bar's
-    /// icon (with the tray), Calendar and Notifications for their windows and posting, Appearance for App Icon, AI
-    /// Agents for the MCP server.
+    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), Mail, Calendar and
+    /// Privacy and Security. The others wait for what they hold: General for Open at Login, Run in Background and the
+    /// top bar's icon (with the tray), Notifications for posting, Appearance for App Icon, AI Agents for the MCP
+    /// server.
     pub fn shown_on_linux(self) -> bool {
-        matches!(self, Page::Accounts | Page::Mail | Page::Privacy)
+        matches!(self, Page::Accounts | Page::Mail | Page::Calendar | Page::Privacy)
     }
 }
 
@@ -125,6 +125,8 @@ setting_ids! {
     AskLinks = "ask-links",
     UsageDiagnostics = "usage-diagnostics",
     ForgetGoTo = "forget-go-to",
+    WeekNumbers = "week-numbers",
+    CalendarsOnEveryDevice = "calendars-on-every-device",
 }
 
 /// A setting Go To finds.
@@ -152,6 +154,8 @@ pub const LINKS: &str = "Links";
 pub const PROTON: &str = "Proton";
 pub const GO_TO: &str = "Go To";
 pub const UPDATES: &str = "Updates";
+pub const VIEW: &str = "View";
+pub const CALENDARS: &str = "Calendars";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
@@ -224,6 +228,16 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "What a new message begins as; the composer's menu switches one message",
         keywords: "plain text, rich text, html",
         ..row(SettingId::NewMessageFormat, Page::Mail, COMPOSING, "Format for New Messages", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "In the mini month, at the start of each week in Month, and in Week's title",
+        keywords: "iso week, week number, numbering",
+        ..row(SettingId::WeekNumbers, Page::Calendar, VIEW, "Show Week Numbers", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Off, this computer keeps its own checks; on, a calendar shown or hidden here is shown or hidden in Proton's apps too",
+        keywords: "visible calendars, calendar checks, display",
+        ..row(SettingId::CalendarsOnEveryDevice, Page::Calendar, CALENDARS, "Show and Hide Calendars on Every Device", Owner::Cera)
     },
     SettingRow {
         meaning: "Pictures and other content from the web, loaded as a message opens",
@@ -402,6 +416,8 @@ mod tests {
             ("conversation mode", "conversations"),
             ("reply in", "reply-in-window"),
             ("plain text", "new-message-format"),
+            ("week numbers", "week-numbers"),
+            ("display", "calendars-on-every-device"),
         ] {
             let hits = ranker.rank(&Query::parse(typed), &candidates);
             assert_eq!(hits.first().map(|hit| hit.id()), Some(format!("set:{wanted}").as_str()), "{typed}");

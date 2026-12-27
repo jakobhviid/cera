@@ -340,6 +340,10 @@ yet.
 | Proton refuses a zone it does not keep ("The time zone is not supported", code 2011), among them `Etc/UTC`, which a Linux system with no zone chosen has: every calendar read failed on such a system (seen on the GNOME VM, 2026-12-27) | What is asked of Proton names the zone it keeps (`cera_calendar::zones::proton_zone`, the web calendar's `unsupportedTimezoneLinks`), for a range and a first calendar's zone; the times shown stay in the system's zone (unit-tested) |
 | The SDK's iCal parser drops the properties it does not know, among them `X-PM-CONFERENCE-URL`, where Proton Meet links made in the web calendar are kept | The meeting link is read from each decrypted part's text (`cera_calendar::links::conference_url`), then from the place and the notes as the web calendar finds them (unit-tested; the notes' link tested against the fake) |
 | The list of calendars was asked of Proton at each look (every window opening, each Go To) | Kept five minutes per account (`OpenAccount::calendars`), forgotten when the person makes one (tested: a second look asks nothing) |
+| The same refused zones in an event written: an event made or changed on such a system (`Etc/UTC`) was written with `TZID=Etc/UTC`, and a zone with no name (a fixed offset) failed to write at all | Each end's zone is written as the one Proton keeps for it, at the same moment (`edit::kept_zone`: `Etc/UTC` as UTC, `Etc/GMT-1` as Paris), a nameless one in UTC; the popover and form compare zones by Proton's names, so `Etc/UTC` and UTC are not "another zone" (tested against the fake) |
+| The SDK keeps no calendar settings (`calendar/v1/user-settings`), so Show Week Numbers and the default calendar would be asked at each look | Asked as the web calendar asks and kept with the list of calendars (`calendar_settings`); a change writes the web calendar's request, keeps Proton's answer, and a value the account has already asks nothing; the same for a calendar's `Display` (tested: one read for two looks, no request for a value so already) |
+| An event made while a change waits (offline, or while the SDK's network monitor says the server cannot be reached) goes by an ID of Cera's own, which Proton's replaces once it is sent: a window holding the first ID lost the event | `event_id_now` gives the ID an event goes by now; the window looks its popover's event up by it (seen on the GNOME VM, 2026-12-27) |
+| *Open:* the SDK's network monitor said the server could not be reached while Mail and Calendar reads went on working (seen on the GNOME VM, 2026-12-27), so calendar changes waited for the next poll (`known_offline`) and showed "Waiting to be sent" for up to half a minute | Not found yet: which request failed and why the monitor did not come back at once |
 
 ### What Cera adds in Rust
 
@@ -457,7 +461,8 @@ opened, a week never fetched) pretends to work.
 Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may keep itself"):
 - **Cera's own** (`cera_core::preferences`): how this computer's windows behave, each a view of mail Proton keeps
   (the conversation's order, what is selected after a move, when a message opened is marked read, the bodies'
-  colours, the Reply button's default, replying in a window, asking before links). One file, `settings.json` in the
+  colours, the Reply button's default, replying in a window, asking before links), and whether the Calendar window's
+  checks follow Proton (Show and Hide Calendars on Every Device, off). One file, `settings.json` in the
   app's data folder, read once per process and written whole beside itself, then renamed into place; a value that
   cannot be read (a newer Cera's, a file edited by hand) costs that setting alone. None speaks of an account, so one
   file serves them all. The rules that are not drawing are the core's and unit-tested (`AfterMove::pick`,
@@ -471,7 +476,9 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote
   Content, Load Embedded Images, Block Email Trackers, Collect Usage Diagnostics. Read from the SDK's store, which
   the event loop keeps current (`OpenAccount::proton_settings`, no request), and changed as the web app changes them
-  (`set_proton`, guarded as "Using the SDK" lists), Proton's answer kept in the store; Cera keeps no copy. Every
+  (`set_proton`, guarded as "Using the SDK" lists), Proton's answer kept in the store; Cera keeps no copy. Show Week
+  Numbers is the calendar settings', which the SDK does not keep: read with them and kept a few minutes
+  (`calendar_settings`, none while they cannot be read), changed with the web calendar's request. Every
   account is a key: Preferences read and write each open account's own, and with two or more show each account's
   value. Categories (`MailSettings::action_update_category_view`, the SDK's) waits for the Inbox's Categories
   switcher, which Cera does not show yet, and Proton's Confirm Links is not followed (DESIGN.md, "Links"). **Flatpak
@@ -655,15 +662,39 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   reminder for an event cancelled while Cera was closed can linger (PRINCIPLES.md, 2), and Cera withdraws such ones
   as soon as it runs. On Linux nothing fires while Cera is not running.
 - **Subscribed calendars** (iCal URLs that Proton fetches) are shown read-only, as Proton has them.
+- **A window's changes** (`calendar::changes`): the window names an event as a view shows it (`Target`: its calendar,
+  its ID, and an occurrence's moment for one that repeats), reads what it says, changes the fields and gives them
+  back; the core makes the change (`make`, `change`, `move_to`, `remove`) and answers with the `Undo` that puts it
+  back: an event made is deleted, a change written back, a deleted event made again (one with no invitees), an
+  occurrence deleted alone put back without its EXDATE and with its single edit made again (`restore_occurrence`);
+  a change to following occurrences, or a series deleted from one on or whole, has none, as its single edits go
+  with it. A repeating event with attendees changes and goes as a whole (the core refuses one occurrence of it): its
+  series moved as far as the occurrence was, as the web calendar's `updateAllRecurrence`. What a change asks first is
+  the core's (`question`: which occurrences, offered as the web calendar offers them, and the invitees told, both
+  in one alert), and so is what the window's gestures mean in time (`cera_calendar::editing`: a drag across empty
+  time, a double click, a move or resize snapped to quarters of an hour, a nudge by the keys, each end of an event
+  keeping its own zone; a typed time; Repeat's choices as the web calendar's form writes them; a week's number). A
+  copy (a copy-drag, Duplicate, Paste) is a single event with no one invited (`copied`), so making it mails no one.
+  New events go to Proton's default calendar where the person may write to it, else the first of their own
+  (`default_calendar`). The GNOME window makes its changes one at a time, each read after the last is written, so two
+  quick ones (a title, then a place) never cross on their way to Proton, and a burst of key moves goes as one.
+  **Flatpak impact:** none: the requests go through the session the SDK holds, and Show and Hide Calendars on Every
+  Device sits in `settings.json` with Cera's other settings.
 - **What a window reads:** `OpenAccount::calendars` (each calendar's kind, Mine, Shared, Subscribed or Holidays, as
-  the web calendar's `calendarTaxonomy.ts` tells them apart, and whether the web calendar shows it), kept five minutes
-  for every window; `OpenAccount::period`, the occurrences of the calendars shown from the store, each with its
+  the web calendar's `calendarTaxonomy.ts` tells them apart, whether the web calendar shows it, and whether the person
+  may write to it, as `getIsCalendarWritable` says), kept five minutes for every window; the person's calendar
+  settings at Proton (`calendar_settings`: Show Week Numbers and the default calendar, `calendar/v1/user-settings`),
+  kept as the list is; `OpenAccount::period`, the occurrences of the calendars shown from the store, each with its
   organizer, its attendees and their answers, the person's own answer when invited (found by the calendar's address
   among the attendees of an event Proton says they do not organize), its meeting link (`cera_calendar::links`) and
   whether a change to it waits offline. `cera_calendar::view` turns them into what a view draws in the person's zone:
   the period and its title, the time grid's blocks, the all-day row's and the month's bars with their "3 more", the
-  agenda's days, the mini month's dots. Which calendars show is kept on this computer per account and calendar
-  (`calendar::shown`), a calendar not yet chosen starting as Proton's `Display`; it is not written to Proton.
+  agenda's days, the mini month's dots, each week's number. Which calendars show is kept on this computer per account
+  and calendar (`calendar::shown`), a calendar not yet chosen starting as Proton's `Display`, unless the person keeps
+  the checks in step with Proton (Cera's own setting, Show and Hide Calendars on Every Device, off; the maintainer's
+  decision, 2026-12-27): then they are Proton's `Display`, each show and hide written as the web calendar's check
+  writes it (`set_calendar_shown`, `PUT calendar/v1/{id}/members/{member}`), only a calendar Proton shows otherwise
+  asked (`shown::proton_changes`).
   `calendar::Follower`, one per account, is the window's timer: the calendars shown asked at the mail loop's pace
   while the window is on screen, the rest every five minutes; each poll that brings a change rings the store's watch,
   and the window reads its period again from the store.

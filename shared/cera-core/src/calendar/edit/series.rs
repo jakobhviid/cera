@@ -220,6 +220,51 @@ impl OpenAccount {
         made(&self.sync_all(calendar_id, &bootstrap, items).await?)
     }
 
+    /// Who the occurrence at `moment` of the event `event_id` is, for putting it back once deleted alone: its
+    /// series' UID, its own moment (a single edit names its occurrence itself), whether it is a single edit, and
+    /// whether it is its series' first (known of the series' own occurrences only).
+    pub(in crate::calendar) async fn occurrence_named(
+        &self,
+        calendar_id: &str,
+        event_id: &str,
+        moment: Moment,
+    ) -> Result<(String, Moment, bool, bool), MailError> {
+        let event_id = &self.resolved(calendar_id, event_id).await?;
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let raw = self.stored_event(calendar_id, event_id).await?;
+        let event: CalendarEvent = serde_json::from_value(raw).map_err(sdk)?;
+        let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
+        let zone = floating();
+        let edited = Recurrence::overridden_moment(&vevent, &zone).map_err(sdk)?;
+        let first = edited.is_none() && vevent.rrule.is_some() && Recurrence::new(&vevent, &zone).map_err(sdk)?.is_first(moment);
+        Ok((uid_text(&vevent), edited.unwrap_or(moment), edited.is_some(), first))
+    }
+
+    /// Puts back the occurrence at `moment` of the series `uid` that was deleted alone, its EXDATE taken off, and
+    /// with `edit` its single edit made again: what undoes [`Self::delete_occurrences`] with [`Occurrences::This`].
+    /// An occurrence the series has already asks Proton nothing for the series.
+    pub async fn restore_occurrence(&self, calendar_id: &str, uid: &str, moment: Moment, edit: Option<&EventFields>) -> Result<(), MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let bootstrap = self.bootstrap(calendar_id).await?;
+        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+        let chain = self.chain(calendar_id, uid).await?;
+        let series = self.series_in(&pgp, &keys, &bootstrap, &chain).await?.ok_or_else(no_occurrence)?;
+        let series_id = series.raw["ID"].as_str().unwrap_or_default().to_owned();
+        let target = at_moment(&series.vevent, moment, &floating())?;
+        let mut event = series.vevent.clone();
+        if without(&mut event.exdates, &target) {
+            let notifications = notifications(&series.raw);
+            let item = update_item(&pgp, &keys, series, &event, notifications)?;
+            self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
+        }
+        if let Some(edit) = edit {
+            self.update_occurrences(calendar_id, &series_id, moment, Occurrences::This, edit).await?;
+        }
+        Ok(())
+    }
+
     /// A single edit made for the occurrence at `moment` of `series`, saying `fields`.
     #[allow(clippy::too_many_arguments, reason = "the parts of one request, each made once by the caller")]
     async fn single_edit<P: PGPProviderSync>(
@@ -388,6 +433,25 @@ fn exdate(event: &ical::VEvent, moment: Moment, floating: &TimeZone) -> Result<i
         ical::DateOrDt::Date(day) => ical::ExDate::Dates(vec![day]),
         ical::DateOrDt::DateTime(at) => ical::ExDate::DateTimes(at.form, vec![(at.date, at.time)]),
     })
+}
+
+/// `exdates` without the occurrence `target` names (as [`at_moment`] names it); whether one was taken off.
+fn without(exdates: &mut Vec<ical::ExDate>, target: &ical::DateOrDt) -> bool {
+    let before = exdates.clone();
+    for exdate in exdates.iter_mut() {
+        match (exdate, target) {
+            (ical::ExDate::Dates(days), ical::DateOrDt::Date(day)) => days.retain(|kept| kept != day),
+            (ical::ExDate::DateTimes(_, times), ical::DateOrDt::DateTime(at)) => {
+                times.retain(|(date, time)| !(*date == at.date && *time == at.time));
+            }
+            _ => {}
+        }
+    }
+    exdates.retain(|exdate| match exdate {
+        ical::ExDate::Dates(days) => !days.is_empty(),
+        ical::ExDate::DateTimes(_, times) => !times.is_empty(),
+    });
+    *exdates != before
 }
 
 /// Ends the series before the occurrence at `cut` (`deleteFutureRecurrence`): a COUNT that stops short of it, or an

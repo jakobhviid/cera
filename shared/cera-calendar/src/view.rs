@@ -14,9 +14,10 @@ use crate::layout::{self, Event, MINUTES_PER_DAY, Minutes, RowItem};
 use crate::recurrence::When;
 
 /// The views of the grid. Agenda is the narrow window's list of days, in place of Week and Month (GNOME Calendar's).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum View {
     Day,
+    #[default]
     Week,
     Month,
     Agenda,
@@ -122,14 +123,15 @@ impl Period {
         moved.unwrap_or(self.anchor)
     }
 
-    /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026", "December 2026". A
-    /// week over two months names both; its number is the ISO week of its middle day.
-    pub fn title(&self) -> String {
+    /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026" (or with
+    /// `week_numbers` off "December 2026"), "December 2026". A week over two months names both; its number is the
+    /// web calendar's ([`crate::editing::week_number`]).
+    pub fn title(&self, week_numbers: bool) -> String {
         match self.view {
             View::Day => self.anchor.strftime("%A %-d %B %Y").to_string(),
             View::Week => {
                 let (first, last) = (self.first, self.last());
-                let number = self.day(self.days / 2).iso_week_date().week();
+                let number = crate::editing::week_number(self.first, self.days);
                 let months = if (first.year(), first.month()) == (last.year(), last.month()) {
                     first.strftime("%B %Y").to_string()
                 } else if first.year() == last.year() {
@@ -137,7 +139,7 @@ impl Period {
                 } else {
                     format!("{} and {}", first.strftime("%B %Y"), last.strftime("%B %Y"))
                 };
-                format!("Week {number}, {months}")
+                if week_numbers { format!("Week {number}, {months}") } else { months }
             }
             View::Month | View::Agenda => self.anchor.strftime("%B %Y").to_string(),
         }
@@ -313,20 +315,21 @@ mod tests {
         let sunday = date(2026, 12, 27);
         let week = Period::new(View::Week, sunday, Weekday::Monday, 7);
         assert_eq!((week.first, week.last()), (date(2026, 12, 21), sunday));
-        assert_eq!(week.title(), "Week 52, December 2026");
+        assert_eq!(week.title(true), "Week 52, December 2026");
+        assert_eq!(week.title(false), "December 2026", "no number with week numbers off");
         assert_eq!(Period::new(View::Week, sunday, Weekday::Sunday, 7).first, sunday, "a week from Sunday");
         let working = Period::new(View::Week, sunday, Weekday::Monday, 5);
         assert_eq!(working.last(), date(2026, 12, 25));
         let next = Period::new(View::Week, week.step(true), Weekday::Monday, 7);
         assert_eq!(next.first, date(2026, 12, 28));
-        assert_eq!(next.title(), "Week 53, December 2026 and January 2027");
+        assert_eq!(next.title(true), "Week 53, December 2026 and January 2027");
 
         let month = Period::new(View::Month, sunday, Weekday::Monday, 7);
         assert_eq!((month.first, month.last(), month.weeks()), (date(2026, 11, 30), date(2027, 1, 3), 5));
-        assert_eq!(month.title(), "December 2026");
+        assert_eq!(month.title(true), "December 2026");
         assert_eq!(Period::new(View::Month, date(2026, 1, 31), Weekday::Monday, 7).step(true), date(2026, 2, 28));
         let day = Period::new(View::Day, sunday, Weekday::Monday, 7);
-        assert_eq!(day.title(), "Sunday 27 December 2026");
+        assert_eq!(day.title(true), "Sunday 27 December 2026");
         assert_eq!(day.step(false), date(2026, 12, 26));
         let agenda = Period::new(View::Agenda, sunday, Weekday::Monday, 7);
         assert_eq!((agenda.first, agenda.days), (date(2026, 12, 1), 31));

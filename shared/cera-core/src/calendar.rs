@@ -22,6 +22,7 @@ use crate::core::OpenAccount;
 use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, sdk};
 
+mod changes;
 mod edit;
 mod follow;
 mod poll;
@@ -29,11 +30,15 @@ mod reminders;
 mod setup;
 pub mod shown;
 mod store;
+mod user_settings;
+pub use changes::{Asking, Doing, Done, Question, Target, Undo, copied, question};
 pub use edit::{EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
 pub use follow::Follower;
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
+pub use user_settings::{CalendarSettings, default_calendar};
+pub(crate) use user_settings::Answer as CalendarUserSettingsAnswer;
 
 /// What a calendar is to the person, as Proton's web calendar groups them in its sidebar (`calendarTaxonomy.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -62,12 +67,20 @@ pub struct CalendarInfo {
     pub owner: String,
     /// Whether the person's web calendar shows it (the member's `Display`), which a window starts from.
     pub shown_at_proton: bool,
+    /// The person's membership of it, whose `Display` Proton keeps (`calendar/v1/{id}/members/{member id}`).
+    pub member_id: String,
+    /// Whether the person may make and change its events, as the web calendar's `getIsCalendarWritable` says: one
+    /// of their own or shared with them, with the member's write permission. Subscribed and holiday calendars are
+    /// read-only.
+    pub writable: bool,
 }
 
 /// The account's calendars as last fetched, and when; the lock held while they are fetched.
 #[derive(Default)]
 pub(crate) struct KeptList {
     list: tokio::sync::Mutex<Option<(Instant, Vec<CalendarInfo>)>>,
+    /// The person's calendar settings at Proton, kept as the list is (`user_settings`).
+    settings: tokio::sync::Mutex<Option<(Instant, CalendarSettings)>>,
 }
 
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
@@ -94,6 +107,9 @@ pub struct EventOccurrence {
     pub description: Option<String>,
     /// Whether the event repeats.
     pub recurring: bool,
+    /// One occurrence of a repeating event changed on its own (a "single edit", with a RECURRENCE-ID): a change to
+    /// it asks about the series as a repeating event's does.
+    pub changed_occurrence: bool,
     /// Whether it was cancelled (`STATUS:CANCELLED`): an invitation its organizer called off stays in the invited
     /// person's calendar, which the web calendar shows struck through until they remove it.
     pub cancelled: bool,
@@ -165,6 +181,8 @@ struct RawOwner {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawMember {
+    #[serde(default, rename = "ID")]
+    id: String,
     name: String,
     color: String,
     #[serde(default)]
@@ -173,7 +191,12 @@ struct RawMember {
     display: u8,
     #[serde(default)]
     priority: i64,
+    #[serde(default)]
+    permissions: u32,
 }
+
+/// The web calendar's `CALENDAR_PERMISSIONS.WRITE`.
+const WRITE: u32 = 16;
 
 fn shown() -> u8 {
     1
@@ -206,7 +229,9 @@ fn calendar_of(raw: RawCalendar) -> (CalendarInfo, i64) {
         kind,
         email,
         owner,
-        shown_at_proton: member.is_none_or(|member| member.display != 0),
+        shown_at_proton: member.as_ref().is_none_or(|member| member.display != 0),
+        member_id: member.as_ref().map(|member| member.id.clone()).unwrap_or_default(),
+        writable: matches!(kind, CalendarKind::Mine | CalendarKind::Shared) && member.as_ref().is_some_and(|member| member.permissions & WRITE != 0),
     };
     (info, priority)
 }
@@ -353,6 +378,7 @@ impl OpenAccount {
                     location: location.clone(),
                     description: description.clone(),
                     recurring: vevent.rrule.is_some(),
+                    changed_occurrence: vevent.recurrence_id.is_some(),
                     cancelled: vevent.status == Some(mail_ical::Status::Cancelled),
                     occurrence,
                     organizer: organizer.clone(),

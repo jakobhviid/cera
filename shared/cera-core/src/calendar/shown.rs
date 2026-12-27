@@ -48,6 +48,13 @@ impl Shown {
         self.chosen.get(&key(user_id, &calendar.id)).copied().unwrap_or(calendar.shown_at_proton)
     }
 
+    /// Whether the account's `calendar` is shown, `everywhere` saying the person keeps the checks in step with Proton
+    /// (Preferences, Calendar, "Show and Hide Calendars on Every Device"): then as Proton has it, the choices kept
+    /// here left aside; else as [`Self::is_shown`].
+    pub fn shows(&self, user_id: &str, calendar: &CalendarInfo, everywhere: bool) -> bool {
+        if everywhere { calendar.shown_at_proton } else { self.is_shown(user_id, calendar) }
+    }
+
     /// Shows or hides one calendar.
     pub fn set(&mut self, user_id: &str, calendar_id: &str, shown: bool) {
         self.chosen.insert(key(user_id, calendar_id), shown);
@@ -68,6 +75,18 @@ impl Shown {
     }
 }
 
+/// What Proton is asked when the checks are kept in step with it and each of `all` (an account's user ID and a
+/// calendar) is to show as `wanted` says: only those Proton shows otherwise, so a calendar already so costs no
+/// request.
+pub fn proton_changes(all: &[(String, CalendarInfo)], wanted: impl Fn(&str, &CalendarInfo) -> bool) -> Vec<(&str, &CalendarInfo, bool)> {
+    all.iter()
+        .filter_map(|(user_id, calendar)| {
+            let shown = wanted(user_id, calendar);
+            (shown != calendar.shown_at_proton).then_some((user_id.as_str(), calendar, shown))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +101,8 @@ mod tests {
             email: "jane@proton.me".into(),
             owner: "jane@proton.me".into(),
             shown_at_proton,
+            member_id: format!("m-{id}"),
+            writable: true,
         }
     }
 
@@ -109,5 +130,20 @@ mod tests {
         std::fs::write(&path, "not json").expect("written");
         assert_eq!(Shown::load(&path), Shown::default(), "a file that cannot be read costs the choices, not the window");
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn kept_in_step_with_proton_the_checks_are_protons_and_only_changes_are_asked() {
+        let mut shown = Shown::default();
+        let (work, hidden) = (calendar("work", true), calendar("hidden", false));
+        shown.set("jane", "work", false);
+        assert!(shown.shows("jane", &work, true), "Proton's, the choice kept here left aside");
+        assert!(!shown.shows("jane", &work, false));
+        assert!(!shown.shows("jane", &hidden, true));
+        let all = vec![("jane".to_owned(), work), ("jane".to_owned(), hidden)];
+        let only_hidden = proton_changes(&all, |_, calendar| calendar.id == "hidden");
+        let asked: Vec<(&str, bool)> = only_hidden.iter().map(|(_, calendar, shown)| (calendar.id.as_str(), *shown)).collect();
+        assert_eq!(asked, [("work", false), ("hidden", true)]);
+        assert!(proton_changes(&all, |_, calendar| calendar.shown_at_proton).is_empty(), "nothing to ask");
     }
 }

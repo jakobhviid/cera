@@ -2,14 +2,17 @@
 //! row, the time grid with overlapping events side by side and the now-line in the accent colour, scrolled to the
 //! working day), Month (each day's events and its "3 more") and Agenda (a list of days). Every event is a button in
 //! its calendar's colour with its title and time, so it is read by a screen reader and reached by Tab in reading
-//! order; Return or a click opens its popover.
+//! order; Return or a click opens its popover. The grid itself takes the focus too, an empty time chosen in it by a
+//! click or the arrows, Return making an event there; where the pointer is in a grid is [`Built::hit`]'s, for the
+//! drags (`drag`), and week numbers stand at the start of each week in Month where Proton's setting has them.
 
 use std::cell::Cell;
 use std::collections::HashMap;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When;
-use cera_calendar::view::{Period, Strip, View, agenda, lay_out_days, lay_out_weeks};
+use cera_calendar::layout::{MINUTES_PER_DAY, Minutes, day_of};
+use cera_calendar::view::{Period, Strip, View, agenda, day_number, lay_out_days, lay_out_weeks, start_of};
 use gtk::{gdk, glib, graphene};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -27,10 +30,51 @@ const BAR: i32 = 22;
 const DAY_HEAD: i32 = 26;
 /// The working day the time grid opens at.
 const WORKING_DAY: i32 = 8;
+/// Month's column of week numbers.
+const WEEK_COLUMN: i32 = 28;
+/// How near an event's bottom edge a press takes the edge, to change its end.
+pub const EDGE: f64 = 6.0;
 
 thread_local! {
     /// The month's rows for events, as its last size gave room for.
     static MONTH_ROWS: Cell<usize> = const { Cell::new(3) };
+}
+
+/// The kinds of place in a grid a pointer can be over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AreaKind {
+    /// Day and Week's hours.
+    Time,
+    /// Day and Week's all-day row.
+    AllDay,
+    /// Month's days.
+    Month,
+}
+
+/// Where in a grid a point is: a minute of the hours, or a day of the all-day row or Month.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Time(Minutes),
+    Day(AreaKind, Date),
+}
+
+impl Hit {
+    /// The day it is on.
+    pub fn date(&self) -> Date {
+        match self {
+            Hit::Time(at) => cera_calendar::editing::civil(*at).date(),
+            Hit::Day(_, date) => *date,
+        }
+    }
+}
+
+/// One of a view's grids, as a point in it is read.
+struct Area {
+    kind: AreaKind,
+    canvas: Canvas,
+    period: Period,
+    /// Where its days start (the hours' column, Month's week numbers).
+    left: i32,
 }
 
 /// A view as drawn: its widget, each occurrence's widget by key, the time grid's scroll and what ticks.
@@ -39,13 +83,129 @@ pub struct Built {
     pub buttons: HashMap<String, gtk::Widget>,
     pub scroll: Option<gtk::Adjustment>,
     ticking: Vec<Canvas>,
+    areas: Vec<Area>,
+    /// The scrolled time grid, which a drag near its edge scrolls.
+    scrolled: Option<gtk::ScrolledWindow>,
 }
 
 impl Built {
-    /// The minute changed: the now-line moves.
+    /// The minute changed: the now-line moves; or the empty time chosen did.
     pub fn tick(&self) {
         for canvas in &self.ticking {
             canvas.queue_draw();
+        }
+    }
+
+    /// Gives the grid the focus, where the empty time chosen is worked by the keys.
+    pub fn focus_grid(&self) {
+        if let Some(area) = self.areas.iter().find(|area| area.kind != AreaKind::AllDay) {
+            area.canvas.grab_focus();
+        }
+    }
+
+    /// What `point` (in `host`'s coordinates) is over: a minute of the hours, or a day; none outside the grids.
+    pub fn hit(&self, host: &gtk::Widget, x: f64, y: f64) -> Option<Hit> {
+        self.areas.iter().find_map(|area| {
+            let point = host.compute_point(&area.canvas, &graphene::Point::new(x as f32, y as f32))?;
+            let (width, height) = (area.canvas.width(), area.canvas.height());
+            let (px, py) = (f64::from(point.x()), f64::from(point.y()));
+            if px < f64::from(area.left) || py < 0.0 || px >= f64::from(width) || py >= f64::from(height) {
+                return None;
+            }
+            let columns = if area.kind == AreaKind::Month { 7 } else { area.period.days };
+            let day = day_width(width - area.left + GUTTER, columns);
+            let column = (((px - f64::from(area.left)) / day).floor() as i64).clamp(0, columns - 1);
+            match area.kind {
+                AreaKind::Time => {
+                    let minutes = ((py / f64::from(HOUR)) * 60.0) as i64;
+                    Some(Hit::Time(start_of(area.period.day(column)) + minutes.clamp(0, MINUTES_PER_DAY - 1)))
+                }
+                AreaKind::AllDay => Some(Hit::Day(AreaKind::AllDay, area.period.day(column))),
+                AreaKind::Month => {
+                    let week_height = f64::from(height) / area.period.weeks().max(1) as f64;
+                    let week = ((py / week_height).floor() as i64).clamp(0, area.period.weeks() - 1);
+                    Some(Hit::Day(AreaKind::Month, area.period.day(week * 7 + column)))
+                }
+            }
+        })
+    }
+
+    /// Where a time from `start` to `end` (the views' minutes) is drawn in the grid of `kind`, in `host`'s
+    /// coordinates: in the hours its first day's part; in a row of days its days; in Month its first day. None where
+    /// the view does not show it.
+    pub fn rect(&self, host: &gtk::Widget, kind: AreaKind, start: Minutes, end: Minutes) -> Option<graphene::Rect> {
+        let area = self.areas.iter().find(|area| area.kind == kind)?;
+        let (width, height) = (area.canvas.width(), area.canvas.height());
+        let columns = if kind == AreaKind::Month { 7 } else { area.period.days };
+        let day = day_width(width - area.left + GUTTER, columns);
+        let first = day_number(area.period.first);
+        let index = day_of(start) - first;
+        if index < 0 || index >= area.period.days {
+            return None;
+        }
+        let (x, y, w, h) = match kind {
+            AreaKind::Time => {
+                let top = start - start_of(area.period.day(index));
+                let bottom = (end.min(start_of(area.period.day(index)) + MINUTES_PER_DAY) - start_of(area.period.day(index))).max(top + 15);
+                let y = top as f64 / 60.0 * f64::from(HOUR);
+                (f64::from(area.left) + index as f64 * day, y, day, (bottom - top) as f64 / 60.0 * f64::from(HOUR))
+            }
+            AreaKind::AllDay => {
+                let last = (day_of(end) - first).clamp(index, area.period.days - 1);
+                (f64::from(area.left) + index as f64 * day, 3.0, (last - index + 1) as f64 * day, f64::from(BAR))
+            }
+            AreaKind::Month => {
+                let week_height = f64::from(height) / area.period.weeks().max(1) as f64;
+                let (week, weekday) = (index / 7, index % 7);
+                (f64::from(area.left) + weekday as f64 * day, week as f64 * week_height + f64::from(DAY_HEAD), day, f64::from(BAR))
+            }
+        };
+        let origin = area.canvas.compute_point(host, &graphene::Point::new(x as f32, y as f32))?;
+        Some(graphene::Rect::new(origin.x() + 1.0, origin.y() + 1.0, (w as f32 - 3.0).max(4.0), (h as f32 - 2.0).max(10.0)))
+    }
+
+    /// The occurrence whose widget `picked` is, or is inside: its key and widget.
+    pub fn event_at(&self, picked: &gtk::Widget) -> Option<(String, gtk::Widget)> {
+        let mut at = Some(picked.clone());
+        while let Some(widget) = at {
+            if let Some((key, _)) = self.buttons.iter().find(|(_, button)| **button == widget) {
+                return Some((key.clone(), widget));
+            }
+            at = widget.parent();
+        }
+        None
+    }
+
+    /// Whether `picked` is a grid's own empty ground, not a widget on it (a day's number, "3 more").
+    pub fn is_ground(&self, picked: &gtk::Widget) -> bool {
+        self.areas.iter().any(|area| *area.canvas.upcast_ref::<gtk::Widget>() == *picked)
+    }
+
+    /// Brings the minutes `start` to `end` of their day into sight in the hours, where they are out of it.
+    pub fn reveal(&self, start: Minutes, end: Minutes) {
+        let Some(scrolled) = &self.scrolled else { return };
+        let day = start_of(cera_calendar::editing::civil(start).date());
+        let (top, bottom) = ((start - day) as f64 / 60.0 * f64::from(HOUR), (end.min(day + MINUTES_PER_DAY) - day) as f64 / 60.0 * f64::from(HOUR));
+        let adjustment = scrolled.vadjustment();
+        let (value, page) = (adjustment.value(), adjustment.page_size());
+        if top < value {
+            adjustment.set_value((top - f64::from(HOUR) / 2.0).max(0.0));
+        } else if bottom > value + page {
+            adjustment.set_value((bottom - page + f64::from(HOUR) / 2.0).min(adjustment.upper() - page));
+        }
+    }
+
+    /// Scrolls the hours a step when `y` (in `host`'s coordinates) nears their top or bottom: a drag held there.
+    pub fn scroll_near_edge(&self, host: &gtk::Widget, y: f64) {
+        let Some(scrolled) = &self.scrolled else { return };
+        let Some(top) = scrolled.compute_point(host, &graphene::Point::new(0.0, 0.0)) else { return };
+        let (top, bottom) = (f64::from(top.y()), f64::from(top.y()) + f64::from(scrolled.height()));
+        let adjustment = scrolled.vadjustment();
+        let step = f64::from(HOUR) / 4.0;
+        if y < top + 24.0 && y >= top - 48.0 {
+            adjustment.set_value((adjustment.value() - step).max(0.0));
+        } else if y > bottom - 24.0 && y <= bottom + 48.0 {
+            adjustment.set_value((adjustment.value() + step).min(adjustment.upper() - adjustment.page_size()));
         }
     }
 }
@@ -76,6 +236,12 @@ pub fn when_text(when: &When, zone: &TimeZone) -> String {
             }
         }
     }
+}
+
+/// Whether two zones are the same as Proton names them (`Etc/UTC`, a system's with none chosen, is Proton's UTC).
+pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
+    let name = |zone: &TimeZone| cera_calendar::zones::proton_zone(zone.iana_name().unwrap_or("UTC")).to_owned();
+    name(first) == name(second)
 }
 
 /// The day an occurrence starts on, in `zone`.
@@ -156,9 +322,44 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     let spoken = spoken(item, &zone);
     button.set_tooltip_text(Some(&spoken));
     button.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    if super::edit::editable(item).is_err() {
+        button.add_css_class("read-only");
+    }
+    let focus = gtk::EventControllerFocus::new();
+    {
+        let (window, key, laid) = (window.clone(), item.key(), item.laid);
+        focus.connect_enter(move |_| {
+            window.select(Some(key.clone()));
+            if let Some(view) = window.shown_view().as_ref() {
+                view.reveal(laid.start, laid.end.max(laid.start + 15));
+            }
+        });
+    }
+    button.add_controller(focus);
     let (window, item) = (window.clone(), item.clone());
     button.connect_clicked(move |button| window.open_item(&item, button.upcast_ref()));
     button
+}
+
+/// Makes `canvas` a grid the keys work: focusable, its empty time chosen with the arrows (`edit::slot_key`).
+fn keyed(window: &CalendarWindow, canvas: &Canvas, kind: AreaKind) {
+    canvas.set_focusable(true);
+    let keys = gtk::EventControllerKey::new();
+    let window = window.clone();
+    keys.connect_key_pressed(move |_, key, _, state| super::edit::slot_key(&window, kind, key, state));
+    canvas.add_controller(keys);
+}
+
+/// Outlines the empty time chosen, where it is on `period`'s day `index` from `top` to `bottom` minutes of the day
+/// (`rect` gives its place).
+fn outline(snapshot: &gtk::Snapshot, rect: graphene::Rect) {
+    let accent = adw::StyleManager::default().accent_color_rgba();
+    let fill = gdk::RGBA::new(accent.red(), accent.green(), accent.blue(), 0.12);
+    let rounded = gtk::gsk::RoundedRect::from_rect(rect, 6.0);
+    snapshot.push_rounded_clip(&rounded);
+    snapshot.append_color(&fill, &rect);
+    snapshot.pop();
+    snapshot.append_border(&rounded, &[2.0; 4], &[accent; 4]);
 }
 
 /// Draws `period` with `items` (those touching it), `keep` the time grid's scroll to keep.
@@ -247,6 +448,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     // The time grid.
     let grid = Canvas::default();
     grid.set_height(24 * HOUR);
+    keyed(window, &grid, AreaKind::Time);
     let mut blocks: Vec<gtk::Widget> = Vec::new();
     let mut spots: Vec<(usize, i64, i64, usize, usize)> = Vec::new();
     for block in &laid.blocks {
@@ -275,6 +477,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     );
     let zone = window.zone_of();
     let today_index = (0..days).find(|index| period.day(*index) == today);
+    let slot = window.slot();
+    let first_minute = start_of(period.first);
     grid.set_draw(Box::new(move |widget, snapshot, width, height| {
         let line = line_colour(widget, 0.12);
         let text = line_colour(widget, 0.6);
@@ -315,9 +519,30 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             snapshot.append_color(&accent, &graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0));
             snapshot.pop();
         }
+        // The empty time chosen, while the grid has the focus.
+        if let Some((start, end)) = slot.get().filter(|_| widget.has_focus()) {
+            let index = day_of(start) - day_of(first_minute);
+            if (0..days).contains(&index) {
+                let top = (start - start_of(cera_calendar::editing::civil(start).date())) as f32 / 60.0 * HOUR as f32;
+                let length = (end - start).max(15) as f32 / 60.0 * HOUR as f32;
+                let x = GUTTER as f32 + (index as f64 * day) as f32;
+                outline(snapshot, graphene::Rect::new(x + 2.0, top + 1.0, day as f32 - 4.0, length - 2.0));
+            }
+        }
     }));
-    grid.update_property(&[gtk::accessible::Property::Label("Events by the hour")]);
-    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&grid).build();
+    {
+        let focus = gtk::EventControllerFocus::new();
+        let canvas = grid.clone();
+        focus.connect_enter(move |_| canvas.queue_draw());
+        let canvas = grid.clone();
+        focus.connect_leave(move |_| canvas.queue_draw());
+        grid.add_controller(focus);
+    }
+    grid.update_property(&[gtk::accessible::Property::Label("Events by the hour; the arrows choose a time, Return makes an event")]);
+    // The grid takes the focus for the empty time chosen, which must not scroll it to its top: the hours keep their
+    // place, and what takes the focus is brought into sight on its own (`reveal`).
+    let viewport = gtk::Viewport::builder().scroll_to_focus(false).child(&grid).build();
+    let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&viewport).build();
     let adjustment = scrolled.vadjustment();
     // Opened at the working day, or an hour before now when later; kept where it was when the same period is drawn
     // again.
@@ -346,7 +571,11 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     page.append(&all_day);
     page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     page.append(&scrolled);
-    Built { widget: page.upcast(), buttons, scroll: Some(adjustment), ticking: vec![grid] }
+    let areas = vec![
+        Area { kind: AreaKind::Time, canvas: grid.clone(), period: *period, left: GUTTER },
+        Area { kind: AreaKind::AllDay, canvas: all_day, period: *period, left: GUTTER },
+    ];
+    Built { widget: page.upcast(), buttons, scroll: Some(adjustment), ticking: vec![grid], areas, scrolled: Some(scrolled) }
 }
 
 fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> Built {
@@ -355,6 +584,8 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
     let weeks_laid = lay_out_weeks(&events, period, rows.max(1));
     let weeks = period.weeks();
     let mut buttons = HashMap::new();
+    // The week numbers' column, where Proton's setting has them.
+    let left = if window.week_numbers() { WEEK_COLUMN } else { 0 };
 
     // The weekdays' names.
     let names = Canvas::default();
@@ -364,14 +595,15 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
         .collect();
     names.set_children(
         labels,
-        Box::new(|width, height| {
-            let day = f64::from(width) / 7.0;
-            (0..7).map(|index| ((f64::from(index) * day) as i32, 0, day as i32, height)).collect()
+        Box::new(move |width, height| {
+            let day = f64::from(width - left) / 7.0;
+            (0..7).map(|index| (left + (f64::from(index) * day) as i32, 0, day as i32, height)).collect()
         }),
     );
 
     let grid = Canvas::default();
     grid.set_vexpand(true);
+    keyed(window, &grid, AreaKind::Month);
     let mut children: Vec<gtk::Widget> = Vec::new();
     // Each child's week, first day, end day (exclusive) and row; a row of -1 is the day's number.
     let mut spots: Vec<(i64, i64, i64, i32)> = Vec::new();
@@ -414,16 +646,29 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
             }
         }
     }
+    // Each week's number at its start, in the column before its days (a week's first day, -1 days in).
+    if left > 0 {
+        for week in 0..weeks {
+            let number = cera_calendar::editing::week_number(period.day(week * 7), 7);
+            let label = gtk::Label::builder().label(number.to_string()).css_classes(["caption", "dimmed", "cera-week-number"]).yalign(0.0).build();
+            label.update_property(&[gtk::accessible::Property::Label(&format!("Week {number}"))]);
+            children.push(label.upcast());
+            spots.push((week, -1, 0, -2));
+        }
+    }
     grid.set_children(
         children,
         Box::new(move |width, height| {
-            let day = f64::from(width) / 7.0;
+            let day = f64::from(width - left) / 7.0;
             let week_height = f64::from(height) / weeks.max(1) as f64;
             spots
                 .iter()
                 .map(|(week, first, end, row)| {
                     let top = (*week as f64 * week_height) as i32;
-                    let x = (*first as f64 * day) as i32;
+                    if *row == -2 {
+                        return (0, top + 6, left, DAY_HEAD - 4);
+                    }
+                    let x = left + (*first as f64 * day) as i32;
                     let w = ((*end - *first) as f64 * day) as i32;
                     if *row < 0 {
                         return (x + 2, top + 2, w.min(40), DAY_HEAD - 4);
@@ -434,10 +679,14 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
         }),
     );
     let today_index = (0..period.days).find(|index| period.day(*index) == today);
+    let slot = window.slot();
+    let first_day = day_number(period.first);
     grid.set_draw(Box::new(move |widget, snapshot, width, height| {
         let line = line_colour(widget, 0.12);
-        let day = f64::from(width) / 7.0;
+        let day = f64::from(width - left) / 7.0;
         let week_height = f64::from(height) / weeks.max(1) as f64;
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(left as f32, 0.0));
         if let Some(index) = today_index {
             let tint = adw::StyleManager::default().accent_color_rgba();
             let tint = gdk::RGBA::new(tint.red(), tint.green(), tint.blue(), 0.06);
@@ -453,7 +702,25 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
         for index in 0..=7 {
             snapshot.append_color(&line, &graphene::Rect::new((f64::from(index) * day) as f32, 0.0, 1.0, height as f32));
         }
+        // The day chosen, while the grid has the focus.
+        if let Some((start, _)) = slot.get().filter(|_| widget.has_focus()) {
+            let index = day_of(start) - first_day;
+            if (0..weeks * 7).contains(&index) {
+                let (week, weekday) = (index / 7, index % 7);
+                let rect = graphene::Rect::new((weekday as f64 * day) as f32 + 2.0, (week as f64 * week_height) as f32 + 2.0, day as f32 - 4.0, week_height as f32 - 4.0);
+                outline(snapshot, rect);
+            }
+        }
+        snapshot.restore();
     }));
+    {
+        let focus = gtk::EventControllerFocus::new();
+        let canvas = grid.clone();
+        focus.connect_enter(move |_| canvas.queue_draw());
+        let canvas = grid.clone();
+        focus.connect_leave(move |_| canvas.queue_draw());
+        grid.add_controller(focus);
+    }
     // The rows a week has room for follow the window's height: drawn again when that changes.
     {
         let window = window.clone();
@@ -465,11 +732,12 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
             }
         });
     }
-    grid.update_property(&[gtk::accessible::Property::Label("Events by the day")]);
+    grid.update_property(&[gtk::accessible::Property::Label("Events by the day; the arrows choose a day, Return makes an all-day event")]);
     let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     page.append(&names);
     page.append(&grid);
-    Built { widget: page.upcast(), buttons, scroll: None, ticking: Vec::new() }
+    let areas = vec![Area { kind: AreaKind::Month, canvas: grid.clone(), period: *period, left }];
+    Built { widget: page.upcast(), buttons, scroll: None, ticking: vec![grid], areas, scrolled: None }
 }
 
 fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> Built {
@@ -541,5 +809,5 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
             glib::ControlFlow::Break
         });
     }
-    Built { widget: scrolled.upcast(), buttons, scroll: None, ticking: Vec::new() }
+    Built { widget: scrolled.upcast(), buttons, scroll: None, ticking: Vec::new(), areas: Vec::new(), scrolled: None }
 }

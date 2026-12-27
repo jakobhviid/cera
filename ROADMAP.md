@@ -16,11 +16,11 @@ with To Me and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
 attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
-settings and each account's at Proton, found by name in Go To); the Calendar window's first part, seeing the calendars
-(below, M2).
+settings and each account's at Proton, found by name in Go To); the Calendar window's first two parts, seeing the
+calendars and making and changing events, with week numbers and Preferences' Calendar page (below, M2).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, making and changing events in the Calendar window, the Contacts window and packaging beyond the Linux
-tarball are not built.
+Mac app, the Calendar window's invitations and settings, the Contacts window and packaging beyond the Linux tarball are
+not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
 and 202612261752, with the icon), each a pre-release with its tarball, and `jakobhviid/tap/cera@beta` on the newest.
@@ -34,10 +34,11 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
 2. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
-   part, seeing the calendars, is built (below, M2); next making and changing events (DESIGN.md, "Making and changing
-   events": the popover editing in place, the form, New Event's one-line field, dragging, Delete), with them answering
-   invitations (Accept, Maybe, Decline in the popover and in an event's "›" list) and the Invitations row. With
-   Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New Event With.
+   two parts, seeing the calendars and making and changing events, are built (below, M2); next answering invitations
+   (Accept, Maybe, Decline in the popover and in an event's "›" list) and the Invitations row, inviting and removing
+   attendees in the form, New Event's one-line field, then the calendars' own settings (a row's menu) and the rest of
+   Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
+   Event With.
 3. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
@@ -742,6 +743,32 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   secondary time zone and working hours; Year; Search; a calendar row's menu (Show Only This Calendar, Calendar
   Settings…, Share…, Export…, Delete Calendar…); one Proton refused marked; the calendars' list followed from the
   account's event loop rather than looked at again after five minutes; hearing the grid with a screen reader; the Mac.
+- **The Calendar window's second part, making and changing events,** built on 2026-12-27 (`linux/cera/src/calendar/`:
+  `drag`, `edit`, `popover`, `form`; DESIGN.md, "Making and changing events", "Built on GNOME"): a drag across empty
+  time, a double click, Return on the empty time the arrows choose and Ctrl+N make an event in the default calendar,
+  its popover open on the title; an event dragged to move it (across days and times, the all-day row, Month's days),
+  its bottom edge, Ctrl to copy, springing at the grid's side, over ‹ › and the mini month; the popover's fields
+  edited in place and its menu (Edit…, Duplicate, Delete); the form (`AdwDialog`); Copy, Paste, Duplicate, Delete and
+  Alt+Shift+arrows; the questions for a repeating event and invitees in one alert; each change through the core at
+  once, one at a time, with a toast and Undo (Ctrl+Z). Week numbers (Proton's Show Week Numbers) in the mini month,
+  Month and Week's title; Preferences' Calendar page with Show Week Numbers and Show and Hide Calendars on Every
+  Device (the maintainer's decision, 2026-12-27: the checks this computer's unless it is on). What is not GTK is the
+  core's: what a drag, a double click and the keys mean in time, snapped to quarters, a moved, resized or nudged
+  occurrence in its own zones, a typed time, Repeat's and the reminders' choices, a week's number
+  (`cera_calendar::editing`); each change with its Undo, a copy, which occurrences a change offers and the alert's
+  words (`cera_core::calendar::changes`); the calendar settings and a calendar's `Display` at Proton, the default
+  calendar (`calendar::user_settings`); a deleted occurrence put back (`restore_occurrence`); zones Proton refuses
+  written as the ones it keeps. Unit-tested and tested against the fake Proton (each change undone, an occurrence put
+  back, the zones, the settings and `Display` asked once and written only when they change). Checked on the GNOME VM
+  with lab account A: a drag making an event and its title typed, a double click (in the hours and in Month), Return
+  on a chosen time, a move across days, a resize, a Ctrl-copy, the popover's title, place and time, the form (Repeat,
+  a reminder), Delete of a one-off, of one occurrence of a repeating event and of a whole series, Undo of a resize,
+  a deleted one-off, a deleted occurrence and a duplicate, Copy and Paste, Duplicate, Alt+Shift+Right twice as one move, week numbers off and on for both accounts (Proton's
+  setting put back) and the show and hide option both ways (Proton's `Display` put back), each change looked at with
+  `cera-dev`. Seen only in code: springing (the VM's synthetic drag cannot hold a second), Escape during a drag, a
+  change asking about invitees (the lab adds none). Left: New Event's one-line field; dragging onto another calendar
+  or account and out of the window, the top edge, springing over the view control; inviting and removing attendees;
+  Repeat's Custom…; a zone per end; Undo of a change to following events; the Mac.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying

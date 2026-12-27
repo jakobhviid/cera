@@ -3,10 +3,13 @@
 //! and Agenda in Week's and Month's place at most 700sp), every open account's calendars merged. What is not GTK is
 //! the core's: the period and its title, the layout, the month's "3 more", the agenda's days (`cera_calendar::view`),
 //! the events read from each account's store (`OpenAccount::period`), which calendars show (`calendar::shown`), and
-//! the timer that keeps them current (`calendar::Follower`). Reading only in this part: making and changing events
-//! comes next.
+//! the timer that keeps them current (`calendar::Follower`). Events are made and changed in the grid (`drag`), the
+//! popover and the form (`popover`, `form`), each change through the core at once and undone with Ctrl+Z (`edit`).
 
 mod canvas;
+mod drag;
+mod edit;
+mod form;
 pub mod goto;
 mod popover;
 mod sidebar;
@@ -23,7 +26,7 @@ use cera_calendar::layout;
 use cera_calendar::recurrence::When;
 use cera_calendar::view::{Period, View, event_of, mini_month};
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
-use cera_core::calendar::{CalendarInfo, EventOccurrence, Follower};
+use cera_core::calendar::{CalendarInfo, CalendarSettings, EventOccurrence, Follower};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 use jiff::civil::{Date, Weekday};
@@ -80,6 +83,27 @@ pub struct Inner {
     toasts: adw::ToastOverlay,
     split: adw::OverlaySplitView,
     content: adw::ToolbarView,
+    /// The view's lasting holder, the drag's ghost over it, and the drag going on (`drag`).
+    host: gtk::Overlay,
+    ghost_layer: gtk::Fixed,
+    drag: RefCell<Option<drag::Drag>>,
+    previous: gtk::Button,
+    next: gtk::Button,
+    /// Proton's Show Week Numbers, on where any open account has it on.
+    week_numbers: Cell<bool>,
+    /// Each account's calendar settings at Proton (its default calendar), by user ID.
+    calendar_settings: RefCell<HashMap<String, CalendarSettings>>,
+    /// What Ctrl+Z puts back, the last change last.
+    undo: RefCell<Vec<edit::Undoable>>,
+    /// The event Ctrl+C copied, for Paste.
+    copied: RefCell<Option<edit::Copied>>,
+    /// The occurrence last focused or opened, which the event's commands act on (`Item::key`).
+    selected: RefCell<Option<String>>,
+    /// The empty time chosen by a click or the keys, in the views' minutes (in Month a day's start for both).
+    slot: Rc<Cell<Option<(i64, i64)>>>,
+    /// A popover or the form is editing an event: the view is drawn again once it closes, so it stays.
+    editing: Cell<bool>,
+    render_waiting: Cell<bool>,
     /// The view shown, replaced as the period or the events change.
     shown_view: RefCell<Option<views::Built>>,
     period_label: gtk::Label,
@@ -108,8 +132,9 @@ pub struct Inner {
     learned: Rc<Learned>,
     /// Each occurrence's widget in the view shown, for its popover.
     buttons: RefCell<HashMap<String, gtk::Widget>>,
-    /// An occurrence to open the popover of once it shows (Go To's Open).
-    open_after: RefCell<Option<(String, Date)>>,
+    /// An occurrence to open the popover of once it shows (Go To's Open), and whether its title is to be typed (an
+    /// event just made).
+    open_after: RefCell<Option<(String, Date, bool)>>,
     /// The next drawing follows a read just done.
     fresh: Cell<bool>,
     zone: TimeZone,
@@ -195,6 +220,19 @@ impl CalendarWindow {
             toasts,
             split: adw::OverlaySplitView::builder().min_sidebar_width(240.0).max_sidebar_width(300.0).build(),
             content: adw::ToolbarView::new(),
+            host: gtk::Overlay::new(),
+            ghost_layer: gtk::Fixed::builder().can_target(false).build(),
+            drag: RefCell::default(),
+            previous: gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Previous (Alt+Left)").action_name("win.previous").build(),
+            next: gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next (Alt+Right)").action_name("win.next").build(),
+            week_numbers: Cell::new(false),
+            calendar_settings: RefCell::default(),
+            undo: RefCell::default(),
+            copied: RefCell::default(),
+            selected: RefCell::default(),
+            slot: Rc::default(),
+            editing: Cell::new(false),
+            render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
             period_label: gtk::Label::builder().css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).build(),
             title: adw::WindowTitle::new("", ""),
@@ -289,11 +327,9 @@ impl CalendarWindow {
         inner.header.pack_start(&show_sidebar);
         let today_button = gtk::Button::builder().label("Today").tooltip_text("Today (Ctrl+T)").action_name("win.today").build();
         inner.header.pack_start(&today_button);
-        let previous = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Previous (Alt+Left)").action_name("win.previous").build();
-        let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next (Alt+Right)").action_name("win.next").build();
         let arrows = gtk::Box::builder().css_classes(["linked"]).build();
-        arrows.append(&previous);
-        arrows.append(&next);
+        arrows.append(&inner.previous);
+        arrows.append(&inner.next);
         inner.header.pack_start(&arrows);
         inner.header.pack_start(&inner.period_label);
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
@@ -316,7 +352,12 @@ impl CalendarWindow {
         inner.content.add_top_bar(&inner.header);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
-        inner.content.set_content(Some(&crate::mail_window::waiting("Opening…")));
+        inner.host.set_child(Some(&crate::mail_window::waiting("Opening…")));
+        inner.host.add_overlay(&inner.ghost_layer);
+        inner.host.set_measure_overlay(&inner.ghost_layer, false);
+        inner.host.set_clip_overlay(&inner.ghost_layer, true);
+        inner.content.set_content(Some(&inner.host));
+        drag::attach(self);
         inner.split.set_content(Some(&inner.content));
         inner.toasts.set_child(Some(&inner.split));
 
@@ -326,7 +367,20 @@ impl CalendarWindow {
         for (key, action) in [("Home", "win.today"), ("Page_Up", "win.previous"), ("Page_Down", "win.next")] {
             keys.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(key), Some(gtk::NamedAction::new(action))));
         }
+        // The event's keys a field has its own meaning for are the window's, after whatever has the focus (an alert or
+        // a toast's button may have left it nowhere); Delete stays the grid's, so it never deletes from the sidebar.
+        let after_focus = gtk::ShortcutController::new();
+        after_focus.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        for name in cera_core::calendar_commands::GRID_KEYS {
+            let Some(definition) = cera_core::calendar_commands::definition(name) else { continue };
+            for key in definition.linux {
+                let action = format!("win.{name}");
+                let shortcut = gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(key), Some(gtk::NamedAction::new(&action)));
+                if *name == "delete-event" { keys.add_shortcut(shortcut) } else { after_focus.add_shortcut(shortcut) }
+            }
+        }
         inner.content.add_controller(keys);
+        inner.window.add_controller(after_focus);
 
         for (condition, narrow, folded) in [("max-width: 1000sp", false, true), ("max-width: 700sp", true, true)] {
             let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
@@ -483,6 +537,17 @@ impl CalendarWindow {
         });
         plain("show-all-calendars", |this| this.show_all_calendars());
         plain("about", |this| crate::mail_window::about(this.window()));
+        plain("new-event", edit::new_event_now);
+        plain("undo", edit::undo);
+        plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
+        plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
+        plain("copy-event", |this| this.with_selected(|this, item| edit::copy(this, &item)));
+        plain("paste-event", edit::paste);
+        plain("delete-event", |this| this.with_selected(|this, item| edit::delete(this, &item)));
+        plain("event-earlier", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Minutes(-15))));
+        plain("event-later", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Minutes(15))));
+        plain("event-day-earlier", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Days(-1))));
+        plain("event-day-later", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Days(1))));
         plain("go-to", |this| {
             if this.inner().goto.is_open() {
                 this.inner().goto.close();
@@ -491,7 +556,7 @@ impl CalendarWindow {
             }
         });
         for definition in cera_core::calendar_commands::COMMANDS {
-            if definition.linux.is_empty() {
+            if definition.linux.is_empty() || cera_core::calendar_commands::GRID_KEYS.contains(&definition.name) {
                 continue;
             }
             let action = if definition.name == "mail-window" { "app.mail".to_owned() } else { format!("win.{}", definition.name) };
@@ -522,18 +587,27 @@ impl CalendarWindow {
             async move {
                 let mut found = Vec::new();
                 let mut week_start = None;
+                let mut settings = HashMap::new();
                 for (account, open) in open {
                     match open.calendars().await {
                         Ok(calendars) => {
                             week_start = week_start.or(open.week_start().await);
+                            // Week numbers and the default calendar; a window without them still shows the calendars.
+                            if let Ok(read) = open.calendar_settings().await {
+                                settings.insert(account.user_id.clone(), read);
+                            }
                             found.push(Ok(Calendars { account, open, calendars }));
                         }
                         Err(error) => found.push(Err((account, error.to_string()))),
                     }
                 }
-                (found, week_start)
+                (found, week_start, settings)
             },
-            move |(found, week_start)| this.listed(found, week_start),
+            move |(found, week_start, settings)| {
+                this.inner().week_numbers.set(settings.values().any(|settings: &CalendarSettings| settings.week_numbers));
+                this.inner().calendar_settings.replace(settings);
+                this.listed(found, week_start);
+            },
         );
     }
 
@@ -611,7 +685,7 @@ impl CalendarWindow {
             let ids = calendars
                 .calendars
                 .iter()
-                .filter(|calendar| shown.is_shown(&calendars.account.user_id, calendar))
+                .filter(|calendar| shown.shows(&calendars.account.user_id, calendar, everywhere()))
                 .map(|calendar| calendar.id.clone())
                 .collect();
             follower.show(ids, in_use);
@@ -631,7 +705,7 @@ impl CalendarWindow {
                 calendars: calendars
                     .calendars
                     .iter()
-                    .map(|calendar| (calendar.clone(), shown.is_shown(&calendars.account.user_id, calendar)))
+                    .map(|calendar| (calendar.clone(), shown.shows(&calendars.account.user_id, calendar, everywhere())))
                     .collect(),
             })
             .collect();
@@ -643,49 +717,114 @@ impl CalendarWindow {
         );
     }
 
-    /// Every calendar of every account, as keys.
-    fn all_calendars(&self) -> Vec<(String, String)> {
+    /// Every calendar of every account, with its account's user ID.
+    fn all_calendar_infos(&self) -> Vec<(String, CalendarInfo)> {
         self.inner()
             .accounts
             .borrow()
             .iter()
-            .flat_map(|calendars| calendars.calendars.iter().map(|calendar| (calendars.account.user_id.clone(), calendar.id.clone())))
+            .flat_map(|calendars| calendars.calendars.iter().map(|calendar| (calendars.account.user_id.clone(), calendar.clone())))
             .collect()
     }
 
-    /// Shows or hides a calendar, or with `only` shows it alone; kept on this computer.
+    /// Shows or hides a calendar, or with `only` shows it alone: kept on this computer, or with Show and Hide
+    /// Calendars on Every Device written to Proton.
     pub fn toggle_calendar(&self, user_id: &str, calendar_id: &str, only: bool) {
-        {
-            let inner = self.inner();
-            let mut shown = inner.shown.borrow_mut();
-            if only {
-                shown.show_only(&self.all_calendars(), (user_id, calendar_id));
-            } else {
-                let calendar = inner
-                    .accounts
-                    .borrow()
-                    .iter()
-                    .filter(|calendars| calendars.account.user_id == user_id)
-                    .flat_map(|calendars| calendars.calendars.clone())
-                    .find(|calendar| calendar.id == calendar_id);
-                if let Some(calendar) = calendar {
-                    let now = !shown.is_shown(user_id, &calendar);
-                    shown.set(user_id, calendar_id, now);
-                }
-            }
+        let all = self.all_calendar_infos();
+        let shown = self.inner().shown.borrow().clone();
+        let everywhere = everywhere();
+        let is = |user: &str, calendar: &CalendarInfo| user == user_id && calendar.id == calendar_id;
+        if only {
+            self.show_as(&all, &|user, calendar| is(user, calendar));
+        } else {
+            self.show_as(&all, &|user, calendar| shown.shows(user, calendar, everywhere) != is(user, calendar));
         }
-        self.calendars_changed();
     }
 
-    fn set_calendar(&self, user_id: &str, calendar_id: &str, shown: bool) {
-        self.inner().shown.borrow_mut().set(user_id, calendar_id, shown);
-        self.calendars_changed();
+    fn set_calendar(&self, user_id: &str, calendar_id: &str, show: bool) {
+        let all = self.all_calendar_infos();
+        let shown = self.inner().shown.borrow().clone();
+        let everywhere = everywhere();
+        self.show_as(&all, &|user, calendar| {
+            if user == user_id && calendar.id == calendar_id { show } else { shown.shows(user, calendar, everywhere) }
+        });
     }
 
     fn show_all_calendars(&self) {
-        let all = self.all_calendars();
-        self.inner().shown.borrow_mut().show_all(&all);
+        let all = self.all_calendar_infos();
+        self.show_as(&all, &|_, _| true);
+    }
+
+    /// Shows each of `all` as `wanted` says: the choices kept on this computer for those that change, or with Show
+    /// and Hide Calendars on Every Device each change written to Proton (only those Proton shows otherwise), shown at
+    /// once and put back with a toast if Proton refuses it.
+    fn show_as(&self, all: &[(String, CalendarInfo)], wanted: &dyn Fn(&str, &CalendarInfo) -> bool) {
+        if !everywhere() {
+            {
+                let mut shown = self.inner().shown.borrow_mut();
+                for (user, calendar) in all {
+                    let now = wanted(user, calendar);
+                    if now != shown.is_shown(user, calendar) {
+                        shown.set(user, &calendar.id, now);
+                    }
+                }
+            }
+            self.calendars_changed();
+            return;
+        }
+        let changes: Vec<(String, String, bool)> = cera_core::calendar::shown::proton_changes(all, wanted)
+            .into_iter()
+            .map(|(user, calendar, shown)| (user.to_owned(), calendar.id.clone(), shown))
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        self.mark_shown_at_proton(&changes);
         self.calendars_changed();
+        let writes: Vec<(String, Arc<OpenAccount>, String, bool)> = changes
+            .iter()
+            .filter_map(|(user, calendar, shown)| edit::account(self, user).map(|open| (user.clone(), open, calendar.clone(), *shown)))
+            .collect();
+        let this = self.clone();
+        tasks::run(
+            async move {
+                let mut refused = Vec::new();
+                for (user, open, calendar, shown) in writes {
+                    if let Err(error) = open.set_calendar_shown(&calendar, shown).await {
+                        refused.push((user, calendar, !shown, error.to_string()));
+                    }
+                }
+                refused
+            },
+            move |refused: Vec<(String, String, bool, String)>| {
+                if let Some((_, _, _, why)) = refused.first() {
+                    this.toast(&format!("Proton did not show or hide the calendar: {why}"));
+                    let back: Vec<(String, String, bool)> = refused.iter().map(|(user, calendar, shown, _)| (user.clone(), calendar.clone(), *shown)).collect();
+                    this.mark_shown_at_proton(&back);
+                    this.calendars_changed();
+                }
+            },
+        );
+    }
+
+    /// Marks calendars shown or hidden at Proton in the window's lists, as written.
+    fn mark_shown_at_proton(&self, changes: &[(String, String, bool)]) {
+        for calendars in self.inner().accounts.borrow_mut().iter_mut() {
+            for calendar in &mut calendars.calendars {
+                if let Some((_, _, shown)) = changes.iter().find(|(user, id, _)| *user == calendars.account.user_id && *id == calendar.id) {
+                    calendar.shown_at_proton = *shown;
+                }
+            }
+        }
+    }
+
+    /// A setting the window follows changed in Preferences (Show Week Numbers at Proton, Show and Hide Calendars on
+    /// Every Device): the calendars and their settings read again, as the core keeps them, and drawn as they say.
+    pub fn relist(&self) {
+        let model = self.inner().model.borrow().clone();
+        if let Some(model) = model {
+            self.show(model);
+        }
     }
 
     fn calendars_changed(&self) {
@@ -707,7 +846,7 @@ impl CalendarWindow {
             .accounts
             .borrow()
             .iter()
-            .map(|calendars| calendars.calendars.iter().filter(|calendar| !shown.is_shown(&calendars.account.user_id, calendar)).count())
+            .map(|calendars| calendars.calendars.iter().filter(|calendar| !shown.shows(&calendars.account.user_id, calendar, everywhere())).count())
             .sum()
     }
 
@@ -717,7 +856,7 @@ impl CalendarWindow {
         let inner = self.inner();
         let period = self.period();
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
-        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone));
+        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone), inner.week_numbers.get());
         self.render_header(&period);
         let first = period.first.min(mini.first);
         let last = period.last().max(mini.last());
@@ -732,15 +871,29 @@ impl CalendarWindow {
             .borrow()
             .iter()
             .map(|calendars| {
-                let visible = calendars.calendars.iter().filter(|calendar| shown.is_shown(&calendars.account.user_id, calendar)).cloned().collect();
+                let visible = calendars.calendars.iter().filter(|calendar| shown.shows(&calendars.account.user_id, calendar, everywhere())).cloned().collect();
                 (calendars.clone(), visible)
             })
             .collect();
+        // An event just made may still go by an ID of Cera's own that Proton has since replaced: the popover to open
+        // finds it by Proton's.
+        let waiting_key = inner.open_after.borrow().as_ref().map(|(key, _, _)| key.clone()).filter(|key| key.contains("/cera-pending-"));
         let this = self.clone();
         tasks::run(
             async move {
                 let mut items = Vec::new();
                 let mut problems = Vec::new();
+                let mut renamed = None;
+                if let Some(key) = waiting_key {
+                    let parts: Vec<&str> = key.splitn(4, '/').collect();
+                    if let [user, calendar, event, start] = parts[..]
+                        && let Some((calendars, _)) = reading.iter().find(|(calendars, _)| calendars.account.user_id == user)
+                        && let Ok(now) = calendars.open.event_id_now(calendar, event).await
+                        && now != event
+                    {
+                        renamed = Some((key.clone(), format!("{user}/{calendar}/{now}/{start}")));
+                    }
+                }
                 for (calendars, visible) in reading {
                     if visible.is_empty() {
                         continue;
@@ -762,9 +915,19 @@ impl CalendarWindow {
                         Err(error) => problems.push(format!("The calendars of {} could not be read: {error}", label(&calendars.account))),
                     }
                 }
-                (items, problems)
+                (items, problems, renamed)
             },
-            move |(items, problems): (Vec<Item>, Vec<String>)| {
+            move |(items, problems, renamed): (Vec<Item>, Vec<String>, Option<(String, String)>)| {
+                if let Some((before, now)) = renamed {
+                    let mut waiting = this.inner().open_after.borrow_mut();
+                    if let Some(open) = waiting.as_mut().filter(|(key, _, _)| *key == before) {
+                        open.0.clone_from(&now);
+                    }
+                    let mut selected = this.inner().selected.borrow_mut();
+                    if selected.as_deref() == Some(before.as_str()) {
+                        *selected = Some(now);
+                    }
+                }
                 if this.inner().generation.get() != generation {
                     return;
                 }
@@ -782,7 +945,7 @@ impl CalendarWindow {
 
     fn render_header(&self, period: &Period) {
         let inner = self.inner();
-        let title = period.title();
+        let title = period.title(inner.week_numbers.get());
         inner.period_label.set_label(&title);
         inner.title.set_title(&title);
         let enable = |name: &str, on: bool| {
@@ -794,9 +957,13 @@ impl CalendarWindow {
         enable("show-all-calendars", self.hidden() > 0);
     }
 
-    /// Draws the period with the events read.
+    /// Draws the period with the events read; while a popover or the form edits an event, once it closes.
     fn render(&self) {
         let inner = self.inner();
+        if inner.editing.get() {
+            inner.render_waiting.set(true);
+            return;
+        }
         let period = self.period();
         self.render_header(&period);
         let items = inner.items.borrow().clone();
@@ -807,22 +974,35 @@ impl CalendarWindow {
         inner.sidebar.set_busy(&cera_calendar::view::busy_days(&events, &mini));
         let in_period: Vec<Item> = items.into_iter().filter(|item| touches_period(item, &period)).collect();
         // The time grid's scroll is kept while the same period is drawn again.
-        let kept = inner.shown_view.borrow().as_ref().and_then(|view| view.scroll.as_ref().map(gtk::Adjustment::value));
+        // A view drawn again before its first frame has not scrolled yet: the place it was to scroll to stays.
+        let kept = inner.shown_view.borrow().as_ref().and_then(|view| view.scroll.as_ref().filter(|adjustment| adjustment.page_size() > 0.0).map(gtk::Adjustment::value));
         let keep = match (inner.scroll.get(), kept) {
             (Some((before, _)), Some(value)) if before == period => Some(value),
+            (Some((before, value)), None) if before == period && value >= 0.0 => Some(value),
             _ => None,
         };
         let built = views::build(self, &period, &in_period, today, keep);
         inner.scroll.set(Some((period, keep.unwrap_or(-1.0))));
-        inner.content.set_content(Some(&built.widget));
+        // The focus, kept where it was: the same occurrence's widget, or the grid.
+        let focused = gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host));
+        inner.host.set_child(Some(&built.widget));
         inner.buttons.replace(built.buttons.clone());
+        if focused {
+            let selected = inner.selected.borrow().clone();
+            match selected.and_then(|key| built.buttons.get(&key).cloned()) {
+                Some(button) => {
+                    button.grab_focus();
+                }
+                None => built.focus_grid(),
+            }
+        }
         inner.shown_view.replace(Some(built));
         // Go To's Open, once the period it asked for is read: the occurrence's popover, or in Month, where it may be
         // among a day's "3 more", its day.
         if !inner.fresh.replace(false) {
             return;
         }
-        let Some((key, date)) = inner.open_after.take() else { return };
+        let Some((key, date, typing)) = inner.open_after.take() else { return };
         let button = inner.buttons.borrow().get(&key).cloned();
         let item = inner.items.borrow().iter().find(|item| item.key() == key).cloned();
         match (button, item) {
@@ -831,12 +1011,12 @@ impl CalendarWindow {
                 // Once the view has its size, so the popover points at the event.
                 button.add_tick_callback(move |button, _| {
                     button.grab_focus();
-                    popover::show(&this, &item, button);
+                    popover::show(&this, &item, button, typing);
                     glib::ControlFlow::Break
                 });
             }
             (None, Some(_)) if period.view == View::Month => {
-                inner.open_after.replace(Some((key, date)));
+                inner.open_after.replace(Some((key, date, typing)));
                 self.show_day(date);
             }
             _ => {}
@@ -845,13 +1025,115 @@ impl CalendarWindow {
 
     /// Opens the popover of `item` (an event's occurrence), at its widget.
     pub fn open_item(&self, item: &Item, at: &gtk::Widget) {
-        popover::show(self, item, at);
+        self.select(Some(item.key()));
+        popover::show(self, item, at, false);
+    }
+
+    /// The occurrence `key` (`Item::key`) is selected: the event's commands act on it.
+    pub fn select(&self, key: Option<String>) {
+        self.inner().selected.replace(key);
+    }
+
+    /// Runs `then` on the selected occurrence, if it shows; else says there is none.
+    fn with_selected(&self, then: impl FnOnce(&CalendarWindow, Item)) {
+        let key = self.inner().selected.borrow().clone();
+        let item = key.and_then(|key| self.inner().items.borrow().iter().find(|item| item.key() == key).cloned());
+        match item {
+            Some(item) => then(self, item),
+            None => self.toast("Select an event first"),
+        }
+    }
+
+    /// The occurrence shown as `key`.
+    pub fn item(&self, key: &str) -> Option<Item> {
+        self.inner().items.borrow().iter().find(|item| item.key() == key).cloned()
+    }
+
+    /// Opens the popover of the occurrence `key` once the view shows it, its title to be typed where `typing`.
+    pub fn open_when_shown(&self, key: String, date: Date, typing: bool) {
+        self.inner().open_after.replace(Some((key, date, typing)));
+        self.read();
+    }
+
+    /// A popover or the form edits an event, or stopped: the view waits to be drawn again until it stops.
+    pub fn set_editing(&self, editing: bool) {
+        let inner = self.inner();
+        inner.editing.set(editing);
+        if !editing && inner.render_waiting.replace(false) {
+            self.render();
+        }
+    }
+
+    pub fn host(&self) -> &gtk::Overlay {
+        &self.inner().host
+    }
+
+    pub fn ghost_layer(&self) -> &gtk::Fixed {
+        &self.inner().ghost_layer
+    }
+
+    pub fn drag_state(&self) -> &RefCell<Option<drag::Drag>> {
+        &self.inner().drag
+    }
+
+    pub fn shown_view(&self) -> std::cell::Ref<'_, Option<views::Built>> {
+        self.inner().shown_view.borrow()
+    }
+
+    /// The arrows ‹ › a drag springs over.
+    pub fn arrows(&self) -> (&gtk::Button, &gtk::Button) {
+        (&self.inner().previous, &self.inner().next)
+    }
+
+    pub fn sidebar_date_at(&self, widget: &gtk::Widget) -> Option<Date> {
+        self.inner().sidebar.date_at(widget)
+    }
+
+    pub fn slot(&self) -> Rc<Cell<Option<(i64, i64)>>> {
+        Rc::clone(&self.inner().slot)
+    }
+
+    /// Sets the empty time chosen (the views' minutes), drawn in the grid.
+    pub fn set_slot(&self, slot: Option<(i64, i64)>) {
+        self.inner().slot.set(slot);
+        if let Some(view) = &*self.inner().shown_view.borrow() {
+            view.tick();
+        }
+    }
+
+    pub fn week_numbers(&self) -> bool {
+        self.inner().week_numbers.get()
+    }
+
+    pub fn calendar_settings_of(&self, user_id: &str) -> Option<CalendarSettings> {
+        self.inner().calendar_settings.borrow().get(user_id).cloned()
+    }
+
+    pub fn accounts(&self) -> Vec<Calendars> {
+        self.inner().accounts.borrow().clone()
+    }
+
+    pub fn undo_stack(&self) -> &RefCell<Vec<edit::Undoable>> {
+        &self.inner().undo
+    }
+
+    pub fn copied(&self) -> &RefCell<Option<edit::Copied>> {
+        &self.inner().copied
+    }
+
+    /// Whether the account's calendar shows in the window now.
+    pub fn is_shown(&self, user_id: &str, calendar: &CalendarInfo) -> bool {
+        self.inner().shown.borrow().shows(user_id, calendar, everywhere())
+    }
+
+    pub fn add_toast(&self, toast: adw::Toast) {
+        self.inner().toasts.add_toast(toast);
     }
 
     /// Shows the occurrence `key` (an event's and its start, `Item::key`) on `date`, its popover open: Go To's Open.
     pub fn open_occurrence(&self, key: &str, date: Date) {
         self.present();
-        self.inner().open_after.replace(Some((key.to_owned(), date)));
+        self.inner().open_after.replace(Some((key.to_owned(), date, false)));
         if !self.period().contains(date) {
             self.inner().anchor.set(date);
             self.inner().mini.set(date);
@@ -892,17 +1174,25 @@ impl CalendarWindow {
                     key: format!("{}/{}", calendars.account.user_id, calendar.id),
                     name: calendar.name.clone(),
                     whose: several.then(|| label(&calendars.account)),
-                    shown: shown.is_shown(&calendars.account.user_id, calendar),
+                    shown: shown.shows(&calendars.account.user_id, calendar, everywhere()),
                 })
             })
             .collect();
         drop(shown);
+        let selected = inner.selected.borrow().clone().and_then(|key| self.item(&key)).filter(|item| edit::editable(item).is_ok());
+        let selected_title = selected.as_ref().map(views::title_of);
+        let copied = inner.copied.borrow().as_ref().map(|copied| copied.title.clone());
+        let undo = inner.undo.borrow().last().map(|undo| undo.what);
         let context = cera_core::calendar_commands::Context {
             view: self.view(),
             narrow: inner.narrow.get(),
             today_shown: self.period().contains(today(&inner.zone)),
             sidebar: inner.split.shows_sidebar(),
             hidden: self.hidden(),
+            selected: selected_title.as_deref(),
+            selected_repeats: selected.as_ref().is_some_and(|item| item.occurrence.recurring || item.occurrence.changed_occurrence),
+            copied: copied.as_deref(),
+            undo,
         };
         let mut rows = cera_core::goto::calendar_rows(&places);
         rows.extend(goto::event_rows());
@@ -958,6 +1248,11 @@ fn touches_period(item: &Item, period: &Period) -> bool {
         When::AllDay { .. } => item.laid.start < end && item.laid.end >= first,
         When::Timed { .. } => item.laid.start < end && (item.laid.end > first || item.laid.start >= first),
     }
+}
+
+/// The person keeps the calendars' checks in step with Proton (Preferences, Calendar).
+pub fn everywhere() -> bool {
+    crate::settings::get().calendars_on_every_device
 }
 
 fn shown_path() -> Option<std::path::PathBuf> {

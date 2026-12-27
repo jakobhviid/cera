@@ -21,7 +21,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
-use cera_core::settings_rows::{GO_TO, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, per_account};
+use cera_core::settings_rows::{CALENDARS, GO_TO, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, VIEW, per_account};
 use gtk::glib;
 
 use crate::mail_window::MailWindow;
@@ -139,6 +139,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
             let made = match page {
                 Page::Accounts => accounts_page(mail),
                 Page::Mail => mail_page(mail, &accounts),
+                Page::Calendar => calendar_page(mail, &accounts),
                 _ => privacy_page(mail, &accounts),
             };
             (page, made)
@@ -447,6 +448,23 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     page
 }
 
+/// Calendar: Proton's Show Week Numbers (each account's own), and Cera's own Show and Hide Calendars on Every
+/// Device, off by default (the maintainer's decision, 2026-12-27).
+fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    if !accounts.is_empty() {
+        let view = adw::PreferencesGroup::builder().title(VIEW).build();
+        add_proton(&view, mail, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
+        page.add(&view);
+    }
+    let calendars = adw::PreferencesGroup::builder().title(CALENDARS).build();
+    calendars.add(&own_switch(SettingId::CalendarsOnEveryDevice, |kept| kept.calendars_on_every_device, |kept, on| {
+        kept.calendars_on_every_device = on;
+    }));
+    page.add(&calendars);
+    page
+}
+
 /// Privacy and Security: what a message loads (Proton's), links, Proton's usage diagnostics, and forgetting what Go To
 /// learned.
 fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
@@ -652,6 +670,7 @@ fn setting_id(setting: ProtonSetting) -> SettingId {
         ProtonSetting::EmbeddedImages(_) => SettingId::EmbeddedImages,
         ProtonSetting::BlockTrackers(_) => SettingId::BlockTrackers,
         ProtonSetting::UsageDiagnostics(_) => SettingId::UsageDiagnostics,
+        ProtonSetting::WeekNumbers(_) => SettingId::WeekNumbers,
     }
 }
 
@@ -666,6 +685,11 @@ fn follow(mail: &MailWindow, setting: ProtonSetting) {
             mail.relist();
         }
         ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => mail.reopen_conversation(),
+        ProtonSetting::WeekNumbers(_) => {
+            if let Some(calendar) = crate::calendar::open_window() {
+                calendar.relist();
+            }
+        }
         _ => {}
     }
 }

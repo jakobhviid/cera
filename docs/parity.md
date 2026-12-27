@@ -90,7 +90,7 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | Default Reply: Reply or Reply All on the conversation's Reply button, the keys unchanged | Built | Designed | not yet (M3); on purpose: the split button's main act on GNOME; the toolbar's Reply on the Mac |
 | Forget What Go To Has Learned (Go To, Move to…, Label As…), asking first | Built | Designed | not yet (M3) |
 | Get Beta Versions, a setting | N/A | Designed | on purpose: the Mac's in-app updates (Sparkle) need a channel; GNOME chooses by what it installs (`cera@beta` or the stable cask, a release's Flatpak), as Vox Nubis's does |
-| Proton's settings read from and written to Proton, marked so | Partly | Designed | not yet: on GNOME Group Messages into Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote Content, Load Embedded Images, Block Email Trackers and Collect Usage Diagnostics, each account's own (one row per account with two or more); Categories with the Inbox's switcher, Calendar's with Calendar; the Mac's in M3 |
+| Proton's settings read from and written to Proton, marked so | Partly | Designed | not yet: on GNOME Group Messages into Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote Content, Load Embedded Images, Block Email Trackers, Collect Usage Diagnostics and Show Week Numbers, each account's own (one row per account with two or more); Categories with the Inbox's switcher, Calendar's others with their features; the Mac's in M3. Which calendars show is this computer's unless Show and Hide Calendars on Every Device is on (maintainer, 2026-12-27) |
 | Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
 | Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
 | Keyboard shortcuts list | Designed | Designed | on purpose: `AdwShortcutsDialog` (Ctrl+?) on GNOME; Help ▸ Keyboard Shortcuts read from the menus on the Mac |
@@ -186,8 +186,8 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Calendar window | Partly | Designed | not yet: reading built on GNOME (every open account's calendars merged, followed from Proton within a poll); making and changing events next; the Mac (M3) |
-| Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the calendars grouped per account as the web calendar groups them, a person mark for shared and a feed mark for subscribed, checks remembered on this computer (a calendar not yet chosen shows as Proton's web calendar shows it); a row's menu comes with the calendars' settings |
+| The Calendar window | Partly | Designed | not yet: reading, making and changing built on GNOME (every open account's calendars merged, followed from Proton within a poll; events made, moved, copied, changed and deleted, each undone); invitations, Year and the calendars' settings next; the Mac (M3) |
+| Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the calendars grouped per account as the web calendar groups them, a person mark for shared and a feed mark for subscribed, checks remembered on this computer (a calendar not yet chosen shows as Proton's web calendar shows it), or with Show and Hide Calendars on Every Device read from and written to Proton's `Display` (maintainer, 2026-12-27); week numbers before the mini month's days with Proton's setting; a row's menu comes with the calendars' settings |
 | Show only one calendar | Built | Designed | on purpose: Ctrl+click on GNOME (and Go To's Show Only); Calendar.app's ⌥⌘-click on the Mac. Not yet: the Mac (M3) |
 | Day, Week (7 or 5 days), Month, Year | Partly | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac. Not yet: Day, Week of 7 days and Month built on GNOME, with the core's layout; the 5-day week with Calendar's Preferences (Days per Week), Year after (DESIGN.md), the Mac (M3) |
 | Agenda when narrow | Built | N/A | on purpose: GNOME Calendar's narrow layout (at most 700sp, Day stays, the month's days with events and today); the Mac has no narrow window |
@@ -197,17 +197,19 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
 | Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline and declined ones hidden; Show Declined Events with Calendar's Preferences; the Mac (M3) |
 | Events waiting offline or refused, marked | Partly | Designed | not yet: on GNOME an event waiting offline has a clock and says so; one Proton refused with changing events; the Mac (M3) |
-| Drag to make, move, resize, copy | Designed | Designed | |
-| Move a selected event by keys | Designed | Designed | |
+| Drag to make, move, resize, copy | Partly | Designed | on purpose: Ctrl copies on GNOME, ⌥ on the Mac. Not yet: built on GNOME (across empty time, a double click, an event moved across days and times, onto the all-day row and back, in Month to another day, its bottom edge, Ctrl to copy, a ghost with its time, springing at the grid's side, over ‹ › and the mini month, Escape); onto another calendar or account, out of the window, the top edge, the view control's spring later; the Mac (M3) |
+| Move a selected event by keys | Partly | Designed | on purpose: Alt+Shift+arrows on GNOME (its Ctrl+Alt+arrows switch workspaces), ⌃⌥ arrows on the Mac. Not yet: built on GNOME, a burst of presses one change; the Mac (M3) |
 | New Event in natural language, parsed by the core, English and Danish first | Designed | Designed | |
-| Event popover that edits simple fields in place | Partly | Designed | not yet: on GNOME read only (title, time with its own zone where it differs, calendar, place, Join, the person's answer, invitees summarised, notes); editing in place with making and changing events; the Mac (M3) |
-| Full event form | Designed | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac |
+| Event popover that edits simple fields in place | Partly | Designed | not yet: built on GNOME (title, All Day, the start's and end's date and time, calendar, place and notes, each saved as one leaves it, a repeating event's or one with invitees' once as it closes; its menu Edit…, Duplicate, Delete; read only for one that cannot be changed, saying why); answering invitations in it later; the Mac (M3) |
+| Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in Proton's choices, calendar, notifications, notes, Delete Event; attendees read only); inviting and removing attendees, Repeat's Custom… and Add Proton Meet Link later; the Mac (M3) |
 | Get Info for a calendar or event | Designed | Designed | on purpose: Calendar Settings… on GNOME; Calendar.app's Get Info (⌘I) on the Mac |
-| Per-event time zones | Designed | Designed | |
-| Repeating events: this, all future, all | Designed | Designed | |
-| Invitees told before an update or delete is mailed | Designed | Designed | |
+| Per-event time zones | Partly | Designed | not yet: on GNOME the form's Time Zone (one for the event, among the zones Proton keeps); a zone per end and the Mac later |
+| Repeating events: this, all future, all | Partly | Designed | not yet: built on GNOME, each change and delete asking as the web calendar offers (no All Future Events from the first event); the Mac (M3) |
+| Invitees told before an update or delete is mailed | Partly | Designed | not yet: built on GNOME ("Send Update to 3 Invitees?", "Delete and Notify", a repeating one with invitees both in one alert, Undo asking again); the Mac (M3) |
+| Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone; not a change to following events or a series deleted whole); the Mac (M3) |
+| Copy and Paste, Duplicate of events | Partly | Designed | not yet: built on GNOME (Ctrl+C, Ctrl+V at the empty time chosen, Ctrl+D); the Mac (M3) |
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
-| Reminders by notification or email | Designed | Designed | |
+| Reminders by notification or email | Partly | Designed | not yet: an event's own reminders set in the form on GNOME (or the calendar's); the notifications themselves and the Mac later |
 | Add Proton Meet Link; automatic links as Proton's setting says | Designed | Designed | |
 | Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification and the tray later; the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Designed | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac |
@@ -217,7 +219,7 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |
 | Import and export `.ics` (a basic) | Designed | Designed | |
 | Show one account's calendars | Designed | Designed | on purpose: also a Focus filter on the Mac |
-| Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Designed | Designed | |
+| Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Partly | Designed | not yet: on GNOME Preferences' Calendar page with Show Week Numbers (Proton's, each account's) and Show and Hide Calendars on Every Device (Cera's own, off; maintainer, 2026-12-27); week start read from Proton; the default calendar is Proton's, not yet chosen in Preferences; the rest and the Mac later |
 | Reminder notifications: Join, Snooze | Designed | Designed | on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service |
 | Invitation notifications: Accept, Maybe, Decline | Designed | Designed | |
 | Grid accessible by screen reader and keyboard | Partly | Designed | not yet: on GNOME each event a button with its title, time, calendar and state, in reading order by Tab, Return opening its popover; not yet heard with a screen reader; the Mac (M3) |
@@ -259,8 +261,8 @@ Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); on GNOME a token dragged moves to another field of the composer (Ctrl copies), copies to another composer, goes out as "Name <address>", the field outlined while it hovers; the token menu's Move to To, Cc or Bcc for the keys; address text dropped from elsewhere becomes tokens |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
-| Calendar spring-loading over the views, ‹ ›, mini month, edges | Designed | Designed | |
-| Calendar copy-drag | Designed | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac |
+| Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month (a fixed second); the view control and the Mac later |
+| Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
 | Drag out written only when asked; staging | Designed | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac |
 | Expiring messages kept from drag out | Designed | Designed | |

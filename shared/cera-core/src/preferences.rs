@@ -152,6 +152,10 @@ pub struct Preferences {
     /// Reply, Reply All and Forward open in a window of their own, Mail's habit, rather than inline.
     pub reply_in_window: bool,
     pub ask_links: AskLinks,
+    /// The Calendar window's checks are kept in step with Proton ("Show and Hide Calendars on Every Device"): a
+    /// calendar shown or hidden here is shown or hidden at Proton (the member's `Display`), and read from there. Off
+    /// (the maintainer's decision, 2026-12-27), they are this computer's, a calendar not yet chosen following Proton.
+    pub calendars_on_every_device: bool,
 }
 
 impl Default for Preferences {
@@ -164,6 +168,7 @@ impl Default for Preferences {
             default_reply: DefaultReply::default(),
             reply_in_window: false,
             ask_links: AskLinks::default(),
+            calendars_on_every_device: false,
         }
     }
 }
@@ -185,6 +190,7 @@ impl Preferences {
             default_reply: field(&kept, "defaultReply", defaults.default_reply),
             reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
             ask_links: field(&kept, "askLinks", defaults.ask_links),
+            calendars_on_every_device: field(&kept, "calendarsOnEveryDevice", defaults.calendars_on_every_device),
         }
     }
 
@@ -219,6 +225,7 @@ mod tests {
         assert_eq!(defaults.default_reply, DefaultReply::Reply);
         assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
+        assert!(!defaults.calendars_on_every_device, "the checks are this computer's (maintainer, 2026-12-27)");
     }
 
     #[test]
@@ -234,6 +241,7 @@ mod tests {
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
             ask_links: AskLinks::Always,
+            calendars_on_every_device: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

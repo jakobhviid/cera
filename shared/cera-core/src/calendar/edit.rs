@@ -47,6 +47,25 @@ pub enum When {
     Timed { start: Zoned, end: Zoned },
 }
 
+impl From<cera_calendar::recurrence::When> for When {
+    /// An occurrence's times as a window writes them.
+    fn from(when: cera_calendar::recurrence::When) -> Self {
+        match when {
+            cera_calendar::recurrence::When::AllDay { first, last } => When::AllDay { first, last },
+            cera_calendar::recurrence::When::Timed { start, end } => When::Timed { start, end },
+        }
+    }
+}
+
+impl From<When> for cera_calendar::recurrence::When {
+    fn from(when: When) -> Self {
+        match when {
+            When::AllDay { first, last } => cera_calendar::recurrence::When::AllDay { first, last },
+            When::Timed { start, end } => cera_calendar::recurrence::When::Timed { start, end },
+        }
+    }
+}
+
 /// What the person writes about an event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventFields {
@@ -647,6 +666,23 @@ fn versioned(previous: &ical::VEvent, event: &mut ical::VEvent) -> Result<bool, 
 }
 
 /// Makes `event` say `fields`.
+/// `at` in a zone Proton keeps: its own, unless Proton refuses it ("The time zone is not supported", code 2011:
+/// `Etc/UTC`, which a Linux system with no zone chosen has, and the others `cera_calendar::zones` lists), then the
+/// one Proton keeps for it, as the web calendar writes it; a zone with no name (a fixed offset) in UTC. The moment
+/// stays the same.
+pub(crate) fn kept_zone(at: &Zoned) -> Zoned {
+    let zone = at.time_zone();
+    if zone.is_unknown() || *zone == TimeZone::UTC {
+        return at.clone();
+    }
+    let Some(name) = zone.iana_name() else { return at.with_time_zone(TimeZone::UTC) };
+    match cera_calendar::zones::proton_zone(name) {
+        kept if kept == name => at.clone(),
+        "UTC" => at.with_time_zone(TimeZone::UTC),
+        kept => TimeZone::get(kept).map_or_else(|_| at.with_time_zone(TimeZone::UTC), |kept| at.with_time_zone(kept)),
+    }
+}
+
 fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailError> {
     let text = |text: &str| Some(text.trim()).filter(|text| !text.is_empty()).map(ical::Text::new);
     event.summary = text(&fields.title).map(ical::Summary::from);
@@ -659,7 +695,7 @@ fn written(event: &mut ical::VEvent, fields: &EventFields) -> Result<(), MailErr
             (ical::Date::from(*first).into(), end.map(|end| ical::Date::from(end).into()))
         }
         When::Timed { start, end } => {
-            let at = |zoned: &Zoned| ical::DateTime::try_from(zoned.clone()).map(ical::DateOrDt::from).map_err(sdk);
+            let at = |zoned: &Zoned| ical::DateTime::try_from(kept_zone(zoned)).map(ical::DateOrDt::from).map_err(sdk);
             (at(start)?, (end != start).then(|| at(end)).transpose()?)
         }
     };
