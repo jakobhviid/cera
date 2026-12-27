@@ -907,6 +907,27 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
 - **On the Mac:** Contacts.app's three columns and Edit button at the card's foot; the action buttons as Contacts.app
   draws them; the system's picture picker; Share (a `.vcf`) through the system's sharing.
+- **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
+  first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
+  raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
+  where the store already holds the card, else initials: a card is fetched from Proton only when the person opens
+  it, never to draw a list), the name, the first address under it and the account's label with two accounts or
+  more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
+  (Ctrl+F) finds every word typed in a name or an address, Danish letters typed plainly. The main menu chooses Sort by
+  First Name or Surname and Write Names as First Last or Last, First (kept for the window's life). The sidebar
+  (F9) shows with two accounts or more, or when any has a group: All Contacts, then each account's groups with their
+  colour and members, a group listing its contacts; an account on a free plan has the dimmed line "Contact groups
+  need a paid Proton plan". The card, read-only: the picture, the name and organisation, New Message, Show Mail and
+  Copy Address (each also in the card's menu and the row's context menu), then Email (each with Copy and New
+  Message), Phone, Address, Birthday, the groups the addresses are in and Notes. Narrow, the groups overlay at most
+  860sp and the list and the card become pages at most 560sp. **Following Proton:** the window lists the store
+  again whenever an account's contacts change (a poll that brings a contact, Cera's own change), a moment after the
+  last ring, and reads the card shown again; looking asks Proton nothing. Go To in this window: every contact as a
+  row with their address and "›" (Enter opens Show Contact first, then New Message, Show Mail and Copy Address, naming
+  the address when there are several), the window's commands from `cera_core::contacts_commands` and the settings.
+  From Mail's Go To a person's list gains **Show Contact**, which opens the Contacts window at the card. Left for
+  the next parts: Edit, New Contact and New Group, deleting, photos on the web, Recent Mail and Upcoming Events, the
+  Encryption section, duplicates, import and export, drags, and groups as Go To rows.
 
 ## Moving between the windows
 

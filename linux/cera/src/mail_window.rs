@@ -630,6 +630,7 @@ impl MailWindow {
                 match row.id.as_str() {
                     "act:show-mail" => this.search_for(&address),
                     "act:new-message" => this.new_message_to(&address),
+                    "act:show-contact" => crate::contacts::show_address(&address),
                     "act:copy-address" => {
                         this.window.clipboard().set_text(&address);
                         this.toast("Address copied");
@@ -642,7 +643,7 @@ impl MailWindow {
     }
 
     /// Searches mail for `words`, with them in the search field.
-    fn search_for(&self, words: &str) {
+    pub fn search_for(&self, words: &str) {
         let query = Query::new(words.trim());
         if let Some(content) = &*self.content.borrow() {
             content.field.set_quietly(&query);
@@ -1138,6 +1139,15 @@ impl MailWindow {
         self.new_message_to_all(&[address.to_owned()]);
     }
 
+    /// New Message to `address` from the account `user_id` (a contact's own), else as New Message chooses.
+    pub fn new_message_to_from(&self, user_id: &str, address: &str) {
+        let at = self.opened.borrow().iter().position(|(account, _)| account.user_id == user_id);
+        match at {
+            Some(at) if !self.opened.borrow().is_empty() => Composer::new_message(self, at, vec![address.to_owned()]),
+            _ => self.new_message_to(address),
+        }
+    }
+
     fn new_message_to_all(&self, to: &[String]) {
         if self.opened.borrow().is_empty() {
             return;
@@ -1524,6 +1534,7 @@ impl MailWindow {
         let menu = gio::Menu::new();
         let windows = gio::Menu::new();
         windows.append(Some("Calendar"), Some("app.calendar"));
+        windows.append(Some("Contacts"), Some("app.contacts"));
         menu.append_section(None, &windows);
         let writing = gio::Menu::new();
         writing.append(Some("New Message"), Some("win.new-message"));
@@ -1709,6 +1720,7 @@ impl MailWindow {
 fn action_of(name: &str) -> &str {
     match name {
         "calendar-window" => "app.calendar",
+        "contacts-window" => "app.contacts",
         "not-spam" => "spam",
         "mark-read" | "mark-unread" => "read",
         "unstar" => "star",

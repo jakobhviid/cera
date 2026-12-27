@@ -83,8 +83,8 @@ pub const COMMANDS: &[Definition] = &[
         places: &[Menu, CommandPlace::ContextMenu],
     },
     Definition {
-        name: "search",
-        aliases: &["find", "filter"],
+        name: "find-contacts",
+        aliases: &["search", "filter"],
         linux: &["<Control>f"],
         mac: Some("⌘F"),
         title: |_| plain("Find Contacts"),
@@ -207,7 +207,7 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), COMMANDS.iter().filter(|definition| !definition.linux.is_empty()).count(), "a key once");
-        assert_eq!(definition("search").and_then(|search| search.key(Platform::Linux)).as_deref(), Some("<Control>f"));
+        assert_eq!(definition("find-contacts").and_then(|search| search.key(Platform::Linux)).as_deref(), Some("<Control>f"));
         assert_eq!(definition("mail-window").and_then(|window| window.key(Platform::Mac)).as_deref(), Some("⌥⌘1"));
     }
 }

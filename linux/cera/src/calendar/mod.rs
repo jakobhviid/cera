@@ -315,6 +315,7 @@ impl CalendarWindow {
         let menu = gio::Menu::new();
         let windows = gio::Menu::new();
         windows.append(Some("Mail"), Some("app.mail"));
+        windows.append(Some("Contacts"), Some("app.contacts"));
         menu.append_section(None, &windows);
         let calendars = gio::Menu::new();
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
@@ -599,7 +600,11 @@ impl CalendarWindow {
             if definition.linux.is_empty() || cera_core::calendar_commands::GRID_KEYS.contains(&definition.name) {
                 continue;
             }
-            let action = if definition.name == "mail-window" { "app.mail".to_owned() } else { format!("win.{}", definition.name) };
+            let action = match definition.name {
+                "mail-window" => "app.mail".to_owned(),
+                "contacts-window" => "app.contacts".to_owned(),
+                name => format!("win.{name}"),
+            };
             app.set_accels_for_action(&action, definition.linux);
         }
         app.set_accels_for_action("win.next-view", &["<Control>Page_Down"]);
@@ -1316,8 +1321,9 @@ impl CalendarWindow {
             }
             // New Event “…”: the line typed, read again as the row said it was, made.
             "new" => quick::make_from_go_to(self, typed),
-            "cmd" if rest == "mail-window" => {
-                let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
+            "cmd" if rest == "mail-window" || rest == "contacts-window" => {
+                let window = rest.trim_end_matches("-window");
+                let _ = self.inner().window.application().map(|app| app.activate_action(window, None));
             }
             "cmd" => {
                 let _ = WidgetExt::activate_action(&self.inner().window, &format!("win.{rest}"), None);

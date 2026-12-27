@@ -1,0 +1,1114 @@
+//! The Contacts window (DESIGN.md, "The Contacts window"): `AdwOverlaySplitView` around `AdwNavigationSplitView`, the
+//! groups beside the list and the card (no sidebar with one account and no groups, as GNOME Contacts has two panes),
+//! every open account's contacts merged. What is not GTK is the core's: the merged list, its order and letter headings,
+//! the search (`cera_core::contacts`), the commands (`cera_core::contacts_commands`) and Go To's rows
+//! (`cera_core::goto`). The window reads the store only and reads it again when an account's contacts change
+//! (`OpenAccount::watch_contacts`), so a contact made at Proton shows within a poll; looking at the list asks Proton
+//! nothing (ARCHITECTURE.md, "Contacts"). Seeing contacts comes first; editing comes in a later part.
+
+mod card;
+mod goto;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::contacts::{ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Style};
+use cera_core::core::{Account, OpenAccount};
+use gtk::{gdk, gio, glib};
+
+use crate::goto::{GoTo, Learned};
+use crate::model::{Model, label};
+use crate::tasks;
+
+/// What a contact's row in the list holds: the contact, how the list calls it, and where it sits.
+#[derive(Clone)]
+struct Item {
+    entry: Entry,
+    title: String,
+    subtitle: String,
+    heading: String,
+    /// Its place in the list, and its heading's place among the headings.
+    index: u32,
+    section: u32,
+}
+
+/// What the list shows: every contact, or one group's.
+#[derive(Clone, Default)]
+enum Filter {
+    #[default]
+    All,
+    Group { user_id: String, id: String, members: HashSet<u64> },
+}
+
+/// One account's contacts and groups as the window holds them.
+#[derive(Clone)]
+struct Held {
+    account: Account,
+    open: Arc<OpenAccount>,
+    rows: Vec<ContactRow>,
+    groups: Vec<ContactGroupRow>,
+    /// The plan allows contact groups (Proton's web app: a paid Mail plan).
+    paid: bool,
+}
+
+/// What the window selects once it has read the contacts (Go To's Show Contact before the first read is done).
+#[derive(Clone)]
+enum Pending {
+    Address(String),
+    Key(String),
+}
+
+pub struct Inner {
+    window: adw::ApplicationWindow,
+    toasts: adw::ToastOverlay,
+    split: adw::OverlaySplitView,
+    nav: adw::NavigationSplitView,
+    list_page: adw::NavigationPage,
+    card_page: adw::NavigationPage,
+    title: adw::WindowTitle,
+    toggle: gtk::ToggleButton,
+    search: gtk::SearchEntry,
+    stack: gtk::Stack,
+    store: gio::ListStore,
+    selection: gtk::SingleSelection,
+    view: gtk::ListView,
+    groups: gtk::ListBox,
+    card: card::Card,
+    model: RefCell<Option<Rc<Model>>>,
+    held: RefCell<Vec<Held>>,
+    /// Every contact of every account, in the accounts' order, before the filter and the search.
+    entries: RefCell<Vec<Entry>>,
+    order: Cell<Order>,
+    style: Cell<Style>,
+    filter: RefCell<Filter>,
+    /// The contact selected, by `Entry::key`, and the card read for it.
+    selected: RefCell<Option<String>>,
+    read_card: RefCell<Option<ContactCard>>,
+    pending: RefCell<Option<Pending>>,
+    /// The store is being filled by the window, not the person.
+    quiet: Cell<bool>,
+    /// Counts the card reads, so an older one's answer is dropped.
+    generation: Cell<u64>,
+    watching: RefCell<Vec<tokio::task::AbortHandle>>,
+    ring_pending: Cell<bool>,
+    has_sidebar: Cell<bool>,
+    goto: Rc<GoTo>,
+    learned: Rc<Learned>,
+}
+
+/// The window; cloning it shares what it shows.
+#[derive(Clone)]
+pub struct ContactsWindow(Rc<Inner>);
+
+thread_local! {
+    /// The Contacts window while it is open, for Show Contact from the other windows.
+    static OPEN: RefCell<Option<ContactsWindow>> = const { RefCell::new(None) };
+    /// The pictures the store gave, by contact, until the contacts are read again.
+    static PHOTOS: RefCell<HashMap<String, Option<gdk::Texture>>> = RefCell::default();
+}
+
+/// The Contacts window, while one is open.
+pub fn open_window() -> Option<ContactsWindow> {
+    OPEN.with(|open| open.borrow().clone())
+}
+
+/// Opens the Contacts window at the contact with `address`, as Show Contact does from every window.
+pub fn show_address(address: &str) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("contacts", None);
+    }
+    if let Some(window) = open_window() {
+        window.show_address(address);
+    }
+}
+
+impl ContactsWindow {
+    /// The window's widget name, by which a test finds it.
+    pub const NAME: &str = "cera-contacts";
+
+    pub fn new(app: &adw::Application) -> Self {
+        let toasts = adw::ToastOverlay::new();
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("Cera Contacts")
+            .default_width(1000)
+            .default_height(700)
+            .width_request(360)
+            .height_request(294)
+            .content(&toasts)
+            .build();
+        window.set_widget_name(Self::NAME);
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let item = |object: &glib::Object| object.downcast_ref::<glib::BoxedAnyObject>().map(|boxed| boxed.borrow::<Item>().clone());
+        let by_index = gtk::CustomSorter::new(move |a, b| match (item(a), item(b)) {
+            (Some(a), Some(b)) => a.index.cmp(&b.index).into(),
+            _ => gtk::Ordering::Equal,
+        });
+        let by_section = gtk::CustomSorter::new(move |a, b| match (item(a), item(b)) {
+            (Some(a), Some(b)) => a.section.cmp(&b.section).into(),
+            _ => gtk::Ordering::Equal,
+        });
+        let sorted = gtk::SortListModel::new(Some(store.clone()), Some(by_index));
+        sorted.set_section_sorter(Some(&by_section));
+        let selection = gtk::SingleSelection::builder().model(&sorted).autoselect(false).can_unselect(true).build();
+        let view = gtk::ListView::builder().model(&selection).css_classes(["navigation-sidebar"]).single_click_activate(false).build();
+        view.update_property(&[gtk::accessible::Property::Label("Contacts")]);
+        let this = Self(Rc::new(Inner {
+            window,
+            toasts,
+            split: adw::OverlaySplitView::builder().min_sidebar_width(200.0).max_sidebar_width(280.0).show_sidebar(false).build(),
+            nav: adw::NavigationSplitView::builder().min_sidebar_width(260.0).max_sidebar_width(380.0).build(),
+            list_page: adw::NavigationPage::builder().title("Contacts").tag("list").build(),
+            card_page: adw::NavigationPage::builder().title("Contact").tag("card").build(),
+            title: adw::WindowTitle::new("Contacts", ""),
+            toggle: gtk::ToggleButton::builder()
+                .icon_name("sidebar-show-symbolic")
+                .tooltip_text(crate::tooltips::contacts("sidebar", "Show Sidebar"))
+                .visible(false)
+                .build(),
+            search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
+            stack: gtk::Stack::new(),
+            store,
+            selection,
+            view,
+            groups: gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build(),
+            card: card::Card::new(),
+            model: RefCell::default(),
+            held: RefCell::default(),
+            entries: RefCell::default(),
+            order: Cell::new(Order::FirstName),
+            style: Cell::new(Style::FirstLast),
+            filter: RefCell::default(),
+            selected: RefCell::default(),
+            read_card: RefCell::default(),
+            pending: RefCell::default(),
+            quiet: Cell::new(false),
+            generation: Cell::new(0),
+            watching: RefCell::default(),
+            ring_pending: Cell::new(false),
+            has_sidebar: Cell::new(false),
+            goto: GoTo::new(),
+            learned: Learned::open("goto.json"),
+        }));
+        this.build();
+        this.add_actions(app);
+        OPEN.with(|open| open.replace(Some(this.clone())));
+        {
+            let this = this.clone();
+            this.0.window.clone().connect_close_request(move |_| {
+                this.stop_following();
+                OPEN.with(|open| open.replace(None));
+                glib::Propagation::Proceed
+            });
+        }
+        this
+    }
+
+    fn inner(&self) -> &Inner {
+        &self.0
+    }
+
+    pub fn window(&self) -> &adw::ApplicationWindow {
+        &self.0.window
+    }
+
+    pub fn present(&self) {
+        self.0.window.present();
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.inner().toasts.add_toast(adw::Toast::new(text));
+    }
+
+    /// The window's parts: the groups, the list with its search field, the card, and the breakpoints.
+    fn build(&self) {
+        let inner = self.inner();
+
+        // The groups, as the sidebar of an overlay split view.
+        let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.set_title_widget(Some(&adw::WindowTitle::new("Groups", "")));
+        let sidebar_toolbar = adw::ToolbarView::new();
+        sidebar_toolbar.add_top_bar(&sidebar_header);
+        sidebar_toolbar.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&inner.groups).build()));
+        inner.split.set_sidebar(Some(&sidebar_toolbar));
+        {
+            let this = self.clone();
+            inner.groups.connect_row_selected(move |_, row| {
+                if this.inner().quiet.get() {
+                    return;
+                }
+                if let Some(row) = row {
+                    this.choose_filter(&row.widget_name());
+                }
+            });
+            inner.split.bind_property("show-sidebar", &inner.toggle, "active").bidirectional().sync_create().build();
+        }
+
+        // The list: a header with the sidebar toggle and the main menu, the search field, and the contacts.
+        let list_header = adw::HeaderBar::new();
+        list_header.pack_start(&inner.toggle);
+        list_header.set_title_widget(Some(&inner.title));
+        list_header.pack_end(&self.main_menu());
+        let list_toolbar = adw::ToolbarView::new();
+        list_toolbar.add_top_bar(&list_header);
+        let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
+        search_bar.append(&inner.search);
+        list_toolbar.add_top_bar(&search_bar);
+        let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&inner.view).build();
+        let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").title("No Contacts").build();
+        inner.stack.add_named(&scrolled, Some("list"));
+        inner.stack.add_named(&empty, Some("empty"));
+        inner.stack.add_named(&crate::mail_window::waiting("Opening…"), Some("waiting"));
+        inner.stack.set_visible_child_name("waiting");
+        list_toolbar.set_content(Some(&inner.stack));
+        inner.list_page.set_child(Some(&list_toolbar));
+        inner.nav.set_sidebar(Some(&inner.list_page));
+        self.build_list();
+        {
+            let this = self.clone();
+            inner.search.connect_search_changed(move |_| this.refresh());
+            let this = self.clone();
+            inner.search.connect_activate(move |_| this.focus_list());
+            let this = self.clone();
+            inner.search.connect_stop_search(move |search| {
+                search.set_text("");
+                this.focus_list();
+            });
+            let keys = gtk::EventControllerKey::new();
+            let this = self.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gdk::Key::Down {
+                    this.focus_list();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            inner.search.add_controller(keys);
+        }
+
+        // The card.
+        let card_header = adw::HeaderBar::new();
+        card_header.set_show_title(false);
+        let card_menu = gio::Menu::new();
+        card_menu.append(Some("New Message"), Some("win.new-message-to"));
+        card_menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+        card_menu.append(Some("Copy Address"), Some("win.copy-address"));
+        card_header.pack_end(
+            &gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&card_menu).tooltip_text("Contact Menu").build(),
+        );
+        let card_toolbar = adw::ToolbarView::new();
+        card_toolbar.add_top_bar(&card_header);
+        card_toolbar.set_content(Some(inner.card.widget()));
+        inner.card_page.set_child(Some(&card_toolbar));
+        inner.nav.set_content(Some(&inner.card_page));
+        inner.card.show_none("");
+
+        inner.split.set_content(Some(&inner.nav));
+        inner.toasts.set_child(Some(&inner.split));
+
+        // Narrow: the groups over the list at most 860sp, one pane at a time at most 560sp (DESIGN.md).
+        for (condition, target) in [("max-width: 860sp", "split"), ("max-width: 560sp", "nav")] {
+            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
+            match target {
+                "split" => breakpoint.add_setter(&inner.split, "collapsed", Some(&true.to_value())),
+                _ => breakpoint.add_setter(&inner.nav, "collapsed", Some(&true.to_value())),
+            }
+            inner.window.add_breakpoint(breakpoint);
+        }
+    }
+
+    /// The list's rows and headings, drawn from the items.
+    fn build_list(&self) {
+        let inner = self.inner();
+        let factory = gtk::SignalListItemFactory::new();
+        {
+            let this = self.clone();
+            factory.connect_setup(move |_, object| {
+                let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+                let avatar = adw::Avatar::builder().size(36).show_initials(true).build();
+                let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                let subtitle = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption", "dimmed"]).build();
+                let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
+                text.append(&title);
+                text.append(&subtitle);
+                // The account's label under the address, with two accounts or more.
+                let whose = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["caption", "dimmed"]).build();
+                text.append(&whose);
+                let row = gtk::Box::builder().spacing(12).margin_top(4).margin_bottom(4).margin_start(6).margin_end(6).build();
+                row.append(&avatar);
+                row.append(&text);
+                // A right click selects the row and opens its menu.
+                let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+                let (this, weak) = (this.clone(), row.downgrade());
+                click.connect_pressed(move |_, _, x, y| {
+                    let Some(row) = weak.upgrade() else { return };
+                    this.row_menu(&row, x, y);
+                });
+                row.add_controller(click);
+                list_item.set_child(Some(&row));
+            });
+        }
+        {
+            let this = self.clone();
+            factory.connect_bind(move |_, object| {
+                let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else { return };
+                let (Some(boxed), Some(row)) = (list_item.item().and_downcast::<glib::BoxedAnyObject>(), list_item.child().and_downcast::<gtk::Box>()) else {
+                    return;
+                };
+                let item = boxed.borrow::<Item>().clone();
+                let (Some(avatar), Some(text)) =
+                    (row.first_child().and_downcast::<adw::Avatar>(), row.first_child().and_then(|avatar| avatar.next_sibling()).and_downcast::<gtk::Box>())
+                else {
+                    return;
+                };
+                let labels: Vec<gtk::Label> = std::iter::successors(text.first_child(), |child| child.next_sibling()).filter_map(|child| child.downcast().ok()).collect();
+                let [title, subtitle, whose] = labels.as_slice() else { return };
+                whose.set_label(item.entry.whose.as_deref().unwrap_or_default());
+                whose.set_visible(item.entry.whose.is_some());
+                whose.set_tooltip_text(item.entry.whose.as_deref());
+                title.set_label(&item.title);
+                subtitle.set_label(&item.subtitle);
+                subtitle.set_visible(!item.subtitle.is_empty());
+                avatar.set_text(Some(&item.entry.title(Style::FirstLast)));
+                avatar.set_custom_image(None::<&gdk::Texture>);
+                // The row is reused as the list scrolls: a picture is put in only while it still shows this contact.
+                row.set_widget_name(&item.entry.key());
+                this.show_photo(&avatar, &row, &item.entry);
+            });
+        }
+        inner.view.set_factory(Some(&factory));
+        let headers = gtk::SignalListItemFactory::new();
+        headers.connect_setup(|_, object| {
+            if let Some(header) = object.downcast_ref::<gtk::ListHeader>() {
+                header.set_child(Some(&gtk::Label::builder().xalign(0.0).css_classes(["heading", "dimmed"]).margin_top(10).margin_bottom(2).margin_start(12).build()));
+            }
+        });
+        headers.connect_bind(|_, object| {
+            let Some(header) = object.downcast_ref::<gtk::ListHeader>() else { return };
+            let (Some(boxed), Some(label)) = (header.item().and_downcast::<glib::BoxedAnyObject>(), header.child().and_downcast::<gtk::Label>()) else {
+                return;
+            };
+            label.set_label(&boxed.borrow::<Item>().heading);
+        });
+        inner.view.set_header_factory(Some(&headers));
+        {
+            let this = self.clone();
+            inner.selection.connect_selected_notify(move |_| {
+                if !this.inner().quiet.get() {
+                    this.selection_changed(true);
+                }
+            });
+            let this = self.clone();
+            inner.view.connect_activate(move |_, _| this.selection_changed(true));
+            // A letter typed in the list opens Go To with it, as Mail's list does.
+            let keys = gtk::EventControllerKey::new();
+            let this = self.clone();
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                let held = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK;
+                match key.to_unicode() {
+                    Some(letter) if letter.is_alphanumeric() && !modifiers.intersects(held) => {
+                        this.go_to(&letter.to_string());
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            inner.view.add_controller(keys);
+        }
+    }
+
+    /// The main menu: the windows, how the list is ordered and written, About.
+    fn main_menu(&self) -> gtk::MenuButton {
+        let menu = gio::Menu::new();
+        let windows = gio::Menu::new();
+        windows.append(Some("Mail"), Some("app.mail"));
+        windows.append(Some("Calendar"), Some("app.calendar"));
+        menu.append_section(None, &windows);
+        let order = gio::Menu::new();
+        for (title, name) in [("Sort by First Name", "first"), ("Sort by Surname", "surname")] {
+            let item = gio::MenuItem::new(Some(title), None);
+            item.set_action_and_target_value(Some("win.sort"), Some(&name.to_variant()));
+            order.append_item(&item);
+        }
+        menu.append_section(None, &order);
+        let style = gio::Menu::new();
+        for (title, name) in [("Write Names as First Last", "first-last"), ("Write Names as Last, First", "last-first")] {
+            let item = gio::MenuItem::new(Some(title), None);
+            item.set_action_and_target_value(Some("win.name-style"), Some(&name.to_variant()));
+            style.append_item(&item);
+        }
+        menu.append_section(None, &style);
+        let about = gio::Menu::new();
+        about.append(Some("About Cera"), Some("win.about"));
+        menu.append_section(None, &about);
+        gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build()
+    }
+
+    /// The window's actions and their keys, from the core's table (`cera_core::contacts_commands`).
+    fn add_actions(&self, app: &adw::Application) {
+        let inner = self.inner();
+        let plain = |name: &str, run: fn(&ContactsWindow)| {
+            let action = gio::SimpleAction::new(name, None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
+            inner.window.add_action(&action);
+        };
+        plain("new-message-to", |this| this.write_to(None));
+        plain("show-mail-with", |this| this.show_mail(None));
+        plain("copy-address", |this| this.copy_address(None));
+        plain("find-contacts", |this| {
+            this.inner().search.grab_focus();
+        });
+        plain("sort-first-name", |this| this.set_order(Order::FirstName));
+        plain("sort-surname", |this| this.set_order(Order::Surname));
+        plain("names-first-last", |this| this.set_style(Style::FirstLast));
+        plain("names-last-first", |this| this.set_style(Style::LastFirst));
+        plain("sidebar", |this| {
+            let split = &this.inner().split;
+            if this.inner().has_sidebar.get() {
+                split.set_show_sidebar(!split.shows_sidebar());
+            }
+        });
+        plain("about", |this| crate::mail_window::about(this.window()));
+        plain("go-to", |this| {
+            if this.inner().goto.is_open() {
+                this.inner().goto.close();
+            } else {
+                this.go_to("");
+            }
+        });
+        // The menu's choices, which turn with the commands.
+        for (name, initial, set) in [
+            ("sort", "first", (|this: &ContactsWindow, to: &str| this.set_order(if to == "surname" { Order::Surname } else { Order::FirstName })) as fn(&ContactsWindow, &str)),
+            ("name-style", "first-last", |this, to| this.set_style(if to == "last-first" { Style::LastFirst } else { Style::FirstLast })),
+        ] {
+            let action = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &initial.to_variant());
+            let this = self.clone();
+            action.connect_activate(move |_, target| {
+                if let Some(to) = target.and_then(|target| target.get::<String>()) {
+                    set(&this, &to);
+                }
+            });
+            inner.window.add_action(&action);
+        }
+        self.enable_card_actions(false);
+        for definition in cera_core::contacts_commands::COMMANDS {
+            if definition.linux.is_empty() {
+                continue;
+            }
+            let action = match definition.name {
+                "mail-window" => "app.mail".to_owned(),
+                "calendar-window" => "app.calendar".to_owned(),
+                name => format!("win.{name}"),
+            };
+            app.set_accels_for_action(&action, definition.linux);
+        }
+        app.set_accels_for_action("win.go-to", &["<Control>k"]);
+    }
+
+    fn enable_card_actions(&self, on: bool) {
+        for name in ["new-message-to", "show-mail-with", "copy-address"] {
+            if let Some(action) = self.inner().window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(on);
+            }
+        }
+    }
+
+    fn set_state(&self, name: &str, to: &str) {
+        if let Some(action) = self.inner().window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            action.set_state(&to.to_variant());
+        }
+    }
+
+    fn set_order(&self, order: Order) {
+        self.inner().order.set(order);
+        self.set_state("sort", if order == Order::Surname { "surname" } else { "first" });
+        self.refresh();
+    }
+
+    fn set_style(&self, style: Style) {
+        self.inner().style.set(style);
+        self.set_state("name-style", if style == Style::LastFirst { "last-first" } else { "first-last" });
+        self.refresh();
+    }
+
+    /// Shows the contacts of `model`'s open accounts, read from the store, and follows them.
+    pub fn show(&self, model: Rc<Model>) {
+        self.inner().model.replace(Some(Rc::clone(&model)));
+        if model.open_accounts().is_empty() {
+            let page = adw::StatusPage::builder()
+                .icon_name("system-users-symbolic")
+                .title("No Accounts")
+                .description("Sign in to a Proton account from the Mail window.")
+                .build();
+            self.inner().stack.add_named(&page, Some("accounts"));
+            self.inner().stack.set_visible_child_name("accounts");
+            return;
+        }
+        self.stop_following();
+        for (_, open) in model.open_accounts() {
+            self.watch(open);
+        }
+        self.read();
+    }
+
+    /// Reads every account's contacts and groups from the store (no request to Proton), then lists them.
+    fn read(&self) {
+        let Some(model) = self.inner().model.borrow().clone() else { return };
+        let accounts = model.open_accounts();
+        let this = self.clone();
+        let group = match &*self.inner().filter.borrow() {
+            Filter::Group { user_id, id, .. } => Some((user_id.clone(), id.clone())),
+            Filter::All => None,
+        };
+        tasks::run(
+            async move {
+                let mut held = Vec::new();
+                let mut members = None;
+                for (account, open) in accounts {
+                    let rows = open.contacts().await.unwrap_or_default();
+                    let groups = open.contact_groups().await.unwrap_or_default();
+                    let paid = open.can_edit_contact_groups().await.unwrap_or(false);
+                    if let Some((user_id, id)) = &group
+                        && *user_id == account.user_id
+                    {
+                        members = open.contact_group_members(id).await.ok().map(|ids| ids.into_iter().collect::<HashSet<u64>>());
+                    }
+                    held.push(Held { account, open, rows, groups, paid });
+                }
+                (held, members)
+            },
+            move |(held, members)| this.loaded(held, members),
+        );
+    }
+
+    fn loaded(&self, held: Vec<Held>, members: Option<HashSet<u64>>) {
+        let inner = self.inner();
+        PHOTOS.with(|photos| photos.borrow_mut().clear());
+        let sources: Vec<Source> =
+            held.iter().map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone() }).collect();
+        inner.entries.replace(cera_core::contacts::merge(&sources));
+        let groups = held.iter().any(|held| !held.groups.is_empty());
+        let has_sidebar = held.len() > 1 || groups;
+        inner.held.replace(held);
+        // A group that is gone, or whose members changed.
+        {
+            let mut filter = inner.filter.borrow_mut();
+            if let Filter::Group { user_id, id, members: kept } = &mut *filter {
+                let exists = inner.held.borrow().iter().any(|held| held.account.user_id == *user_id && held.groups.iter().any(|group| group.id == *id));
+                match (exists, members) {
+                    (true, Some(members)) => *kept = members,
+                    _ => *filter = Filter::All,
+                }
+            }
+        }
+        inner.has_sidebar.set(has_sidebar);
+        inner.toggle.set_visible(has_sidebar);
+        if !has_sidebar {
+            inner.split.set_show_sidebar(false);
+        } else if !inner.split.is_collapsed() && !inner.split.shows_sidebar() && inner.pending.borrow().is_none() && inner.selected.borrow().is_none() {
+            inner.split.set_show_sidebar(true);
+        }
+        self.fill_groups();
+        self.resolve_pending();
+        self.refresh();
+        // The card shown is read again: it may have changed at Proton.
+        let selected = inner.selected.borrow().clone();
+        if let Some(entry) = selected.and_then(|key| self.entry(&key)) {
+            self.read_card_of(&entry);
+        }
+    }
+
+    /// The sidebar: All Contacts, then each account's groups (a heading per account with two or more).
+    fn fill_groups(&self) {
+        let inner = self.inner();
+        inner.quiet.set(true);
+        while let Some(child) = inner.groups.first_child() {
+            inner.groups.remove(&child);
+        }
+        let row = |key: &str, title: &str, detail: Option<&str>, color: Option<&str>| {
+            let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
+            match color {
+                Some(color) => {
+                    let dot = gtk::Image::from_icon_name("media-record-symbolic");
+                    if let Ok(parsed) = gdk::RGBA::parse(color) {
+                        let css = gtk::CssProvider::new();
+                        css.load_from_string(&format!("image.cera-group-dot {{ color: {}; }}", parsed.to_str()));
+                        dot.add_css_class("cera-group-dot");
+                        #[allow(deprecated)]
+                        dot.style_context().add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                    }
+                    line.append(&dot);
+                }
+                None => line.append(&gtk::Image::from_icon_name("system-users-symbolic")),
+            }
+            line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+            if let Some(detail) = detail {
+                line.append(&gtk::Label::builder().label(detail).css_classes(["dimmed", "numeric"]).build());
+            }
+            let row = gtk::ListBoxRow::builder().child(&line).build();
+            row.set_widget_name(key);
+            row
+        };
+        let all = row("all", "All Contacts", None, None);
+        inner.groups.append(&all);
+        let several = inner.held.borrow().len() > 1;
+        let selected_name = match &*inner.filter.borrow() {
+            Filter::All => "all".to_owned(),
+            Filter::Group { user_id, id, .. } => format!("group:{user_id}/{id}"),
+        };
+        let mut chosen = Some(all);
+        for held in inner.held.borrow().iter() {
+            let heading = if several { label(&held.account) } else { String::new() };
+            let title = gtk::Label::builder()
+                .label(if several { format!("{heading}: Groups") } else { "Groups".to_owned() })
+                .xalign(0.0)
+                .css_classes(["caption-heading", "dimmed"])
+                .margin_top(12)
+                .margin_start(8)
+                .build();
+            let header = gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build();
+            inner.groups.append(&header);
+            if !held.paid && held.groups.is_empty() {
+                let note = gtk::Label::builder()
+                    .label("Contact groups need a paid Proton plan")
+                    .xalign(0.0)
+                    .wrap(true)
+                    .css_classes(["caption", "dimmed"])
+                    .margin_start(8)
+                    .margin_end(8)
+                    .margin_bottom(6)
+                    .build();
+                inner.groups.append(&gtk::ListBoxRow::builder().child(&note).selectable(false).activatable(false).build());
+                continue;
+            }
+            if held.groups.is_empty() {
+                let note = gtk::Label::builder().label("No groups").xalign(0.0).css_classes(["caption", "dimmed"]).margin_start(8).margin_bottom(6).build();
+                inner.groups.append(&gtk::ListBoxRow::builder().child(&note).selectable(false).activatable(false).build());
+            }
+            for group in &held.groups {
+                let key = format!("group:{}/{}", held.account.user_id, group.id);
+                let members = group.members.to_string();
+                let group_row = row(&key, &group.name, Some(&members), Some(&group.color));
+                if key == selected_name {
+                    chosen = Some(group_row.clone());
+                }
+                inner.groups.append(&group_row);
+            }
+        }
+        inner.groups.select_row(chosen.as_ref());
+        inner.quiet.set(false);
+    }
+
+    /// The sidebar's row `name` chosen: the list shows all contacts, or one group's.
+    fn choose_filter(&self, name: &str) {
+        let inner = self.inner();
+        let Some(rest) = name.strip_prefix("group:") else {
+            inner.filter.replace(Filter::All);
+            self.refresh();
+            return;
+        };
+        let Some((user_id, id)) = rest.split_once('/') else { return };
+        let Some(open) = inner.held.borrow().iter().find(|held| held.account.user_id == user_id).map(|held| Arc::clone(&held.open)) else { return };
+        let (this, user_id, id) = (self.clone(), user_id.to_owned(), id.to_owned());
+        let asked = id.clone();
+        tasks::run(async move { open.contact_group_members(&asked).await.unwrap_or_default() }, move |ids| {
+            this.inner().filter.replace(Filter::Group { user_id, id, members: ids.into_iter().collect() });
+            this.refresh();
+            // A group chosen from the sidebar when the list is a page of its own shows the list.
+            if this.inner().split.is_collapsed() {
+                this.inner().split.set_show_sidebar(false);
+            }
+        });
+    }
+
+    /// Draws the list again from the entries, the filter and the search, keeping the selection where it still is.
+    fn refresh(&self) {
+        let inner = self.inner();
+        let all = inner.entries.borrow().clone();
+        let entries: Vec<Entry> = match &*inner.filter.borrow() {
+            Filter::All => all,
+            Filter::Group { user_id, members, .. } => all.into_iter().filter(|entry| entry.user_id == *user_id && members.contains(&entry.id)).collect(),
+        };
+        let query = inner.search.text().to_string();
+        let sections = cera_core::contacts::sections(&entries, inner.order.get(), &query);
+        let style = inner.style.get();
+        let mut items = Vec::new();
+        for (section, group) in sections.iter().enumerate() {
+            for entry in &group.entries {
+                // The address under a name; a contact known by its address has nothing under it.
+                let subtitle = match entry.emails.first() {
+                    Some(address) if !entry.name.trim().is_empty() => address.clone(),
+                    _ => String::new(),
+                };
+                items.push(glib::BoxedAnyObject::new(Item {
+                    entry: entry.clone(),
+                    title: entry.title(style),
+                    subtitle,
+                    heading: group.heading.clone(),
+                    index: u32::try_from(items.len()).unwrap_or(u32::MAX),
+                    section: u32::try_from(section).unwrap_or(u32::MAX),
+                }));
+            }
+        }
+        let count = items.len();
+        let selected = inner.selected.borrow().clone();
+        let at = selected.as_ref().and_then(|key| sections.iter().flat_map(|section| &section.entries).position(|entry| entry.key() == *key));
+        inner.quiet.set(true);
+        inner.store.splice(0, inner.store.n_items(), &items);
+        match at {
+            Some(at) => inner.selection.set_selected(u32::try_from(at).unwrap_or(gtk::INVALID_LIST_POSITION)),
+            None => inner.selection.set_selected(gtk::INVALID_LIST_POSITION),
+        }
+        inner.quiet.set(false);
+        let total = inner.entries.borrow().len();
+        inner.title.set_subtitle(&match (count, total) {
+            (0, 0) => String::new(),
+            (shown, total) if shown == total => format!("{total} {}", if total == 1 { "contact" } else { "contacts" }),
+            (shown, total) => format!("{shown} of {total}"),
+        });
+        let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").build();
+        if count == 0 {
+            empty.set_title(if query.trim().is_empty() { "No Contacts" } else { "No Results" });
+            empty.set_description(Some(if query.trim().is_empty() { "Contacts made in Proton appear here." } else { "Try another name or address." }));
+            if let Some(old) = inner.stack.child_by_name("empty") {
+                inner.stack.remove(&old);
+            }
+            inner.stack.add_named(&empty, Some("empty"));
+            inner.stack.set_visible_child_name("empty");
+        } else {
+            inner.stack.set_visible_child_name("list");
+        }
+        if selected.is_some() && at.is_none() {
+            // The contact selected is no longer in the list: deleted, or filtered out.
+            let gone = self.entry(selected.as_deref().unwrap_or_default()).is_none();
+            if gone {
+                inner.selected.replace(None);
+                inner.read_card.replace(None);
+                self.enable_card_actions(false);
+            }
+        }
+        if inner.selected.borrow().is_none() {
+            inner.card.show_none(&match total {
+                0 => String::new(),
+                1 => "1 contact".to_owned(),
+                total => format!("{total} contacts"),
+            });
+        }
+    }
+
+    fn focus_list(&self) {
+        let inner = self.inner();
+        if inner.selection.selected() == gtk::INVALID_LIST_POSITION && inner.store.n_items() > 0 {
+            inner.quiet.set(true);
+            inner.selection.set_selected(0);
+            inner.quiet.set(false);
+            self.selection_changed(false);
+        }
+        inner.view.grab_focus();
+    }
+
+    /// The contact `key` as the window has it.
+    fn entry(&self, key: &str) -> Option<Entry> {
+        self.inner().entries.borrow().iter().find(|entry| entry.key() == key).cloned()
+    }
+
+    fn selected_entry(&self) -> Option<Entry> {
+        let key = self.inner().selected.borrow().clone()?;
+        self.entry(&key)
+    }
+
+    /// The list's selection changed: its card is read and shown. `reveal` shows the card's page when the window is
+    /// narrow.
+    fn selection_changed(&self, reveal: bool) {
+        let inner = self.inner();
+        let item = inner.selection.selected_item().and_downcast::<glib::BoxedAnyObject>().map(|boxed| boxed.borrow::<Item>().entry.clone());
+        match item {
+            Some(entry) => {
+                inner.selected.replace(Some(entry.key()));
+                self.enable_card_actions(!entry.emails.is_empty());
+                self.read_card_of(&entry);
+                if reveal {
+                    inner.nav.set_show_content(true);
+                }
+            }
+            None => {
+                inner.selected.replace(None);
+                inner.read_card.replace(None);
+                self.enable_card_actions(false);
+            }
+        }
+    }
+
+    /// Reads `entry`'s card (its cards are fetched from Proton the first time it is opened, which is the person's
+    /// own use) and shows it; the name and addresses the list knows show meanwhile.
+    fn read_card_of(&self, entry: &Entry) {
+        let inner = self.inner();
+        let generation = inner.generation.get() + 1;
+        inner.generation.set(generation);
+        if inner.read_card.borrow().as_ref().is_none_or(|card| card.id != entry.id) {
+            inner.read_card.replace(None);
+            inner.card.show(entry, None, &[], &self.card_actions());
+        }
+        let Some(open) = self.open_of(&entry.user_id) else { return };
+        let (id, this, shown) = (entry.id, self.clone(), entry.clone());
+        tasks::run(
+            async move {
+                let card = open.contact(id).await;
+                let names = open.contact_groups().await.unwrap_or_default();
+                let mut groups: Vec<String> = Vec::new();
+                for address in open.contact_addresses(id).await.unwrap_or_default() {
+                    for group in address.groups {
+                        if let Some(found) = names.iter().find(|candidate| candidate.id == group)
+                            && !groups.contains(&found.name)
+                        {
+                            groups.push(found.name.clone());
+                        }
+                    }
+                }
+                (card, groups)
+            },
+            move |(card, groups)| {
+                if this.inner().generation.get() != generation {
+                    return;
+                }
+                match card {
+                    Ok(card) => {
+                        this.inner().read_card.replace(Some(card.clone()));
+                        this.inner().card.show(&shown, Some(&card), &groups, &this.card_actions());
+                    }
+                    Err(error) => this.toast(&format!("The contact could not be read: {error}")),
+                }
+            },
+        );
+    }
+
+    fn card_actions(&self) -> card::Actions {
+        let (copy, write) = (self.clone(), self.clone());
+        card::Actions {
+            copy: Rc::new(move |text| copy.copy_text(text)),
+            write_to: Rc::new(move |address| write.write_to(Some(address))),
+        }
+    }
+
+    fn open_of(&self, user_id: &str) -> Option<Arc<OpenAccount>> {
+        self.inner().held.borrow().iter().find(|held| held.account.user_id == user_id).map(|held| Arc::clone(&held.open))
+    }
+
+    /// The address an action acts on: the one asked, else the selected contact's first.
+    fn address_of(&self, asked: Option<&str>) -> Option<(Entry, String)> {
+        let entry = self.selected_entry()?;
+        let address = asked.map(str::to_owned).or_else(|| entry.emails.first().cloned())?;
+        Some((entry, address))
+    }
+
+    fn copy_text(&self, text: &str) {
+        self.inner().window.clipboard().set_text(text);
+        self.toast("Copied");
+    }
+
+    fn copy_address(&self, asked: Option<&str>) {
+        if let Some((_, address)) = self.address_of(asked) {
+            self.inner().window.clipboard().set_text(&address);
+            self.toast("Address copied");
+        }
+    }
+
+    /// New Message to the contact's address, from the contact's own account, in the composer.
+    fn write_to(&self, asked: Option<&str>) {
+        let Some((entry, address)) = self.address_of(asked) else { return };
+        self.with_mail(|mail| mail.new_message_to_from(&entry.user_id, &address));
+    }
+
+    /// Mail with the contact's address, searched in the Mail window.
+    fn show_mail(&self, asked: Option<&str>) {
+        let Some((_, address)) = self.address_of(asked) else { return };
+        self.with_mail(|mail| {
+            mail.search_for(&address);
+            mail.present();
+        });
+    }
+
+    fn with_mail(&self, run: impl FnOnce(&crate::mail_window::MailWindow)) {
+        if crate::application::mail().is_none()
+            && let Some(app) = self.inner().window.application()
+        {
+            app.activate_action("mail", None);
+        }
+        match crate::application::mail() {
+            Some(mail) => run(&mail),
+            None => self.toast("The Mail window is not open yet"),
+        }
+    }
+
+    /// Selects the contact `key`, showing the list if a group or the search hides it.
+    pub fn show_key(&self, key: &str) {
+        self.select_when_read(Pending::Key(key.to_owned()));
+    }
+
+    /// Selects the contact with `address` (Show Contact from another window).
+    pub fn show_address(&self, address: &str) {
+        self.select_when_read(Pending::Address(address.to_owned()));
+    }
+
+    fn select_when_read(&self, pending: Pending) {
+        self.present();
+        self.inner().pending.replace(Some(pending));
+        if self.inner().entries.borrow().is_empty() {
+            // Selected once the contacts are read.
+            return;
+        }
+        self.resolve_pending();
+        self.refresh();
+        self.focus_card_row();
+    }
+
+    /// Selects what Show Contact asked for, once the contacts are known.
+    fn resolve_pending(&self) {
+        let inner = self.inner();
+        let Some(pending) = inner.pending.borrow().clone() else { return };
+        if inner.entries.borrow().is_empty() {
+            return;
+        }
+        inner.pending.replace(None);
+        let entry = match &pending {
+            Pending::Key(key) => self.entry(key),
+            Pending::Address(address) => cera_core::contacts::with_address(&inner.entries.borrow(), address).cloned(),
+        };
+        let Some(entry) = entry else {
+            self.toast("That contact is not in your contacts");
+            return;
+        };
+        // A search or a group that hides it is put aside.
+        inner.search.set_text("");
+        inner.filter.replace(Filter::All);
+        self.fill_groups();
+        inner.selected.replace(Some(entry.key()));
+        self.enable_card_actions(!entry.emails.is_empty());
+        self.refresh();
+        self.read_card_of(&entry);
+        inner.nav.set_show_content(true);
+        self.focus_card_row();
+    }
+
+    /// Makes the contact `key` the one the card's commands act on, without raising the window (Go To's New Message,
+    /// Show Mail and Copy Address from a contact's actions).
+    fn show_key_quietly(&self, key: &str) {
+        let Some(entry) = self.entry(key) else { return };
+        self.inner().selected.replace(Some(key.to_owned()));
+        self.enable_card_actions(!entry.emails.is_empty());
+        self.refresh();
+        self.read_card_of(&entry);
+    }
+
+    /// The keyboard's focus on the contact selected, scrolled to.
+    fn focus_card_row(&self) {
+        let inner = self.inner();
+        let at = inner.selection.selected();
+        if at != gtk::INVALID_LIST_POSITION {
+            inner.view.scroll_to(at, gtk::ListScrollFlags::FOCUS, None);
+        }
+        inner.view.grab_focus();
+    }
+
+    /// The right-click menu of a row: the card's actions, on the contact the row is.
+    fn row_menu(&self, row: &gtk::Box, x: f64, y: f64) {
+        let key = row.widget_name().to_string();
+        let Some(entry) = self.entry(&key) else { return };
+        let inner = self.inner();
+        if inner.selected.borrow().as_deref() != Some(key.as_str()) {
+            inner.selected.replace(Some(key.clone()));
+            self.enable_card_actions(!entry.emails.is_empty());
+            self.read_card_of(&entry);
+            let at = (0..inner.selection.n_items()).find(|&at| {
+                inner.selection.item(at).and_downcast::<glib::BoxedAnyObject>().is_some_and(|boxed| boxed.borrow::<Item>().entry.key() == key)
+            });
+            if let Some(at) = at {
+                inner.quiet.set(true);
+                inner.selection.set_selected(at);
+                inner.quiet.set(false);
+            }
+        }
+        let menu = gio::Menu::new();
+        if !entry.emails.is_empty() {
+            menu.append(Some("New Message"), Some("win.new-message-to"));
+            menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+            menu.append(Some("Copy Address"), Some("win.copy-address"));
+        }
+        if menu.n_items() == 0 {
+            return;
+        }
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_parent(row);
+        popover.set_has_arrow(false);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    }
+
+    /// A contact's picture in its avatar where the store has the card (no request): kept until the list is read again.
+    fn show_photo(&self, avatar: &adw::Avatar, row: &gtk::Box, entry: &Entry) {
+        let key = entry.key();
+        if let Some(kept) = PHOTOS.with(|photos| photos.borrow().get(&key).cloned()) {
+            avatar.set_custom_image(kept.as_ref());
+            return;
+        }
+        let Some(open) = self.open_of(&entry.user_id) else { return };
+        let (avatar, row, id) = (avatar.clone(), row.downgrade(), entry.id);
+        tasks::run(async move { open.stored_contact_picture(id).await }, move |bytes| {
+            let texture = bytes.and_then(|bytes| crate::pictures::texture_of(&bytes));
+            PHOTOS.with(|photos| photos.borrow_mut().insert(key.clone(), texture.clone()));
+            if row.upgrade().is_some_and(|row| row.widget_name() == key) {
+                avatar.set_custom_image(texture.as_ref());
+            }
+        });
+    }
+
+    /// Reads the contacts again whenever an account's contacts change (a poll, a change), a moment after the last
+    /// ring, so a burst reads once.
+    fn watch(&self, open: Arc<OpenAccount>) {
+        let (sender, receiver) = async_channel::unbounded::<()>();
+        let task = tasks::runtime().spawn(async move {
+            let Ok(mut watch) = open.watch_contacts().await else { return };
+            loop {
+                watch.next().await;
+                if sender.send(()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.inner().watching.borrow_mut().push(task.abort_handle());
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(async move {
+            while receiver.recv().await.is_ok() {
+                let Some(inner) = weak.upgrade() else { break };
+                let this = ContactsWindow(inner);
+                if this.inner().ring_pending.replace(true) {
+                    continue;
+                }
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+                    this.inner().ring_pending.set(false);
+                    this.read();
+                });
+            }
+        });
+    }
+
+    fn stop_following(&self) {
+        for task in self.inner().watching.borrow_mut().drain(..) {
+            task.abort();
+        }
+    }
+
+    /// Go To over the window (DESIGN.md, "What Go To is for, and its rules"): the contacts, each opening its actions;
+    /// the commands that apply; the settings.
+    pub fn go_to(&self, text: &str) {
+        goto::open(self, text);
+    }
+}

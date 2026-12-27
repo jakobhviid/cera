@@ -17,9 +17,9 @@ the composer's first part (a new message or a draft in its own window, From over
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
 attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
 settings and each account's at Proton, found by name in Go To); the Calendar window's first two parts, seeing the
-calendars, making and changing events, and invitations, with week numbers and Preferences' Calendar page (below, M2).
+calendars, making and changing events, and invitations, with week numbers and Preferences' Calendar page (below, M2); the Contacts window's first part on GNOME, seeing the contacts.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar window's settings, the Contacts window and packaging beyond the Linux tarball are
+Mac app, the Calendar window's settings, editing contacts and packaging beyond the Linux tarball are
 not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -40,8 +40,10 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 3. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
    row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); next
-   the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
-   Event With.
+   the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. Contacts' first part on
+   GNOME, seeing the contacts (the window, the merged list, search, the read-only card, Go To's Contacts rows and a
+   person's Show Contact), is built; left are the card's pictures from the web, groups as Go To rows, the window's
+   state kept across runs, editing (Edit Contact, New Contact, groups, import, merge) and New Event With.
 4. **The Flatpak** (beside the tarball; its first check on the VM confirms the GPU probe for message bodies answers in
    the sandbox, ARCHITECTURE.md, "Linux"), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 

@@ -5,6 +5,7 @@ mod body_view;
 mod calendar;
 mod clock;
 mod composer;
+mod contacts;
 mod conversation;
 mod finding;
 mod goto;

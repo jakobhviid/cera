@@ -65,7 +65,7 @@ means no key on purpose.
 | Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
-| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail and Calendar (VM, 2026-12-27) |
+| Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail, Calendar and Contacts (VM, 2026-12-27: the keys, the menus and Go To; a raised window can stay behind another when the menu item is used with the window already open) |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified (GNOME on the VM, 2026-12-27) |
 | Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu | verified |
@@ -73,7 +73,7 @@ means no key on purpose.
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
 | Quit | Ctrl+Q | ⌘Q | both HIGs | verified |
 | Undo, Redo | Ctrl+Z, Ctrl+Shift+Z | ⌘Z, ⇧⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
-| Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). In Calendar on GNOME built; Mail's sidebar toggle has no key yet | verified |
+| Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). In Calendar and Contacts on GNOME built (Contacts' key not yet read on the VM); Mail's sidebar toggle has no key yet | verified |
 | Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar | Mac verified |
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs | verified |
@@ -212,7 +212,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Merge Selected Cards | Ctrl+Shift+L | ⇧⌘L | Contacts.app; GNOME the Mac's | Mac verified |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app | verified |
 | Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key | unverified |
-| Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app | verified |
+| Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`) | verified (the key on the GNOME VM not yet read) |
 | New Message, New Event with the card | none (Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | unverified |
 
 ### Go To and pickers

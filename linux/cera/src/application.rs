@@ -7,6 +7,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::calendar::CalendarWindow;
+use crate::contacts::ContactsWindow;
 use crate::mail_window::MailWindow;
 use crate::model::Model;
 
@@ -17,6 +18,7 @@ struct Held {
     model: RefCell<Option<Rc<Model>>>,
     mail: RefCell<Option<MailWindow>>,
     calendar: RefCell<Option<CalendarWindow>>,
+    contacts: RefCell<Option<ContactsWindow>>,
 }
 
 thread_local! {
@@ -72,9 +74,16 @@ pub fn run() -> glib::ExitCode {
             move |app: &adw::Application, _, _| present_calendar(app, &held)
         })
         .build();
-    app.add_action_entries([mail, calendar]);
+    let contacts = gio::ActionEntry::builder("contacts")
+        .activate({
+            let held = Rc::clone(&held);
+            move |app: &adw::Application, _, _| present_contacts(app, &held)
+        })
+        .build();
+    app.add_action_entries([mail, calendar, contacts]);
     app.set_accels_for_action("app.mail", &["<Control><Alt>1"]);
     app.set_accels_for_action("app.calendar", &["<Control><Alt>2"]);
+    app.set_accels_for_action("app.contacts", &["<Control><Alt>3"]);
     app.connect_activate(move |app| present_mail(app, &held));
     app.run()
 }
@@ -127,13 +136,21 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
                         }
                         let calendar = held.calendar.borrow().clone();
                         if let Some(calendar) = calendar {
-                            calendar.show(model);
+                            calendar.show(Rc::clone(&model));
+                        }
+                        let contacts = held.contacts.borrow().clone();
+                        if let Some(contacts) = contacts {
+                            contacts.show(model);
                         }
                     });
                     held.model.replace(Some(Rc::clone(&model)));
                     let calendar = held.calendar.borrow().clone();
                     if let Some(calendar) = calendar {
                         calendar.show(Rc::clone(&model));
+                    }
+                    let contacts = held.contacts.borrow().clone();
+                    if let Some(contacts) = contacts {
+                        contacts.show(Rc::clone(&model));
                     }
                     window.show(model);
                 }
@@ -164,6 +181,32 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
     // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
     if let Some(model) = known {
         window.show(model);
+    }
+}
+
+/// Shows the Contacts window, opening it (and the core, the first time) if it is not open: one, raised when asked for
+/// again (DESIGN.md, "The three windows").
+fn present_contacts(app: &adw::Application, held: &Rc<Held>) {
+    if let Some(window) = held.contacts.borrow().as_ref() {
+        window.present();
+        return;
+    }
+    let window = ContactsWindow::new(app);
+    held.contacts.replace(Some(window.clone()));
+    let closing = Rc::downgrade(held);
+    window.window().connect_close_request(move |_| {
+        if let Some(held) = closing.upgrade() {
+            held.contacts.replace(None);
+        }
+        glib::Propagation::Proceed
+    });
+    window.present();
+    let known = held.model.borrow().clone();
+    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
+    if let Some(model) = known {
+        window.show(model);
+    } else if held.mail.borrow().is_none() {
+        present_mail(app, held);
     }
 }
 

@@ -153,7 +153,7 @@ fn shown_of(picture: SenderPicture) -> Shown {
 }
 
 /// The picture's texture, made once for the same bytes; none for bytes no image loader reads.
-fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
+pub(crate) fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let hash = hasher.finish();

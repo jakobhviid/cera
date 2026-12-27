@@ -75,6 +75,9 @@ pub enum Before {
     Places(usize),
     /// A picker's or a person's: every row, those used most lately first.
     All,
+    /// The Contacts window's: the rows whose IDs start with one of these, those used most lately first, then in the
+    /// order given, at most this many (a contacts list has thousands, so it is never what shows first).
+    With(&'static [&'static str], usize),
 }
 
 /// What Enter on a row does, told the row and the text typed: for a row that opens a list ("›"), the list. For any
@@ -239,6 +242,15 @@ impl Open {
             match (query.is_empty(), level.before) {
                 (false, _) => ranker.rank(&query, &self.candidates),
                 (true, Before::All) => ranker.initial(&self.candidates, usize::MAX),
+                (true, Before::With(prefixes, limit)) => {
+                    let shown: Vec<Candidate> = self
+                        .candidates
+                        .iter()
+                        .filter(|candidate| prefixes.iter().any(|prefix| candidate.id().starts_with(prefix)))
+                        .cloned()
+                        .collect();
+                    ranker.initial(&shown, limit)
+                }
                 (true, Before::Places(limit)) => {
                     let places: Vec<Candidate> = self
                         .candidates
