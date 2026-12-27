@@ -36,8 +36,8 @@ platform's own apps' keys (on purpose).
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 217 rows, 110 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 34 of them
-differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
+Of the 217 rows, 111 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 35 of them
+differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
 
 ## Accounts and the app
@@ -50,7 +50,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3); on purpose: a banner on GNOME, a list row and the sidebar's key on the Mac (no banners in the Mac's look) |
 | Accounts named by Proton's display name | Built | Not built | not yet (M3) |
 | Sign an account out | Designed | Designed | |
-| Tray or menu bar item, running with no window open | Partly | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one on GNOME; `MenuBarExtra` on the Mac. Not yet: the Background portal (its leave to run with no window, which a Flatpak needs, and the status line); no tray host seen with GNOME's AppIndicator itself (the lab VM has no extension), the item and its menu seen against a stand-in host. Built: the item, Run in Background (on by default), the one "Cera is still running" notice where no tray shows the icon, launching again raising the last window |
+| Tray or menu bar item, running with no window open | Partly | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one in a Flatpak on GNOME; `MenuBarExtra` on the Mac. Not yet: the Background portal (its leave to run with no window, which a Flatpak needs; the portal refuses a program outside a sandbox). Built and seen in GNOME 50's top bar with the AppIndicator extension: the item, Run in Background (on by default), the one "Cera is still running" notice where no tray shows the icon, launching again raising the last window |
 | Run in Background (GNOME) / Stay in the Dock without a Window (Mac), in General | Built | Designed | on purpose: closing the last window keeps Cera running on GNOME (on by default); the Mac's Dock icon stays by default |
 | Show in Top Bar (GNOME) / Show in Menu Bar (Mac), in General | Built | Designed | on purpose: the tray's item is passive when off, and the desktop hides it |
 | Launching Cera again raises the window last used | Built | Designed | on purpose: GApplication's one instance on GNOME; the Mac's reopen of the running app |
@@ -76,10 +76,10 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Message stepping | Built | Designed | GNOME: header arrows and conversation menu; Mac: not yet (M3) |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
-| Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Built (unchecked) | Designed | unchecked: the events, Join and invitations are seen only in `cera_core::tray`'s tests (a lab event is made only a month ahead); the rest was clicked through a stand-in tray host on the VM. The events come from the store, while the Calendar window is open and 30 minutes after |
-| Tray or menu bar icon states: unread, must sign in, offline | Built (unchecked) | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac. Unchecked: the unread dot was read from the item (`IconName`); the sign-in and offline states are tested only, and their colour versions wait for the tray's colour option |
+| Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Built | Designed | seen in GNOME 50's top bar with the AppIndicator extension: the next event with Join, the unread line, every action, the focus a click's window takes. Unseen live: the invitations and sign-in lines (tested only). The events come from the store, while the Calendar window is open and 30 minutes after |
+| Tray or menu bar icon states: unread, must sign in, offline | Built | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac. Seen in GNOME 50's top bar with the AppIndicator extension: the unread dot from the real item; the sign-in and offline icons through a stand-in item with Cera's icon files (no account is signed out for a check). Their colour versions wait for the tray's colour option |
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
-| Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac |
+| Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac. Not yet: the Flatpak, since GNOME 50's portal refuses `SetStatus` to a program outside a sandbox (checked 2026-12-27); the tray's tooltip carries the line meanwhile |
 | Unread count on the dock icon (Inbox Only, All Unread, None) | Designed | Designed | on purpose: the Unity count for docks that read it on GNOME (GNOME's dash shows none); the Dock badge on the Mac |
 | Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (maintainer, 2026-12-26); GNOME's dash shows running apps on its own |
 | First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
@@ -221,7 +221,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
 | Reminders by notification or email | Partly | Designed | not yet: an event's own reminders set in the form on GNOME (or the calendar's); the notifications themselves and the Mac later |
 | Add Proton Meet Link; automatic links as Proton's setting says | Built | Designed | not yet: the Mac (M3). On GNOME in the event form and the popover, made as the web calendar makes them; Proton's automatic link added when a new event with invitees is saved, the form saying so first with Turn Off and Don't Add (maintainer, 2026-12-27); Remove Meet Link |
-| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification later; the tray's Join item is built but seen only in tests (the event must be within ten minutes); the Mac (M3) |
+| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification later; the tray's Join item is built and seen in the top bar; the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Partly | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac. Not yet: built on GNOME (the row with its count under the mini month, a popover of every account's invitations waiting, half a year ahead, each answered there or shown in the grid); the Mac (M3) |
 | An invitation in Mail is a calendar card; Show in Calendar; Show Invitation in Mail | Partly | Designed | not yet: built on GNOME (the card above the body with the event, the answers and Show in Calendar; an outside attendee's answer applied as it opens and said; Show Invitation in Mail from the popover, Go To and the Invitations row); the day's strip, Update Calendar and Remove from Calendar later; the Mac (M3) |
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |

@@ -1301,7 +1301,7 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
 - **On GNOME:** a StatusNotifierItem where the desktop has a tray (KDE, GNOME with the AppIndicator extension), as
   Vox Nubis; the sign-in badge is the family's exclamation mark. Without a tray (GNOME's default): the Background
   portal with a status line in quick settings ("3 unread · Next: Design review at 14:00", at most 96 characters,
-  once a minute at most); the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar,
+  once a minute at most), **in a Flatpak only** (below); the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar,
   Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
   Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, General, beside Run in
   Background (the table below puts both there; Appearance has only the app icon).
@@ -1310,8 +1310,21 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
     General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again raises the window last used; where no
     tray shows the icon, the first close that leaves Cera running posts "Cera is still running" once, ever, with
-    Quit Cera, and the desktop's own way back is the app grid. The Background portal's status line, the desktop
-    file's actions and Open at Login are not built yet.
+    Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions and Open at Login are not
+    built yet.
+  - **Seen in GNOME 50's top bar with the AppIndicator extension** (the lab VMs carry it; 2026-12-27): the icon in each
+    of its states (the unread dot, the sign-in exclamation mark, the faded offline icon and the plain one; the last two
+    only by a stand-in item with Cera's own icon files, since an account is not signed out for a check and unread mail
+    shows before offline), the menu and each of its actions, a window a click opens taking the focus, the next event with
+    Join from ten minutes before (the link opens in the browser), the tooltip as the status line, Show in Top Bar off
+    (the item turns passive and the extension hides it), and Run in Background with the last window closed (Cera and its
+    icon stay; the menu's Mail shows a window again).
+  - **The status line in Background Apps is a Flatpak's** (checked on GNOME 50 with xdg-desktop-portal 1.22.2,
+    2026-12-27): the portal answers `SetStatus` from a program outside a sandbox with "Only sandboxed applications can
+    set background status", and `RequestBackground`'s autostart with "Autostart not supported (no AppId detected)", so
+    the line, and the portal's leave to run with no window, wait for the Flatpak. A non-Flatpak Cera shows the same
+    facts in the tray's tooltip (the status line, which the AppIndicator extension shows on hover) and keeps itself
+    running with the application's hold, which needs no leave outside a sandbox.
   - **What the menu reads:** the store alone, never Proton (nor a fetch of its own: a change to the store reads
     again, a minute's tick makes the countdown anew). The Inbox's unread count over every open account, an item
     "Inbox: 12 Unread" (just "Inbox" with none); the events and the invitations come from the weeks the Calendar window

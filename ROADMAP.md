@@ -50,14 +50,11 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
    menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
    menu, the one "Cera is still running" notice, launching again raising the last window. Left, in this order: the
-   Background portal (the leave to run with no window, which a Flatpak needs, asked at start and at each close, and
-   the status line in quick settings), Open at Login, the desktop file's actions (New Message, New Event, New
+   Background portal in the Flatpak (the leave to run with no window, asked at start and at each close, and the
+   status line in quick settings; GNOME 50's portal refuses both to a program outside a sandbox), Open at Login, the desktop file's actions (New Message, New Event, New
    Contact and the windows; they need `DBusActivatable` or a command line), the tray's events while no Calendar
    window is open (a background poll of the calendar, which is a request the person's own use would not make:
-   the maintainer decides), the tray's colour option and the colour icons, and to check: the menu and the icon in
-   GNOME's AppIndicator itself (the lab VM has no extension; the item and its menu were clicked through a stand-in
-   host), the events, Join and Invitations lines with a lab event within ten minutes (a lab event is made only a
-   month ahead), the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
+   the maintainer decides), the tray's colour option and the colour icons, and to check: the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
