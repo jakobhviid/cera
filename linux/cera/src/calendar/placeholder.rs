@@ -166,7 +166,7 @@ pub fn parts(zone: &TimeZone, when: &Times, calendars: &[Choice], current: &str,
                     gdk::Key::Right => editing::by_days(&now, 1, &zone),
                     _ => return glib::Propagation::Proceed,
                 }
-            } else if plain && title.has_focus() && matches!(key, gdk::Key::Up | gdk::Key::Down) {
+            } else if plain && in_title(&title) && matches!(key, gdk::Key::Up | gdk::Key::Down) {
                 let down = key == gdk::Key::Down;
                 if shift {
                     let laid = event_of(&now, &zone);
@@ -186,6 +186,12 @@ pub fn parts(zone: &TimeZone, when: &Times, calendars: &[Choice], current: &str,
     }
     column.add_controller(keys);
     Parts { column, title, place, notes, when: editor }
+}
+
+/// Whether the keyboard focus is in `title` (an entry's focus is held by the text inside it).
+fn in_title(title: &gtk::Entry) -> bool {
+    let focus = title.root().and_then(|root| root.focus());
+    focus.is_some_and(|focus| focus == *title.upcast_ref::<gtk::Widget>() || focus.is_ancestor(title))
 }
 
 /// What `popover` closing means for `draft`: with anything changed `changed` is called with the draft, else
