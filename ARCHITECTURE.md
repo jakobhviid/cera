@@ -262,6 +262,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | --- | --- |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
+| `ContextualConversation::open_conversation_and_messages` syncs the conversation from Proton when the SDK has not all its messages, and says "not found" as `None`, which Cera once turned into "no thread 123"; a pane that read it again on every ring would also fetch on every store change | `OpenAccount::thread` is the person's own opening and says `MailError::Gone` (in words, never an ID) for a conversation Proton does not have or one with no message; `OpenAccount::stored_thread` is the follower's read: the conversation row and its messages from the store, no request, `Stored::Gone` when the store marks it deleted or has none (tested: `tests/core/threads.rs`, and `a_ring_with_a_conversation_open_asks_nothing`, `a_ring_never_fetches_a_conversation_the_store_lacks` in `tests/core/guard.rs`) |
 | A refused client identity surfaced as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason was only logged | Patch 0006 passes Proton's answer on; `SignInError::ClientRefused { code }` (5002, 5003, 2064) or `Offline` (tested) |
 | The SDK writes its log only where a `tracing` subscriber is installed, which `mail-uniffi` does and Cera, under it, did not: the log folder stayed empty | `Core::open` installs the SDK's log file under the cache's `logs` (owner-only; `CERA_LOG` sets the filter), unless the process has a subscriber already |
 | Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first (tested: an event's new message is listed after it). Only short runs and the person's own refresh call it, so it is not skipped when the loop polled moments ago: the SDK does not say when that was, and the person's own use is not limited (ROADMAP.md, M1) |
@@ -620,6 +621,16 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
 - **What M1 exposes from the SDK,** which has all of it: folders and labels, attachments (sending, opening, saving),
   choosing the sending address, undo send, scheduled send, snooze, messages to non-Proton addresses with a password
   and an expiry, blocking a sender, unsubscribe. Each reaches both apps in the same piece of work.
+- **A conversation shown follows its thread in place** (DESIGN.md, "The conversation"). `OpenAccount::watch_threads`
+  rings when the store's conversations or messages change (a burst makes one ring); the pane then reads
+  `OpenAccount::stored_thread` (the store only: a store change never causes a fetch) and `threads::update` says what
+  differs from what the pane shows, by message: removed, added (oldest first, never a draft the pane did not show, nor
+  one being written inline) and changed (its row differs). The platform changes exactly those cards, so an open body,
+  the focus, the scroll and an inline reply being typed stay; it never reads the whole conversation again. A
+  conversation the store says is deleted is `Stored::Gone`: the pane keeps what it shows under a banner, or with
+  nothing shown says so on a page, and its row leaving the list does not clear it (the window asks the store whether
+  the selection emptied because of the person's own move, which clears as before, or because of a deletion elsewhere).
+  A conversation moved elsewhere still exists in All Mail, so its pane stays as it is. Flatpak impact: none.
 - **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
   `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it. A place's view takes
   either as the same row (`mail::MessageRow`, with `conversation` and `messages`), per account, so a merged list may

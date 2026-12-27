@@ -102,6 +102,10 @@ pub enum MailError {
     /// An invitation not answered, and why, said before anything was asked of Proton.
     #[error("{0}")]
     Invitation(&'static str),
+    /// The conversation or message is not at Proton any more: it was deleted there, or from another device. A window
+    /// says so in words, never with an ID.
+    #[error("it was deleted at Proton, or from another device")]
+    Gone,
 }
 
 impl MailError {
@@ -111,7 +115,15 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) | Self::Extra(_) | Self::Invitation(_) => false,
+            Self::Core(_)
+            | Self::Sdk(_)
+            | Self::Send(_)
+            | Self::TooLateToUndo
+            | Self::Unsupported(_)
+            | Self::Attach(_)
+            | Self::Extra(_)
+            | Self::Invitation(_)
+            | Self::Gone => false,
         }
     }
 }

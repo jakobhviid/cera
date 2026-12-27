@@ -7,6 +7,8 @@ use std::time::Duration;
 use mail_common::datatypes::{
     ContextualConversation, ConversationViewOptions, LocalConversationId, LocalMessageId, SystemLabelId,
 };
+use mail_common::models::{Conversation, Message};
+use mail_stash::params;
 use mail_common::draft::observers::{DraftSendResultWatcher, DraftSendResultWatcherMode};
 use mail_common::draft::{Draft, ReplyMode};
 use mail_common::MailScroller;
@@ -16,6 +18,63 @@ use mail_stash::orm::Model as _;
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, Sent, row, sdk, send_and_wait};
+
+/// A thread as the store has it ([`OpenAccount::stored_thread`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// Its messages, oldest first; a conversation of which the store has none yet gives none.
+    Messages(Vec<MessageRow>),
+    /// Deleted: the store has marked it so or has none.
+    Gone,
+}
+
+/// Rings when the store's conversations or messages change ([`OpenAccount::watch_threads`]).
+pub struct ThreadsChanged(mail_stash::stash::WatcherHandle);
+
+impl ThreadsChanged {
+    /// Waits for the next change, and for a burst of them to end; false once the store has hung up, which ends the
+    /// watch.
+    pub async fn next(&mut self) -> bool {
+        if self.0.receiver.recv_async().await.is_err() {
+            return false;
+        }
+        // A burst of writes (an event brings several) makes one ring.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        while self.0.receiver.try_recv().is_ok() {}
+        true
+    }
+}
+
+/// What a pane showing a thread does when the store's rows for it change, in place (DESIGN.md, "The conversation").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Update {
+    /// Messages no longer in the thread: their cards go.
+    pub removed: Vec<u64>,
+    /// Messages new in it, oldest first: each goes at the newest end, folded.
+    pub added: Vec<MessageRow>,
+    /// Messages shown whose row changed (read, starred): their cards' marks change, nothing else moves.
+    pub changed: Vec<MessageRow>,
+}
+
+impl Update {
+    /// Whether the pane is as the store has it.
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty() && self.changed.is_empty()
+    }
+}
+
+/// The change from what a pane `shown` (each message's row as the pane last had it) to the thread's `stored` rows,
+/// oldest first. A draft being written inline (`writing`: the inline replies' drafts) is never shown as a message, and
+/// a draft the pane did not show is not added: it is the person's own reply saving, in this window or another.
+pub fn update(shown: &[MessageRow], stored: &[MessageRow], writing: &[u64]) -> Update {
+    let wanted = |message: &&MessageRow| !writing.contains(&message.id);
+    let kept = |id: u64| shown.iter().find(|message| message.id == id);
+    Update {
+        removed: shown.iter().filter(|message| !stored.iter().any(|now| now.id == message.id) || writing.contains(&message.id)).map(|message| message.id).collect(),
+        added: stored.iter().filter(wanted).filter(|message| kept(message.id).is_none() && !message.draft).cloned().collect(),
+        changed: stored.iter().filter(wanted).filter(|message| kept(message.id).is_some_and(|before| before != *message)).cloned().collect(),
+    }
+}
 
 /// One thread in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,10 +111,48 @@ impl OpenAccount {
 
     /// One thread's messages, oldest first, fetched from Proton when the SDK has not got them all. Seen from All
     /// Mail, so the account's own replies are in it.
+    ///
+    /// A thread Proton no longer has, or has with no message in it, is [`MailError::Gone`], never an ID.
     pub async fn thread(&self, id: u64) -> Result<Vec<MessageRow>, MailError> {
         let mut messages: Vec<MessageRow> = self.thread_messages(id).await?.into_iter().map(row).collect();
+        if messages.is_empty() {
+            return Err(MailError::Gone);
+        }
         messages.sort_by_key(|message| message.time);
         Ok(messages)
+    }
+
+    /// The thread `id` (a conversation's, or with `conversation` false one message's) as the store has it, oldest
+    /// first: a read of the store that asks Proton nothing, however often it is made, for a pane that follows its
+    /// thread when the store rings ([`OpenAccount::watch_threads`]). A conversation the store has marked deleted or
+    /// not got, and a message likewise, is [`Stored::Gone`]; one the store has with no message yet (not opened, so not
+    /// fetched) is [`Stored::Messages`] with none, which a pane takes as nothing to change.
+    pub async fn stored_thread(&self, id: u64, conversation: bool) -> Result<Stored, MailError> {
+        let tether = self.context().user_stash().connection();
+        if !conversation {
+            let message = Message::load(LocalMessageId::from(id), &tether).await.map_err(sdk)?;
+            return Ok(match message {
+                Some(message) if !message.deleted => Stored::Messages(vec![row(message)]),
+                _ => Stored::Gone,
+            });
+        }
+        let id = LocalConversationId::from(id);
+        let live = Conversation::find_first("WHERE local_id = ? AND deleted = 0", params![id], &tether).await.map_err(sdk)?;
+        if live.is_none() {
+            return Ok(Stored::Gone);
+        }
+        let messages = Message::in_conversation(id, ConversationViewOptions::All, &tether).await.map_err(sdk)?;
+        let mut rows: Vec<MessageRow> = messages.into_iter().map(row).collect();
+        rows.sort_by_key(|message| message.time);
+        Ok(Stored::Messages(rows))
+    }
+
+    /// Watches the account's conversations and messages in the store, which Proton's events, Cera's own actions and
+    /// the SDK's fetches all write to: a pane showing a thread reads [`OpenAccount::stored_thread`] when it rings. It
+    /// asks Proton nothing.
+    pub async fn watch_threads(&self) -> Result<ThreadsChanged, MailError> {
+        let watch = ContextualConversation::watch(self.context().user_stash()).await.map_err(sdk)?;
+        Ok(ThreadsChanged(watch))
     }
 
     /// The draft in the thread `id`, the newest if it holds several: what opens in the composer from a row of Drafts,
@@ -80,7 +177,7 @@ impl OpenAccount {
         )
         .await
         .map_err(sdk)?
-        .ok_or_else(|| MailError::Sdk(format!("no thread {id}")))?;
+        .ok_or(MailError::Gone)?;
         Ok(opened.messages)
     }
 

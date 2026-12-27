@@ -139,7 +139,7 @@ fn within(name: &str, budget: &Budget, first: usize, again: usize) {
 }
 
 /// A conversation in the inbox, with its label's context as Proton returns it.
-fn api_conversation(id: &str, messages: u64, time: u64) -> Conversation {
+pub(crate) fn api_conversation(id: &str, messages: u64, time: u64) -> Conversation {
     let label = |id| ConversationLabel {
         id,
         context_num_messages: messages,
@@ -158,7 +158,7 @@ fn api_conversation(id: &str, messages: u64, time: u64) -> Conversation {
 }
 
 /// A message body fixture placed in a conversation.
-fn message_in(message: &ApiMessage, id: &str, conversation: &Conversation, time: u64, unread: bool) -> ApiMessage {
+pub(crate) fn message_in(message: &ApiMessage, id: &str, conversation: &Conversation, time: u64, unread: bool) -> ApiMessage {
     let mut message = message.clone();
     message.metadata.id = MessageId::from(id);
     message.metadata.conversation_id = conversation.id.clone();
@@ -1441,6 +1441,67 @@ async fn a_ring_never_fetches_a_card_the_store_lacks() {
     // Opening it is the person's: the card is asked for, and Proton having none to give, the SDK's basic card comes.
     let _ = account.contact(alice).await;
     assert_eq!(fake.requests("GET", "/contacts/v4/contacts/c-alice").await.len(), 1, "opening the card asks once");
+}
+
+/// The Mail window with a conversation open, ringing as its thread changes elsewhere (Proton's events bring a new
+/// message, a changed flag and a deletion): what the window reads on every ring, the thread from the store as a
+/// conversation and as one message, and what it makes of it, asks Proton nothing. A store change never causes a fetch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_with_a_conversation_open_asks_nothing() {
+    use crate::threads::{conversation_of_three, event};
+    let (fake, conversation, messages) = conversation_of_three().await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.threads(10, WAIT).await.expect("the threads")[0].id;
+    let shown = account.thread(id).await.expect("the conversation");
+    let alone = shown[0].id;
+    let mut watch = account.watch_threads().await.expect("a watch");
+    let mut rings = 0;
+    for round in 0..4 {
+        let mut starred = messages[0].clone();
+        starred.metadata.label_ids.push(LabelId::starred());
+        let arrived = message_in(
+            &crate::bodies::message_with("<p>Arrived.</p>"),
+            &format!("m-new-{round}"),
+            &conversation,
+            1_700_000_400 + round as u64 * 60,
+            true,
+        );
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/messages/m-new-{round}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: arrived.clone() }))
+            .mount(fake.server())
+            .await;
+        event(&fake, round, &[(&arrived, Action::Create), (&starred, Action::UpdateFlags)], &[], &[arrived.clone(), starred.clone()]).await;
+        account.catch_up(WAIT).await.expect("caught up");
+        if tokio::time::timeout(Duration::from_millis(500), watch.next()).await.is_ok() {
+            rings += 1;
+        }
+        let before = fake.settled_count().await;
+        for _ in 0..2 {
+            let thread = account.stored_thread(id, true).await.expect("the thread");
+            let alone = account.stored_thread(alone, false).await.expect("the message");
+            assert!(matches!(alone, cera_core::threads::Stored::Messages(_)));
+            if let cera_core::threads::Stored::Messages(rows) = thread {
+                cera_core::threads::update(&shown, &rows, &[]);
+            }
+        }
+        assert_eq!(fake.settled_count().await, before, "the window's read asked Proton after ring {round}");
+    }
+    assert!(rings >= 1, "the store never rang");
+}
+
+/// A thread the store lacks or marks deleted is not fetched by a ring either: the store's read says it is gone and asks
+/// nothing, fifty times over; opening a conversation is the person's own request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_never_fetches_a_conversation_the_store_lacks() {
+    let (fake, _, _) = crate::threads::conversation_of_three().await;
+    let (_core, account) = fake.sign_in().await;
+    let before = fake.settled_count().await;
+    for _ in 0..50 {
+        assert_eq!(account.stored_thread(987_654, true).await.expect("the store's read"), cera_core::threads::Stored::Gone);
+        assert_eq!(account.stored_thread(987_654, false).await.expect("the store's read"), cera_core::threads::Stored::Gone);
+    }
+    assert_eq!(fake.settled_count().await, before, "a read of the store asked Proton for a thread");
 }
 
 /// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
