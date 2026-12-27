@@ -384,6 +384,7 @@ impl OpenAccount {
             attachments: false,
             size: 0,
             draft: false,
+            recipients: Vec::new(),
         };
         let Ok(Some(message)) = self.message_of(&row).await else { return false };
         let address = message.sender.address.as_clear_text_str().to_lowercase();

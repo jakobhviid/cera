@@ -31,7 +31,7 @@ async fn reads_one_item_from_online_scroll_data() {
 
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
-        .alter(|mock| mock.expect(2))
+        .alter(|mock| mock.expect(1))
         .respond_with(vec![message])
         .await;
 
@@ -198,7 +198,7 @@ async fn does_not_refresh_on_new_message_in_database() {
 
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
-        .alter(|mock| mock.expect(2))
+        .alter(|mock| mock.expect(1))
         .respond_with(vec![message])
         .await;
 
@@ -268,7 +268,7 @@ async fn does_refresh_on_modified_message_in_database() {
 
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
-        .alter(|mock| mock.expect(2))
+        .alter(|mock| mock.expect(1))
         .respond_with(vec![message])
         .await;
 
@@ -512,7 +512,7 @@ async fn change_include_multiple_times_in_a_row() {
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
         .given_end_id(message1.id.as_str())
-        .alter(|mock| mock.expect(2..=4))
+        .alter(|mock| mock.expect(0))
         .respond_with(vec![])
         .await;
 
@@ -525,7 +525,7 @@ async fn change_include_multiple_times_in_a_row() {
     ctx.mock_get_messages()
         .given_label_id(&LabelId::all_mail())
         .given_end_id(message2.id.as_str())
-        .alter(|mock| mock.expect(2..=4))
+        .alter(|mock| mock.expect(0))
         .respond_with(vec![])
         .await;
 
@@ -644,14 +644,14 @@ async fn change_keywords_multiple_times_in_a_row() {
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
         .given_keyword("keyword")
-        .alter(|mock| mock.expect(5..=8))
+        .alter(|mock| mock.expect(3..=4))
         .respond_with(vec![message1.clone()])
         .await;
 
     ctx.mock_get_messages()
         .given_label_id(&LabelId::almost_all_mail())
         .given_keyword("other keyword")
-        .alter(|mock| mock.expect(5..=8))
+        .alter(|mock| mock.expect(3..=4))
         .respond_with(vec![message1, message2])
         .await;
 

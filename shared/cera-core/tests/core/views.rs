@@ -340,3 +340,27 @@ async fn a_shaped_place_is_read_from_the_store() {
     .await
     .expect("the change in time");
 }
+
+/// To Me keeps the mail where one of the account's own addresses is in To or Cc, whatever its case, read from the
+/// store as every filter Proton's pages lack.
+#[tokio::test(flavor = "multi_thread")]
+async fn to_me_keeps_mail_to_one_of_the_persons_addresses() {
+    use cera_core::views::shape::Shape;
+    let to = |address: &str| vec![MessageRecipient { address: address.into(), ..MessageRecipient::default() }];
+    let mut mine = inbox_message("m-3", "To me", 300, false);
+    mine.to_list = to("rust_test@proton.ch");
+    let mut copied = inbox_message("m-2", "Copied to me", 200, false);
+    copied.to_list = to("someone@example.org");
+    copied.cc_list = to("Rust_Test@Proton.ch");
+    let mut list = inbox_message("m-1", "A mailing list", 100, false);
+    list.to_list = to("list@example.org");
+    let fake = inbox_with(vec![mine, copied, list]).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut paged = inbox_view(&account).await;
+    settled(&mut paged, 3).await;
+    let inbox = account.places().await.expect("places").system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
+
+    let mut to_me = account.open_shaped(inbox, 10, Shape { to_me: true, ..Shape::default() }).await.expect("open");
+    tokio::time::timeout(WAIT, to_me.next_change()).await.expect("in time").expect("rows");
+    assert_eq!(subjects(&to_me.rows()), ["To me", "Copied to me"]);
+}

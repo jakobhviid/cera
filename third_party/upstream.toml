@@ -43,6 +43,7 @@ source = "sdk"
 how = "built on"
 paths = [
     "project/mail/rust/mail/mail-common",
+    "project/mail/rust/mail/mail-api",
     "project/mail/rust/core/core-common",
     "project/mail/rust/core/core-api",
     "project/mail/rust/api/mail-api-session",

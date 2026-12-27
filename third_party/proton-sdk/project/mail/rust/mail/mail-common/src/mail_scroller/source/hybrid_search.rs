@@ -121,9 +121,11 @@ impl HybridSearchScrollerSource {
             return Err(AppError::LabelDoesNotHaveRemoteId(self.local_label_id).into());
         };
 
-        // Try local search first for instant results
+        // Try local search first for instant results; the on-device index knows only keywords, so a search that
+        // asks for more goes to the server alone.
         if let Some(keywords) = &self.options.keywords
             && !keywords.trim().is_empty()
+            && self.options.keywords_only()
         {
             match Self::try_local_search(ctx, keywords, &mut tether).await {
                 Ok(true) => {
@@ -374,8 +376,12 @@ impl MailScrollerSource for HybridSearchScrollerSource {
             HybridSourceState::Uninitialized => vec![],
         };
 
-        // LocalOnly: never spawn remote. Hybrid/RemoteOnly: spawn when we have items.
-        let task = if items.is_empty() || matches!(&self.state, HybridSourceState::LocalOnly { .. })
+        // LocalOnly: never spawn remote. Hybrid/RemoteOnly: spawn when we have items. A server's page shorter than a
+        // page was its last: there is no next page to fetch ahead.
+        let last_page = matches!(&self.state, HybridSourceState::RemoteOnly { .. }) && items.len() < self.page_size;
+        let task = if items.is_empty()
+            || last_page
+            || matches!(&self.state, HybridSourceState::LocalOnly { .. })
         {
             None
         } else {

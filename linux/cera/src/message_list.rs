@@ -12,6 +12,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
+use cera_core::finding::Query;
 use cera_core::views::shape::Shape;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
@@ -152,7 +153,9 @@ impl MessageList {
                 for (account, place) in opening.iter() {
                     let view = match &source {
                         Source::Places(shape) => account.open_shaped(*place, PAGE, *shape).await,
-                        Source::Search(words) => account.open_search(words, PAGE).await,
+                        Source::Search(words) => {
+                            account.open_search(&Query::new(words.as_str()), None, PAGE, &jiff::Zoned::now()).await
+                        }
                     };
                     views.push(view.map_err(|error| error.to_string())?);
                 }
@@ -674,6 +677,7 @@ mod tests {
                 attachments: false,
                 size: 0,
                 draft: false,
+                recipients: Vec::new(),
             },
         }
     }

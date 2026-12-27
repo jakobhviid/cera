@@ -343,6 +343,7 @@ impl From<PaginatorSearchOptions> for RealSearchOptions {
     fn from(search_options: PaginatorSearchOptions) -> Self {
         RealSearchOptions {
             keywords: search_options.keywords,
+            ..RealSearchOptions::default()
         }
     }
 }

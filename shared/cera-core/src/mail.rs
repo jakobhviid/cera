@@ -51,6 +51,9 @@ pub struct MessageRow {
     pub size: u64,
     /// A message that is a draft (in a conversation, one being written as a reply); never a conversation.
     pub draft: bool,
+    /// The addresses it went to in To and Cc, as Proton compares them ([`canonical`]); a conversation's, every
+    /// recipient of its messages (the list's To Me, `views::shape`).
+    pub recipients: Vec<String>,
 }
 
 /// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
@@ -266,9 +269,8 @@ impl OpenAccount {
     /// The newest messages that match `words`, in every place but Spam and Trash (unless the person's settings
     /// include them), at most `count`: what the store has, and what Proton finds.
     pub async fn search(&self, words: &str, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
-        let options = mail_common::datatypes::SearchOptions::from(words);
-        let (scroller, handle) =
-            MailScroller::search(Arc::downgrade(self.context()), options, count, None).await.map_err(sdk)?;
+        let query = crate::finding::Query::new(words);
+        let (scroller, handle) = self.search_scroller(&query, None, count, &jiff::Zoned::now()).await?;
         let messages = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
         drop(scroller);
         Ok(messages.into_iter().take(count).map(row).collect())
@@ -395,10 +397,39 @@ fn recipients<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::Me
     )
 }
 
+/// An address as Proton compares mailboxes: in lower case, its local part without dots, dashes and underscores or a
+/// `+` and what follows. Proton gives a conversation's recipients so ("ceralabvortnik…" for "ceralab-vortnik…"), while
+/// a message and the person's own Address keep the address as written, so the two are compared this way (To Me;
+/// ARCHITECTURE.md, "Using the SDK").
+pub fn canonical(address: &str) -> String {
+    let address = address.trim().to_lowercase();
+    match address.rsplit_once('@') {
+        Some((local, domain)) => {
+            let local = local.split('+').next().unwrap_or_default();
+            let local: String = local.chars().filter(|letter| !matches!(letter, '.' | '-' | '_')).collect();
+            format!("{local}@{domain}")
+        }
+        None => address,
+    }
+}
+
+/// Each address of `lists` once, as Proton compares them ([`canonical`]).
+fn addresses<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> Vec<String> {
+    let mut addresses: Vec<String> = Vec::new();
+    for recipient in lists.into_iter().flat_map(|list| &list.value) {
+        let address = canonical(recipient.address.as_clear_text_str());
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    addresses
+}
+
 pub(crate) fn row(message: Message) -> MessageRow {
     let draft = message.is_draft();
     MessageRow {
         draft,
+        recipients: addresses([&message.to_list, &message.cc_list]),
         to: recipients([&message.to_list, &message.cc_list, &message.bcc_list]),
         id: message.local_id.map(|id| id.as_u64()).unwrap_or_default(),
         conversation: false,
@@ -426,6 +457,7 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
             senders.iter().map(|sender| (sender.name.as_clear_text_str(), sender.address.as_clear_text_str())),
         ),
         to: recipients([&conversation.recipients]),
+        recipients: addresses([&conversation.recipients]),
         subject: conversation.subject,
         time: conversation.time.as_u64(),
         unread: conversation.num_unread > 0,

@@ -1,0 +1,202 @@
+diff --git a/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs b/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
+index 03333ff..a5d1b7d 100644
+--- a/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
++++ b/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
+@@ -1,12 +1,29 @@
+ #[derive(Clone, Debug, Default)]
+ pub struct SearchOptions {
+     pub keywords: Option<String>,
++    /// Only messages whose sender matches (Proton's `From`): an address, or part of one.
++    pub from: Option<String>,
++    /// Only messages with attachments (`true`) or without (`false`).
++    pub attachments: Option<bool>,
++    /// Only messages at or after this time (seconds since the Unix epoch).
++    pub begin: Option<u64>,
++    /// Only messages at or before this time (seconds since the Unix epoch).
++    pub end: Option<u64>,
++}
++
++impl SearchOptions {
++    /// Whether the options ask for nothing but keywords: only then can the on-device index, which knows nothing of
++    /// the other options, answer them.
++    pub fn keywords_only(&self) -> bool {
++        self.from.is_none() && self.attachments.is_none() && self.begin.is_none() && self.end.is_none()
++    }
+ }
+ 
+ impl<A: Into<String>> From<A> for SearchOptions {
+     fn from(value: A) -> Self {
+         Self {
+             keywords: Some(value.into()),
++            ..Self::default()
+         }
+     }
+ }
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller.rs b/project/mail/rust/mail/mail-common/src/mail_scroller.rs
+index 1d2dcf2..7826c09 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller.rs
+@@ -297,6 +297,21 @@ impl MailScroller<Message> {
+         Self::new(ctx, source, page_size, label, enabled_category).await
+     }
+ 
++    /// A search in one place (`label`, a local label ID): what [`MailScroller::search`] does over All Mail, asked of
++    /// the server with that place as its label from the first page on.
++    pub async fn search_in(
++        ctx: Weak<MailUserContext>,
++        options: SearchOptions,
++        label: LocalLabelId,
++        page_size: usize,
++        enabled_category: Option<LocalLabelId>,
++    ) -> Result<(Self, MailScrollerHandle<Message>), MailContextError> {
++        let ctx = ctx.upgrade().ok_or(MailContextError::MissingContext)?;
++        let source = HybridSearchScrollerSource::new(label, options, page_size);
++
++        Self::new(ctx, source, page_size, label, enabled_category).await
++    }
++
+     pub async fn local_search(
+         ctx: Weak<MailUserContext>,
+         options: SearchOptions,
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
+index 90bef77..56c73fc 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
+@@ -121,9 +121,11 @@ impl HybridSearchScrollerSource {
+             return Err(AppError::LabelDoesNotHaveRemoteId(self.local_label_id).into());
+         };
+ 
+-        // Try local search first for instant results
++        // Try local search first for instant results; the on-device index knows only keywords, so a search that
++        // asks for more goes to the server alone.
+         if let Some(keywords) = &self.options.keywords
+             && !keywords.trim().is_empty()
++            && self.options.keywords_only()
+         {
+             match Self::try_local_search(ctx, keywords, &mut tether).await {
+                 Ok(true) => {
+@@ -374,8 +376,12 @@ impl MailScrollerSource for HybridSearchScrollerSource {
+             HybridSourceState::Uninitialized => vec![],
+         };
+ 
+-        // LocalOnly: never spawn remote. Hybrid/RemoteOnly: spawn when we have items.
+-        let task = if items.is_empty() || matches!(&self.state, HybridSourceState::LocalOnly { .. })
++        // LocalOnly: never spawn remote. Hybrid/RemoteOnly: spawn when we have items. A server's page shorter than a
++        // page was its last: there is no next page to fetch ahead.
++        let last_page = matches!(&self.state, HybridSourceState::RemoteOnly { .. }) && items.len() < self.page_size;
++        let task = if items.is_empty()
++            || last_page
++            || matches!(&self.state, HybridSourceState::LocalOnly { .. })
+         {
+             None
+         } else {
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
+index db2d881..d26da13 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs
+@@ -187,6 +187,10 @@ impl SearchScrollerSource {
+                 label_id: Some(vec![remote_label_id]),
+                 page_size: page_size as u64,
+                 keyword: search.keywords,
++                from: search.from,
++                attachments: search.attachments,
++                begin: search.begin,
++                end: search.end,
+                 desc: Some(true),
+                 sort: order_field.as_api_sort(),
+                 ..Default::default()
+@@ -240,11 +244,15 @@ impl SearchScrollerSource {
+         let mut response = session
+             .get_messages(GetMessagesOptions {
+                 desc: Some(true),
+-                end: Some(last_time.as_u64()),
++                // The next page ends where the last one did, or where the search does if that is earlier.
++                end: Some(search.end.map_or(last_time.as_u64(), |end| end.min(last_time.as_u64()))),
+                 end_id: Some(last_element_id.clone()),
+                 label_id: Some(vec![remote_label_id]),
+                 page_size: page_size as u64 + 1_u64,
+                 keyword: search.keywords,
++                from: search.from,
++                attachments: search.attachments,
++                begin: search.begin,
+                 ..Default::default()
+             })
+             .await?;
+diff --git a/project/mail/rust/mail/mail-common/tests/search_mail_scroller.rs b/project/mail/rust/mail/mail-common/tests/search_mail_scroller.rs
+index cdd454f..9ce52da 100644
+--- a/project/mail/rust/mail/mail-common/tests/search_mail_scroller.rs
++++ b/project/mail/rust/mail/mail-common/tests/search_mail_scroller.rs
+@@ -31,7 +31,7 @@ async fn reads_one_item_from_online_scroll_data() {
+ 
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+-        .alter(|mock| mock.expect(2))
++        .alter(|mock| mock.expect(1))
+         .respond_with(vec![message])
+         .await;
+ 
+@@ -198,7 +198,7 @@ async fn does_not_refresh_on_new_message_in_database() {
+ 
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+-        .alter(|mock| mock.expect(2))
++        .alter(|mock| mock.expect(1))
+         .respond_with(vec![message])
+         .await;
+ 
+@@ -268,7 +268,7 @@ async fn does_refresh_on_modified_message_in_database() {
+ 
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+-        .alter(|mock| mock.expect(2))
++        .alter(|mock| mock.expect(1))
+         .respond_with(vec![message])
+         .await;
+ 
+@@ -512,7 +512,7 @@ async fn change_include_multiple_times_in_a_row() {
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+         .given_end_id(message1.id.as_str())
+-        .alter(|mock| mock.expect(2..=4))
++        .alter(|mock| mock.expect(0))
+         .respond_with(vec![])
+         .await;
+ 
+@@ -525,7 +525,7 @@ async fn change_include_multiple_times_in_a_row() {
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::all_mail())
+         .given_end_id(message2.id.as_str())
+-        .alter(|mock| mock.expect(2..=4))
++        .alter(|mock| mock.expect(0))
+         .respond_with(vec![])
+         .await;
+ 
+@@ -644,14 +644,14 @@ async fn change_keywords_multiple_times_in_a_row() {
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+         .given_keyword("keyword")
+-        .alter(|mock| mock.expect(5..=8))
++        .alter(|mock| mock.expect(3..=4))
+         .respond_with(vec![message1.clone()])
+         .await;
+ 
+     ctx.mock_get_messages()
+         .given_label_id(&LabelId::almost_all_mail())
+         .given_keyword("other keyword")
+-        .alter(|mock| mock.expect(5..=8))
++        .alter(|mock| mock.expect(3..=4))
+         .respond_with(vec![message1, message2])
+         .await;
+ 
+diff --git a/project/mail/rust/mail/mail-uniffi/src/lib.rs b/project/mail/rust/mail/mail-uniffi/src/lib.rs
+index da23252..008c9dc 100644
+--- a/project/mail/rust/mail/mail-uniffi/src/lib.rs
++++ b/project/mail/rust/mail/mail-uniffi/src/lib.rs
+@@ -343,6 +343,7 @@ impl From<PaginatorSearchOptions> for RealSearchOptions {
+     fn from(search_options: PaginatorSearchOptions) -> Self {
+         RealSearchOptions {
+             keywords: search_options.keywords,
++            ..RealSearchOptions::default()
+         }
+     }
+ }

@@ -187,6 +187,10 @@ impl SearchScrollerSource {
                 label_id: Some(vec![remote_label_id]),
                 page_size: page_size as u64,
                 keyword: search.keywords,
+                from: search.from,
+                attachments: search.attachments,
+                begin: search.begin,
+                end: search.end,
                 desc: Some(true),
                 sort: order_field.as_api_sort(),
                 ..Default::default()
@@ -240,11 +244,15 @@ impl SearchScrollerSource {
         let mut response = session
             .get_messages(GetMessagesOptions {
                 desc: Some(true),
-                end: Some(last_time.as_u64()),
+                // The next page ends where the last one did, or where the search does if that is earlier.
+                end: Some(search.end.map_or(last_time.as_u64(), |end| end.min(last_time.as_u64()))),
                 end_id: Some(last_element_id.clone()),
                 label_id: Some(vec![remote_label_id]),
                 page_size: page_size as u64 + 1_u64,
                 keyword: search.keywords,
+                from: search.from,
+                attachments: search.attachments,
+                begin: search.begin,
                 ..Default::default()
             })
             .await?;

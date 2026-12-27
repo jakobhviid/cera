@@ -30,6 +30,11 @@ usage:
                                 make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
   cera-dev delete-place <account> <id>
                                 delete a folder or label; its messages stay in their other places
+  cera-dev find <account> <words> [proton]
+                                what the search field suggests: the search, tokens, mail on this computer, and
+                                with proton the one page a pause in typing asks Proton for
+  cera-dev to-me <account> <place>
+                                a place's mail where one of the account's addresses is in To or Cc
   cera-dev search <account> <words>
                                 the newest messages that match, from the store and Proton
   cera-dev messages <account> <place>
@@ -159,6 +164,12 @@ fn main() -> ExitCode {
         ["places", account] => run(places(account)),
         ["reading", account] => run(reading(account)),
         ["search", account, words] => run(search(account, words)),
+        ["find", account, words] => run(find(account, words, false)),
+        ["to-me", account, place] => match place.parse() {
+            Ok(place) => run(to_me(account, place)),
+            Err(_) => fail(format!("not a place ID: {place}")),
+        },
+        ["find", account, words, "proton"] => run(find(account, words, true)),
         ["make-folder", account, name, colour] => run(make_place(account, name, colour, true)),
         ["make-label", account, name, colour] => run(make_place(account, name, colour, false)),
         ["delete-place", account, id] => match id.parse() {
@@ -525,6 +536,47 @@ async fn search(which: &str, words: &str) -> Result<(), String> {
     let account = open_account(&core, which).await?;
     let rows = account.search(words, INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
     print_rows(&rows, "Nothing matches.");
+    Ok(())
+}
+
+/// A place's mail To Me (DESIGN.md, "The list"): one of the account's addresses in To or Cc, read from the store.
+async fn to_me(which: &str, place: u64) -> Result<(), String> {
+    use cera_core::views::shape::Shape;
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let mut view = account.open_shaped(place, 50, Shape { to_me: true, ..Shape::default() }).await.map_err(|error| error.to_string())?;
+    tokio::time::timeout(WAIT, view.next_change()).await.map_err(|_| "no answer".to_owned())?.map_err(|error| error.to_string())?;
+    print_rows(&view.rows(), "No mail to this account here.");
+    Ok(())
+}
+
+/// What the search field suggests for `words` (DESIGN.md, "Search"): from the store alone, and with `proton` the one
+/// page a pause in typing asks Proton for.
+async fn find(which: &str, words: &str, proton: bool) -> Result<(), String> {
+    use cera_core::finding::{self, Query, Scope, Sources};
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let gathered = account.gather(None).await.map_err(|error| error.to_string())?;
+    println!("On this computer: {} messages, {} people.", gathered.messages.len(), gathered.people.len());
+    for (name, address) in &gathered.people {
+        println!("  {name} <{address}>");
+    }
+    let accounts = [(account.user_id.clone(), which.to_owned())];
+    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, scope: &Scope::All };
+    let now = jiff::Zoned::now();
+    let query = Query::new(words);
+    let mut suggested = finding::suggestions(&query, &sources, &now);
+    if proton {
+        let found = account
+            .ask_proton(&query, None, finding::PROTON_PAGE, finding::ANSWER_WAIT, &now)
+            .await
+            .map_err(|error| error.to_string())?;
+        println!("Proton found {}.", found.len());
+        suggested.append(0, &found, None);
+    }
+    for (row, _) in &suggested.rows {
+        println!("{:<8}  {}  {}", row.kind.word(), row.title, row.detail.as_deref().unwrap_or(""));
+    }
     Ok(())
 }
 

@@ -9,7 +9,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use mail_common::datatypes::{ContextualConversation, ReadFilter, SearchOptions};
+use jiff::Zoned;
+use mail_common::datatypes::{ContextualConversation, ReadFilter};
 use mail_common::models::Message;
 use mail_common::{MailScroller, MailScrollerHandle, MailScrollerItem, ScrollerListUpdate, ScrollerUpdate};
 use tokio::sync::mpsc;
@@ -19,6 +20,7 @@ use super::diff::{Changes, changes};
 use super::merged::{Loaded, merge};
 use super::shape::{Shape, stored_rows};
 use crate::core::OpenAccount;
+use crate::finding::Query;
 use crate::mail::{MailError, MessageRow, conversation_row, row, sdk};
 
 /// A message row's fingerprint: what a list shows of it, so a row whose look changed is changed in place.
@@ -159,11 +161,10 @@ impl OpenAccount {
         Ok(PlaceView::new(scroller, updates, forwarder))
     }
 
-    /// Opens Proton's search for `words` over every place (the SDK's search scroller), as a view kept current.
-    pub async fn open_search(&self, words: &str, page: usize) -> Result<PlaceView, MailError> {
-        let context = Arc::downgrade(self.context());
-        let (scroller, handle) =
-            MailScroller::search(context, SearchOptions::from(words), page, None).await.map_err(sdk)?;
+    /// Opens Proton's search for `query` (its dates read as of `now`) over every mailbox, or in `place` alone (the
+    /// SDK's search scroller), as a view kept current: the list Return shows (`cera_core::finding`).
+    pub async fn open_search(&self, query: &Query, place: Option<u64>, page: usize, now: &Zoned) -> Result<PlaceView, MailError> {
+        let (scroller, handle) = self.search_scroller(query, place, page, now).await?;
         let scroller = Scroller::Messages(scroller);
         let (updates, forwarder) = forward(handle, row);
         scroller.fetch_more()?;
@@ -193,11 +194,13 @@ fn read_stored(
                 return;
             }
         };
+        // Whom To Me means: read once, as the account's addresses seldom change while a list shows.
+        let mine = if shape.to_me { super::shape::own_addresses(&context).await.unwrap_or_default() } else { Vec::new() };
         loop {
             let change = match stored_rows(&context, place, conversations).await {
                 Ok((rows, total)) => {
                     let have = rows.len() as u64;
-                    Change::Stored { rows: shape.apply(rows), have, total }
+                    Change::Stored { rows: shape.apply(rows, &mine), have, total }
                 }
                 Err(error) => Change::Failed(error),
             };

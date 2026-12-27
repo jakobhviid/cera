@@ -297,6 +297,21 @@ impl MailScroller<Message> {
         Self::new(ctx, source, page_size, label, enabled_category).await
     }
 
+    /// A search in one place (`label`, a local label ID): what [`MailScroller::search`] does over All Mail, asked of
+    /// the server with that place as its label from the first page on.
+    pub async fn search_in(
+        ctx: Weak<MailUserContext>,
+        options: SearchOptions,
+        label: LocalLabelId,
+        page_size: usize,
+        enabled_category: Option<LocalLabelId>,
+    ) -> Result<(Self, MailScrollerHandle<Message>), MailContextError> {
+        let ctx = ctx.upgrade().ok_or(MailContextError::MissingContext)?;
+        let source = HybridSearchScrollerSource::new(label, options, page_size);
+
+        Self::new(ctx, source, page_size, label, enabled_category).await
+    }
+
     pub async fn local_search(
         ctx: Weak<MailUserContext>,
         options: SearchOptions,

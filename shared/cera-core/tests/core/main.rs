@@ -11,6 +11,7 @@ mod calendar;
 mod contacts;
 mod drafts;
 mod extras;
+mod finding;
 mod mail;
 mod pickers;
 mod recipients;

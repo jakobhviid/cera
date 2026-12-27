@@ -1,0 +1,1062 @@
+//! Finding mail with the search field (DESIGN.md, "Search"; Vox Nubis's `docs/palette.md`, "Message mode"): what a
+//! search asks for (its words and tokens, over every mailbox or in one place), what the field suggests while one
+//! types (the search itself, people and tokens, the messages already on this computer, and Proton's matches below them
+//! once typing rests), and when Proton is asked.
+//!
+//! The suggestions are Go To's rows ([`crate::goto::Row`]) and follow its rules (DESIGN.md, "What Go To is for, and its
+//! rules"). **The test:** from what is on the screen, can the person tell exactly what Enter will do, without
+//! remembering anything done earlier in the list? So each row says what Enter does: the first, highlighted from the
+//! start, "Search Mail for “budget”" with where it searches under it, lists every result, as Return in the field always
+//! has (rule 11); a token's row ("From: Anna Berg", kind Filter) adds the token to the field in place of the words
+//! that found it; a message's row opens that message. What is searched on this computer is gathered as the
+//! suggestions open (rule 7) and ordered only by what is typed; Proton's matches come later and are only ever
+//! appended, so nothing moves under the highlight.
+//!
+//! **Asking Proton** ([`Pacer`]): two letters at least (or a token), once typing rests for [`REST`], one question per
+//! pause, each numbered; an answer to an older question is dropped, an answer already had is not asked for again, and a
+//! question not answered within [`ANSWER_WAIT`] is given up and said so. A pause asks each account searched once
+//! ([`OpenAccount::ask_proton`], one page, nothing kept); Return lists the results through the SDK's search
+//! ([`OpenAccount::open_search`]).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use jiff::civil::Date;
+use jiff::{ToSpan as _, Zoned};
+use mail_api::services::proton::ProtonMail as _;
+use mail_api::services::proton::requests::GetMessagesOptions;
+use mail_api::services::proton::response_data::MessageMetadata;
+use mail_common::MailScroller;
+use mail_common::datatypes::{SearchOptions, SystemLabelId as _};
+use mail_common::models::{MailSettings, Message};
+use mail_core_api::services::proton::LabelId;
+use mail_core_common::datatypes::LocalLabelId;
+use mail_core_common::models::{Label, ModelExtension as _, ModelIdExtension as _};
+use mail_stash::orm::Model as _;
+use mail_stash::rusqlite::ToSql;
+use quickpick::{Candidate, Entry, Kind as EntryKind, Pattern};
+
+use crate::core::OpenAccount;
+use crate::goto::{Row, RowKind};
+use crate::mail::{MailError, MessageRow, row, sdk};
+use crate::problem::Problem;
+
+/// How long typing must rest before Proton is asked (Vox Nubis's message mode).
+pub const REST: Duration = Duration::from_millis(250);
+/// How long a question to Proton may take before it is given up.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// How many of Proton's matches a pause asks for, per account.
+pub const PROTON_PAGE: usize = 10;
+/// How many of the newest messages on this computer the suggestions search, per account.
+pub const GATHERED: usize = 2000;
+/// At most this many rows of each kind are suggested.
+const PEOPLE_SHOWN: usize = 5;
+const MESSAGES_SHOWN: usize = 8;
+
+/// A token in the search field, said as its chip and its row say it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Token {
+    /// Mail from this address (Proton's `From`).
+    From { name: String, address: String },
+    /// Mail with attachments.
+    Attachments,
+    /// Mail of a period.
+    Date(Period),
+    /// One account's mail alone, when several are open: its Proton user ID and its label.
+    Account { user_id: String, name: String },
+}
+
+impl Token {
+    /// What the chip and the row say: "From: Anna Berg", "With Attachments", "Date: This Week", "Account: Work".
+    pub fn words(&self) -> String {
+        match self {
+            Token::From { name, address } => format!("From: {}", if name.trim().is_empty() { address } else { name }),
+            Token::Attachments => "With Attachments".to_owned(),
+            Token::Date(period) => format!("Date: {}", period.name()),
+            Token::Account { name, .. } => format!("Account: {name}"),
+        }
+    }
+
+    /// The same in every run: `from:anna@example.org`, `attachments`, `date:this-week`, `account:<user id>`.
+    pub fn id(&self) -> String {
+        match self {
+            Token::From { address, .. } => format!("from:{}", address.to_lowercase()),
+            Token::Attachments => "attachments".to_owned(),
+            Token::Date(period) => format!("date:{}", period.id()),
+            Token::Account { user_id, .. } => format!("account:{user_id}"),
+        }
+    }
+
+    /// Tokens of one kind replace each other: one sender, one period, one account.
+    fn same_kind(&self, other: &Token) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// A period a Date token names, read in the person's time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Period {
+    Today,
+    Yesterday,
+    /// Since Monday.
+    ThisWeek,
+    /// Monday to Sunday of the week before.
+    LastWeek,
+    ThisMonth,
+    LastMonth,
+    ThisYear,
+    /// A whole earlier year, typed as its number.
+    Year(i16),
+}
+
+impl Period {
+    /// The periods offered by name, in this order.
+    const NAMED: [Period; 7] =
+        [Period::Today, Period::Yesterday, Period::ThisWeek, Period::LastWeek, Period::ThisMonth, Period::LastMonth, Period::ThisYear];
+
+    pub fn name(self) -> String {
+        match self {
+            Period::Today => "Today".into(),
+            Period::Yesterday => "Yesterday".into(),
+            Period::ThisWeek => "This Week".into(),
+            Period::LastWeek => "Last Week".into(),
+            Period::ThisMonth => "This Month".into(),
+            Period::LastMonth => "Last Month".into(),
+            Period::ThisYear => "This Year".into(),
+            Period::Year(year) => year.to_string(),
+        }
+    }
+
+    fn id(self) -> String {
+        match self {
+            Period::Year(year) => year.to_string(),
+            other => other.name().to_lowercase().replace(' ', "-"),
+        }
+    }
+
+    /// The first and last day of the period, as of `now`; the last is today for a period still going on.
+    pub fn days(self, now: &Zoned) -> (Date, Date) {
+        let today = now.date();
+        let monday = today.checked_sub(i64::from(today.weekday().to_monday_zero_offset()).days()).unwrap_or(today);
+        let first_of_month = today.first_of_month();
+        let day_before = |date: Date| date.yesterday().unwrap_or(date);
+        match self {
+            Period::Today => (today, today),
+            Period::Yesterday => (day_before(today), day_before(today)),
+            Period::ThisWeek => (monday, today),
+            Period::LastWeek => (monday.checked_sub(7.days()).unwrap_or(monday), day_before(monday)),
+            Period::ThisMonth => (first_of_month, today),
+            Period::LastMonth => {
+                let last = day_before(first_of_month);
+                (last.first_of_month(), last)
+            }
+            Period::ThisYear => (today.first_of_year(), today),
+            Period::Year(year) => {
+                let first = Date::new(year, 1, 1).unwrap_or(today);
+                (first, first.last_of_year())
+            }
+        }
+    }
+
+    /// The period as Proton's `Begin` and `End`: seconds since the Unix epoch, from its first day's start to its last
+    /// day's end in `now`'s zone; no end for a period still going on.
+    pub fn span(self, now: &Zoned) -> (u64, Option<u64>) {
+        let (first, last) = self.days(now);
+        let zone = now.time_zone();
+        let start = |date: Date| date.to_zoned(zone.clone()).map(|day| day.timestamp().as_second()).unwrap_or_default();
+        let begin = u64::try_from(start(first)).unwrap_or_default();
+        let end = (last != now.date())
+            .then(|| last.tomorrow().ok().map(start))
+            .flatten()
+            .map(|next| u64::try_from(next - 1).unwrap_or_default());
+        (begin, end)
+    }
+
+    /// What the period was read as, under its row (rule 8): "27 December", "Since Monday 21 December",
+    /// "14 to 20 December", "1 January to 31 December 2025".
+    pub fn read(self, now: &Zoned) -> String {
+        let (first, last) = self.days(now);
+        let day = |date: Date| format!("{} {}", date.day(), month(date.month()));
+        let year = |date: Date| if date.year() == now.date().year() { day(date) } else { format!("{} {}", day(date), date.year()) };
+        if first == last {
+            return year(first);
+        }
+        if last == now.date() {
+            return match self {
+                Period::ThisWeek => format!("Since {} {}", weekday(first), day(first)),
+                _ => format!("Since {}", year(first)),
+            };
+        }
+        if first.month() == last.month() && first.year() == last.year() {
+            return format!("{} to {}", first.day(), year(last));
+        }
+        if first.year() == last.year() && first.year() != now.date().year() {
+            return format!("{} to {} {}", day(first), day(last), last.year());
+        }
+        format!("{} to {}", year(first), year(last))
+    }
+}
+
+fn month(number: i8) -> &'static str {
+    const MONTHS: [&str; 12] =
+        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    MONTHS[usize::try_from(number - 1).unwrap_or_default().min(11)]
+}
+
+fn weekday(date: Date) -> &'static str {
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    DAYS[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())]
+}
+
+/// What the search field asks for: its words and its tokens.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    pub words: String,
+    pub tokens: Vec<Token>,
+}
+
+impl Query {
+    pub fn new(words: impl Into<String>) -> Self {
+        Query { words: words.into(), tokens: Vec::new() }
+    }
+
+    /// The words, trimmed.
+    pub fn text(&self) -> &str {
+        self.words.trim()
+    }
+
+    /// Nothing typed and no token.
+    pub fn is_empty(&self) -> bool {
+        self.text().is_empty() && self.tokens.is_empty()
+    }
+
+    /// Whether Proton is asked: two letters (or digits) at least, or a token that narrows the mail (an account alone
+    /// does not: it would list the whole account).
+    pub fn searchable(&self) -> bool {
+        self.text().chars().filter(|letter| letter.is_alphanumeric()).count() >= 2
+            || self.tokens.iter().any(|token| !matches!(token, Token::Account { .. }))
+    }
+
+    /// The same for the same question: the words folded, then the tokens' IDs in order.
+    pub fn key(&self) -> String {
+        let mut ids: Vec<String> = self.tokens.iter().map(Token::id).collect();
+        ids.sort();
+        format!("{}|{}", Pattern::new(self.text()).key(), ids.join(","))
+    }
+
+    /// With `token` added (a token of its kind replaced) and the words that found it gone.
+    pub fn with(&self, token: Token) -> Query {
+        let mut tokens: Vec<Token> = self.tokens.iter().filter(|known| !known.same_kind(&token)).cloned().collect();
+        tokens.push(token);
+        Query { words: String::new(), tokens }
+    }
+
+    /// With the last token taken off: Backspace at the field's start.
+    pub fn without_last(&self) -> Query {
+        let mut tokens = self.tokens.clone();
+        tokens.pop();
+        Query { words: self.words.clone(), tokens }
+    }
+
+    /// The one account searched, by its Proton user ID, when an Account token says.
+    pub fn account(&self) -> Option<&str> {
+        self.tokens.iter().find_map(|token| match token {
+            Token::Account { user_id, .. } => Some(user_id.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The question as the SDK's search and Proton take it, as of `now`.
+    pub fn options(&self, now: &Zoned) -> SearchOptions {
+        let mut options = SearchOptions { keywords: (!self.text().is_empty()).then(|| self.text().to_owned()), ..SearchOptions::default() };
+        for token in &self.tokens {
+            match token {
+                Token::From { address, .. } => options.from = Some(address.clone()),
+                Token::Attachments => options.attachments = Some(true),
+                Token::Date(period) => {
+                    let (begin, end) = period.span(now);
+                    options.begin = Some(begin);
+                    options.end = end;
+                }
+                Token::Account { .. } => {}
+            }
+        }
+        options
+    }
+
+    /// Whether a message on this computer answers the tokens (the words are matched apart, [`suggestions`]).
+    pub fn keeps(&self, found: &Found, now: &Zoned) -> bool {
+        self.tokens.iter().all(|token| match token {
+            Token::From { address, .. } => found.row.from.eq_ignore_ascii_case(address),
+            Token::Attachments => found.row.attachments,
+            Token::Date(period) => {
+                let (begin, end) = period.span(now);
+                found.row.time >= begin && end.is_none_or(|end| found.row.time <= end)
+            }
+            Token::Account { .. } => true,
+        })
+    }
+
+    /// The question in words, for a title or a row's second line: "“budget” · From: Anna Berg".
+    pub fn describe(&self) -> String {
+        let words = (!self.text().is_empty()).then(|| format!("“{}”", self.text()));
+        words.into_iter().chain(self.tokens.iter().map(Token::words)).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// Where a search looks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    /// Every mailbox, as the account's All Mail setting says (Spam and Trash left out unless it includes them).
+    #[default]
+    All,
+    /// The place the list showed, by its sidebar key and title.
+    Place { key: String, title: String },
+}
+
+impl Scope {
+    /// Where, in words: "All Mailboxes", "Inbox".
+    pub fn words(&self) -> &str {
+        match self {
+            Scope::All => "All Mailboxes",
+            Scope::Place { title, .. } => title,
+        }
+    }
+}
+
+/// A message found, on this computer or by Proton: its row (its ID the store's, 0 for one Proton found that the store
+/// has not got), and its Proton ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub row: MessageRow,
+    pub remote: Option<String>,
+}
+
+/// What the suggestions search on this computer, per account, gathered as they open: the newest messages of the scope
+/// ([`GATHERED`] at most) and the people, contacts first, then the senders of those messages.
+#[derive(Clone, Debug, Default)]
+pub struct Gathered {
+    pub messages: Vec<Found>,
+    pub people: Vec<(String, String)>,
+}
+
+/// What a suggestion's Enter does, by its row's ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Lists every result: Return in the field.
+    Search,
+    /// Adds the token to the field.
+    Token(Token),
+    /// Opens the message: its account's place among those searched, and its row.
+    Message { account: usize, row: MessageRow },
+    /// Opens the message Proton found, which the store has not got yet: its account, its Proton ID, and its row as
+    /// Proton described it (its ID 0).
+    Remote { account: usize, remote: String, row: MessageRow },
+}
+
+/// The suggestions for a query, in order, each row with what its Enter does.
+#[derive(Clone, Debug, Default)]
+pub struct Suggested {
+    pub rows: Vec<(Row, Pick)>,
+    /// The Proton IDs of the messages shown from this computer, so Proton's same message is not shown twice.
+    remotes: Vec<(usize, String)>,
+}
+
+impl Suggested {
+    /// Proton's matches for account `account`, appended below what shows (never between), the messages already shown
+    /// left out: by their store ID, or their Proton ID.
+    pub fn append(&mut self, account: usize, found: &[Found], name: Option<&str>) -> Vec<(Row, Pick)> {
+        let shown = |candidate: &Found| {
+            self.rows.iter().any(|(_, pick)| match pick {
+                Pick::Message { account: at, row } => *at == account && candidate.row.id != 0 && row.id == candidate.row.id,
+                Pick::Remote { account: at, remote, .. } => *at == account && candidate.remote.as_ref() == Some(remote),
+                _ => false,
+            }) || self.remotes.iter().any(|(at, remote)| *at == account && candidate.remote.as_ref() == Some(remote))
+        };
+        let late: Vec<(Row, Pick)> =
+            found.iter().filter(|candidate| !shown(candidate)).map(|candidate| message_row(account, candidate, name)).collect();
+        self.rows.extend(late.iter().cloned());
+        late
+    }
+}
+
+impl Suggested {
+    fn note_remote(&mut self, account: usize, remote: Option<&String>) {
+        if let Some(remote) = remote {
+            self.remotes.push((account, remote.clone()));
+        }
+    }
+}
+
+/// The row for message `found` of account `account`: its subject, who sent it (and, with several accounts, whose it
+/// is) under it.
+fn message_row(account: usize, found: &Found, name: Option<&str>) -> (Row, Pick) {
+    let row = &found.row;
+    let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
+    let sender = if row.from_name.is_empty() { row.from.clone() } else { row.from_name.clone() };
+    let detail = match name {
+        Some(name) => format!("{sender} · {name}"),
+        None => sender,
+    };
+    let (id, pick) = match (&found.remote, row.id) {
+        (Some(remote), 0) => {
+            (format!("remote:{account}:{remote}"), Pick::Remote { account, remote: remote.clone(), row: row.clone() })
+        }
+        (_, id) => (format!("message:{account}:{id}"), Pick::Message { account, row: row.clone() }),
+    };
+    (Row::new(id, RowKind::Message, subject).detail(Some(detail)), pick)
+}
+
+/// Everything the suggestions need besides the query: what was gathered per account (in the order of the accounts
+/// searched), the accounts' names (with several open) for Account tokens, and where Return would search.
+pub struct Sources<'a> {
+    pub gathered: &'a [Gathered],
+    /// Each account's Proton user ID and label, in the same order; Account tokens only with two or more.
+    pub accounts: &'a [(String, String)],
+    pub scope: &'a Scope,
+}
+
+/// The suggestions for `query` as of `now`, in fixed sections: the search itself; then, for the words typed, the
+/// people as From tokens, With Attachments, the dates and the accounts; then the messages on this computer that
+/// match, best match first and then newest. Proton's matches are appended later ([`Suggested::append`]).
+pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggested {
+    let mut suggested = Suggested::default();
+    if query.is_empty() {
+        return suggested;
+    }
+    let pattern = Pattern::new(query.text());
+    // The search: what Return in the field does, first, so it is highlighted from the start (rules 7 and 11).
+    let title = if query.text().is_empty() { "Search Mail".to_owned() } else { format!("Search Mail for “{}”", query.text()) };
+    let tokens = query.tokens.iter().map(Token::words).collect::<Vec<_>>();
+    let detail = tokens.into_iter().chain([format!("in {}", sources.scope.words())]).collect::<Vec<_>>().join(" · ");
+    suggested.rows.push((Row::new("search:", RowKind::Search, title).detail(Some(detail)), Pick::Search));
+
+    if !pattern.is_empty() {
+        for (token, detail) in tokens_for(&pattern, query, sources, now) {
+            let row = Row::new(format!("token:{}", token.id()), RowKind::Filter, token.words()).detail(detail);
+            suggested.rows.push((row, Pick::Token(token)));
+        }
+    }
+
+    // The messages on this computer: every word must match the subject, the sender's name or address.
+    let several = sources.accounts.len() > 1;
+    let mut matched: Vec<(u8, u64, usize, &Found)> = Vec::new();
+    for (account, gathered) in sources.gathered.iter().enumerate() {
+        if query.account().is_some_and(|only| sources.accounts.get(account).is_none_or(|(user_id, _)| user_id != only)) {
+            continue;
+        }
+        for found in &gathered.messages {
+            if !query.keeps(found, now) {
+                continue;
+            }
+            let tier = if pattern.is_empty() {
+                Some(0)
+            } else {
+                let entry = Entry::new(found.row.id.to_string(), EntryKind::Place, found.row.subject.clone())
+                    .other_title(found.row.from_name.clone())
+                    .aliases([found.row.from.clone()]);
+                pattern.matches(&Candidate::new(entry)).map(|matched| matched.tier.rank())
+            };
+            if let Some(tier) = tier {
+                matched.push((tier, found.row.time, account, found));
+            }
+        }
+    }
+    matched.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)).then(a.3.row.id.cmp(&b.3.row.id)));
+    for (_, _, account, found) in matched.into_iter().take(MESSAGES_SHOWN) {
+        let name = several.then(|| sources.accounts[account].1.as_str());
+        suggested.rows.push(message_row(account, found, name));
+        suggested.note_remote(account, found.remote.as_ref());
+    }
+    suggested
+}
+
+/// The tokens the words typed find, each with what it was read as: people (at most [`PEOPLE_SHOWN`], best match
+/// first, each once by address), With Attachments, the dates (a year typed as its number), the accounts. A token the
+/// query has already is not offered again.
+fn tokens_for(pattern: &Pattern, query: &Query, sources: &Sources<'_>, now: &Zoned) -> Vec<(Token, Option<String>)> {
+    let has = |token: &Token| query.tokens.contains(token);
+    let rank = |entry: Entry| pattern.matches(&Candidate::new(entry)).map(|matched| matched.tier.rank());
+    let mut found: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
+
+    let mut people: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
+    let everyone = each_once(sources.gathered.iter().flat_map(|gathered| gathered.people.iter().cloned()).collect());
+    for (order, (name, address)) in everyone.into_iter().enumerate() {
+        let token = Token::From { name, address: address.clone() };
+        if has(&token) {
+            continue;
+        }
+        let entry = Entry::new(token.id(), EntryKind::Place, token.words()).aliases([address.clone()]);
+        if let Some(tier) = rank(entry) {
+            people.push((tier, order, token, Some(address.clone())));
+        }
+    }
+    people.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    found.extend(people.into_iter().take(PEOPLE_SHOWN));
+
+    let base = found.len();
+    let mut others: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
+    let attachments = Entry::new("attachments", EntryKind::Place, Token::Attachments.words())
+        .aliases(["attachment", "attached", "files", "has attachment"]);
+    if !has(&Token::Attachments)
+        && let Some(tier) = rank(attachments)
+    {
+        others.push((tier, base, Token::Attachments, None));
+    }
+    let mut periods: Vec<Period> = Period::NAMED.to_vec();
+    let this_year = now.date().year();
+    if let Ok(year) = query.text().parse::<i16>()
+        && (1991..this_year).contains(&year)
+    {
+        periods.push(Period::Year(year));
+    }
+    for (order, period) in periods.into_iter().enumerate() {
+        let token = Token::Date(period);
+        if has(&token) {
+            continue;
+        }
+        let entry = Entry::new(token.id(), EntryKind::Place, token.words()).aliases(["date", "when", "sent"]);
+        if let Some(tier) = rank(entry) {
+            others.push((tier, base + 1 + order, token, Some(period.read(now))));
+        }
+    }
+    if sources.accounts.len() > 1 {
+        for (order, (user_id, name)) in sources.accounts.iter().enumerate() {
+            let token = Token::Account { user_id: user_id.clone(), name: name.clone() };
+            if has(&token) {
+                continue;
+            }
+            if let Some(tier) = rank(Entry::new(token.id(), EntryKind::Place, token.words()).aliases(["account", "mailbox"])) {
+                others.push((tier, base + 20 + order, token, None));
+            }
+        }
+    }
+    others.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    found.extend(others);
+    found.into_iter().map(|(_, _, token, detail)| (token, detail)).collect()
+}
+
+/// When to ask Proton as one types, and what it answered (Vox Nubis's message mode): two letters at least or a token
+/// ([`Query::searchable`]); once typing rests for [`REST`]; one question per pause, each numbered, an answer to an
+/// older number dropped; an answer had already is given again rather than asked for. `A` is the answer kept.
+#[derive(Debug)]
+pub struct Pacer<A> {
+    number: u64,
+    /// The question the field asks now, by its key.
+    wanted: Option<String>,
+    /// When the field last changed to a question not answered yet.
+    typed_at: Option<Instant>,
+    /// The question out, by its number and key.
+    asking: Option<(u64, String)>,
+    /// Answers had, newest last, at most [`Pacer::KEPT`].
+    answers: Vec<(String, A)>,
+}
+
+impl<A> Default for Pacer<A> {
+    fn default() -> Self {
+        Pacer { number: 0, wanted: None, typed_at: None, asking: None, answers: Vec::new() }
+    }
+}
+
+/// What the field's change means for Proton.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pace<A> {
+    /// Too little typed: nothing is asked.
+    Short,
+    /// Ask once typing has rested this long ([`Pacer::due`]).
+    Rest(Duration),
+    /// The question is out already: its answer comes.
+    Asking,
+    /// Answered already: this.
+    Known(A),
+}
+
+impl<A: Clone> Pacer<A> {
+    const KEPT: usize = 16;
+
+    /// The field says `query` at `now`.
+    pub fn typed(&mut self, query: &Query, now: Instant) -> Pace<A> {
+        if !query.searchable() {
+            self.wanted = None;
+            self.typed_at = None;
+            return Pace::Short;
+        }
+        let key = query.key();
+        self.wanted = Some(key.clone());
+        if let Some((_, answer)) = self.answers.iter().find(|(known, _)| *known == key) {
+            self.typed_at = None;
+            return Pace::Known(answer.clone());
+        }
+        if self.asking.as_ref().is_some_and(|(_, asked)| *asked == key) {
+            self.typed_at = None;
+            return Pace::Asking;
+        }
+        self.typed_at = Some(now);
+        Pace::Rest(REST)
+    }
+
+    /// The wait is over at `now`: the number of the question to ask now, if the field has rested since it last
+    /// changed and still asks something not asked. At most one per pause.
+    pub fn due(&mut self, now: Instant) -> Option<u64> {
+        let since = self.typed_at?;
+        if now.saturating_duration_since(since) < REST {
+            return None;
+        }
+        let key = self.wanted.clone()?;
+        self.typed_at = None;
+        self.number += 1;
+        self.asking = Some((self.number, key));
+        Some(self.number)
+    }
+
+    /// Return lists the results: nothing more is asked for this text, nor waited for.
+    pub fn listed(&mut self) {
+        self.typed_at = None;
+    }
+
+    /// Whether a question for what the field asks now is out.
+    pub fn asking(&self) -> bool {
+        self.asking.as_ref().is_some_and(|(_, key)| Some(key) == self.wanted.as_ref())
+    }
+
+    /// Question `number` was answered with `answer`: kept, and given back when it answers what the field asks now; an
+    /// answer to an older question than the one out is dropped.
+    pub fn answered(&mut self, number: u64, answer: A) -> Option<A> {
+        let key = match &self.asking {
+            Some((asked, key)) if *asked == number => key.clone(),
+            _ => return None,
+        };
+        self.asking = None;
+        self.answers.retain(|(known, _)| *known != key);
+        self.answers.push((key.clone(), answer.clone()));
+        if self.answers.len() > Self::KEPT {
+            self.answers.remove(0);
+        }
+        (self.wanted.as_ref() == Some(&key)).then_some(answer)
+    }
+
+    /// Question `number` got no answer (Proton failed, or did not answer in time): nothing is kept, so the next pause
+    /// asks again. Whether it was the question for what the field asks now.
+    pub fn failed(&mut self, number: u64) -> bool {
+        match &self.asking {
+            Some((asked, key)) if *asked == number => {
+                let current = self.wanted.as_ref() == Some(key);
+                self.asking = None;
+                current
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The line under the suggestions, saying what is awaited or why nothing is (DESIGN.md, "States"; Vox Nubis's
+/// message mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// Fewer than two letters.
+    TypeMore,
+    Searching,
+    /// Proton answered, and nothing was found anywhere.
+    NoneFound,
+    Offline,
+    /// Proton failed or did not answer in time.
+    NoAnswer,
+}
+
+impl Said {
+    pub fn words(self) -> &'static str {
+        match self {
+            Said::TypeMore => "Type two letters to search Proton",
+            Said::Searching => "Searching Proton…",
+            Said::NoneFound => "No messages found",
+            Said::Offline => "Not connected: only mail on this computer is searched",
+            Said::NoAnswer => "Proton did not answer: only mail on this computer is searched",
+        }
+    }
+}
+
+/// What Proton's search covers without the local index of bodies, said over the results (DESIGN.md, "Search"):
+/// subjects, senders and recipients, never what a message says (Proton's web app's own search guide).
+pub const CONTENT_NOTE: &str = "Proton searches subjects, senders and recipients, not what messages say.";
+
+impl OpenAccount {
+    /// The local ID of the place a search covers: `place`, or the account's All Mail as its setting has it (Almost All
+    /// Mail by default, without Spam and Trash).
+    ///
+    /// Not the SDK's `MailScroller::search`, which finds that label with `expect` and panics while the store lacks
+    /// it (ARCHITECTURE.md, "Using the SDK"): an error here instead.
+    async fn search_label(&self, place: Option<u64>) -> Result<LocalLabelId, MailError> {
+        if let Some(place) = place {
+            return Ok(LocalLabelId::from(place));
+        }
+        let tether = self.context().user_stash().connection();
+        let all = MailSettings::get_or_default(&tether).await.all_mail();
+        Label::remote_id_counterpart(all, &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk("the account's All Mail is not in the store yet".into()))
+    }
+
+    /// Proton's search for `query` (as of `now`) over every mailbox or in `place`, as the SDK pages it: the list
+    /// Return shows. One search per account at a time: the SDK keeps a search's results in one table, which the next
+    /// search clears (ARCHITECTURE.md, "Using the SDK"), so a window holds one search list and the suggestions ask
+    /// Proton apart ([`OpenAccount::ask_proton`]).
+    pub(crate) async fn search_scroller(
+        &self,
+        query: &Query,
+        place: Option<u64>,
+        page: usize,
+        now: &Zoned,
+    ) -> Result<(MailScroller<Message>, mail_common::MailScrollerHandle<Message>), MailError> {
+        let label = self.search_label(place).await?;
+        MailScroller::search_in(Arc::downgrade(self.context()), query.options(now), label, page, None).await.map_err(sdk)
+    }
+
+    /// What the suggestions search on this computer for the scope (`place`, or every mailbox): the newest messages,
+    /// [`GATHERED`] at most, and the people, the contacts first, then those messages' senders. From the store: no
+    /// request.
+    pub async fn gather(&self, place: Option<u64>) -> Result<Gathered, MailError> {
+        let label = self.search_label(place).await?;
+        let tether = self.context().user_stash().connection();
+        let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                     WHERE message_labels.local_label_id = ? AND messages.deleted = 0 ORDER BY messages.time DESC LIMIT ?";
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(label), Box::new(GATHERED as i64)];
+        let messages: Vec<Found> = Message::find(query, params, &tether)
+            .await
+            .map_err(sdk)?
+            .into_iter()
+            .map(|message| {
+                let remote = message.remote_id.as_ref().map(ToString::to_string);
+                Found { row: row(message), remote }
+            })
+            .collect();
+        let mut people: Vec<(String, String)> = Vec::new();
+        for contact in self.contacts().await? {
+            people.extend(contact.emails.into_iter().map(|email| (contact.name.clone(), email)));
+        }
+        for found in &messages {
+            if !found.row.from.is_empty() && !found.row.draft {
+                people.push((found.row.from_name.clone(), found.row.from.clone()));
+            }
+        }
+        Ok(Gathered { messages, people: each_once(people) })
+    }
+
+    /// One page of Proton's matches for `query` (as of `now`) over every mailbox or in `place`, newest first: one
+    /// request, nothing kept in the store, given up after `wait`. Offline, [`Problem::Offline`] with no request.
+    pub async fn ask_proton(&self, query: &Query, place: Option<u64>, count: usize, wait: Duration, now: &Zoned) -> Result<Vec<Found>, MailError> {
+        if self.context().network_monitor_service().is_os_offline() {
+            return Err(MailError::Proton(Problem::Offline));
+        }
+        let label = {
+            let tether = self.context().user_stash().connection();
+            match place {
+                Some(place) => Label::local_id_counterpart(LocalLabelId::from(place), &tether)
+                    .await
+                    .map_err(sdk)?
+                    .ok_or_else(|| MailError::Sdk("the place has no Proton ID".into()))?,
+                None => MailSettings::get_or_default(&tether).await.all_mail(),
+            }
+        };
+        let options = query.options(now);
+        let asked = GetMessagesOptions {
+            label_id: Some(vec![label]),
+            keyword: options.keywords,
+            from: options.from,
+            attachments: options.attachments,
+            begin: options.begin,
+            end: options.end,
+            page_size: count as u64,
+            desc: Some(true),
+            ..GetMessagesOptions::default()
+        };
+        let answer = tokio::time::timeout(wait, self.context().session().get_messages(asked))
+            .await
+            .map_err(|_| MailError::Timeout(wait))?
+            .map_err(sdk)?;
+        let tether = self.context().user_stash().connection();
+        let mut found = Vec::new();
+        for metadata in answer.messages {
+            let stored = Message::find_by_remote_id(metadata.id.clone(), &tether).await.map_err(sdk)?;
+            let remote = metadata.id.to_string();
+            let row = match stored {
+                Some(message) => row(message),
+                None => metadata_row(&metadata),
+            };
+            found.push(Found { row, remote: Some(remote) });
+        }
+        Ok(found)
+    }
+
+    /// The message Proton found as `remote` (its Proton ID), from the store, or fetched into it (one request) when the
+    /// store has not got it: what Enter on Proton's match opens.
+    pub async fn found_message(&self, remote: &str) -> Result<MessageRow, MailError> {
+        let id = Message::find_or_fetch_by_remote_id(self.context(), remote.into()).await.map_err(sdk)?;
+        let tether = self.context().user_stash().connection();
+        let message = Message::find_by_id(id, &tether).await.map_err(sdk)?.ok_or_else(|| MailError::Sdk("the message is gone".into()))?;
+        Ok(row(message))
+    }
+}
+
+/// Each person once by address (case aside), in the order first met, with the first name given for it: a sender's
+/// own copy of what they sent may carry no name where others' copies do, and a contact Proton saved on its own is
+/// named by its address.
+fn each_once(people: Vec<(String, String)>) -> Vec<(String, String)> {
+    let nameless = |name: &str, address: &str| name.trim().is_empty() || name.trim().eq_ignore_ascii_case(address);
+    let mut once: Vec<(String, String)> = Vec::new();
+    for (name, address) in people {
+        let name = if nameless(&name, &address) { String::new() } else { name };
+        match once.iter_mut().find(|(_, known)| known.eq_ignore_ascii_case(&address)) {
+            Some((known_name, _)) if known_name.is_empty() => *known_name = name,
+            Some(_) => {}
+            None => once.push((name, address)),
+        }
+    }
+    once
+}
+
+/// A message Proton found that the store has not got, as a row: its ID 0 until it is fetched.
+fn metadata_row(metadata: &MessageMetadata) -> MessageRow {
+    let names = |list: &[mail_api::services::proton::response_data::MessageRecipient]| {
+        list.iter()
+            .map(|recipient| {
+                let name = recipient.name.as_clear_text_str().trim();
+                if name.is_empty() { recipient.address.as_clear_text_str().to_owned() } else { name.to_owned() }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut to = names(&metadata.to_list);
+    to.extend(names(&metadata.cc_list));
+    to.dedup();
+    let mut recipients: Vec<String> =
+        metadata.to_list.iter().chain(&metadata.cc_list).map(|recipient| crate::mail::canonical(recipient.address.as_clear_text_str())).collect();
+    recipients.dedup();
+    MessageRow {
+        recipients,
+        id: 0,
+        conversation: false,
+        from: metadata.sender.address.as_clear_text_str().to_owned(),
+        from_name: metadata.sender.name.as_clear_text_str().trim().to_owned(),
+        to: to.join(", "),
+        subject: metadata.subject.clone(),
+        time: metadata.time,
+        unread: metadata.unread,
+        messages: 1,
+        starred: metadata.label_ids.contains(&LabelId::starred()),
+        attachments: metadata.num_attachments > 0,
+        size: metadata.size,
+        draft: metadata.label_ids.iter().any(|label| *label == LabelId::all_drafts() || *label == LabelId::drafts()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> Zoned {
+        // Sunday 27 December 2026, 12:00 in Copenhagen.
+        "2026-12-27T12:00:00+01:00[Europe/Copenhagen]".parse().expect("a time")
+    }
+
+    fn found(id: u64, subject: &str, name: &str, from: &str, time: u64, attachments: bool) -> Found {
+        Found {
+            row: MessageRow {
+                id,
+                conversation: false,
+                from: from.into(),
+                from_name: name.into(),
+                to: String::new(),
+                subject: subject.into(),
+                time,
+                unread: false,
+                messages: 1,
+                starred: false,
+                attachments,
+                size: 0,
+                draft: false,
+                recipients: Vec::new(),
+            },
+            remote: Some(format!("r{id}")),
+        }
+    }
+
+    fn titles(suggested: &Suggested) -> Vec<&str> {
+        suggested.rows.iter().map(|(row, _)| row.title.as_str()).collect()
+    }
+
+    fn gathered() -> Vec<Gathered> {
+        let day = |offset: u64| 1_798_369_200 - offset * 86_400;
+        vec![Gathered {
+            messages: vec![
+                found(1, "Budget for 2027", "Anna Berg", "anna@example.org", day(1), true),
+                found(2, "Lunch?", "Anna Berg", "anna@example.org", day(10), false),
+                found(3, "Re: budget", "Carl", "carl@example.org", day(0), false),
+            ],
+            people: vec![("Anna Berg".into(), "anna@example.org".into()), ("Carl".into(), "carl@example.org".into())],
+        }]
+    }
+
+    #[test]
+    fn the_search_comes_first_and_says_where() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned())];
+        let scope = Scope::Place { key: "inbox".into(), title: "Inbox".into() };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &scope };
+        let suggested = suggestions(&Query::new("budget"), &sources, &now());
+        let (first, pick) = &suggested.rows[0];
+        assert_eq!((first.title.as_str(), first.detail.as_deref(), pick), ("Search Mail for “budget”", Some("in Inbox"), &Pick::Search));
+        // Both budgets match; the better match (a word's start in the subject's first word) first, then the newest.
+        assert_eq!(titles(&suggested)[1..], ["Budget for 2027", "Re: budget"]);
+        assert!(suggestions(&Query::new("  "), &sources, &now()).rows.is_empty(), "nothing typed, nothing suggested");
+    }
+
+    #[test]
+    fn a_person_is_a_from_token_and_tokens_narrow_the_messages() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let suggested = suggestions(&Query::new("ann"), &sources, &now());
+        let (row, pick) = &suggested.rows[1];
+        assert_eq!((row.title.as_str(), row.kind, row.detail.as_deref()), ("From: Anna Berg", RowKind::Filter, Some("anna@example.org")));
+        let Pick::Token(token) = pick else { panic!("a token") };
+        // Enter puts the token in the field in place of the words that found it.
+        let narrowed = Query::new("ann").with(token.clone());
+        assert_eq!((narrowed.text(), narrowed.describe()), ("", "From: Anna Berg".to_owned()));
+        let suggested = suggestions(&narrowed, &sources, &now());
+        assert_eq!(titles(&suggested), ["Search Mail", "Budget for 2027", "Lunch?"]);
+        assert_eq!(suggested.rows[0].0.detail.as_deref(), Some("From: Anna Berg · in All Mailboxes"));
+        let with_files = narrowed.with(Token::Attachments);
+        assert_eq!(titles(&suggestions(&with_files, &sources, &now()))[1..], ["Budget for 2027"]);
+        // With two accounts, a message says whose it is.
+        assert_eq!(suggestions(&with_files, &sources, &now()).rows[1].0.detail.as_deref(), Some("Anna Berg · Work"));
+    }
+
+    #[test]
+    fn dates_and_accounts_are_offered_as_typed_and_read_aloud() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let shown = |text: &str| {
+            suggestions(&Query::new(text), &sources, &now())
+                .rows
+                .into_iter()
+                .filter(|(row, _)| row.kind == RowKind::Filter)
+                .map(|(row, _)| (row.title, row.detail))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown("this w"), [("Date: This Week".to_owned(), Some("Since Monday 21 December".to_owned()))]);
+        assert_eq!(shown("last week"), [("Date: Last Week".to_owned(), Some("14 to 20 December".to_owned()))]);
+        assert_eq!(shown("2025"), [("Date: 2025".to_owned(), Some("1 January to 31 December 2025".to_owned()))]);
+        assert!(shown("2031").is_empty(), "a year to come is no period");
+        assert_eq!(shown("attach"), [("With Attachments".to_owned(), None)]);
+        assert_eq!(shown("account: h"), [("Account: Home".to_owned(), None)]);
+        let one = [("u1".to_owned(), "Work".to_owned())];
+        let alone = Sources { gathered: &gathered, accounts: &one, scope: &Scope::All };
+        assert!(suggestions(&Query::new("account"), &alone, &now()).rows.iter().all(|(row, _)| row.kind != RowKind::Filter));
+    }
+
+    #[test]
+    fn a_period_is_read_in_the_persons_zone() {
+        let now = now();
+        assert_eq!(Period::Today.read(&now), "27 December");
+        assert_eq!(Period::Yesterday.read(&now), "26 December");
+        assert_eq!(Period::ThisMonth.read(&now), "Since 1 December");
+        assert_eq!(Period::LastMonth.read(&now), "1 to 30 November");
+        // Copenhagen is an hour ahead of UTC in winter: today began at 23:00 UTC the day before.
+        assert_eq!(Period::Today.span(&now), (1_798_326_000, None));
+        let (begin, end) = Period::Yesterday.span(&now);
+        assert_eq!((begin, end), (1_798_239_600, Some(1_798_325_999)));
+        let query = Query::new("budget").with(Token::Date(Period::Yesterday));
+        let options = Query { words: "budget".into(), ..query }.options(&now);
+        assert_eq!((options.keywords.as_deref(), options.begin, options.end), (Some("budget"), Some(1_798_239_600), Some(1_798_325_999)));
+    }
+
+    #[test]
+    fn tokens_of_a_kind_replace_each_other_and_ask_proton_as_its_fields() {
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        let bo = Token::From { name: "Bo".into(), address: "bo@example.org".into() };
+        let query = Query::new("x").with(anna).with(Token::Attachments).with(bo);
+        assert_eq!(query.describe(), "With Attachments · From: Bo");
+        let options = query.options(&now());
+        assert_eq!((options.keywords, options.from.as_deref(), options.attachments), (None, Some("bo@example.org"), Some(true)));
+        assert_eq!(query.without_last().describe(), "With Attachments");
+        let account = Query::default().with(Token::Account { user_id: "u2".into(), name: "Home".into() });
+        assert!(!account.searchable(), "an account alone would list all its mail");
+        assert_eq!(account.account(), Some("u2"));
+        assert!(!Query::new("a").searchable() && Query::new("ab").searchable() && Query::new(" 2 7 ").searchable());
+        assert_eq!(Query::new("Budget ").key(), Query::new("budget").key());
+    }
+
+    #[test]
+    fn proton_s_matches_are_appended_once() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let mut suggested = suggestions(&Query::new("budget"), &sources, &now());
+        let before = titles(&suggested).iter().map(|title| (*title).to_owned()).collect::<Vec<_>>();
+        let mut new = found(0, "Budget review", "Dan", "dan@example.org", 1, false);
+        new.remote = Some("r9".into());
+        // Message 3 is on this computer already, found again by Proton under its Proton ID.
+        let mut again = found(0, "Re: budget", "Carl", "carl@example.org", 1, false);
+        again.remote = Some("r3".into());
+        let late = suggested.append(0, &[again, new], None);
+        assert_eq!(late.len(), 1);
+        assert!(matches!(&late[0].1, Pick::Remote { account: 0, remote, .. } if remote == "r9"));
+        assert_eq!(titles(&suggested)[..before.len()], before.iter().map(String::as_str).collect::<Vec<_>>()[..], "nothing moved");
+        assert_eq!(titles(&suggested).last(), Some(&"Budget review"));
+    }
+
+    #[test]
+    fn a_person_is_met_once_with_a_name_where_one_is_given() {
+        let people = vec![
+            ("john@example.org".to_owned(), "John@Example.org".to_owned()),
+            ("Anna".to_owned(), "anna@example.org".to_owned()),
+            ("John Smith".to_owned(), "john@example.org".to_owned()),
+            ("Johnny".to_owned(), "john@example.org".to_owned()),
+        ];
+        assert_eq!(
+            each_once(people),
+            [("John Smith".to_owned(), "John@Example.org".to_owned()), ("Anna".to_owned(), "anna@example.org".to_owned())]
+        );
+    }
+
+    #[test]
+    fn proton_is_asked_once_per_pause_and_older_answers_are_dropped() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut pacer: Pacer<&str> = Pacer::default();
+        assert_eq!(pacer.typed(&Query::new("b"), at(0)), Pace::Short, "one letter asks nothing");
+        // Typing quickly: each letter restarts the wait, and nothing is due until it has rested.
+        for (ms, text) in [(80, "bu"), (160, "bud"), (240, "budg")] {
+            assert_eq!(pacer.typed(&Query::new(text), at(ms)), Pace::Rest(REST));
+            assert_eq!(pacer.due(at(ms + 100)), None, "{text}: still typing");
+        }
+        let first = pacer.due(at(240 + 250)).expect("rested: asked");
+        assert_eq!(pacer.due(at(1000)), None, "one question per pause");
+        assert!(pacer.asking());
+        // Typed on while it was out: a second question, and the first one's answer is not for the field any more.
+        assert_eq!(pacer.typed(&Query::new("budget"), at(600)), Pace::Rest(REST));
+        let second = pacer.due(at(900)).expect("asked again");
+        assert_eq!(pacer.answered(first, "old"), None, "an older question's answer is dropped");
+        assert_eq!(pacer.answered(second, "new"), Some("new"));
+        // Going back to a text answered before asks nothing.
+        assert_eq!(pacer.typed(&Query::new("Budget"), at(1200)), Pace::Known("new"));
+        assert_eq!(pacer.due(at(2000)), None);
+        // Return lists the results: the pending question is not asked.
+        assert_eq!(pacer.typed(&Query::new("lunch"), at(2100)), Pace::Rest(REST));
+        pacer.listed();
+        assert_eq!(pacer.due(at(3000)), None);
+    }
+
+    #[test]
+    fn a_question_without_an_answer_is_asked_again_at_the_next_pause() {
+        let start = Instant::now();
+        let mut pacer: Pacer<u8> = Pacer::default();
+        pacer.typed(&Query::new("invoice"), start);
+        let asked = pacer.due(start + REST).expect("asked");
+        assert!(pacer.failed(asked), "for what the field says");
+        assert!(!pacer.asking());
+        assert_eq!(pacer.typed(&Query::new("invoice"), start + REST * 4), Pace::Rest(REST), "not kept: asked again");
+        assert!(!pacer.failed(asked), "an old number again changes nothing");
+    }
+}

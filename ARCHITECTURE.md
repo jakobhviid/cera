@@ -318,6 +318,12 @@ yet.
 | *Open:* a draft deleted moments after its first save showed again in Drafts until the next poll (seen once on the VM, 2026-12-26): the discard leaves the store, then Proton's event of the draft made brings it back, and its deletion's event takes it away | Not guarded: the poll a moment later puts it right, and catching up at once would be a request the event loop makes anyway. Worth a test on the fake before guarding |
 | *Open:* a message sent from a reply's draft can stay in one computer's store as a draft (seen 2026-12-27: lab account B's "Re: Cera lab test 1" listed in All Drafts and All Sent there, a sent message at Proton, and in no other store), so that computer lists a draft Proton does not have; opening it as a draft fetched Proton's copy and put the store right | Not guarded yet: how the store came to keep the label is not known (the reply was sent from `cera-dev` on 2026-12-25). Worth a test on the fake of a reply's draft sent, and its labels after |
 | *Open:* the SDK labels, unlabels and moves conversations one per request (`split_request(ids, 1, …)`; messages go 150 at a time), so twenty conversations moved or labelled are twenty requests, though the endpoint takes a list | Not changed: how the SDK asks is Proton's, and a patch should know why it asks one at a time. Seen on the fake (`tests/core/pickers.rs`); worth asking Proton |
+| The SDK keeps one search per account: its results live in one table (`SearchScrollData`), which every new search scroller clears, so two searches open at once in one account show each other's results | The search field's suggestions ask Proton directly, one page and nothing kept (`OpenAccount::ask_proton`), and a window holds one search list at a time (tested: a question asked while results are listed leaves the list as it is) |
+| `MailScroller::search` finds the account's All Mail label with `expect` and panics while the store lacks it | `OpenAccount::search_label` finds it and answers an error instead; every search goes through it (no test: the fake always has the label) |
+| The SDK's search asks only for keywords and only over All Mail; `change_label` would make a second request for the first page in another place | Patch 0014: `SearchOptions` carries Proton's `From`, `Attachments`, `Begin` and `End`, and `MailScroller::search_in` searches one place from its first page (tested: the tokens and the place reach Proton) |
+| A search fetched its next page ahead even when the first page held fewer results than a page, so most searches asked Proton twice | Patch 0014: a server's short page is its last, and nothing is fetched after it (tested: a search in one place, one request; the SDK's own search tests count without it) |
+| Typing in a search field would ask Proton at each keystroke, an older search's late answer could replace a newer one's, and a search Proton never answers would say "Searching" for ever | `finding::Pacer`: two letters at least, one question per 250 ms pause, numbered, older answers dropped, answers had given again; `ask_proton` gives up after 10 s with `MailError::Timeout` (unit-tested; tested on the fake: one request with its tokens, a question never answered given up; on the VM, one request per account for a typed word) |
+| Proton gives a conversation's recipients in its canonical form (a Proton address without its dashes and dots), while a message and the person's own `Address` keep it as written, so the two never compared equal and To Me kept nothing (seen with the lab accounts, 2026-12-27) | `mail::canonical` compares both as Proton compares mailboxes (lower case, the local part without `.`, `-`, `_` and `+…`); rows keep their recipients so (unit-tested; To Me tested on the fake and checked on the VM) |
 
 ### What Cera adds in Rust
 
@@ -406,6 +412,21 @@ opened, a week never fetched) pretends to work.
   disagree on a row. GNOME draws every list in one dialog (`linux/cera/src/goto.rs`): a picker is Go To narrowed to
   one verb, and a "›" row puts its list in the same place. Flatpak impact: none (Copy Address uses the toolkit's
   clipboard, which a sandbox allows).
+- **The search field's suggestions are the core's rows too** (`cera_core::finding`, DESIGN.md, "Search"): the search
+  itself first ("Search Mail for “…”", with where it searches), then the tokens the words find (a person as "From:
+  Anna Berg", With Attachments, a date read aloud, an account with several open), then the messages on this computer
+  that match, gathered from the store as the suggestions open (`OpenAccount::gather`: the newest 2,000 of the scope
+  per account, and the people, contacts first, each once by address with the first name given); Proton's matches are
+  appended below them, never between (`Suggested::append`, the ones already shown left out by store ID or Proton ID).
+  A query is words and tokens (`Query`, `Token`, `Period`), asked of the SDK and of Proton as Proton's own fields
+  (`Keyword`, `From`, `Attachments`, `Begin`, `End`; patch 0014), over every mailbox or in one place (`Scope`). When
+  to ask Proton is the core's (`Pacer`): two letters at least or a token, once typing rests for 250 ms, one question
+  per pause and per account searched, each numbered and an older one's answer dropped, an answer had kept and given
+  again, a question not answered in 10 s given up and said so (`Said`). A pause asks one page of each account
+  directly (`OpenAccount::ask_proton`, ten messages, nothing kept), so it never touches the SDK's one search per
+  account that the results list holds; Enter on a match the store lacks fetches that one message
+  (`OpenAccount::found_message`). Return lists the results through the SDK's search (`OpenAccount::open_search`).
+  Flatpak impact: none (no new permission; nothing new is kept).
 - **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
   core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
   Calendar window.
@@ -499,8 +520,14 @@ opened, a week never fetched) pretends to work.
   an error where mail cannot go. The composer offers the SDK's suggestions for a composer (contacts by Proton address
   and last use, and contact groups), read from the store. What the SDK leaves unsettled is settled here ("Using the
   SDK").
-- **Search** is Proton's on the server (sender, subject, dates); the SDK's local search over bodies is an opt-in
-  setting, since it keeps an index on disk.
+- **Search** is Proton's on the server (subjects, senders and recipients, with the tokens as Proton's own fields:
+  sender, attachments, dates), over every mailbox or in the place the list showed; the SDK's local search over bodies
+  is an opt-in setting, since it keeps an index on disk (not built). The search field's suggestions and when Proton is
+  asked are under "Commands, Go To and typed times".
+- **To Me** (the list's filter) keeps mail where one of the account's own addresses is in To or Cc, a conversation
+  where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
+  as every filter Proton's pages lack (`views::shape`). Addresses are compared as Proton compares mailboxes
+  (`mail::canonical`).
 
 ## Calendar
 

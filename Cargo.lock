@@ -624,6 +624,7 @@ dependencies = [
  "cera-core",
  "cera-linux",
  "gtk4",
+ "jiff",
  "libadwaita",
  "libc",
  "quickpick",

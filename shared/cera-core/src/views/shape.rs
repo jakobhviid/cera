@@ -10,6 +10,7 @@ use mail_common::MailUserContext;
 use mail_common::datatypes::ContextualConversation;
 use mail_core_common::datatypes::LocalLabelId;
 use mail_common::models::{Conversation, LabelWithCounters, Message};
+use mail_core_common::models::Address;
 use mail_stash::orm::Model as _;
 use mail_stash::rusqlite::ToSql;
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,10 @@ pub struct Shape {
     pub unread: bool,
     pub starred: bool,
     pub attachments: bool,
+    /// Mail where one of the account's own addresses is in To or Cc (DESIGN.md, "The list": To Me), each account by
+    /// its own addresses in a merged list. `serde(default)` so a view kept before To Me reads as it was.
+    #[serde(default)]
+    pub to_me: bool,
     pub sort: Sort,
     /// The sort's other way: oldest first, Z to A, smallest first.
     pub reversed: bool,
@@ -51,12 +56,16 @@ impl Shape {
 
     /// Whether Proton's pages give this shape: newest first, nothing hidden but read mail (Proton's own filter).
     pub fn paged(&self) -> bool {
-        self.sort == Sort::Date && !self.reversed && !self.starred && !self.attachments
+        self.sort == Sort::Date && !self.reversed && !self.starred && !self.attachments && !self.to_me
     }
 
-    /// Whether `row` shows.
-    pub fn keeps(&self, row: &MessageRow) -> bool {
-        (!self.unread || row.unread) && (!self.starred || row.starred) && (!self.attachments || row.attachments)
+    /// Whether `row` shows, `mine` being the account's own addresses as Proton compares them
+    /// ([`crate::mail::canonical`]), as the row's recipients are.
+    pub fn keeps(&self, row: &MessageRow, mine: &[String]) -> bool {
+        (!self.unread || row.unread)
+            && (!self.starred || row.starred)
+            && (!self.attachments || row.attachments)
+            && (!self.to_me || row.recipients.iter().any(|address| mine.contains(address)))
     }
 
     /// The order of two rows; ties go newest first, then by ID, so the order holds still.
@@ -73,9 +82,9 @@ impl Shape {
         by.then(newest).then(a.id.cmp(&b.id))
     }
 
-    /// `rows` kept and ordered as the shape says.
-    pub fn apply(&self, rows: Vec<MessageRow>) -> Vec<MessageRow> {
-        let mut kept: Vec<MessageRow> = rows.into_iter().filter(|row| self.keeps(row)).collect();
+    /// `rows` kept and ordered as the shape says; `mine` are the account's own addresses, for To Me.
+    pub fn apply(&self, rows: Vec<MessageRow>, mine: &[String]) -> Vec<MessageRow> {
+        let mut kept: Vec<MessageRow> = rows.into_iter().filter(|row| self.keeps(row, mine)).collect();
         kept.sort_by(|a, b| self.compare(a, b));
         kept
     }
@@ -97,6 +106,21 @@ pub fn subject_key(subject: &str) -> String {
         rest = rest[prefix.len()..].trim_start().to_owned();
     }
     rest
+}
+
+/// The account's own addresses, every one it has (enabled or not), as Proton compares them
+/// ([`crate::mail::canonical`]): whom To Me means.
+pub(crate) async fn own_addresses(context: &Arc<MailUserContext>) -> Result<Vec<String>, MailError> {
+    let tether = context.user_stash().connection();
+    let addresses = Address::find("", Vec::new(), &tether).await.map_err(sdk)?;
+    Ok(addresses.into_iter().map(|address| crate::mail::canonical(&address.email)).collect())
+}
+
+impl crate::core::OpenAccount {
+    /// The account's own addresses, as Proton compares them: whom To Me means. From the store: no request.
+    pub async fn own_addresses(&self) -> Result<Vec<String>, MailError> {
+        own_addresses(self.context()).await
+    }
 }
 
 /// The rows of `place` in the account's store, all of them: its conversations in conversation mode, its messages
@@ -147,6 +171,7 @@ mod tests {
             attachments: id == 3,
             size,
             draft: false,
+            recipients: if id == 2 { vec!["me@example.org".into()] } else { vec!["other@example.org".into()] },
         }
     }
 
@@ -165,7 +190,7 @@ mod tests {
 
     #[test]
     fn each_sort_orders_the_whole_list() {
-        let by = |sort, reversed| ids(&Shape { sort, reversed, ..Shape::default() }.apply(rows()));
+        let by = |sort, reversed| ids(&Shape { sort, reversed, ..Shape::default() }.apply(rows(), &[]));
         assert_eq!(by(Sort::Date, false), [4, 2, 3, 1], "newest first");
         assert_eq!(by(Sort::Date, true), [1, 3, 2, 4], "oldest first");
         // Row 4 has no name: its address, "@example.org", sorts first.
@@ -177,11 +202,22 @@ mod tests {
 
     #[test]
     fn filters_keep_what_they_name() {
-        let shaped = |shape: Shape| ids(&shape.apply(rows()));
+        let shaped = |shape: Shape| ids(&shape.apply(rows(), &["me@example.org".to_owned()]));
         assert_eq!(shaped(Shape { unread: true, ..Shape::default() }), [4, 2]);
         assert_eq!(shaped(Shape { starred: true, ..Shape::default() }), [4, 2]);
         assert_eq!(shaped(Shape { attachments: true, ..Shape::default() }), [3]);
         assert_eq!(shaped(Shape { unread: true, starred: true, sort: Sort::Sender, ..Shape::default() }), [4, 2]);
+        assert_eq!(shaped(Shape { to_me: true, ..Shape::default() }), [2], "one of my addresses in To or Cc");
+        assert!(!Shape { to_me: true, ..Shape::default() }.paged(), "read from the store");
+    }
+
+    #[test]
+    fn addresses_are_compared_as_proton_compares_mailboxes() {
+        use crate::mail::canonical;
+        assert_eq!(canonical("Cera-Lab.Jane_Doe+news@Proton.me"), "ceralabjanedoe@proton.me");
+        assert_eq!(canonical("ceralab-vortnik@proton.me"), canonical("ceralabvortnik@proton.me"));
+        assert_ne!(canonical("anna@example.org"), canonical("anna@example.com"));
+        assert_eq!(canonical("not an address"), "not an address");
     }
 
     #[test]

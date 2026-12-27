@@ -576,6 +576,7 @@ mod tests {
                 attachments: false,
                 size: 0,
                 draft: false,
+                recipients: Vec::new(),
             },
         }
     }

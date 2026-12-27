@@ -28,6 +28,9 @@ pub enum RowKind {
     Search,
     /// A creation row (rule 9).
     New,
+    /// A search token in the search field's suggestions ("From: Anna Berg", "With Attachments"): Enter adds it to the
+    /// field (`cera_core::finding`).
+    Filter,
 }
 
 impl RowKind {
@@ -44,6 +47,7 @@ impl RowKind {
             RowKind::Setting => "Setting",
             RowKind::Search => "Search",
             RowKind::New => "New",
+            RowKind::Filter => "Filter",
         }
     }
 }
@@ -139,7 +143,7 @@ impl Row {
     pub fn entry(&self) -> Entry {
         let kind = match self.kind {
             _ if self.verb => EntryKind::Command,
-            RowKind::Command | RowKind::Search | RowKind::New => EntryKind::Command,
+            RowKind::Command | RowKind::Search | RowKind::New | RowKind::Filter => EntryKind::Command,
             RowKind::Setting => EntryKind::Setting,
             _ => EntryKind::Place,
         };
