@@ -77,6 +77,7 @@ pub const STYLE: &str = "
 .cera-year-day.heat-2 { background-color: alpha(@accent_bg_color, 0.32); }
 .cera-year-day.heat-3 { background-color: alpha(@accent_bg_color, 0.55); }
 .cera-year-day.today { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: bold; }
+.cera-search-section { padding: 18px 12px 0 12px; }
 .cera-year flowboxchild { padding: 0; background: none; }
 .cera-year flowboxchild:hover, .cera-year flowboxchild:focus { background: none; }
 .cera-year-month { padding: 2px 6px; }

@@ -699,7 +699,7 @@ dragging mail in.
   Share… and Export… join the menu with the windows they open (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
   Year in the centre; Search; New Event; Invitations with a count while any wait.
-- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list. Year is built
+- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; working hours tinted where Proton has them
@@ -747,6 +747,25 @@ dragging mail in.
   lacks, once (six parts of 62 days, four kinds of event each: 24 requests for a calendar, tested in
   `tests/core/guard.rs`), and the second look, a month or a week of the same year, and the same year after a restart
   ask nothing. There is no per-day dot: the shade carries the count, and the sidebar's mini month keeps its dots.
+
+- **Search, built on GNOME (2026-12-27):** the header's search button and Ctrl+F (Go To's "Search Events") open a
+  search bar under the header; the finds replace the grid until Escape, in the field or the list, gives it back. What
+  is found is every shown calendar's events by **title, place and notes**, each word of the line in one of them, case
+  and accents ignored (the Danish letters as the one line reads them, `cera_calendar::search`), as a list grouped by
+  day: the days from today on first, nearest first, then "Earlier", the day before today first, each find a row with
+  its time, place, calendar and invitation state. Return on the first find, or a click on any, closes the search and
+  shows the event in the grid with its popover open (in Year, in Week, which has events to open); the arrow down from
+  the field reaches the list. At most 200 finds are listed, the next ones first, and the rest counted. **What is
+  searched is what the store holds,** the weeks already looked at (a store holds only the ranges a view asked for), and
+  the list says so at its foot: "Searching the weeks already loaded, March 2026 to May 2027", or that none are loaded
+  yet. Typing, opening the search and every change at Proton read the store only and cost Proton nothing
+  (`OpenAccount::loaded_occurrences`, tested to ask nothing). **There is no "Search Proton" row, because Proton
+  cannot search events on its server** (found 2026-12-27 in the SDK's calendar API, which has no query for text, and in
+  WebClients: its calendar search is encrypted search, which downloads every event of every calendar through the
+  paginated listing, decrypts them and indexes them in the browser, `applications/calendar/.../encryptedSearch`; the
+  server sees only ranges, never words); the list's foot says so. Whether Cera should offer the web calendar's own
+  answer, a deliberate "Search Every Week" that loads every event once (costing about a request per hundred events,
+  and the count first), is the maintainer's to decide (ROADMAP.md).
 
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or

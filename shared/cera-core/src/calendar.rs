@@ -125,6 +125,23 @@ pub struct EventOccurrence {
     pub waiting: bool,
 }
 
+/// What the store holds for a search: the occurrences, and the span of time the ranges already fetched cover (none
+/// while nothing has been fetched).
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub occurrences: Vec<EventOccurrence>,
+    pub span: Option<(Zoned, Zoned)>,
+}
+
+/// When an occurrence starts, in seconds: an all-day one at the start of its first day in `zone`.
+fn starts_at(when: &cera_calendar::recurrence::When, zone: &jiff::tz::TimeZone) -> i64 {
+    use cera_calendar::recurrence::When;
+    match when {
+        When::Timed { start, .. } => start.timestamp().as_second(),
+        When::AllDay { first, .. } => first.to_zoned(zone.clone()).map_or(0, |start| start.timestamp().as_second()),
+    }
+}
+
 /// Someone invited to an event, as the event shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attendee {
@@ -285,7 +302,7 @@ impl OpenAccount {
         from: &Zoned,
         to: &Zoned,
     ) -> Result<Vec<EventOccurrence>, MailError> {
-        self.occurrences_as(calendar_id, None, from, to).await
+        self.occurrences_as(calendar_id, None, from, to, true).await
     }
 
     /// The occurrences from `from` to `to` in each of `calendars`, as a window shows a period: each calendar read as
@@ -297,7 +314,7 @@ impl OpenAccount {
         let mut failed = None;
         let mut read = 0;
         for calendar in calendars {
-            match self.occurrences_as(&calendar.id, Some(&calendar.email), from, to).await {
+            match self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, true).await {
                 Ok(occurrences) => {
                     read += 1;
                     found.extend(occurrences);
@@ -315,6 +332,35 @@ impl OpenAccount {
         }
         found.sort_by_key(|found| found.occurrence.moment);
         Ok(found)
+    }
+
+    /// The occurrences the store holds for `calendars`, for a search (DESIGN.md, "The Calendar window", Search): those
+    /// starting inside the ranges already fetched, read as [`Self::period`] reads them but with **no request to Proton**
+    /// (an event the store keeps only by its times is left out), and the span those ranges cover, for the window to say
+    /// what was searched. Sorted by start. Nothing here asks Proton: a search is the person's typing, not a reason to
+    /// fetch every week there is (Proton cannot search events on its server, ARCHITECTURE.md, "Calendar").
+    pub async fn loaded_occurrences(&self, calendars: &[CalendarInfo], zone: &jiff::tz::TimeZone) -> Result<Loaded, MailError> {
+        let mut found = Vec::new();
+        let mut span: Option<(i64, i64)> = None;
+        for calendar in calendars {
+            let mut tether = self.context().user_stash().connection();
+            let covered = store::covered(&mut tether, &calendar.id).await?;
+            let (Some(first), Some(last)) = (covered.first().map(|range| range.0), covered.last().map(|range| range.1)) else { continue };
+            span = Some(span.map_or((first, last), |(from, to)| (from.min(first), to.max(last))));
+            let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|moment| moment.to_zoned(zone.clone())).map_err(sdk);
+            let occurrences = self.occurrences_as(&calendar.id, Some(&calendar.email), &at(first)?, &at(last)?, false).await?;
+            found.extend(occurrences.into_iter().filter(|occurrence| {
+                let start = starts_at(&occurrence.occurrence.when, zone);
+                covered.iter().any(|(from, to)| *from <= start && start < *to)
+            }));
+        }
+        found.sort_by_key(|found| found.occurrence.moment);
+        let moment = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|moment| moment.to_zoned(zone.clone())).map_err(sdk);
+        let span = match span {
+            Some((from, to)) => Some((moment(from)?, moment(to)?)),
+            None => None,
+        };
+        Ok(Loaded { occurrences: found, span })
     }
 
     /// The invitations waiting for the person's answer in their own calendars among `calendars`, from `from` to
@@ -340,14 +386,17 @@ impl OpenAccount {
 
     /// [`Self::occurrences`], `email` the calendar's address, by which the person is found among an event's
     /// attendees.
+    ///
+    /// With `fetch` off nothing is asked of Proton: only what the store holds is read ([`Self::loaded_occurrences`]).
     async fn occurrences_as(
         &self,
         calendar_id: &str,
         email: Option<&str>,
         from: &Zoned,
         to: &Zoned,
+        fetch: bool,
     ) -> Result<Vec<EventOccurrence>, MailError> {
-        let events = self.kept_events(calendar_id, from, to).await?;
+        let events = self.kept_events(calendar_id, from, to, fetch).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let (bootstrap, keys) = self.unlocked(&pgp, calendar_id).await?;
         let zone = from.time_zone().clone();
@@ -420,14 +469,14 @@ impl OpenAccount {
     /// all of it (in parts no longer than Proton answers, [`LONGEST_FETCH`]), and each event known only by its times
     /// fetched again by itself. One read of a calendar at a time: a second window asking for the same weeks waits for
     /// the first's fetch and finds them kept.
-    async fn kept_events(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<(CalendarEvent, Value)>, MailError> {
+    async fn kept_events(&self, calendar_id: &str, from: &Zoned, to: &Zoned, fetch: bool) -> Result<Vec<(CalendarEvent, Value)>, MailError> {
         let lock = self.range_locks().of(calendar_id);
         let _reading = lock.lock().await;
         let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
         let mut tether = self.context().user_stash().connection();
         // Only the parts not kept are asked for: a range reaching a little past a kept one (a window's "now") asks
         // for that little, never the whole again (ARCHITECTURE.md, "Using the SDK").
-        let missing = store::missing(&mut tether, calendar_id, start, end).await?;
+        let missing = if fetch { store::missing(&mut tether, calendar_id, start, end).await? } else { Vec::new() };
         if !missing.is_empty() && store::since(&mut tether, calendar_id).await?.is_none() {
             // The change log is followed from before the fetch, so nothing between the two is missed.
             let latest = self.calendar_latest(calendar_id).await?;
@@ -449,6 +498,8 @@ impl OpenAccount {
         for (id, raw) in store::events(&mut tether, calendar_id, start, end).await? {
             let raw = match raw {
                 Some(raw) => raw,
+                // A search asks Proton nothing: an event kept only by its times is left out of it until a view reads it.
+                None if !fetch => continue,
                 None => match self.stored_event(calendar_id, &id).await {
                     Ok(raw) => {
                         store::keep_event(&mut tether, calendar_id, &raw).await?;

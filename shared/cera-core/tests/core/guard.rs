@@ -332,6 +332,34 @@ async fn the_years_first_and_second_look_keep_to_their_budget() {
     assert_eq!(inside, 0, "a month or a week of a year looked at asks Proton nothing");
 }
 
+/// A search reads the weeks the store holds and asks Proton nothing: before any week is looked at it finds nothing and
+/// says nothing was covered; after a week is looked at it finds that week's events, by title, place or notes, and the
+/// weeks beside it stay unasked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_of_the_loaded_weeks_asks_nothing() {
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    an_event_always_listed(&fake, &account).await;
+    let calendars = [info(CALENDAR)];
+    let zone = at(0).time_zone().clone();
+    let none = account.loaded_occurrences(&calendars, &zone).await.expect("nothing loaded");
+    assert!(none.occurrences.is_empty() && none.span.is_none(), "no week looked at, none searched");
+    let week = (at(0), at(0).checked_add(7.days()).expect("a week"));
+    account.period(&calendars, &week.0, &week.1).await.expect("the week");
+    let looked = settled_count(&fake).await;
+    let loaded = account.loaded_occurrences(&calendars, &zone).await.expect("the loaded weeks");
+    assert!(loaded.occurrences.iter().any(|found| found.summary == "Lab review"), "the week's event is found");
+    let (from, to) = loaded.span.expect("the weeks covered");
+    assert!(from.timestamp() <= week.0.timestamp() && week.1.timestamp() <= to.timestamp(), "the span holds the week looked at");
+    assert!(to.timestamp() < week.1.checked_add(62.days()).expect("later").timestamp(), "and no week more");
+    for _ in 0..3 {
+        account.loaded_occurrences(&calendars, &zone).await.expect("again");
+    }
+    let after = settled_count(&fake).await - looked;
+    assert_eq!(after, 0, "searching asked Proton for {after} requests");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn preferences_read_keeps_to_its_budget() {
     let fake = FakeProton::new().await;

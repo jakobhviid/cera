@@ -105,6 +105,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |_| plain("New Event"),
     },
     Definition {
+        name: "find-events",
+        aliases: &["search", "look for", "find event"],
+        linux: &["<Control>f"],
+        mac: Some("⌘F"),
+        title: |_| plain("Search Events"),
+    },
+    Definition {
         name: "undo",
         aliases: &["take back", "revert"],
         linux: &["<Control>z"],
@@ -321,7 +328,7 @@ mod tests {
         for absent in ["Undo", "Edit", "Duplicate", "Copy", "Paste", "Delete", "Move"] {
             assert!(!shown.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on");
         }
-        assert!(shown.contains(&"New Event".to_owned()));
+        assert!(shown.contains(&"New Event".to_owned()) && shown.contains(&"Search Events".to_owned()));
         let selected = titles(&Context { selected: Some("Standup"), selected_repeats: true, copied: Some("Lunch"), undo: Some("Move"), ..week });
         for present in ["Undo Move", "Edit “Standup”…", "Duplicate “Standup”", "Copy “Standup”", "Paste “Lunch”", "Delete “Standup”…", "Move “Standup” a Day Later"] {
             assert!(selected.contains(&present.to_owned()), "{present}");

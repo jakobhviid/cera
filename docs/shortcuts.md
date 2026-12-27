@@ -198,7 +198,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea | GNOME verified |
 | Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified; GNOME on the VM (2026-12-27) |
 | Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger | verified |
-| Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app | verified |
+| Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app. On GNOME it opens the search bar under the header (also its button); Return on the first find or a click on any shows it in the grid, the arrow down reaches the list, Escape gives the grid back | GNOME built (2026-12-27) |
 
 ### Contacts
 

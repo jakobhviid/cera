@@ -101,6 +101,19 @@ pub(crate) async fn missing(tether: &mut Tether, calendar_id: &str, from: i64, t
     Ok(gaps(&ranges(tether, calendar_id).await?, from, to))
 }
 
+/// The ranges fetched for `calendar_id`, joined where they touch, in order: what a search of what is kept covers.
+pub(crate) async fn covered(tether: &mut Tether, calendar_id: &str) -> Result<Vec<(i64, i64)>, MailError> {
+    tables(tether).await?;
+    let mut joined: Vec<(i64, i64)> = Vec::new();
+    for (start, end) in ranges(tether, calendar_id).await? {
+        match joined.last_mut() {
+            Some((_, last)) if start <= *last => *last = (*last).max(end),
+            _ => joined.push((start, end)),
+        }
+    }
+    Ok(joined)
+}
+
 /// The parts of `from` to `to` that none of `ranges` (in order of their start) holds.
 fn gaps(ranges: &[(i64, i64)], from: i64, to: i64) -> Vec<(i64, i64)> {
     let mut found = Vec::new();

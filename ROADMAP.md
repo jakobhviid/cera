@@ -743,7 +743,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   and an all-day event, the mini month, hiding a calendar, Space and Ctrl+click, the narrow Agenda, the popover, Go
   To's event row and its "›" list from the Calendar and the Mail window, the keys, and an event made with `cera-dev`
   showing within a poll and gone again when deleted. Left: the 5-day week with Calendar's Preferences page; the
-  secondary time zone and working hours; Search; a calendar row's Calendar Settings…, Share… and Export…
+  secondary time zone and working hours; a calendar row's Calendar Settings…, Share… and Export…
   (its menu has Show Only This Calendar and Delete Calendar…; the three wait for their windows); one Proton refused marked; the calendars' list followed from the
   account's event loop rather than looked at again after five minutes; hearing the grid with a screen reader; the Mac.
 - **The Calendar window's second part, making and changing events,** built on 2026-12-27 (`linux/cera/src/calendar/`:
@@ -908,6 +908,12 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To decide with the maintainer
 
+- **Searching every week of the calendar.** Calendar search reads the weeks already looked at, because Proton cannot
+  search events on its server (they are sealed; DESIGN.md, "The Calendar window", Search). The web calendar answers by
+  downloading and indexing every event once on the computer. Cera could offer that as a deliberate "Search Every Week"
+  that says how many events it will load (one request for the count, then about one per hundred events, never
+  automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
+  person's own looking would, so it needs the maintainer's word.
 - Whether Cera locks itself (drops keys) when the screen locks.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`

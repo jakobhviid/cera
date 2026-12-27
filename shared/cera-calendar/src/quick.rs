@@ -204,7 +204,7 @@ struct Word {
 }
 
 /// Lower case, without the accents and the Danish letters, as the days' and months' names are written below.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
         match c {

@@ -15,6 +15,7 @@ pub mod goto;
 mod invitations;
 mod popover;
 mod quick;
+mod search;
 mod sidebar;
 mod style;
 mod views;
@@ -151,6 +152,8 @@ pub struct Inner {
     ring_pending: Cell<bool>,
     /// The invitations waiting for an answer, which the Invitations row lists.
     invitations: RefCell<Vec<Item>>,
+    /// The search's finds are in the grid's place (`search`): the grid is not drawn until it closes.
+    searching: Cell<bool>,
 }
 
 thread_local! {
@@ -282,6 +285,7 @@ impl CalendarWindow {
             scroll: Cell::new(None),
             ring_pending: Cell::new(false),
             invitations: RefCell::default(),
+            searching: Cell::new(false),
         }));
         this.build();
         this.add_actions(app);
@@ -382,6 +386,7 @@ impl CalendarWindow {
         }
         quick::attach(self);
         inner.content.add_top_bar(&inner.header);
+        search::attach(self);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
         inner.host.set_child(Some(&crate::mail_window::waiting("Opening…")));
@@ -591,6 +596,7 @@ impl CalendarWindow {
         plain("show-all-calendars", |this| this.show_all_calendars());
         plain("about", |this| crate::mail_window::about(this.window()));
         plain("new-event", quick::open);
+        plain("find-events", search::open);
         plain("undo", edit::undo);
         plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
         plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
@@ -1013,6 +1019,10 @@ impl CalendarWindow {
                 this.inner().items.replace(items);
                 this.inner().fresh.set(true);
                 this.render();
+                // What the store holds changed (a poll, a change): the finds are read again.
+                if this.inner().searching.get() {
+                    search::load(&this);
+                }
             },
         );
     }
@@ -1036,6 +1046,10 @@ impl CalendarWindow {
         let inner = self.inner();
         if inner.editing.get() {
             inner.render_waiting.set(true);
+            return;
+        }
+        // The search's finds are in the grid's place: the grid is drawn once the search closes.
+        if inner.searching.get() {
             return;
         }
         let period = self.period();
@@ -1095,6 +1109,26 @@ impl CalendarWindow {
             }
             _ => {}
         }
+    }
+
+    /// The search's finds are in the grid's place, or not any more.
+    fn set_searching(&self, searching: bool) {
+        self.inner().searching.set(searching);
+    }
+
+    /// Shows the event a search found in the grid with its popover open: its week (Year, which has no events to open,
+    /// gives way to Week), the popover once it is read.
+    fn show_found(&self, item: &Item) {
+        let inner = self.inner();
+        if inner.chosen.get() == View::Year {
+            inner.chosen.set(View::Week);
+            self.fill_toggle();
+        }
+        let date = views::first_day(&item.occurrence.occurrence.when, &inner.zone);
+        // The period the event is not in is left for its own, as Go To's Open does.
+        inner.anchor.set(date);
+        inner.mini.set(date);
+        self.open_occurrence(&item.key(), date);
     }
 
     /// Opens the popover of `item` (an event's occurrence), at its widget.

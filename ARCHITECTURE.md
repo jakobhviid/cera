@@ -714,6 +714,13 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   handful of calendars per account that is a handful of requests per tick.
 - **Behind an interface of its own:** Proton has a full calendar core in Rust that its mirror leaves out (about 30
   crates). If it is ever published, `cera-calendar` can be replaced by it without the apps noticing.
+- **Search reads the store and asks nothing** (`OpenAccount::loaded_occurrences`, `cera_calendar::search`): the
+  occurrences starting inside the ranges already fetched (the store's `covered` ranges joined), read as a period is but
+  with no fetch (an event kept only by its times is left out until a view reads it), filtered in the window by title,
+  place and notes. Proton cannot search events on its server: they are sealed, the listing takes only a range
+  (`calendar/v1/{id}/events` with `Start`, `End`, `Timezone`, `Type`), and Proton's web calendar searches by indexing
+  every event on the computer (WebClients' encrypted search). A search of the loaded weeks is tested to send nothing
+  (`tests/core/guard.rs`). Flatpak impact: none.
 - **Fetched by range, not mirrored:** the weeks around what is shown, kept as a cache, and the next weeks of every
   calendar for reminders.
 - **Recurrence and time zones from the SDK:** its iCal crate expands the rule (RRULE) and its `ical-tz` has Proton's

@@ -36,7 +36,7 @@ platform's own apps' keys (on purpose).
 | Not built | 4 | 22 |
 | N/A | 9 | 15 |
 
-Of the 208 rows, 96 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 28 of them
+Of the 208 rows, 96 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 29 of them
 differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 47 are the same on both. No gaps.
 
@@ -194,7 +194,7 @@ on, what Proton cannot give, what is left out on both), and 47 are the same on b
 | Show only one calendar | Built | Designed | on purpose: Ctrl+click on GNOME (and Go To's Show Only); Calendar.app's ⌥⌘-click on the Mac. Not yet: the Mac (M3) |
 | Day, Week (7 or 5 days), Month, Year | Partly | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac. Not yet: Day, Week of 7 days, Month and Year built on GNOME, with the core's layout (Year's twelve mini months, the days shaded by how many events they hold, a click on a day opening Day and on a month's name Month, its events read from the store with a year's first look asking Proton once); the 5-day week with Calendar's Preferences (Days per Week), the Mac (M3) |
 | Agenda when narrow | Built | N/A | on purpose: GNOME Calendar's narrow layout (at most 700sp, Day stays, the month's days with events and today); the Mac has no narrow window |
-| Search results as a list | Built | Designed | not yet: the Mac (M3); triaged as any list on GNOME |
+| Search events (title, place and notes) as a list by day | Built | Designed | on purpose: a search bar under the header (Ctrl+F) on GNOME, finds in the grid's place, Escape giving it back; Calendar.app's toolbar field on the Mac. Both search what the computer holds (the weeks already looked at), as Proton cannot search events on its server. Not yet: the Mac (M3) |
 | Secondary time zone as a second ruler | Designed | Designed | |
 | Working hours tinted, where Proton has them | Designed | Designed | depends on a check |
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |

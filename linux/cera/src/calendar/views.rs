@@ -747,6 +747,33 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) 
     Built { widget: page.upcast(), buttons, scroll: None, ticking: vec![grid], areas, scrolled: None }
 }
 
+/// An event as a row of a list (the agenda, the search's finds): its title, its time and place, its calendar's dot, a
+/// clock while a change to it waits to be sent. With `calendar` named, its calendar's name ends the subtitle. The
+/// caller says what choosing it does.
+pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow {
+    let mut subtitle = when_text(&item.occurrence.occurrence.when, zone);
+    if let Some(place) = &item.occurrence.location {
+        subtitle = format!("{subtitle} · {place}");
+    }
+    if unanswered(item) {
+        subtitle = format!("{subtitle} · Invitation, not answered");
+    }
+    if calendar {
+        subtitle = format!("{subtitle} · {}", item.calendar.name);
+    }
+    let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title_of(item))).subtitle(glib::markup_escape_text(&subtitle)).activatable(true).build();
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
+    dot.add_css_class(&style::class(&item.calendar.color));
+    row.add_prefix(&dot);
+    if item.occurrence.waiting {
+        let clock = gtk::Image::from_icon_name("document-open-recent-symbolic");
+        clock.set_tooltip_text(Some("Waiting to be sent"));
+        row.add_suffix(&clock);
+    }
+    row.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&spoken(item, zone))]);
+    row
+}
+
 fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date) -> Built {
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
     let days = agenda(&events, period, today);
@@ -775,23 +802,7 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         }
         for at in found {
             let item = &items[at];
-            let mut subtitle = when_text(&item.occurrence.occurrence.when, &zone);
-            if let Some(place) = &item.occurrence.location {
-                subtitle = format!("{subtitle} · {place}");
-            }
-            if unanswered(item) {
-                subtitle = format!("{subtitle} · Invitation, not answered");
-            }
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title_of(item))).subtitle(glib::markup_escape_text(&subtitle)).activatable(true).build();
-            let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
-            dot.add_css_class(&style::class(&item.calendar.color));
-            row.add_prefix(&dot);
-            if item.occurrence.waiting {
-                let clock = gtk::Image::from_icon_name("document-open-recent-symbolic");
-                clock.set_tooltip_text(Some("Waiting to be sent"));
-                row.add_suffix(&clock);
-            }
-            row.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&spoken(item, &zone))]);
+            let row = event_row(item, &zone, false);
             let (window, item) = (window.clone(), item.clone());
             row.connect_activated(move |row| window.open_item(&item, row.upcast_ref()));
             buttons.entry(items[at].key()).or_insert_with(|| row.clone().upcast());
