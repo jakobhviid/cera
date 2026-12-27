@@ -68,7 +68,8 @@ pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, 
                     false
                 }
             };
-            if let Some(window) = super::open_window() {
+            // An answer sent reads the event again into the store, which the window's watch reads; refused, it reads.
+            if !ok && let Some(window) = super::open_window() {
                 window.read();
             }
             then(ok);

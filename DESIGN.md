@@ -724,7 +724,11 @@ dragging mail in.
   poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
   the events in it, never painting another place first; a step draws the new period at once from the events the window
   holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the
-  title when the read takes more than a moment. An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
+  title when the read takes more than a moment. **One read per change:** a change rings the store two or three times
+  (written before Proton answers, then with its answer), and the window reads once the rings have been quiet for
+  400 ms, at most 1.5 s after the first, so a change is read once; the Invitations row reads again on a ring at most
+  every 10 seconds (an answer reads it at once). A dragged or nudged event's ghost stays where it was put until the
+  change shows the event there (at most 3 seconds, at once on a refusal), so it never vanishes or jumps back. An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
   Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
 - **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
   1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The

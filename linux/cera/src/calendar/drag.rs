@@ -287,6 +287,7 @@ fn moved(item: &Item, grabbed: Hit, at: Hit, zone: &jiff::tz::TimeZone) -> Optio
 
 /// Shows the ghost where the drag would put the event, with its time, and Ctrl's copy.
 fn show_drag(window: &CalendarWindow, copy: bool) {
+    forget_landing();
     let Some((times, area)) = planned(window) else {
         clear_ghost(window);
         return;
@@ -323,6 +324,7 @@ fn new_colour(window: &CalendarWindow) -> String {
 
 /// Shows `item`'s event at `when` without a drag: the keys' move, waiting to go.
 pub fn show_ghost(window: &CalendarWindow, item: &Item, when: &Times) {
+    forget_landing();
     let zone = window.zone_of();
     let laid = event_of(when, &zone);
     let area = if laid.all_day || laid.all_part_day { if window.period().view == cera_calendar::view::View::Month { AreaKind::Month } else { AreaKind::AllDay } } else if window.period().view == cera_calendar::view::View::Month { AreaKind::Month } else { AreaKind::Time };
@@ -362,6 +364,70 @@ fn place_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, wo
     label.set_size_request(rect.width() as i32, rect.height() as i32);
     layer.move_(&label, f64::from(rect.x()), f64::from(rect.y()));
     label.set_visible(true);
+}
+
+/// A change dropped or nudged and on its way: its ghost stays where the event goes until a drawing shows it there, so
+/// the event never vanishes or jumps back between the drop and the change's read.
+struct Landing {
+    period: cera_calendar::view::Period,
+    /// The event moved or resized; none for one made (a new event, a copy), which any event at the times shows.
+    event_id: Option<String>,
+    start: i64,
+    end: i64,
+    number: u64,
+}
+
+thread_local! {
+    static LANDING: std::cell::RefCell<Option<Landing>> = const { std::cell::RefCell::new(None) };
+    static LANDINGS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How long a ghost waits at most for its change to show.
+const LANDING_WAIT: Duration = Duration::from_secs(3);
+
+/// Holds the ghost until the event shows at `when` ([`landed`]), the change will not show ([`release_ghost`]), or
+/// [`LANDING_WAIT`] has passed.
+pub fn hold_ghost(window: &CalendarWindow, event_id: Option<String>, when: &Times) {
+    let laid = event_of(when, &window.zone_of());
+    let number = LANDINGS.with(|count| {
+        count.set(count.get() + 1);
+        count.get()
+    });
+    LANDING.with(|landing| landing.replace(Some(Landing { period: window.period(), event_id, start: laid.start, end: laid.end, number })));
+    let window = window.clone();
+    glib::timeout_add_local_once(LANDING_WAIT, move || {
+        if LANDING.with(|landing| landing.borrow().as_ref().is_some_and(|landing| landing.number == number)) {
+            release_ghost(&window);
+        }
+    });
+}
+
+/// The change will not show (refused, cancelled, not possible): its ghost goes.
+pub fn release_ghost(window: &CalendarWindow) {
+    if LANDING.with(|landing| landing.borrow_mut().take()).is_some() {
+        clear_ghost(window);
+    }
+}
+
+/// After a drawing: the ghost held for a change goes once `items` show the event at its new times, or another period
+/// is drawn.
+pub fn landed(window: &CalendarWindow, period: &cera_calendar::view::Period, items: &[Item]) {
+    let shown = LANDING.with(|landing| {
+        landing.borrow().as_ref().is_some_and(|landing| {
+            landing.period != *period
+                || items.iter().any(|item| {
+                    item.laid.start == landing.start && item.laid.end == landing.end && landing.event_id.as_ref().is_none_or(|id| *id == item.occurrence.event_id)
+                })
+        })
+    });
+    if shown {
+        release_ghost(window);
+    }
+}
+
+/// A new drag or nudge shows its own ghost: one held for an earlier change is the new one's now.
+fn forget_landing() {
+    LANDING.with(|landing| landing.replace(None));
 }
 
 /// Takes the ghost away.
@@ -431,23 +497,33 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
     if let Some(widget) = &drag.widget {
         widget.remove_css_class("cera-dragging");
     }
-    clear_ghost(window);
-    if drag.cancelled {
+    if drag.cancelled || !drag.moving {
+        clear_ghost(window);
+        if !drag.cancelled {
+            clicked(window, &drag);
+        }
         return;
     }
-    if !drag.moving {
-        clicked(window, &drag);
+    let Some((times, _)) = planned_now else {
+        clear_ghost(window);
         return;
-    }
-    let Some((times, _)) = planned_now else { return };
+    };
+    // The ghost stays where the event goes until the change shows it there (`hold_ghost`).
     match (drag.kind, drag.item) {
-        (Kind::Create, _) => edit::new_event(window, times),
-        (Kind::Move, Some(item)) if times != item.occurrence.occurrence.when || copy => edit::retime(window, &item, times, copy),
+        (Kind::Create, _) => {
+            hold_ghost(window, None, &times);
+            edit::new_event(window, times);
+        }
+        (Kind::Move, Some(item)) if times != item.occurrence.occurrence.when || copy => {
+            hold_ghost(window, (!copy).then(|| item.occurrence.event_id.clone()), &times);
+            edit::retime(window, &item, times, copy);
+        }
         (Kind::Resize, Some(item)) if times != item.occurrence.occurrence.when => {
+            hold_ghost(window, Some(item.occurrence.event_id.clone()), &times);
             let said = format!("Changed the end of “{}”", title_of(&item));
             edit::change(window, &item, "Resize", said, false, move |fields| fields.when = times.into());
         }
-        _ => {}
+        _ => clear_ghost(window),
     }
 }
 

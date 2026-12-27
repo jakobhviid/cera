@@ -127,8 +127,10 @@ pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnc
     dialog.present(Some(window.window()));
 }
 
-/// Runs `change` for `open`'s account; once made, keeps its Undo (named `what`), says `said` in a toast with Undo, and
-/// reads the period again. Proton refusing it says why. The next change waiting starts after it.
+/// Runs `change` for `open`'s account; once made, keeps its Undo (named `what`) and says `said` in a toast with Undo.
+/// The window's watch reads the change (it is written to the store before Proton answers, and again with Proton's
+/// answer), so it reads nothing more itself; Proton refusing it says why and reads again. The next change waiting
+/// starts after it.
 fn run<F>(window: &CalendarWindow, open: &Arc<OpenAccount>, what: &'static str, said: String, change: F, after: impl FnOnce(&Done) + 'static)
 where
     F: Future<Output = Result<Done, MailError>> + Send + 'static,
@@ -145,11 +147,11 @@ where
                 None => window.toast(&format!("{said}. This change cannot be undone")),
             }
             after(&done);
-            window.read();
             next();
         }
         Err(problem) => {
             window.toast(&format!("Proton did not take the change: {problem}"));
+            super::drag::release_ghost(&window);
             window.read();
             next();
         }
@@ -174,9 +176,13 @@ pub fn change_then(
 ) {
     if let Err(why) = editable(item) {
         window.toast(why);
+        super::drag::release_ghost(window);
         return;
     }
-    let Some(open) = account(window, &item.user_id) else { return };
+    let Some(open) = account(window, &item.user_id) else {
+        super::drag::release_ghost(window);
+        return;
+    };
     let (target, title) = (target(item), title_of(item));
     let window = window.clone();
     queued(move || {
@@ -184,6 +190,7 @@ pub fn change_then(
         tasks::run(async move { reading.0.asking(&reading.1, Doing::Change, new_rule).await }, move |read| match read {
             Err(problem) => {
                 window.toast(&format!("The event could not be read: {problem}"));
+                super::drag::release_ghost(&window);
                 next();
             }
             Ok((asking, mut fields)) => {
@@ -197,6 +204,7 @@ pub fn change_then(
                 let this = window.clone();
                 ask(&window, asked, move |which| {
                     let Some(which) = which else {
+                        super::drag::release_ghost(&this);
                         this.read();
                         next();
                         return;
@@ -222,7 +230,10 @@ pub fn retime(window: &CalendarWindow, item: &Item, when: Times, copy: bool) {
 
 /// A copy of `item`'s event made at `when`, in its calendar: a single event, no one invited.
 fn copy_to(window: &CalendarWindow, item: &Item, when: Times, said: String) {
-    let Some(open) = account(window, &item.user_id) else { return };
+    let Some(open) = account(window, &item.user_id) else {
+        super::drag::release_ghost(window);
+        return;
+    };
     let (target, calendar_id) = (target(item), item.calendar.id.clone());
     let window = window.clone();
     queued(move || {
@@ -230,6 +241,7 @@ fn copy_to(window: &CalendarWindow, item: &Item, when: Times, said: String) {
         tasks::run(async move { reading.0.read_target(&reading.1).await }, move |read| match read {
             Err(problem) => {
                 window.toast(&format!("The event could not be read: {problem}"));
+                super::drag::release_ghost(&window);
                 next();
             }
             Ok(fields) => {
@@ -281,6 +293,7 @@ pub enum After {
 pub fn new_event(window: &CalendarWindow, when: Times) {
     let Some((user_id, calendar_id)) = new_event_calendar(window) else {
         window.toast("No calendar shown can take new events");
+        super::drag::release_ghost(window);
         return;
     };
     let fields = EventFields {
@@ -299,7 +312,10 @@ pub fn new_event(window: &CalendarWindow, when: Times) {
 /// invites people asks first, as saving any change that mails them does (DESIGN.md, "Invitees told first"): `again`
 /// is called where the person cancels the question, so what was typed can be shown again.
 pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, after: After, again: impl FnOnce() + 'static) {
-    let Some(open) = account(window, &user_id) else { return };
+    let Some(open) = account(window, &user_id) else {
+        super::drag::release_ghost(window);
+        return;
+    };
     let zone = window.zone_of();
     let when: Times = fields.when.clone().into();
     let start = event_of(&when, &zone).start;
@@ -314,6 +330,7 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
     let window = window.clone();
     ask(&window.clone(), asked, move |which| {
         if which.is_none() {
+            super::drag::release_ghost(&window);
             again();
             return;
         }
@@ -506,11 +523,14 @@ fn undo_last(window: &CalendarWindow) {
         let Undoable { account, what, undo } = last;
         let window = this.clone();
         tasks::run(async move { account.undo(&undo).await }, move |done| {
+            // Undone, the store rings and the window reads it; refused, it reads again.
             match done {
                 Ok(()) => window.toast(&format!("Undid {what}")),
-                Err(problem) => window.toast(&format!("Proton did not take the undo: {problem}")),
+                Err(problem) => {
+                    window.toast(&format!("Proton did not take the undo: {problem}"));
+                    window.read();
+                }
             }
-            window.read();
             next();
         });
     });
@@ -583,8 +603,11 @@ fn commit(window: &CalendarWindow, waiting: Nudging) {
     if let Some(timer) = waiting.timer {
         timer.remove();
     }
-    super::drag::clear_ghost(window);
-    if waiting.when != waiting.item.occurrence.occurrence.when {
+    // The ghost stays where the keys put the event until the change shows it there.
+    if waiting.when == waiting.item.occurrence.occurrence.when {
+        super::drag::clear_ghost(window);
+    } else {
+        super::drag::hold_ghost(window, Some(waiting.item.occurrence.event_id.clone()), &waiting.when);
         retime(window, &waiting.item, waiting.when, false);
     }
 }

@@ -705,7 +705,7 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   its change log; each calendar's bootstrap (its keys still locked), fetched again only when the change log brings
   `CalendarKeys`, Proton refuses a change, or its keys no longer open, as the web calendar keeps it. A change in the log carries an event's times without its parts, so the event is fetched again by
   itself when a view reads it. Cera's own changes are kept from Proton's answer, which holds the event as Proton
-  keeps it. A watch on the kept events tells a window to read its range again. A change goes into the store
+  keeps it. A watch on the kept events tells a window to read its range again (once a burst of rings is quiet, DESIGN.md, "One read per change"), and a window reads nothing more after a change of its own, whose writes ring it. A change goes into the store
   before Proton answers (`edit::ahead`): a new event under an ID of Cera's own (`cera-pending-…`) until Proton
   gives it one, Proton's answer taking its place and a refusal putting back what was there. Offline, an event made,
   changed or deleted by itself waits in the calendar's outbox, sealed, and goes first at the next change or poll,

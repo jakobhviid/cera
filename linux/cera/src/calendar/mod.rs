@@ -157,8 +157,12 @@ pub struct Inner {
     quiet: Cell<bool>,
     /// The time grid's scroll, kept while the same period is drawn again.
     scroll: Cell<Option<(Period, f64)>>,
-    /// A read waits for the store to settle after its watch rang.
-    ring_pending: Cell<bool>,
+    /// The store's watch rang: when the first ring of this burst came, and the read waiting for the burst to end.
+    ring_first: Cell<Option<std::time::Instant>>,
+    ring_timer: RefCell<Option<glib::SourceId>>,
+    /// When the Invitations row last read on a ring, and whether a read waits for its turn.
+    invitations_read: Cell<Option<std::time::Instant>>,
+    invitations_waiting: Cell<bool>,
     /// The invitations waiting for an answer, which the Invitations row lists.
     invitations: RefCell<Vec<Item>>,
     /// The search's finds are in the grid's place (`search`): the grid is not drawn until it closes.
@@ -189,6 +193,13 @@ pub fn today(zone: &TimeZone) -> Date {
 pub fn zone() -> TimeZone {
     TimeZone::system()
 }
+
+/// How long the store's watch must be quiet before the window reads, and how long after a burst's first ring it reads
+/// at the latest.
+const RING_QUIET: std::time::Duration = std::time::Duration::from_millis(400);
+const RING_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How often a ring reads the Invitations row again at most.
+const INVITATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How many characters wide the header's period is: "Week 53, 28 Dec to 3 Jan" and every shorter title whole.
 const PERIOD_CHARS: i32 = 24;
@@ -343,7 +354,10 @@ impl CalendarWindow {
             week_start: Cell::new(locale_week_start()),
             quiet: Cell::new(false),
             scroll: Cell::new(None),
-            ring_pending: Cell::new(false),
+            ring_first: Cell::new(None),
+            ring_timer: RefCell::default(),
+            invitations_read: Cell::new(None),
+            invitations_waiting: Cell::new(false),
             invitations: RefCell::default(),
             searching: Cell::new(false),
         }));
@@ -811,8 +825,9 @@ impl CalendarWindow {
         quick::load_contacts(self);
     }
 
-    /// Reads the period again whenever the account's store of events changes (a poll, a change), a moment after the
-    /// last ring, so a burst reads once.
+    /// Reads the period again whenever the account's store of events changes (a poll, a change): once a burst of rings
+    /// (a change written before Proton answers, then with its answer) has been quiet for a moment, and at most
+    /// [`RING_LONGEST`] after its first ring, so a steady stream of rings still reads.
     fn watch(&self, open: Arc<OpenAccount>) {
         let (sender, receiver) = async_channel::unbounded::<()>();
         let task = tasks::runtime().spawn(async move {
@@ -828,17 +843,55 @@ impl CalendarWindow {
         glib::spawn_future_local(async move {
             while receiver.recv().await.is_ok() {
                 let Some(inner) = weak.upgrade() else { break };
-                let this = CalendarWindow(inner);
-                if this.inner().ring_pending.replace(true) {
-                    continue;
+                CalendarWindow(inner).rang();
+            }
+        });
+    }
+
+    /// A ring of the store's watch: the read waiting for the burst to end waits a moment more, never past
+    /// [`RING_LONGEST`] from the burst's first ring.
+    fn rang(&self) {
+        let inner = self.inner();
+        let now = std::time::Instant::now();
+        let first = *inner.ring_first.get().get_or_insert(now);
+        inner.ring_first.set(Some(first));
+        if let Some(waiting) = inner.ring_timer.borrow_mut().take() {
+            waiting.remove();
+        }
+        let wait = RING_QUIET.min(RING_LONGEST.saturating_sub(now - first));
+        let this = self.clone();
+        let timer = glib::timeout_add_local_once(wait, move || {
+            let inner = this.inner();
+            inner.ring_timer.replace(None);
+            inner.ring_first.set(None);
+            this.read();
+            this.read_invitations_on_ring();
+        });
+        inner.ring_timer.replace(Some(timer));
+    }
+
+    /// The Invitations row read again after a ring, at most every [`INVITATIONS_EVERY`]: it reads half a year of the
+    /// person's calendars, and a change of an invitation is answered on its own path, which reads it at once.
+    fn read_invitations_on_ring(&self) {
+        let inner = self.inner();
+        let since = inner.invitations_read.get().map(|at| at.elapsed());
+        match since {
+            Some(since) if since < INVITATIONS_EVERY => {
+                if inner.invitations_waiting.replace(true) {
+                    return;
                 }
-                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                    this.inner().ring_pending.set(false);
-                    this.read();
+                let this = self.clone();
+                glib::timeout_add_local_once(INVITATIONS_EVERY - since, move || {
+                    this.inner().invitations_waiting.set(false);
+                    this.inner().invitations_read.set(Some(std::time::Instant::now()));
                     invitations::read(&this);
                 });
             }
-        });
+            _ => {
+                inner.invitations_read.set(Some(std::time::Instant::now()));
+                invitations::read(self);
+            }
+        }
     }
 
     fn stop_following(&self) {
@@ -1229,6 +1282,8 @@ impl CalendarWindow {
             }
         }
         inner.shown_view.replace(Some(built));
+        // A dropped or nudged change's ghost goes once the event shows where it went.
+        drag::landed(self, &period, &inner.items.borrow());
         // Go To's Open, once the period it asked for is read: the occurrence's popover, or in Month, where it may be
         // among a day's "3 more", its day.
         if !inner.fresh.replace(false) {
