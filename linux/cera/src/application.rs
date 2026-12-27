@@ -31,6 +31,31 @@ pub fn mail() -> Option<MailWindow> {
     MAIL.with(|mail| mail.borrow().clone())
 }
 
+/// The window a notice not tied to one window goes to (the request guard's stop): the one in use, else Mail's, else
+/// the Calendar's, else the Contacts'. `active` and `open` are each window's state, in the order Mail, Calendar, Contacts.
+fn front(active: [bool; 3], open: [bool; 3]) -> Option<Opens> {
+    const ORDER: [Opens; 3] = [Opens::Mail, Opens::Calendar, Opens::Contacts];
+    (0..3).find(|&at| open[at] && active[at]).or_else(|| (0..3).find(|&at| open[at])).map(|at| ORDER[at])
+}
+
+/// Says `text` in the window in use: Mail's, the Calendar's or the Contacts', whichever is in front; when none is, the
+/// first open in that order.
+pub fn toast_in_front(text: &str) {
+    let (mail, calendar, contacts) = (mail(), crate::calendar::open_window(), crate::contacts::open_window());
+    let active = [
+        mail.as_ref().is_some_and(|window| window.window().is_active()),
+        calendar.as_ref().is_some_and(|window| window.window().is_active()),
+        contacts.as_ref().is_some_and(|window| window.window().is_active()),
+    ];
+    let open = [mail.is_some(), calendar.is_some(), contacts.is_some()];
+    match front(active, open) {
+        Some(Opens::Mail) => mail.iter().for_each(|window| window.toast(text)),
+        Some(Opens::Calendar) => calendar.iter().for_each(|window| window.toast(text)),
+        Some(Opens::Contacts) => contacts.iter().for_each(|window| window.toast(text)),
+        None => {}
+    }
+}
+
 thread_local! {
     /// What was asked of a window that was not ready yet (the tray's items, the launcher's options): run when the window
     /// says it is ([`ready`]).
@@ -38,7 +63,7 @@ thread_local! {
 }
 
 /// The window an action waits for.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opens {
     Mail,
     Calendar,
@@ -506,5 +531,22 @@ fn style() {
     provider.load_from_string(&format!("{STYLE}{}", crate::calendar::STYLE));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A notice goes to the window in use, Contacts included, and with none in use to the first open.
+    #[test]
+    fn a_notice_goes_to_the_window_in_use() {
+        assert_eq!(front([false, false, true], [true, true, true]), Some(Opens::Contacts), "Contacts in front");
+        assert_eq!(front([false, true, false], [true, true, true]), Some(Opens::Calendar));
+        assert_eq!(front([true, false, false], [true, true, true]), Some(Opens::Mail));
+        assert_eq!(front([false, false, false], [true, true, true]), Some(Opens::Mail), "none in use: Mail's");
+        assert_eq!(front([false, false, false], [false, true, true]), Some(Opens::Calendar), "Mail closed");
+        assert_eq!(front([false, false, false], [false, false, true]), Some(Opens::Contacts), "only Contacts is open");
+        assert_eq!(front([false, false, false], [false, false, false]), None, "no window to say it in");
     }
 }

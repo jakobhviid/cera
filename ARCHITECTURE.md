@@ -431,7 +431,7 @@ asked 31 times in 12 seconds"), unsent, for five minutes, twice as long for a ki
 hour at most. Its counts start afresh after. The guard never retries or queues what it refuses (that would only
 delay the flood), and it is not worth retrying (`Problem::worth_retrying`). The account's other kinds go on. The stop
 is logged once as a warning, with the kind and the counts, and told once (`Guard::stops`): GNOME shows it as a toast
-in the window in use, naming the account and saying it is a bug in Cera. A count passing half its limit is logged
+in the window in front (Mail's, the Calendar's or the Contacts'), naming the account and saying it is a bug in Cera. A count passing half its limit is logged
 once, so a limit normal use comes near shows before it stops anything.
 
 **What can be watched:** while an account asks Proton anything, the log says once a minute at most how many requests

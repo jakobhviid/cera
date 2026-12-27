@@ -129,7 +129,7 @@ impl Model {
                     .iter()
                     .find(|kept| kept.account.user_id == stop.account)
                     .map_or_else(|| stop.account.clone(), |kept| label(&kept.account));
-                crate::calendar::answers::toast(&stop_words(&stop, &account));
+                crate::application::toast_in_front(&stop_words(&stop, &account));
             }
         });
     }

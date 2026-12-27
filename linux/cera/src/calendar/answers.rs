@@ -36,17 +36,9 @@ pub fn answer_words(answer: Option<Answer>) -> &'static str {
     }
 }
 
-/// Says `text` in the window in use: the Calendar window's, else the Mail window's.
+/// Says `text` in the window in use (`crate::application::toast_in_front`).
 pub fn toast(text: &str) {
-    if let Some(calendar) = super::open_window()
-        && (calendar.window().is_active() || crate::application::mail().is_none())
-    {
-        calendar.toast(text);
-        return;
-    }
-    if let Some(mail) = crate::application::mail() {
-        mail.toast(text);
-    }
+    crate::application::toast_in_front(text);
 }
 
 /// Answers the invitation `event_id` in `calendar` (of `open`) as `answer`, after the changes before it; `then` hears
