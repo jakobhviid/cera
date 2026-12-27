@@ -15,6 +15,7 @@ mod mail_window;
 mod message_list;
 mod model;
 mod pickers;
+mod person_popover;
 mod pictures;
 mod place_menus;
 mod preferences;

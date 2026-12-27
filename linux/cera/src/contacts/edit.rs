@@ -115,7 +115,7 @@ impl ContactsWindow {
 
     /// New Contact: an empty form, or one with `name` and `address` (Add to Contacts…), in the account chosen: with
     /// two accounts the person is asked, the first choice the account of the group shown, else of the card shown.
-    pub(super) fn begin_new(&self, prefill: Option<(&str, &str)>) {
+    pub(super) fn begin_new(&self, prefill: Option<(&str, &str)>, account: Option<&str>) {
         let inner = self.inner();
         if self.is_editing() {
             return;
@@ -125,10 +125,11 @@ impl ContactsWindow {
             return;
         }
         let labels: Vec<String> = held.iter().map(|held| label(&held.account)).collect();
-        let preferred = match &*inner.filter.borrow() {
+        // The account asked for (the one a message came to), else the group shown's, else the card shown's.
+        let preferred = account.map(str::to_owned).or_else(|| match &*inner.filter.borrow() {
             super::Filter::Group { user_id, .. } => Some(user_id.clone()),
             super::Filter::All => self.selected_entry().map(|entry| entry.user_id),
-        };
+        });
         let first = preferred.and_then(|user| held.iter().position(|held| held.account.user_id == user)).unwrap_or(0);
         let user_id = held[first].account.user_id.clone();
         drop(held);

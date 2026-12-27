@@ -67,7 +67,7 @@ enum Pending {
     EditAddress(String),
     EditKey(String),
     /// Add to Contacts…: a new contact with this name and address.
-    New { name: String, address: String },
+    New { name: String, address: String, user_id: Option<String> },
 }
 
 pub struct Inner {
@@ -158,13 +158,14 @@ pub fn edit_address(address: &str) {
     }
 }
 
-/// Opens the Contacts window with a new contact filled with `name` and `address` (Add to Contacts…).
-pub fn add_person(name: &str, address: &str) {
+/// Opens the Contacts window with a new contact filled with `name` and `address` (Add to Contacts…), made in the account
+/// `user_id` unless the person chooses another.
+pub fn add_person(name: &str, address: &str, user_id: Option<&str>) {
     if let Some(app) = gio::Application::default() {
         app.activate_action("contacts", None);
     }
     if let Some(window) = open_window() {
-        window.select_when_read(Pending::New { name: name.to_owned(), address: address.to_owned() });
+        window.select_when_read(Pending::New { name: name.to_owned(), address: address.to_owned(), user_id: user_id.map(str::to_owned) });
     }
 }
 
@@ -532,7 +533,7 @@ impl ContactsWindow {
         plain("find-contacts", |this| {
             this.inner().search.grab_focus();
         });
-        plain("new-contact", |this| this.begin_new(None));
+        plain("new-contact", |this| this.begin_new(None, None));
         plain("edit-contact", |this| this.begin_edit());
         plain("delete-contacts", |this| this.delete_chosen());
         plain("undo", |this| this.undo());
@@ -1131,12 +1132,12 @@ impl ContactsWindow {
     fn resolve_pending(&self) {
         let inner = self.inner();
         let Some(pending) = inner.pending.borrow().clone() else { return };
-        if let Pending::New { name, address } = &pending {
+        if let Pending::New { name, address, user_id } = &pending {
             if inner.held.borrow().is_empty() {
                 return;
             }
             inner.pending.replace(None);
-            self.begin_new(Some((name, address)));
+            self.begin_new(Some((name, address)), user_id.as_deref());
             return;
         }
         if inner.entries.borrow().is_empty() {

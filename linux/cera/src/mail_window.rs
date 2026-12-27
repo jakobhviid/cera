@@ -695,7 +695,7 @@ impl MailWindow {
         let this = self.clone();
         let address = address.to_owned();
         // A person in the contacts can be shown and edited; one who is not can be added.
-        let in_contacts = self.people.borrow().iter().any(|(_, known)| known.eq_ignore_ascii_case(&address));
+        let in_contacts = self.is_contact(&address);
         let shown_name = name.to_owned();
         let header = (name.to_owned(), address.clone());
         Level {
@@ -710,20 +710,31 @@ impl MailWindow {
             suggest: false,
             learned: Rc::clone(&self.goto_learned),
             act: Rc::new(move |row, _| {
-                match row.id.as_str() {
-                    "act:show-mail" => this.search_for(&address),
-                    "act:new-message" => this.new_message_to(&address),
-                    "act:show-contact" => crate::contacts::show_address(&address),
-                    "act:edit-contact" => crate::contacts::edit_address(&address),
-                    "act:add-contact" => crate::contacts::add_person(if shown_name.contains('@') { "" } else { &shown_name }, &address),
-                    "act:copy-address" => {
-                        this.window.clipboard().set_text(&address);
-                        this.toast("Address copied");
-                    }
-                    _ => {}
-                }
+                this.person_act(&row.id, &shown_name, &address, None);
                 None
             }),
+        }
+    }
+
+    /// Whether `address` is one of the contacts of an open account, as the window already holds them (no request).
+    pub fn is_contact(&self, address: &str) -> bool {
+        self.people.borrow().iter().any(|(_, known)| known.eq_ignore_ascii_case(address.trim()))
+    }
+
+    /// What a row of a person's actions does (`cera_core::goto::person_actions`), from Go To's list and from the person
+    /// popover alike. `user_id` is the account a new contact is made in first, when the person was met in one.
+    pub fn person_act(&self, id: &str, name: &str, address: &str, user_id: Option<&str>) {
+        match id {
+            "act:show-mail" => self.search_for(address),
+            "act:new-message" => self.new_message_to(address),
+            "act:show-contact" => crate::contacts::show_address(address),
+            "act:edit-contact" => crate::contacts::edit_address(address),
+            "act:add-contact" => crate::contacts::add_person(if name.contains('@') { "" } else { name }, address, user_id),
+            "act:copy-address" => {
+                self.window.clipboard().set_text(address);
+                self.toast("Address copied");
+            }
+            _ => {}
         }
     }
 

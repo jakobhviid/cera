@@ -474,7 +474,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   from the SDK's own checks (`cera_core::recipients`, the mapping unit-tested, the guards tested against the fake:
   ARCHITECTURE.md, "Using the SDK"), Edit, Copy Address and Remove, a pasted list as tokens, Backspace, a draft
   opened with its tokens; Send's tooltip saying when no recipient can be sent to. Left: Show
-  Contact and the person popover (with the Contacts window), picks learned (with Forget in Privacy), the Mac.
+  Contact, the person popover on invitees, attendees and search rows (it is built on a message's names), picks learned (with Forget in Privacy), the Mac.
 - Tokens dragged between fields built 2026-12-27 (DESIGN.md, "The composer"; `docs/design/drag-and-drop.md`, section
   3): moved to another field of the composer (Ctrl copies), copied to another composer, the field outlined while one
   hovers, "Name <address>" out of Cera, address text dropped from elsewhere as tokens; the token menu's Move to To,

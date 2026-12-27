@@ -338,7 +338,7 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
   File…, New Event from Message…, Open in New Window, Delete.
 - **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to
-  "to me and 3 others", date, label chips (× to remove), the account label when merged, and one line of marks:
+  "to me and 3 others" (on GNOME the first three by name, each opening it, then "and N more"), date, label chips (× to remove), the account label when merged, and one line of marks:
   - **the lock**, always present, its form and words from the core: "End-to-end encrypted", "End-to-end encrypted and
     signed by the sender", "Encrypted with PGP", "Stored with zero-access encryption" (sent to Proton unencrypted),
     "Signature could not be verified". Its popover shows the sender's key fingerprint and Trust This Key for PGP
@@ -500,8 +500,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
   GNOME's accent outline, the token dragged stays faint where it was and a copy of it goes with the pointer; a Cc or Bcc folded away opens when a token
   is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
-  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). Show Contact waits for the Contacts window, and the person popover with
-  it. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
+  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has no Show Contact yet; the person popover is built on a message's names only. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
   "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
   first" until one is there, and Send and Schedule Send are offered only then. Not learned yet: picks in the list
   are not remembered, since what is learned must go with Forget in Privacy (for the maintainer).
@@ -1025,7 +1024,19 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    avatar, name, the address clicked with its lock and the Proton badge, the account it is filed under; **New
    Message**, **New Event With…**, **Show in Contacts** or **Add to Contacts…**, **Search Mail From…**, Copy Address,
    Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
-   opening its window there. The person pane is the same at full height.
+   opening its window there. The person pane is the same at full height. The actions are the core's `person_actions`
+   (`cera_core::goto`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
+   are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts…), Copy
+   Address; the design's other rows are added to that list first, then here.
+   **Built on GNOME (2026-12-27):** the sender's name and address in a message's head are one flat button, and each
+   recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
+   message. The popover has the name, the address, the account the message came to, and the core's rows; Enter or
+   Space on the focused name opens it, Down and Up move, **Enter acts** (no modifier), Escape closes it with the
+   focus back on the name. Whether the person is a contact is read from the contacts already held, and the
+   recipients from the stored message: opening it asks Proton for nothing. Add to Contacts… opens the New Contact
+   form with the name and address filled, in the account the message came to. Left: the key the mail was signed
+   with offered for pinning (the core has no way to pin a key yet), the lock and badge, New Event With…, Block
+   Sender…, Recent Mail and Upcoming, and the popover on invitees and attendees. Flatpak impact: none.
 2. **An invitation in Mail is a calendar card.** Title, time in the person's zone (and the organiser's where it
    differs), place, Join, organiser and "4 attendees", the calendar it lands in (a choice of writable calendars), a
    strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps

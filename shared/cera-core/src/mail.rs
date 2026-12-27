@@ -432,6 +432,40 @@ fn addresses<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::Mes
     addresses
 }
 
+/// One person on a message, by the name it gives (empty when it gives none) and their address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessagePerson {
+    pub name: String,
+    pub address: String,
+}
+
+/// Each address of `lists` once (as [`canonical`] compares them), in the order given, with the name it was first given.
+fn people_of<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> Vec<MessagePerson> {
+    let mut found: Vec<MessagePerson> = Vec::new();
+    for recipient in lists.into_iter().flat_map(|list| &list.value) {
+        let address = recipient.address.as_clear_text_str().trim().to_owned();
+        if address.is_empty() || found.iter().any(|kept| canonical(&kept.address) == canonical(&address)) {
+            continue;
+        }
+        found.push(MessagePerson { name: recipient.name.as_clear_text_str().trim().to_owned(), address });
+    }
+    found
+}
+
+impl OpenAccount {
+    /// The people the message `id` went to (To, then Cc, then Bcc), each once, as the store has the message: no
+    /// request to Proton, so a window can name each one's address when a person looks at the message's head
+    /// (DESIGN.md, "Moving between the windows", 1).
+    pub async fn message_recipients(&self, id: u64) -> Result<Vec<MessagePerson>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let message = Message::load(LocalMessageId::from(id), &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk("the message is not in the store".into()))?;
+        Ok(people_of([&message.to_list, &message.cc_list, &message.bcc_list]))
+    }
+}
+
 pub(crate) fn row(message: Message) -> MessageRow {
     let draft = message.is_draft();
     MessageRow {

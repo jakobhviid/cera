@@ -50,7 +50,7 @@ Evidence: `review/cera/cera-mail-redesign-merged.png`, `message-zoom-menu-row.pn
 | Go To finding events and people by name from Mail (`calendar-goto-from-mail.png`) | `calendar/goto.rs`, `contacts/goto.rs` | No, same reason; but a strong second route once known |
 | Show in Calendar on an invitation card | `invitation_card.rs:211` | Yes, only when an invitation is open |
 | Show Mail and New Message on a contact's card | `contacts/card.rs:119` | Yes, but only once in Contacts |
-| A person's actions (Show Contact, Add to Contacts…) | Go To's person list in Mail (`mail_window.rs:692`) | No: a sender's name in a message has no popover yet |
+| A person's actions (Show Contact, Add to Contacts…) | Go To's person list in Mail (`mail_window.rs:692`) | Yes (built 2026-12-27: `person_popover.rs`, a sender's and each recipient's name in a message's head) |
 | The launcher's actions (right click on the dash icon) | `linux/packaging/dev.hviid.Cera.desktop` | Absent: the desktop file has no `Actions=` |
 | GNOME's overview search for "calendar" | `Keywords=` in the desktop file | Finds "Cera" with an envelope icon, which opens Mail |
 | The tray | designed | Not built; not shown on stock GNOME anyway |
@@ -227,7 +227,7 @@ Invitation in Mail; Show Mail on a contact; the tray and Dock menus as designed.
    `Calendar;ContactManagement;` to `Categories`; change `GenericName=Mail` to cover all three. Check the dash's right
    click on the VM. Flatpak: no change needed.
 4. **The person popover on names in a message** (designed in DESIGN.md "Moving between the windows", item 1; built
-   only as Go To's person list). A click on a sender or recipient: Show in Contacts or Add to Contacts…, New
+   on GNOME 2026-12-27 for the sender and recipients, from the core's `person_actions`, so with Go To's titles). A click on a sender or recipient: Show in Contacts or Add to Contacts…, New
    Message, Search Mail From…, Copy Address. This is the natural road from Mail to Contacts, as in Apple Mail and
    Geary.
 5. **The Mac switcher**, when the Mac windows are built: a three-segment control in the sidebar column's toolbar with

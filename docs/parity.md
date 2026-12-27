@@ -250,7 +250,7 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | Duplicates within one account, merge | Designed | Designed | on purpose: also a "Possible Duplicates" row on GNOME (GNOME Contacts); Look for Duplicates… on the Mac (Contacts.app) |
 | vCard import and export, drag out (a basic) | Designed | Designed | |
 | Share a card | Designed | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac |
-| Person popover from any name, Add to Contacts | Partly | Designed | not yet: the popover; Add to Contacts… is in a person's list in Mail's Go To on GNOME (for a person who is not a contact, where Show Contact and Edit Contact are for one who is); the Mac (M3) |
+| Person popover from any name, Add to Contacts | Partly | Designed | not yet: built on GNOME for the sender's and each recipient's name in a message's head (the core's `person_actions`: Show Mail, New Message, Show Contact and Edit Contact or Add to Contacts…, Copy Address; the New Contact form filled in the message's account; Enter or Space opens it); not on invitees, attendees or search rows, and without the lock, New Event With…, Block Sender…, Recent Mail, Upcoming or the pinned key; the Mac (M3) |
 | Drag a contact to a composer, the grid or New Message | Designed | Designed | |
 
 ## Drag and drop

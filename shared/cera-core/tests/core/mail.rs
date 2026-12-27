@@ -1035,3 +1035,23 @@ async fn a_draft_changes_its_sender_and_signature() {
     assert_eq!(draft.sender().await.expect("its sender"), "jane@work.example");
     assert_eq!(draft.fields().await.expect("its fields").subject, "Engines");
 }
+
+/// The people a message went to are read from the store with their addresses, each once, and ask Proton nothing: the
+/// person popover on a message's head names each recipient's address from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_s_recipients_come_from_the_store_by_name_and_address() {
+    let mut message = inbox_message("m-people", "Hello", "a@example.com", 1_700_000_100, false);
+    let person = |name: &str, address: &str| MessageRecipient { address: address.into(), name: name.to_owned().into(), ..MessageRecipient::default() };
+    message.to_list = vec![person("Anna Berg", "anna@example.com"), person("", "bob@example.com")];
+    message.cc_list = vec![person("Anna B.", "Anna@Example.com"), person("Cy", "cy@example.com")];
+    let fake = FakeProton::with(inbox_of(1, 0)).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message]).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+
+    let before = fake.server().received_requests().await.expect("recorded").len();
+    let people = account.message_recipients(id).await.expect("the recipients");
+    let named: Vec<(&str, &str)> = people.iter().map(|person| (person.name.as_str(), person.address.as_str())).collect();
+    assert_eq!(named, [("Anna Berg", "anna@example.com"), ("", "bob@example.com"), ("Cy", "cy@example.com")]);
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "the store only");
+}

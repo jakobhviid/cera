@@ -249,7 +249,7 @@ fn card(
     let warning_text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
     warning.append(&warning_text);
     let told = warning.clone();
-    let head = head(account, &message, account_name, move |shown| {
+    let head = head(window, account, &message, account_name, move |shown| {
         if let Some(domain) = &shown.lookalike {
             warning_text.set_label(&crate::pictures::lookalike_words(domain));
             told.set_visible(true);
@@ -301,9 +301,11 @@ fn card(
     card.upcast()
 }
 
-/// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. `told` hears
-/// what the picture says, for the lookalike's warning.
+/// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. The sender and
+/// each recipient open the person popover (`person_popover`); `told` hears what the picture says, for the lookalike's
+/// warning.
 fn head(
+    window: &MailWindow,
     account: &Arc<OpenAccount>,
     message: &MessageRow,
     account_name: Option<String>,
@@ -325,6 +327,8 @@ fn head(
     let first = gtk::Box::builder().spacing(6).build();
     first.append(&sender);
     first.append(&address);
+    let sender_button = crate::person_popover::button(window, account, account_name.as_deref(), &message.from_name, &message.from, &first);
+    sender_button.set_halign(gtk::Align::Start);
     let to = gtk::Label::builder()
         .label(if message.to.is_empty() { String::new() } else { format!("to {}", message.to) })
         .xalign(0.0)
@@ -333,9 +337,25 @@ fn head(
         .build();
     to.add_css_class("dimmed");
     to.add_css_class("caption");
+    // The line of who it went to holds the names until the store has said whose address each is (a read of the store,
+    // asking Proton nothing); then each name is a button of its own.
+    let recipients = gtk::Box::builder().build();
+    recipients.append(&to);
+    {
+        let (window, account, account_name, recipients, id) =
+            (window.clone(), Arc::clone(account), account_name.clone(), recipients.clone(), message.id);
+        let asked = Arc::clone(&account);
+        tasks::run(async move { asked.message_recipients(id).await }, move |people| {
+            if let Ok(people) = people
+                && !people.is_empty()
+            {
+                fill_recipients(&window, &account, account_name.as_deref(), &recipients, &people);
+            }
+        });
+    }
     let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    who.append(&first);
-    who.append(&to);
+    who.append(&sender_button);
+    who.append(&recipients);
     let line = gtk::Box::builder().spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
     line.append(&avatar);
     line.append(&who);
@@ -352,6 +372,70 @@ fn head(
     line.append(&when);
     line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
     line.upcast()
+}
+
+/// How many recipients a head names before "and N more".
+const RECIPIENTS_SHOWN: usize = 3;
+
+/// One recipient's name (their address when the message gives none) as a button opening their popover, a comma after it
+/// unless it is the last.
+fn recipient_button(
+    window: &MailWindow,
+    account: &Arc<OpenAccount>,
+    account_name: Option<&str>,
+    person: &cera_core::mail::MessagePerson,
+    last: bool,
+) -> gtk::Button {
+    let shown = if person.name.is_empty() { &person.address } else { &person.name };
+    let label = gtk::Label::builder()
+        .label(if last { shown.clone() } else { format!("{shown},") })
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(36)
+        .build();
+    label.add_css_class("dimmed");
+    label.add_css_class("caption");
+    let button = crate::person_popover::button(window, account, account_name, &person.name, &person.address, &label);
+    button.add_css_class("compact");
+    button
+}
+
+/// "to Anna Berg, Bob and 4 more": each name a button opening that person's popover, the rest behind "and N more".
+fn fill_recipients(
+    window: &MailWindow,
+    account: &Arc<OpenAccount>,
+    account_name: Option<&str>,
+    line: &gtk::Box,
+    people: &[cera_core::mail::MessagePerson],
+) {
+    while let Some(child) = line.first_child() {
+        line.remove(&child);
+    }
+    let dim = |text: &str| {
+        let label = gtk::Label::new(Some(text));
+        label.add_css_class("dimmed");
+        label.add_css_class("caption");
+        label
+    };
+    let wrap = gtk::Box::builder().hexpand(true).build();
+    wrap.append(&dim("to "));
+    let last = people.len().min(RECIPIENTS_SHOWN) - 1;
+    for (at, person) in people.iter().take(RECIPIENTS_SHOWN).enumerate() {
+        wrap.append(&recipient_button(window, account, account_name, person, at == last && people.len() <= RECIPIENTS_SHOWN));
+    }
+    if people.len() > RECIPIENTS_SHOWN {
+        let more = gtk::Button::builder().label(format!("and {} more", people.len() - RECIPIENTS_SHOWN)).css_classes(["flat", "caption", "dimmed"]).build();
+        let (window, account, account_name, wrap_all, rest) =
+            (window.clone(), Arc::clone(account), account_name.map(str::to_owned), wrap.clone(), people.to_vec());
+        more.connect_clicked(move |more| {
+            wrap_all.remove(more);
+            let mut buttons = rest.iter().skip(RECIPIENTS_SHOWN).peekable();
+            while let Some(person) = buttons.next() {
+                wrap_all.append(&recipient_button(&window, &account, account_name.as_deref(), person, buttons.peek().is_none()));
+            }
+        });
+        wrap.append(&more);
+    }
+    line.append(&wrap);
 }
 
 /// Opens the body as `showing` says and puts it in the card, with its notices above and the quote's button below.
