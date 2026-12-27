@@ -876,6 +876,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **Recurring events at a time daylight saving skips or repeats** (found 2026-12-27 by the recurrence tests, two
+  ignored in `cera-calendar`'s `recurrence.rs`): RFC 5545 drops an instance in the spring-forward gap without
+  counting it (3.3.10) and takes the first of a repeated local time (3.3.5); Cera moves the first and takes the later
+  of the second. Check what Proton's web calendar does, then follow it or the RFC.
 - Proton's rate limits for the event loop with several accounts.
 - Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: only `CERA_WEBKIT_GPU=on`
   needs checking on other GPUs now, including NVIDIA's proprietary driver, a laptop with two GPUs or a remote

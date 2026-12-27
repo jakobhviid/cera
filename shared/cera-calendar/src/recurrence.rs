@@ -1060,4 +1060,280 @@ RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261130T000000Z",
             }
         }
     }
+
+    #[test]
+    fn weekly_events_keep_wall_time_and_length_across_dst() {
+        let check = |start: &str, end: &str, expected: &[civil::Date]| {
+            let weekly = series(&format!(
+                "DTSTART;TZID=Europe/Copenhagen:{start}\nDTEND;TZID=Europe/Copenhagen:{end}\nRRULE:FREQ=WEEKLY;COUNT=3"
+            ));
+            let found = weekly.between(&utc(2026, 1, 1, 0, 0), &utc(2027, 1, 1, 0, 0)).unwrap();
+            assert_eq!(found.len(), 3);
+            for (occurrence, day) in found.iter().zip(expected) {
+                let When::Timed { start, end } = &occurrence.when else { panic!("timed") };
+                assert_eq!(start.date(), *day);
+                assert_eq!(start.time().hour(), 9);
+                assert_eq!(end.time().hour(), 10);
+                assert_eq!(end.timestamp().duration_since(start.timestamp()), SignedDuration::from_hours(1));
+            }
+        };
+        check(
+            "20260322T090000",
+            "20260322T100000",
+            &[civil::date(2026, 3, 22), civil::date(2026, 3, 29), civil::date(2026, 4, 5)],
+        );
+        check(
+            "20261018T090000",
+            "20261018T100000",
+            &[civil::date(2026, 10, 18), civil::date(2026, 10, 25), civil::date(2026, 11, 1)],
+        );
+    }
+
+    #[test]
+    #[ignore = "not yet: RFC 5545 3.3.10 drops an instance in the spring-forward gap uncounted; the code moves it (check Proton's web calendar first)"]
+    fn nonexistent_local_times_are_ignored_without_using_count() {
+        let daily = series(
+            "
+DTSTART;TZID=Europe/Copenhagen:20260328T023000
+DTEND;TZID=Europe/Copenhagen:20260328T033000
+RRULE:FREQ=DAILY;COUNT=3",
+        );
+        let found = daily.first(5).unwrap();
+        assert_eq!(found.len(), 3);
+        let days: Vec<_> = found
+            .iter()
+            .map(|occurrence| match &occurrence.when {
+                When::Timed { start, .. } => start.date(),
+                _ => panic!("timed"),
+            })
+            .collect();
+        assert_eq!(days, [civil::date(2026, 3, 28), civil::date(2026, 3, 30), civil::date(2026, 3, 31)]);
+    }
+
+    #[test]
+    #[ignore = "not yet: RFC 5545 3.3.5 takes the first of a repeated local time; the code takes the later (check Proton's web calendar first)"]
+    fn repeated_local_times_use_the_first_occurrence() {
+        let daily = series(
+            "
+DTSTART;TZID=Europe/Copenhagen:20261024T023000
+DTEND;TZID=Europe/Copenhagen:20261024T033000
+RRULE:FREQ=DAILY;COUNT=3",
+        );
+        let found = daily.first(3).unwrap();
+        let starts: Vec<_> = found
+            .iter()
+            .map(|occurrence| match &occurrence.when {
+                When::Timed { start, .. } => start.timestamp(),
+                _ => panic!("timed"),
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                utc(2026, 10, 24, 0, 30).timestamp(),
+                utc(2026, 10, 25, 0, 30).timestamp(),
+                utc(2026, 10, 26, 1, 30).timestamp(),
+            ]
+        );
+    }
+
+    #[test]
+    fn monthly_31st_skips_short_months() {
+        let found = series(
+            "
+DTSTART;VALUE=DATE:20240131
+DTEND;VALUE=DATE:20240201
+RRULE:FREQ=MONTHLY;BYMONTHDAY=31;COUNT=4",
+        )
+        .first(4)
+        .unwrap();
+        assert_eq!(
+            simple(&found),
+            [
+                "2024-01-31T00:00:00Z - 2024-01-31T00:00:00Z",
+                "2024-03-31T00:00:00Z - 2024-03-31T00:00:00Z",
+                "2024-05-31T00:00:00Z - 2024-05-31T00:00:00Z",
+                "2024-07-31T00:00:00Z - 2024-07-31T00:00:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn yearly_29_february_only_comes_in_leap_years() {
+        let found = series(
+            "
+DTSTART;VALUE=DATE:20240229
+DTEND;VALUE=DATE:20240301
+RRULE:FREQ=YEARLY;COUNT=3",
+        )
+        .first(3)
+        .unwrap();
+        assert_eq!(
+            simple(&found),
+            [
+                "2024-02-29T00:00:00Z - 2024-02-29T00:00:00Z",
+                "2028-02-29T00:00:00Z - 2028-02-29T00:00:00Z",
+                "2032-02-29T00:00:00Z - 2032-02-29T00:00:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exdate_uses_up_a_count() {
+        let daily = series(
+            "
+DTSTART:20260101T090000Z
+DTEND:20260101T100000Z
+RRULE:FREQ=DAILY;COUNT=5
+EXDATE:20260103T090000Z",
+        );
+        let found = daily.first(5).unwrap();
+        assert_eq!(found.len(), 4);
+        assert_eq!(
+            numbered(&daily, &found),
+            [
+                "2026-01-01T09:00:00Z - 2026-01-01T10:00:00Z | 1",
+                "2026-01-02T09:00:00Z - 2026-01-02T10:00:00Z | 2",
+                "2026-01-04T09:00:00Z - 2026-01-04T10:00:00Z | 4",
+                "2026-01-05T09:00:00Z - 2026-01-05T10:00:00Z | 5",
+            ]
+        );
+    }
+
+    #[test]
+    fn until_dates_and_exact_date_times_are_inclusive() {
+        let all_day = series(
+            "
+DTSTART;VALUE=DATE:20260101
+DTEND;VALUE=DATE:20260102
+RRULE:FREQ=DAILY;UNTIL=20260103",
+        );
+        assert_eq!(
+            simple(&all_day.first(5).unwrap()),
+            [
+                "2026-01-01T00:00:00Z - 2026-01-01T00:00:00Z",
+                "2026-01-02T00:00:00Z - 2026-01-02T00:00:00Z",
+                "2026-01-03T00:00:00Z - 2026-01-03T00:00:00Z",
+            ]
+        );
+        let exact = series(
+            "
+DTSTART:20260101T090000Z
+DTEND:20260101T100000Z
+RRULE:FREQ=DAILY;UNTIL=20260103T090000Z",
+        );
+        assert_eq!(
+            simple(&exact.first(5).unwrap()),
+            [
+                "2026-01-01T09:00:00Z - 2026-01-01T10:00:00Z",
+                "2026-01-02T09:00:00Z - 2026-01-02T10:00:00Z",
+                "2026-01-03T09:00:00Z - 2026-01-03T10:00:00Z",
+            ]
+        );
+        let before = series(
+            "
+DTSTART:20260101T090000Z
+DTEND:20260101T100000Z
+RRULE:FREQ=DAILY;UNTIL=20260103T085959Z",
+        );
+        assert_eq!(
+            simple(&before.first(5).unwrap()),
+            [
+                "2026-01-01T09:00:00Z - 2026-01-01T10:00:00Z",
+                "2026-01-02T09:00:00Z - 2026-01-02T10:00:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_override_moved_out_of_the_range_stays_out() {
+        let parent = event(
+            "
+DTSTART;TZID=Europe/Copenhagen:20261201T100000
+DTEND;TZID=Europe/Copenhagen:20261201T110000
+RRULE:FREQ=DAILY;COUNT=3",
+        );
+        let moved = event(
+            "
+RECURRENCE-ID;TZID=Europe/Copenhagen:20261202T100000
+DTSTART;TZID=Europe/Copenhagen:20261205T150000
+DTEND;TZID=Europe/Copenhagen:20261205T160000",
+        );
+        let mut daily = Recurrence::new(&parent, &TimeZone::UTC).unwrap();
+        let moment = Recurrence::overridden_moment(&moved, &TimeZone::UTC).unwrap().unwrap();
+        daily.exclude(moment);
+        let found = daily.between(&utc(2026, 12, 1, 0, 0), &utc(2026, 12, 4, 0, 0)).unwrap();
+        assert_eq!(
+            simple(&found),
+            ["2026-12-01T09:00:00Z - 2026-12-01T10:00:00Z", "2026-12-03T09:00:00Z - 2026-12-03T10:00:00Z"]
+        );
+        let alone = Recurrence::new(&moved, &TimeZone::UTC).unwrap();
+        assert_eq!(simple(&alone.first(2).unwrap()), ["2026-12-05T14:00:00Z - 2026-12-05T15:00:00Z"]);
+        assert!(alone.between(&utc(2026, 12, 1, 0, 0), &utc(2026, 12, 4, 0, 0)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_override_moved_into_the_range_is_listed() {
+        let parent = event(
+            "
+DTSTART;TZID=Europe/Copenhagen:20261201T100000
+DTEND;TZID=Europe/Copenhagen:20261201T110000
+RRULE:FREQ=DAILY;COUNT=5",
+        );
+        let moved = event(
+            "
+RECURRENCE-ID;TZID=Europe/Copenhagen:20261205T100000
+DTSTART;TZID=Europe/Copenhagen:20261203T150000
+DTEND;TZID=Europe/Copenhagen:20261203T160000",
+        );
+        let mut daily = Recurrence::new(&parent, &TimeZone::UTC).unwrap();
+        let moment = Recurrence::overridden_moment(&moved, &TimeZone::UTC).unwrap().unwrap();
+        daily.exclude(moment);
+        let found = daily.between(&utc(2026, 12, 1, 0, 0), &utc(2026, 12, 6, 0, 0)).unwrap();
+        assert_eq!(
+            simple(&found),
+            [
+                "2026-12-01T09:00:00Z - 2026-12-01T10:00:00Z",
+                "2026-12-02T09:00:00Z - 2026-12-02T10:00:00Z",
+                "2026-12-03T09:00:00Z - 2026-12-03T10:00:00Z",
+                "2026-12-04T09:00:00Z - 2026-12-04T10:00:00Z",
+            ]
+        );
+        let alone = Recurrence::new(&moved, &TimeZone::UTC).unwrap();
+        assert_eq!(simple(&alone.first(2).unwrap()), ["2026-12-03T14:00:00Z - 2026-12-03T15:00:00Z"]);
+        assert_eq!(alone.between(&utc(2026, 12, 1, 0, 0), &utc(2026, 12, 6, 0, 0)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn all_day_weekly_events_keep_dates_across_dst() {
+        let found = series(
+            "
+DTSTART;VALUE=DATE:20261019
+DTEND;VALUE=DATE:20261020
+RRULE:FREQ=WEEKLY;COUNT=3",
+        )
+        .between(&utc(2026, 10, 1, 0, 0), &utc(2026, 11, 10, 0, 0))
+        .unwrap();
+        assert_eq!(
+            simple(&found),
+            [
+                "2026-10-19T00:00:00Z - 2026-10-19T00:00:00Z",
+                "2026-10-26T00:00:00Z - 2026-10-26T00:00:00Z",
+                "2026-11-02T00:00:00Z - 2026-11-02T00:00:00Z",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_range_starting_inside_an_occurrence_includes_it() {
+        let found = series(
+            "
+DTSTART:20260101T090000Z
+DTEND:20260101T100000Z
+RRULE:FREQ=DAILY;COUNT=1",
+        )
+        .between(&utc(2026, 1, 1, 9, 30), &utc(2026, 1, 1, 10, 0))
+        .unwrap();
+        assert_eq!(simple(&found), ["2026-01-01T09:00:00Z - 2026-01-01T10:00:00Z"]);
+    }
 }
