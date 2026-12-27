@@ -350,4 +350,99 @@ mod tests {
         assert!(!adds_meet_link(None, "https://zoom.us/j/1", "", 0, 1), "a video link in the place");
         assert!(!adds_meet_link(None, "", "Join https://meet.google.com/abc-defg-hij", 0, 1), "one in the notes");
     }
+
+    #[test]
+    fn a_twelve_character_password_is_parsed_from_the_built_link() {
+        let conference = meet();
+        let parsed = read(&[""], Some(&conference.url)).expect("read");
+        assert_eq!(parsed.id, conference.id);
+        assert_eq!(parsed.url, conference.url);
+        assert_eq!(parsed.provider, Some(PROTON_MEET));
+        assert_eq!(parsed.meet_password(), Some("aB3dE5gH9jK1"));
+        assert!(!format!("{parsed:?}").contains("aB3dE5gH9jK1"));
+    }
+
+    #[test]
+    fn join_blocks_are_added_once_and_removed_without_changing_the_notes() {
+        let conference = meet();
+        for notes in ["", "Agenda", "Agenda\n"] {
+            let written = with_details(notes, Some(&conference));
+            assert_eq!(
+                written,
+                format!("{notes}\n{SEPARATOR}\nJoin Proton Meet: {}\n{SEPARATOR}", conference.url)
+            );
+            assert_eq!(without_details(&written), notes, "notes: {notes:?}");
+            assert_eq!(with_details(&written, Some(&conference)), written);
+            assert_eq!(written.matches("Join Proton Meet:").count(), 1);
+        }
+    }
+
+    #[test]
+    fn text_after_a_join_block_is_kept_when_the_block_is_removed() {
+        let conference = meet();
+        let notes = format!(
+            "Agenda\n{SEPARATOR}\nJoin Proton Meet: {}\n{SEPARATOR}\nAdditional notes",
+            conference.url
+        );
+        assert_eq!(without_details(&notes), "Agenda\nAdditional notes");
+        let rewritten = with_details(&notes, Some(&conference));
+        assert_eq!(without_details(&rewritten), "Agenda\nAdditional notes");
+    }
+
+    #[test]
+    fn conference_properties_need_an_id_and_a_url() {
+        let conference = meet();
+        let id = conference.id_line();
+        let url = conference.url_line();
+        assert_eq!(read(&[url.as_str()], None), None, "URL without ID");
+        assert_eq!(read(&[id.as_str()], None), None, "ID without URL");
+    }
+
+    #[test]
+    fn a_zoom_or_teams_conference_is_not_proton_meet() {
+        let zoom = read(
+            &[
+                "X-PM-CONFERENCE-ID;X-PM-PROVIDER=1:123456",
+                "X-PM-CONFERENCE-URL:https://zoom.us/j/123456",
+            ],
+            None,
+        )
+        .expect("Zoom");
+        assert_eq!(zoom.provider, Some(ZOOM));
+        assert!(!zoom.is_proton_meet());
+
+        let teams = read(
+            &[
+                "X-PM-CONFERENCE-ID;X-PM-PROVIDER=3:teams-id",
+                "X-PM-CONFERENCE-URL:https://teams.microsoft.com/l/meetup-join/abc",
+            ],
+            None,
+        )
+        .expect("Teams");
+        assert_eq!(teams.provider, Some(3));
+        assert!(!teams.is_proton_meet());
+    }
+
+    #[test]
+    fn property_names_and_parameters_are_case_insensitive() {
+        let signed = "x-pm-conference-id;x-pm-provider=2:ABCDEFGHIJ\r\n";
+        let encrypted = "x-pm-conference-url;x-pm-host=jane@proton.me:https://meet.proton.me/join/id-ABCDEFGHIJ#pwd-aB3dE5gH9jK1\r\n";
+        assert_eq!(read(&[signed, encrypted], None), Some(meet()));
+    }
+
+    #[test]
+    fn conference_parameters_can_appear_in_another_order() {
+        let original = meet();
+        let signed = original.id_line();
+        let encrypted = format!(
+            "X-PM-CONFERENCE-URL;X-PM-HOST=jane@proton.me;X-PM-PASSWORD=secret:{}",
+            original.url
+        );
+        let conference = read(&[signed.as_str(), encrypted.as_str()], None).expect("read");
+        assert_eq!(conference.id, original.id);
+        assert_eq!(conference.url, original.url);
+        assert_eq!(conference.host.as_deref(), Some("jane@proton.me"));
+        assert_eq!(conference.password.as_deref(), Some("secret"));
+    }
+
 }
