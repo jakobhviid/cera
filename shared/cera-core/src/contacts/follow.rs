@@ -65,3 +65,51 @@ impl OpenAccount {
         MailError::Proton(Problem::Refused { code: NOT_THERE, message: format!("contact {id} no longer exists") })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn refused(code: u32) -> MailError {
+        MailError::Proton(Problem::Refused { code, message: "refused".to_owned() })
+    }
+
+    #[test]
+    fn a_not_there_refusal_is_gone_whatever_its_message() {
+        assert_eq!(NOT_THERE, 2501);
+        let local = OpenAccount::contact_not_there(42);
+        assert!(is_gone(&local), "{local:?}");
+        assert!(is_gone(&refused(NOT_THERE)));
+    }
+
+    #[test]
+    fn other_problems_and_errors_do_not_mean_a_contact_is_gone() {
+        let stopped = MailError::Proton(Problem::Stopped(crate::guard::Stopped {
+            kind: "GET /contacts/v4/contacts/{id}".to_owned(),
+            asked: 1201,
+            seconds: 60,
+        }));
+        for error in [
+            MailError::Core(crate::core::CoreError::Sdk("core".to_owned())),
+            MailError::Proton(Problem::Offline),
+            MailError::Proton(Problem::SignedOut),
+            MailError::Proton(Problem::SlowDown),
+            MailError::Proton(Problem::Unavailable),
+            refused(NOT_THERE - 1),
+            refused(NOT_THERE + 1),
+            stopped,
+            MailError::Sdk("SDK failed".to_owned()),
+            MailError::Timeout(Duration::ZERO),
+            MailError::Send(crate::mail::SendFailure::Other("send".to_owned())),
+            MailError::TooLateToUndo,
+            MailError::Unsupported("unsupported"),
+            MailError::Attach(crate::drafts::Refusal::TooMany),
+            MailError::Extra(crate::extras::ExtraRefusal::PasswordTooShort),
+            MailError::Invitation("not answered"),
+            MailError::Gone,
+        ] {
+            assert!(!is_gone(&error), "{error:?}");
+        }
+    }
+}
