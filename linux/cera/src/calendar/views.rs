@@ -29,7 +29,7 @@ const BAR: i32 = 22;
 /// A month day's number above its events.
 const DAY_HEAD: i32 = 26;
 /// The secondary time zone's column of hours, before the main one's.
-const SECOND_RULER: i32 = 56;
+const SECOND_RULER: i32 = 68;
 /// Month's column of week numbers.
 const WEEK_COLUMN: i32 = 28;
 /// How near an event's bottom edge a press takes the edge, to change its end.

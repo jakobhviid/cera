@@ -474,7 +474,7 @@ fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage
     if !accounts.is_empty() {
         add_proton(&view, mail, accounts, SettingId::WeekStart, Value::Choice(week_starts, week_start_of));
     }
-    view.add(&own_choice(SettingId::DaysPerWeek, &[7, 5], |days| if days == 5 { "5 Days, Monday to Friday" } else { "7 Days" }, |kept| kept.days_per_week, |kept, days| {
+    view.add(&own_choice(SettingId::DaysPerWeek, &[7, 5], |days| if days == 5 { "5 Days" } else { "7 Days" }, |kept| kept.days_per_week, |kept, days| {
         kept.days_per_week = days;
     }));
     let hours = Hours::new();

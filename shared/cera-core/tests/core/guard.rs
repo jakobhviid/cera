@@ -451,6 +451,7 @@ async fn each_calendar_setting_is_read_once_and_written_once() {
         CalendarSetting::DefaultCalendar("second".to_owned()),
         CalendarSetting::SecondaryZoneShown(true),
         CalendarSetting::SecondaryZone("America/New_York".to_owned()),
+        CalendarSetting::SecondaryZoneNone,
         CalendarSetting::InvitationsAutomatically(true),
         CalendarSetting::MeetLinksAutomatically(true),
         CalendarSetting::WeekNumbers(false),
@@ -467,9 +468,10 @@ async fn each_calendar_setting_is_read_once_and_written_once() {
     assert_eq!(bodies[0], json!({ "DefaultCalendarID": "second" }));
     assert_eq!(bodies[1]["DisplaySecondaryTimezone"], json!(1));
     assert_eq!(bodies[2], json!({ "SecondaryTimezone": "America/New_York" }));
-    assert_eq!(bodies[3], json!({ "AutoImportInvite": 1 }));
-    assert_eq!(bodies[4], json!({ "AutoAddConferenceLink": 2 }), "Proton Meet is provider 2");
-    assert_eq!(bodies[5], json!({ "DisplayWeekNumber": 0 }));
+    assert_eq!(bodies[3], json!({ "SecondaryTimezone": null }));
+    assert_eq!(bodies[4], json!({ "AutoImportInvite": 1 }));
+    assert_eq!(bodies[5], json!({ "AutoAddConferenceLink": 2 }), "Proton Meet is provider 2");
+    assert_eq!(bodies[6], json!({ "DisplayWeekNumber": 0 }));
     let settings = account.calendar_settings().await.expect("kept");
     assert!(settings.meet_links_automatically && settings.invitations_automatically && settings.secondary_zone_shown);
     assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1, "never read again");

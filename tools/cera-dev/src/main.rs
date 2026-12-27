@@ -71,6 +71,8 @@ usage:
   cera-dev calendars <account>  the account's calendars, each with whether Proton shows it and whether it can be written
   cera-dev calendar-settings <account> [week-numbers on|off]
                                 the account's calendar settings at Proton Cera follows, or change Show Week Numbers
+  cera-dev calendar-details <account> <calendar>
+                                a calendar's name, colour, description, default event length and notifications
   cera-dev show-calendar <account> <calendar> on|off
                                 show or hide a calendar at Proton (its Display, as the web calendar's check writes it)
   cera-dev create-calendar <account> [<name> <colour>]
@@ -263,8 +265,19 @@ fn command(args: &[&str]) -> ExitCode {
         },
         ["calendars", account] => run(calendars(account)),
         ["calendar-settings", account] => run(calendar_settings(account, None)),
+        ["calendar-details", account, calendar] => run(calendar_details(account, calendar)),
         ["calendar-settings", account, "week-numbers", "on"] => run(calendar_settings(account, Some(true))),
         ["calendar-settings", account, "week-numbers", "off"] => run(calendar_settings(account, Some(false))),
+        ["calendar-settings", account, "secondary-zone-shown", state @ ("on" | "off")] => {
+            run(set_calendar_setting(account, cera_core::calendar::CalendarSetting::SecondaryZoneShown(state == "on")))
+        }
+        ["calendar-settings", account, "secondary-zone", "none"] => {
+            run(set_calendar_setting(account, cera_core::calendar::CalendarSetting::SecondaryZoneNone))
+        }
+        ["calendar-settings", account, "secondary-zone", zone] => {
+            run(set_calendar_setting(account, cera_core::calendar::CalendarSetting::SecondaryZone((*zone).to_owned())))
+        }
+        ["calendar-settings", account, "week-start", day] => run(set_week_start(account, day)),
         ["show-calendar", account, calendar, "on"] => run(show_calendar(account, calendar, true)),
         ["show-calendar", account, calendar, "off"] => run(show_calendar(account, calendar, false)),
         ["create-calendar", account] => run(create_calendar(account, None)),
@@ -973,6 +986,50 @@ async fn calendar_settings(which: &str, week_numbers: Option<bool>) -> Result<()
     let settings = account.calendar_settings().await.map_err(|error| error.to_string())?;
     println!("week-numbers: {}", if settings.week_numbers { "on" } else { "off" });
     println!("default-calendar: {}", settings.default_calendar.as_deref().unwrap_or("(none)"));
+    println!("secondary-zone-shown: {}", if settings.secondary_zone_shown { "on" } else { "off" });
+    println!("secondary-zone: {}", settings.secondary_zone.as_deref().unwrap_or("(none)"));
+    println!("invitations-automatically: {}", if settings.invitations_automatically { "on" } else { "off" });
+    println!("meet-links-automatically: {}", if settings.meet_links_automatically { "on" } else { "off" });
+    println!("week-start: {}", account.week_start().await.map_or("system".to_owned(), |day| format!("{day:?}")));
+    Ok(())
+}
+
+async fn set_calendar_setting(which: &str, change: cera_core::calendar::CalendarSetting) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.set_calendar_setting(change).await.map_err(|error| error.to_string())?;
+    calendar_settings(which, None).await
+}
+
+/// `system`, `monday`, `saturday` or `sunday`.
+async fn set_week_start(which: &str, day: &str) -> Result<(), String> {
+    use jiff::civil::Weekday;
+    let day = match day {
+        "system" => None,
+        "monday" => Some(Weekday::Monday),
+        "saturday" => Some(Weekday::Saturday),
+        "sunday" => Some(Weekday::Sunday),
+        _ => return Err("the day is system, monday, saturday or sunday".to_owned()),
+    };
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.set_week_start(day).await.map_err(|error| error.to_string())?;
+    calendar_settings(which, None).await
+}
+
+/// A calendar's own settings as Calendar Settings… shows them.
+async fn calendar_details(which: &str, calendar: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let listed = account.calendars().await.map_err(|error| error.to_string())?;
+    let info = listed.iter().find(|info| info.id == calendar).ok_or("no such calendar")?;
+    let details = account.calendar_details(calendar).await.map_err(|error| error.to_string())?;
+    println!("name: {}\ncolour: {}\ndescription: {}", info.name, info.color, info.description);
+    println!("event-minutes: {}", details.event_minutes);
+    let words = |list: &[cera_core::calendar::Reminder]| {
+        list.iter().map(|r| format!("{}{}", r.minutes_before, if r.by_email { "@" } else { "" })).collect::<Vec<_>>().join(",")
+    };
+    println!("timed-reminders: {}\nall-day-reminders: {}", words(&details.timed_reminders), words(&details.all_day_reminders));
     Ok(())
 }
 

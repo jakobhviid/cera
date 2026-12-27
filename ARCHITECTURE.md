@@ -817,7 +817,7 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   serialises them with the other settings; the list of calendars kept by the core is updated from the write, so a
   window reading it again asks nothing. **Flatpak impact:** none (the requests go through the SDK's session).
 - **Calendar settings in Preferences:** the calendar's `user-settings` (`CalendarSetting`: Show Week Numbers, Default
-  Calendar, the secondary zone and its toggle, Add Invitations Automatically, Add Proton Meet Links Automatically) are
+  Calendar, the secondary zone (which an account that never chose one has as `null`) and its toggle, Add Invitations Automatically, Add Proton Meet Links Automatically) are
   read once and kept as the list is, each change one request and none for a value the account has already
   (`set_calendar_setting`), Week Starts On the account's `UserSettings` (`set_week_start`); `ProtonSettings` carries
   them all so Preferences read the account once. Days per Week, Day Starts and Day Ends are Cera's own

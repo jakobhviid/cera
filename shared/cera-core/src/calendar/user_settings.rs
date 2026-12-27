@@ -49,6 +49,8 @@ pub enum CalendarSetting {
     SecondaryZoneShown(bool),
     /// Chooses the secondary time zone (Proton's name for it).
     SecondaryZone(String),
+    /// Takes the secondary time zone away again, as an account that never chose one has it.
+    SecondaryZoneNone,
     InvitationsAutomatically(bool),
     MeetLinksAutomatically(bool),
 }
@@ -65,6 +67,7 @@ impl CalendarSetting {
             Self::DefaultCalendar(id) => settings.default_calendar.as_deref() == Some(id.as_str()),
             Self::SecondaryZoneShown(on) => settings.secondary_zone_shown == *on,
             Self::SecondaryZone(zone) => settings.secondary_zone.as_deref() == Some(zone.as_str()),
+            Self::SecondaryZoneNone => settings.secondary_zone.is_none(),
             Self::InvitationsAutomatically(on) => settings.invitations_automatically == *on,
             Self::MeetLinksAutomatically(on) => settings.meet_links_automatically == *on,
         }
@@ -77,6 +80,7 @@ impl CalendarSetting {
             Self::DefaultCalendar(id) => settings.default_calendar = Some(id.clone()),
             Self::SecondaryZoneShown(on) => settings.secondary_zone_shown = *on,
             Self::SecondaryZone(zone) => settings.secondary_zone = Some(zone.clone()),
+            Self::SecondaryZoneNone => settings.secondary_zone = None,
             Self::InvitationsAutomatically(on) => settings.invitations_automatically = *on,
             Self::MeetLinksAutomatically(on) => settings.meet_links_automatically = *on,
         }
@@ -99,6 +103,7 @@ impl CalendarSetting {
                 body
             }
             Self::SecondaryZone(zone) => json!({ "SecondaryTimezone": zone }),
+            Self::SecondaryZoneNone => json!({ "SecondaryTimezone": null }),
             Self::InvitationsAutomatically(on) => json!({ "AutoImportInvite": u8::from(*on) }),
             Self::MeetLinksAutomatically(on) => {
                 json!({ "AutoAddConferenceLink": if *on { PROTON_MEET } else { NO_CONFERENCE_LINK } })
