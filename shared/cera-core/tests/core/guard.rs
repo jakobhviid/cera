@@ -108,6 +108,19 @@ const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 /// picture where the store has its card, and the store's watch. Nothing is asked of Proton; the window follows the
 /// store, which Proton's events keep current.
 const CONTACTS_LOOK: Budget = Budget { first: 0, again: 0 };
+/// The Contacts window's whole read after each store write, with the selected card already stored: nothing asked.
+const CONTACTS_READER: Budget = Budget { first: 0, again: 0 };
+/// A card opened, then read again and its stored picture drawn: one fetch, then none.
+const CARD_OPENED: Budget = Budget { first: 1, again: 0 };
+/// A missing card read on rings: at most one request in all.
+/// A large account's first contact sync: three contact pages and three address pages. Opening it again asks nothing.
+const CONTACTS_SYNCED: Budget = Budget { first: 6, again: 0 };
+/// Joining a group, taking the address out again, and asking to join an address already in it: one, one, none.
+const GROUP_JOINED: Budget = Budget { first: 1, again: 1 };
+/// A group made, renamed and deleted: one request each, and none when read again.
+const GROUP_CHANGED: Budget = Budget { first: 3, again: 0 };
+/// A contact changed elsewhere: the SDK fetches that contact once, and the window's read after the ring asks nothing.
+const A_CONTACT_CHANGED_ELSEWHERE: Budget = Budget { first: 1, again: 0 };
 
 /// Every contact's card filled in the background, 120 contacts: Proton's export, three pages of fifty, never more
 /// than one request for each fifty contacts and one more; filled again with nothing missing, nothing. After it, every
@@ -1372,6 +1385,179 @@ async fn changing_contacts_keeps_to_its_budget() {
     within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
 }
 
+/// Joining a group and taking the address out again are one request each. Asking to join an address already in
+/// the group asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_group_keeps_to_its_budget() {
+    let fake = crate::contacts::grouped_contacts().await;
+    let batch = |id: &str| json!({ "Code": 1001, "Responses": [{ "ID": id, "Response": { "Code": 1000 } }] });
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/emails/label"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(batch("e-alice")))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/emails/unlabel"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(batch("e-alice")))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let contacts = account.contacts().await.expect("the contacts");
+    let id = |name: &str| contacts.iter().find(|row| row.name == name).expect("the contact").id;
+    let (alice, bob) = (id("Alice"), id("Bob"));
+    let alice_address = ["alice@example.com".to_owned()];
+    let bob_address = ["bob@example.com".to_owned()];
+
+    let before = settled_count(&fake).await;
+    account.set_contact_group(alice, "g-friends", &alice_address, true).await.expect("joined");
+    let joined = settled_count(&fake).await;
+    account.set_contact_group(alice, "g-friends", &alice_address, false).await.expect("left again");
+    let left = settled_count(&fake).await;
+    account.set_contact_group(bob, "g-friends", &bob_address, true).await.expect("already a member");
+    let already = settled_count(&fake).await;
+    within("joining a group", &GROUP_JOINED, joined - before, left - joined);
+    assert_eq!(already - left, 0, "an existing membership asked Proton");
+}
+
+/// A group made, renamed and deleted asks one request for each change. Reading the groups again asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_changed_keeps_to_its_budget() {
+    let fake = crate::contacts::grouped_contacts().await;
+    let work = json!({ "ID": "g-work", "Name": "Work", "Path": "Work", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 2, "Sticky": 0, "Notify": 0 });
+    let renamed = json!({ "ID": "g-work", "Name": "Close friends", "Path": "Close friends", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 2, "Sticky": 0, "Notify": 0 });
+    Mock::given(method("POST"))
+        .and(path("/api/core/v4/labels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": work })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/labels/g-work"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": renamed })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/core/v4/labels/g-work"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    let before = settled_count(&fake).await;
+    let id = account.create_contact_group("Work", "#DB60D6").await.expect("made");
+    let made = settled_count(&fake).await;
+    account.edit_contact_group(&id, "Close friends", "#DB60D6").await.expect("renamed");
+    let edited = settled_count(&fake).await;
+    account.delete_contact_group(&id).await.expect("deleted");
+    let deleted = settled_count(&fake).await;
+    account.contact_groups().await.expect("the groups again");
+    let again = settled_count(&fake).await;
+    within("a group changed", &GROUP_CHANGED, deleted - before, again - deleted);
+    assert_eq!(made - before, 1, "making the group");
+    assert_eq!(edited - made, 1, "renaming the group");
+    assert_eq!(deleted - edited, 1, "deleting the group");
+}
+
+/// The Contacts window's whole read takes every store write and asks Proton nothing more, with the selected card
+/// already stored. Fifty event rounds make fifty writes; the event fetches are not part of the reader's count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contacts_reader_that_reads_on_every_store_write_asks_nothing_more() {
+    use crate::common::{mock_event, quiet_event};
+    use cera_core::contacts::{ContactFields, ContactPicture};
+    let fake = crate::contacts::grouped_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (core, account) = fake.sign_in().await;
+    core.set_poll_interval(Duration::from_secs(3600));
+    let ada = ContactFields {
+        name: "Ada".to_owned(),
+        emails: vec!["ada@example.com".to_owned()],
+        picture: Some(ContactPicture::Data { mime: "image/jpeg".to_owned(), data: vec![1, 2, 3] }),
+        ..ContactFields::default()
+    };
+    let id = account.create_contact(&ada).await.expect("made");
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let read = || async {
+        let rows = account.contacts().await.expect("the contacts");
+        let groups = account.contact_groups().await.expect("the groups");
+        account.can_edit_contact_groups().await.expect("the plan");
+        for group in &groups {
+            account.contact_group_members(&group.id).await.expect("the members");
+        }
+        assert_eq!(account.contact(id).await.expect("the selected card").name, "Ada", "the card is stored");
+        account.contact_addresses(id).await.expect("the addresses");
+        for row in &rows {
+            account.stored_contact_picture(row.id).await;
+        }
+    };
+    read().await;
+    let initial = account.contacts().await.expect("the contacts").len();
+    let mut reader_requests = 0;
+    let mut rings = 0;
+    for round in 0..50 {
+        let remote = format!("c-carol-{round}");
+        let address = format!("carol{round}@example.com");
+        let carol = json!({
+            "ID": remote.clone(), "Name": "Carol Danvers", "UID": format!("proton-web-{remote}"), "Size": 100, "CreateTime": 2, "ModifyTime": 2, "LabelIDs": [],
+            "Cards": [],
+            "ContactEmails": [{
+                "ID": format!("e-carol-{round}"), "ContactID": remote.clone(), "Email": address.clone(), "CanonicalEmail": address, "Name": "Carol Danvers",
+                "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+            }],
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v4/contacts/{remote}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": carol })))
+            .mount(fake.server())
+            .await;
+        let event = json!({
+            "Code": 1000, "EventID": (round + 1).to_string(), "More": false, "Refresh": false,
+            "Contacts": [{ "ID": remote, "Action": 1 }],
+        });
+        for product in ["core", "mail"] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/{product}/v6/events/{round}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(quiet_event(&(round + 1).to_string())))
+                .with_priority(1)
+                .mount(fake.server())
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v6/events/{round}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+        for product in ["core", "contacts", "mail"] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/{product}/v6/events/{}", round + 1)))
+                .respond_with(ResponseTemplate::new(200).set_body_json(quiet_event(&(round + 1).to_string())))
+                .with_priority(2)
+                .mount(fake.server())
+                .await;
+        }
+        account.catch_up(WAIT).await.expect("caught up");
+        assert_eq!(account.contacts().await.expect("the contacts").len(), initial + round + 1, "round {round} reached the store");
+        if tokio::time::timeout(Duration::from_millis(500), watch.next()).await.is_ok() {
+            rings += 1;
+        }
+        let before = settled_count(&fake).await;
+        read().await;
+        reader_requests += settled_count(&fake).await - before;
+    }
+    assert!(rings >= 1, "the store never rang");
+    within("the Contacts reader", &CONTACTS_READER, reader_requests, 0);
+    assert_eq!(reader_requests, 0, "the reader asked Proton after a store write");
+}
+
 /// The Contacts window with a card open, ringing as contacts change elsewhere (an event brings each change): what the
 /// window reads on every ring (the list, the groups, the plan, the card from the store, its addresses with their
 /// groups, its picture) asks Proton nothing, so a store change never causes a fetch.
@@ -1584,6 +1770,24 @@ async fn go_tos_actions_on_a_contact_fetch_no_card() {
     }
     assert_eq!(acted, 60, "three actions on each of twenty contacts");
     assert_eq!((fake.settled_count().await, card_requests(&fake).await), before, "Go To's actions asked Proton for nothing");
+}
+
+/// Opening a card fetches it once. Opening it again and drawing its stored picture ask Proton nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_opened_keeps_to_its_budget() {
+    let fake = crate::contacts::many_contacts(1).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.contacts().await.expect("the contacts")[0].id;
+    let before = settled_count(&fake).await;
+    account.contact(id).await.expect("the card opened");
+    let opened = settled_count(&fake).await;
+    account.contact(id).await.expect("the card opened again");
+    let reopened = settled_count(&fake).await;
+    assert!(account.stored_contact_picture(id).await.is_some(), "the stored picture");
+    let shown = settled_count(&fake).await;
+    within("a card opened", &CARD_OPENED, opened - before, (reopened - opened) + (shown - reopened));
+    assert_eq!(reopened - opened, 0, "opening it again asked Proton");
+    assert_eq!(shown - reopened, 0, "the stored picture asked Proton");
 }
 
 /// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
@@ -1812,6 +2016,70 @@ async fn filling_the_contacts_cards_keeps_to_its_budget() {
         assert!(account.stored_contact_picture(row.id).await.is_some(), "a picture");
     }
     assert_eq!(settled_count(&fake).await - opened, 0, "a card or picture asked Proton after the fill");
+}
+
+/// A large account's first sync asks three pages of contacts and three of addresses. Opening the kept account
+/// again asks for neither list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_list_is_synced_in_pages() {
+    let fake = crate::contacts::large_contacts().await;
+    let (core, account) = fake.sign_in().await;
+    settled_count(&fake).await;
+    let contacts = fake.requests("GET", "/contacts/v4/contacts").await.len();
+    let emails = fake.requests("GET", "/contacts/v4/contacts/emails").await.len();
+    assert_eq!((contacts, emails), (3, 3), "the first sync's pages");
+    assert_eq!(account.contacts().await.expect("the contacts").len(), 2500, "every contact is in the store");
+
+    // These one-item probes satisfy the SDK's default, unpaged mocks. The paged mocks above answer the real sync.
+    account.reaches("/contacts/v4/contacts", &[("Page", "0"), ("PageSize", "1")]).await.expect("the contacts probe");
+    account.reaches("/contacts/v4/contacts/emails", &[("Page", "0"), ("PageSize", "1")]).await.expect("the addresses probe");
+    settled_count(&fake).await;
+    let contacts_before = fake.requests("GET", "/contacts/v4/contacts").await.len();
+    let emails_before = fake.requests("GET", "/contacts/v4/contacts/emails").await.len();
+    let _again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    settled_count(&fake).await;
+    let contacts_after = fake.requests("GET", "/contacts/v4/contacts").await.len();
+    let emails_after = fake.requests("GET", "/contacts/v4/contacts/emails").await.len();
+    let again = (contacts_after - contacts_before) + (emails_after - emails_before);
+    within("a large list synced", &CONTACTS_SYNCED, contacts + emails, again);
+    assert_eq!((contacts_before, emails_before), (4, 4), "the two probes");
+    assert_eq!((contacts_after, emails_after), (contacts_before, emails_before), "opening again asked for neither list");
+}
+
+/// A contact changed elsewhere is fetched once by the SDK's event loop. The window's read after its ring asks
+/// Proton nothing beyond that poll.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_changed_elsewhere_keeps_to_its_budget() {
+    use crate::common::{mock_event, quiet_event};
+    let fake = crate::contacts::many_contacts(1).await;
+    let (core, account) = fake.sign_in().await;
+    core.set_poll_interval(Duration::from_secs(3600));
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    let id = account.contacts().await.expect("the contacts")[0].id;
+    let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Contacts": [{ "ID": "c-0000", "Action": 2 }] });
+    mock_event(fake.server(), "contacts", "0", event).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    account.catch_up(WAIT).await.expect("caught up");
+    tokio::time::timeout(WAIT, watch.next()).await.expect("the store rang");
+    let first = fake.requests("GET", "/contacts/v4/contacts/c-0000").await.len();
+
+    let before = settled_count(&fake).await;
+    let rows = account.contacts().await.expect("the contacts");
+    let groups = account.contact_groups().await.expect("the groups");
+    account.can_edit_contact_groups().await.expect("the plan");
+    for group in &groups {
+        account.contact_group_members(&group.id).await.expect("the members");
+    }
+    account.contact(id).await.expect("the changed card");
+    account.contact_addresses(id).await.expect("the addresses");
+    for row in &rows {
+        account.stored_contact_picture(row.id).await;
+    }
+    let again = settled_count(&fake).await - before;
+    within("a contact changed elsewhere", &A_CONTACT_CHANGED_ELSEWHERE, first, again);
+    assert_eq!(first, 1, "the event loop fetched the contact once");
 }
 
 /// Each calendar's mini month around today read, so the store holds both calendars and follows their logs.

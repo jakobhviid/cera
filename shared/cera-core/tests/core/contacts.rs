@@ -33,6 +33,41 @@ pub(crate) async fn two_contacts() -> FakeProton {
     FakeProton::with(params).await
 }
 
+/// An account with two contacts, one contact group and a paid Mail plan, for the group budget tests.
+pub(crate) async fn grouped_contacts() -> FakeProton {
+    use mail_core_api::services::proton::{Label, LabelId, LabelType};
+    let mut params = message_body_test_params();
+    params.labels.insert(
+        LabelType::ContactGroup,
+        vec![Label {
+            id: LabelId::from("g-friends"),
+            name: "Friends".to_owned(),
+            color: "#8080FF".to_owned(),
+            label_type: LabelType::ContactGroup,
+            ..Label::test_default()
+        }],
+    );
+    let contact = |id: &str, name: &str| {
+        json!({ "ID": id, "Name": name, "UID": format!("proton-web-{id}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] })
+    };
+    let email = |id: &str, contact: &str, address: &str, labels: &[&str]| {
+        json!({
+            "ID": id, "ContactID": contact, "Email": address, "CanonicalEmail": address, "Name": "", "Type": [],
+            "Defaults": 1, "IsProton": 0, "LabelIDs": labels, "LastUsedTime": 0, "Order": 1,
+        })
+    };
+    params.contacts = serde_json::from_value(json!([contact("c-bob", "Bob"), contact("c-alice", "Alice")])).expect("contacts");
+    params.emails = serde_json::from_value(json!([
+        email("e-bob", "c-bob", "bob@example.com", &["g-friends"]),
+        email("e-alice", "c-alice", "alice@example.com", &[]),
+    ]))
+    .expect("emails");
+    let mut user = params.user_info.clone().expect("a user");
+    user.subscribed = 1;
+    params.user_info = Some(user);
+    FakeProton::with(params).await
+}
+
 /// The list comes from the store, by name whatever its case, with each contact's addresses.
 #[tokio::test(flavor = "multi_thread")]
 async fn contacts_are_listed_by_name() {
@@ -460,6 +495,68 @@ pub(crate) async fn many_contacts(count: usize) -> FakeProton {
             .mount(fake.server())
             .await;
     }
+    fake
+}
+
+/// An account with 2,500 contacts and 3,000 addresses, served in pages of 1,000. The unpaged mocks made by
+/// `FakeProton::with` are satisfied by the test's one-item probes; the sync itself uses these paged mocks.
+pub(crate) async fn large_contacts() -> FakeProton {
+    let mut params = message_body_test_params();
+    let id = |n: usize| format!("c-{n:04}");
+    let contacts: Vec<Value> = (0..2500)
+        .map(|n| json!({ "ID": id(n), "Name": format!("Person {n}"), "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }))
+        .collect();
+    let emails: Vec<Value> = (0..3000)
+        .map(|n| {
+            let address = format!("person{n}@example.com");
+            json!({
+                "ID": format!("e-{n:04}"), "ContactID": id(n % 2500), "Email": address, "CanonicalEmail": address,
+                "Name": format!("Person {}", n % 2500), "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+            })
+        })
+        .collect();
+    params.contacts = serde_json::from_value(Value::Array(contacts.iter().take(1000).cloned().collect())).expect("contacts");
+    params.emails = serde_json::from_value(Value::Array(emails.iter().take(1000).cloned().collect())).expect("emails");
+    let fake = FakeProton::with(params).await;
+
+    let paged_contacts = contacts.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts"))
+        .and(|request: &wiremock::Request| {
+            request.url.query_pairs().any(|(name, value)| name == "PageSize" && value == "1000")
+        })
+        .respond_with(move |request: &wiremock::Request| {
+            let page = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "Page")
+                .and_then(|(_, value)| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            let page_contacts: Vec<Value> = paged_contacts.iter().skip(page * 1000).take(1000).cloned().collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contacts": page_contacts, "Total": paged_contacts.len() }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let paged_emails = emails.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/emails"))
+        .and(|request: &wiremock::Request| {
+            request.url.query_pairs().any(|(name, value)| name == "PageSize" && value == "1000")
+        })
+        .respond_with(move |request: &wiremock::Request| {
+            let page = request
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "Page")
+                .and_then(|(_, value)| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            let page_emails: Vec<Value> = paged_emails.iter().skip(page * 1000).take(1000).cloned().collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "ContactEmails": page_emails, "Total": paged_emails.len() }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
     fake
 }
 
