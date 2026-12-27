@@ -20,6 +20,7 @@ use crate::message_list::{MessageList, Source};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
 use cera_core::finding::{Query, Scope};
 use crate::model::{Model, label, shown_name};
+use crate::place_menus;
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
 use crate::{sign_in, tasks, triage};
@@ -227,6 +228,7 @@ impl MailWindow {
         }
         this.window.add_action(&open_draft);
         this.add_triage();
+        place_menus::add_actions(&this);
         this.add_finding();
         this.add_keys(app);
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
@@ -512,6 +514,7 @@ impl MailWindow {
             shape: saved.shape,
             shaped: !saved.is_default(),
             can_undo: !self.undos.borrow().is_empty(),
+            unread_here: self.selected.borrow().as_ref().map_or(0, |selected| selected.unread as usize),
         };
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
@@ -820,6 +823,31 @@ impl MailWindow {
     /// Each open account's places as last read, in the accounts' order.
     pub fn account_places(&self) -> Vec<Places> {
         self.places.borrow().clone()
+    }
+
+    /// The open account at `index` among the open accounts (a sidebar row's account).
+    pub fn open_account(&self, index: usize) -> Option<Arc<OpenAccount>> {
+        self.opened.borrow().get(index).map(|(_, open)| Arc::clone(open))
+    }
+
+    /// How many accounts are open.
+    pub fn open_account_count(&self) -> usize {
+        self.opened.borrow().len()
+    }
+
+    /// The open account's label, as the sidebar and the lists name it.
+    pub fn account_label(&self, index: usize) -> String {
+        self.opened.borrow().get(index).map(|(account, _)| label(account)).unwrap_or_default()
+    }
+
+    /// The sidebar row whose list is shown (under search results, the one they replaced).
+    pub fn selected(&self) -> Option<Selected> {
+        self.selected.borrow().clone()
+    }
+
+    /// The list shows search results.
+    pub fn searching(&self) -> bool {
+        self.searching.borrow().is_some()
     }
 
     /// The place of `account` among the open accounts.
@@ -1209,7 +1237,8 @@ impl MailWindow {
         }
         self.opened.replace(open);
         let window = self.clone();
-        let sidebar = Sidebar::new(move |selected| window.open_list(selected, true));
+        let menus = window.clone();
+        let sidebar = Sidebar::new(move |selected| window.open_list(selected, true), move |action, row| place_menus::run(&menus, action, row));
         self.set_split(&sidebar, self.signed_out_banner(&model, &closed));
         self.sidebar.replace(Some(sidebar.clone()));
         self.follow_places(sidebar);

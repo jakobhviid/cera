@@ -162,3 +162,56 @@ async fn a_new_place_rings_the_sidebars_watch() {
     tokio::time::timeout(WAIT, watch.next()).await.expect("the watch rings");
     assert!(names(&account.places().await.expect("the places").folders).contains(&"Receipts"));
 }
+
+/// Rename and Colour change one thing of a folder or label and leave the rest as it was: its place among the folders
+/// and its notifications for a folder, its colour for a rename, its name for a colour.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_is_renamed_and_recoloured_keeping_the_rest() {
+    // One label in a colour of Proton's palette, one folder in a colour that is not (as with_places has it).
+    let mut params = with_places();
+    params.labels.get_mut(&ApiLabelType::Label).expect("labels").push(label("l-blue", "Blue", ApiLabelType::Label, "#179FD9", None));
+    let fake = FakeProton::with(params).await;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let both = [("f-clients", "Clients", ApiLabelType::Folder, "#0000aa", Some("f-work")), ("l-blue", "Blue", ApiLabelType::Label, "#179FD9", None)];
+    for (id, name, kind, colour, parent) in both {
+        let kept = std::sync::Arc::clone(&seen);
+        let answered = label(id, name, kind, colour, parent);
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/core/v4/labels/{id}")))
+            .respond_with(move |request: &wiremock::Request| {
+                kept.lock().expect("lock").push(serde_json::from_slice(&request.body).expect("json"));
+                answer(&answered)
+            })
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let places = account.places().await.expect("the places");
+    let clients = places.folders[0].children[0].id;
+    let later = places.labels.iter().find(|place| place.name == "Blue").expect("the blue label").id;
+
+    assert!(account.rename_place(clients, "  ").await.is_err(), "a name is needed");
+    assert!(account.recolour_place(clients, "#123456").await.is_err(), "only Proton's colours");
+    assert!(account.rename_place(999_999, "Nope").await.is_err(), "a place the account lacks");
+    let system = places.system[0].id;
+    assert!(account.rename_place(system, "Nope").await.is_err(), "a system place is not the person's");
+
+    account.rename_place(clients, " Customers ").await.expect("renamed").done(WAIT).await.expect("Proton has it");
+    account.recolour_place(clients, "#179fd9").await.expect("recoloured").done(WAIT).await.expect("Proton has it");
+    account.rename_place(later, "Someday").await.expect("renamed").done(WAIT).await.expect("Proton has it");
+    account.recolour_place(later, "#179fd9").await.expect("recoloured").done(WAIT).await.expect("Proton has it");
+
+    let seen = seen.lock().expect("lock").clone();
+    assert_eq!(seen.len(), 4, "one request each");
+    let field = |at: usize, name: &str| seen[at].get(name).cloned().unwrap_or(serde_json::Value::Null);
+    assert_eq!(field(0, "Name"), "Customers");
+    let nearest = cera_core::places::nearest_colour("#0000aa");
+    assert_eq!(field(0, "Color"), nearest.as_str(), "the rename keeps the colour, or the palette's nearest to it");
+    assert_eq!(field(0, "ParentID"), "f-work", "and the folder inside its parent");
+    assert_eq!(field(1, "Name"), "Clients", "the colour keeps the name");
+    assert_eq!(field(1, "Color"), "#179FD9");
+    assert_eq!(field(1, "ParentID"), "f-work");
+    assert_eq!(field(2, "Name"), "Someday");
+    assert_eq!(field(2, "Color"), "#179FD9", "a colour of the palette is kept as it is");
+    assert_eq!(field(3, "Color"), "#179FD9");
+}

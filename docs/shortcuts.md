@@ -106,16 +106,16 @@ means no key on purpose.
 | Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules; each row says what Return does ("Label As Travel", "Remove Label Travel") | GNOME verified (on the VM, 2026-12-27) |
 | Snooze… | Ctrl+H | ⌃⌘H | new; Proton's snooze; H is Superhuman's; the HIG's Ctrl+H (replace) has no use in a list | unverified |
 | Mark as Read or Unread | Ctrl+U | ⇧⌘U | Geary; Mail (⌘U is underline) | verified |
-| Mark All as Read | Ctrl+Alt+Shift+C | ⌥⇧⌘C | Mail; GNOME the Mac's | unverified |
+| Mark All as Read | Ctrl+Alt+Shift+C | ⌥⇧⌘C | Mail; GNOME the Mac's; undone with Ctrl+Z | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Star or Unstar | Ctrl+D | ⇧⌘L | Geary (the HIG's Ctrl+D bookmark); Mail's Flag | GNOME verified |
 | Move to Spam, Not Spam | Ctrl+J | ⇧⌘J | Geary; Mail | verified |
-| Empty Spam… | Ctrl+Alt+J | ⌥⌘J | Mail's Erase Junk; GNOME the Mac's; asks first | Mac verified |
+| Empty Spam… | Ctrl+Alt+J | ⌥⌘J | Mail's Erase Junk; GNOME the Mac's; asks first (Empty Trash… has no key, its menu item only) | Mac verified; GNOME built (the menu on the VM, 2026-12-27) |
 | Move to Trash | Delete, BackSpace | ⌫, ⌘⌫ | Geary; Finder's ⌘⌫ | GNOME verified |
 | Delete Forever… | Shift+Delete | ⌥⌘⌫ | Geary; Finder's Delete Immediately; asks first | GNOME verified |
 | Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | unverified |
 | Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | unverified |
 | List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
-| New Folder… | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | unverified |
+| New Folder… (New Label… has no key) | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | GNOME built (Go To and the header's button on the VM, 2026-12-27); key unverified |
 
 After Archive, Move, Snooze, Trash or Spam the next message is selected (Settings: next, previous, the list), and
 ⌘Z or Ctrl+Z undoes it, so a run of mail is handled without leaving the keys.

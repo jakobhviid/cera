@@ -505,7 +505,7 @@ pub fn undo(window: &MailWindow) {
 }
 
 /// Listens for Proton's answers to changes, and says so if Proton refused one (the SDK has put the store back).
-fn hear(window: &MailWindow, pending: Vec<Pending>) {
+pub fn hear(window: &MailWindow, pending: Vec<Pending>) {
     if pending.is_empty() {
         return;
     }

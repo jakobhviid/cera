@@ -10,10 +10,10 @@ use mail_action_queue::observers::ActionAwaiter;
 use mail_action_queue::queue::BroadcastMessage;
 use mail_common::actions::Undo;
 use mail_common::actions::conversations as threads;
-use mail_common::actions::messages::{Delete, LabelAs, Move, Read, Unread};
+use mail_common::actions::messages::{Delete, DeleteAllMessagesInLabel, LabelAs, Move, Read, Unread};
 use mail_common::datatypes::{LocalConversationId, LocalMessageId};
 use mail_common::MailUserContext;
-use mail_common::models::{Conversation, Message};
+use mail_common::models::{Conversation, Message, MessageCounter};
 use mail_core_common::datatypes::{LabelType, LocalLabelId};
 use mail_core_common::models::Label;
 use mail_stash::UserDb;
@@ -81,6 +81,15 @@ impl Finished {
             return Ok(message);
         }
     }
+}
+
+/// The unread mail in one place, as the store has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaceUnread {
+    /// Its unread messages ([`crate::mail::MessageRow::id`]).
+    pub messages: Vec<u64>,
+    /// How many conversations those messages belong to.
+    pub conversations: usize,
 }
 
 /// A change made in the store and on its way to Proton.
@@ -303,6 +312,59 @@ impl OpenAccount {
         .map_err(sdk)?;
         let id = output.undo.as_ref().map(Undo::action_id);
         Ok(Pending { finished, id, failed, undo: output.undo })
+    }
+
+    /// The unread mail in the place `place`, from the store: one read, no request to Proton.
+    pub async fn unread_in(&self, place: u64) -> Result<PlaceUnread, MailError> {
+        let tether = self.context().user_stash().connection();
+        let unread = Message::find(
+            format!(
+                "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                 WHERE message_labels.local_label_id = {place} AND messages.deleted = 0 AND messages.unread = 1"
+            ),
+            vec![],
+            &tether,
+        )
+        .await
+        .map_err(sdk)?;
+        let mut conversations: Vec<u64> =
+            unread.iter().filter_map(|message| message.local_conversation_id.map(|id| id.as_u64())).collect();
+        conversations.sort_unstable();
+        conversations.dedup();
+        Ok(PlaceUnread { messages: unread.iter().map(|message| message.id().as_u64()).collect(), conversations: conversations.len() })
+    }
+
+    /// Marks every unread message in the place `place` read, as one change: the SDK sends messages 150 to a request
+    /// where it sends a conversation to each (ARCHITECTURE.md, "Using the SDK"), so a place of many unread
+    /// conversations is a few requests, not as many as there are conversations. Gives what was unread, which
+    /// [`Act::Unread`] sets again for the window's Undo.
+    pub async fn mark_place_read(&self, place: u64) -> Result<(PlaceUnread, Pending), MailError> {
+        let unread = self.unread_in(place).await?;
+        let pending = self.act(Act::Read, &unread.messages).await?;
+        Ok((unread, pending))
+    }
+
+    /// How many messages the store counts in the place `place` (its counter, which Proton's events keep).
+    pub async fn messages_in(&self, place: u64) -> Result<u64, MailError> {
+        let tether = self.context().user_stash().connection();
+        let counter = MessageCounter::load(LocalLabelId::from(place), &tether).await.map_err(sdk)?;
+        Ok(counter.map_or(0, |counter| counter.total))
+    }
+
+    /// Deletes every message in the place `place` for good (Empty Trash, Empty Spam): one request, the SDK's
+    /// `DeleteAllMessagesInLabel`. The store is emptied at once; Proton's answer is waited for through the `Pending`.
+    /// A place already being emptied is left to the first, and the change that comes back is done already.
+    pub async fn empty_place(&self, place: u64) -> Result<Pending, MailError> {
+        let queue = self.context().action_queue();
+        let finished = Finished::new(self.context());
+        let tether = self.context().user_stash().connection();
+        let queued = Message::action_delete_all_in_label(queue, place.into(), &tether)
+            .await
+            .map_err(|error| failed::<DeleteAllMessagesInLabel>(&error))?;
+        Ok(match queued {
+            Some(queued) => Pending::new(finished, queued.id, failed::<DeleteAllMessagesInLabel>),
+            None => Pending::none(finished, failed::<DeleteAllMessagesInLabel>),
+        })
     }
 
     /// Takes a move or a change of labels back: cancelled if Proton has not got it yet, moved back (and unread again,

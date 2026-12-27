@@ -211,8 +211,19 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
   of its label (so "W" once named "Work"), in its tint when it has one.
 - **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all.
-- **Context menus:** Mark All as Read, New Subfolder…, Rename…, Colour, Delete…; Empty Spam… and Empty Trash… on
-  those. New Folder… and New Label… at their section's header.
+- **Context menus** (right click, the Menu key, Shift+F10 on the focused row), by what the row is: a folder has Mark
+  All as Read, New Subfolder…, Rename…, Colour and Delete…; a label the same but for New Subfolder…; Spam and Trash
+  Mark All as Read and Empty Spam… or Empty Trash…; Inbox and the other places Mark All as Read; a merged place
+  (All Accounts) acts in every account. Mark All as Read is dimmed when nothing is unread and is undone by the toast
+  and Ctrl+Z, as triage's marks are. Rename… and New Subfolder… ask for a name in a small dialog that refuses an empty
+  name or one a folder (or label) already has; Colour opens a grid of Proton's twenty colours (a colour off Proton's
+  palette becomes the nearest one when edited); the current colour is marked when the store has it (not for a folder
+  while folder colours are off). Delete…, Empty Spam… and Empty Trash… ask first, with no default button, and say how
+  many messages: a label is taken off its messages, which stay where they are; a folder is deleted with its subfolders
+  and its messages stay in All Mail; Empty is for good. An empty place says so in a toast instead of asking.
+  **New Folder… and New Label…** are a "+" button at their section's header (shown on hover and focus, as the
+  section's toggle is), made for that account; from Go To or Ctrl+Shift+N (a folder) they are made in each account
+  the selection touches (2026-12-27).
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; on Starred it
   is starred; on Archive, Spam or Trash it goes there; on Snoozed or another account's place it is refused, with the
   reason shown while dragging. Folders nest and reorder by drag (at Proton), Favorites reorder by drag (here). A

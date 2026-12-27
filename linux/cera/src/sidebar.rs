@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::places::{Kind, Place, Places, merged};
+use cera_core::places::{Kind, Place, Places, merged, palette};
 use gtk::{gio, glib};
 
 /// What a selected row lists: one place in each of one or more accounts, merged.
@@ -27,7 +27,36 @@ pub struct Selected {
     pub recipients: bool,
     /// What the place is (Spam, Trash, a folder), for what triage offers there.
     pub kind: Option<Kind>,
+    /// The unread count the row shows (a section's heading: its folders' together).
+    pub unread: u64,
+    /// A folder's or label's colour (`#rrggbb`), for the menu's Colour.
+    pub colour: Option<String>,
 }
+
+impl Selected {
+    /// The account whose section heading this is; none for a place.
+    pub fn heading(&self) -> Option<usize> {
+        self.key.strip_prefix("account/").and_then(|account| account.parse().ok())
+    }
+}
+
+/// What a sidebar menu asks of the window, for the row it was opened on (DESIGN.md, "The sidebar", "Context menus").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaceAction {
+    MarkAllRead,
+    NewFolder,
+    NewLabel,
+    NewSubfolder,
+    Rename,
+    /// One of Proton's colours (`places::palette`), as `#RRGGBB`.
+    Colour(String),
+    Delete,
+    /// Empty Spam… or Empty Trash…, by the row's kind.
+    Empty,
+}
+
+/// What the window does with a menu's choice.
+type OnMenu = Rc<dyn Fn(PlaceAction, Selected)>;
 
 /// A row's mark before its name.
 #[derive(Clone, Debug)]
@@ -57,6 +86,8 @@ struct Entry {
     recipients: bool,
     /// What the place is; none for a heading.
     kind: Option<Kind>,
+    /// A folder's or label's colour.
+    colour: Option<String>,
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
@@ -75,11 +106,14 @@ pub struct Sidebar {
     known: Rc<RefCell<HashSet<String>>>,
     /// Building anew: selection changes are the sidebar's own, not the person's.
     building: Rc<Cell<bool>>,
+    menus: Rc<Menus>,
 }
 
 impl Sidebar {
-    /// An empty sidebar; `chosen` is called with each row the person selects.
-    pub fn new(chosen: impl Fn(&Selected) + 'static) -> Self {
+    /// An empty sidebar; `chosen` is called with each row the person selects, `menu` with what a row's context menu
+    /// or a section's New Folder… and New Label… ask.
+    pub fn new(chosen: impl Fn(&Selected) + 'static, menu: impl Fn(PlaceAction, Selected) + 'static) -> Self {
+        let menus = Menus::new(Rc::new(menu));
         let root = gio::ListStore::new::<glib::BoxedAnyObject>();
         let tree = gtk::TreeListModel::new(root.clone(), false, false, |item| {
             let entry = item.downcast_ref::<glib::BoxedAnyObject>()?.borrow::<Entry>().clone();
@@ -93,7 +127,8 @@ impl Sidebar {
             Some(children.upcast())
         });
         let selection = gtk::SingleSelection::builder().model(&tree).autoselect(false).build();
-        let list = gtk::ListView::builder().model(&selection).factory(&factory()).build();
+        let list = gtk::ListView::builder().model(&selection).factory(&factory(&menus)).build();
+        list.insert_action_group("places", Some(&menus.group));
         list.add_css_class("navigation-sidebar");
         list.add_css_class("cera-places");
         list.update_property(&[gtk::accessible::Property::Label("Mailboxes")]);
@@ -117,7 +152,24 @@ impl Sidebar {
             current: Rc::default(),
             known: Rc::default(),
             building: Rc::default(),
+            menus,
         };
+        // The Menu key and Shift+F10 open the menu of the row selected.
+        {
+            let keys = gtk::EventControllerKey::new();
+            let (menus, weak) = (Rc::clone(&this.menus), list.downgrade());
+            let selection = this.selection.clone();
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                let wanted = key == gtk::gdk::Key::Menu
+                    || (key == gtk::gdk::Key::F10 && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK));
+                let Some(shown) = weak.upgrade() else { return glib::Propagation::Proceed };
+                match wanted.then(|| open_selected(&menus, &shown, &selection)) {
+                    Some(true) => glib::Propagation::Stop,
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            list.add_controller(keys);
+        }
         let shared = this.clone();
         this.selection.connect_selected_item_notify(move |selection| {
             if shared.building.get() {
@@ -266,6 +318,8 @@ impl Entry {
             places: self.places,
             recipients: self.recipients,
             kind: self.kind,
+            unread: self.count,
+            colour: self.colour,
         }
     }
 }
@@ -302,6 +356,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         places: vec![(each.account, each.id)],
                         recipients,
                         kind: Some(place.kind),
+                        colour: None,
                         children: Vec::new(),
                         open_at_first: false,
                     })
@@ -318,6 +373,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 places: place.each.iter().map(|each| (each.account, each.id)).collect(),
                 recipients,
                 kind: Some(place.kind),
+                colour: None,
                 children,
                 open_at_first: false,
                 key,
@@ -339,6 +395,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             places: Vec::new(),
             recipients: false,
             kind: None,
+            colour: None,
             children,
             open_at_first: true,
         });
@@ -362,6 +419,7 @@ fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
         places: vec![(account, place.id)],
         recipients: false,
         kind: Some(place.kind),
+        colour: place.color.clone(),
         children: place.children.iter().map(|child| place_entry(account, child, whose)).collect(),
         open_at_first: true,
     }
@@ -408,12 +466,182 @@ fn icon(kind: Kind) -> &'static str {
     }
 }
 
+
+/// One entry of a row's context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    /// Its words, and the `places.` action it does.
+    Act(&'static str, &'static str),
+    /// The submenu of Proton's colours.
+    Colour,
+}
+
+/// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"): a folder's Mark All as Read, New
+/// Subfolder…, Rename…, Colour and Delete…; a label's the same without the subfolder; Spam's and Trash's emptying;
+/// every other place's Mark All as Read; and a section heading's New Folder… and New Label….
+fn sections(target: &Selected) -> Vec<Vec<Item>> {
+    if target.places.is_empty() {
+        return if target.heading().is_some() {
+            vec![vec![Item::Act("New Folder…", "new-folder"), Item::Act("New Label…", "new-label")]]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut sections = vec![vec![Item::Act("Mark All as Read", "mark-all-read")]];
+    match target.kind {
+        Some(Kind::Folder) => {
+            sections.push(vec![Item::Act("New Subfolder…", "new-subfolder"), Item::Act("Rename…", "rename"), Item::Colour]);
+            sections.push(vec![Item::Act("Delete…", "delete")]);
+        }
+        Some(Kind::Label) => {
+            sections.push(vec![Item::Act("Rename…", "rename"), Item::Colour]);
+            sections.push(vec![Item::Act("Delete…", "delete")]);
+        }
+        Some(Kind::Spam) => sections.push(vec![Item::Act("Empty Spam…", "empty")]),
+        Some(Kind::Trash) => sections.push(vec![Item::Act("Empty Trash…", "empty")]),
+        _ => {}
+    }
+    sections
+}
+
+/// The context menus' shared state: the row a menu was last opened on, which its actions act on.
+struct Menus {
+    target: RefCell<Option<Selected>>,
+    on: OnMenu,
+    group: gio::SimpleActionGroup,
+}
+
+impl Menus {
+    fn new(on: OnMenu) -> Rc<Self> {
+        let this = Rc::new(Self { target: RefCell::default(), on, group: gio::SimpleActionGroup::new() });
+        let plain = [
+            ("mark-all-read", PlaceAction::MarkAllRead),
+            ("new-folder", PlaceAction::NewFolder),
+            ("new-label", PlaceAction::NewLabel),
+            ("new-subfolder", PlaceAction::NewSubfolder),
+            ("rename", PlaceAction::Rename),
+            ("delete", PlaceAction::Delete),
+            ("empty", PlaceAction::Empty),
+        ];
+        for (name, action) in plain {
+            let simple = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(&this);
+            simple.connect_activate(move |_, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.fire(action.clone());
+                }
+            });
+            this.group.add_action(&simple);
+        }
+        this
+    }
+
+    fn fire(&self, action: PlaceAction) {
+        let target = self.target.borrow().clone();
+        if let Some(target) = target {
+            (self.on)(action, target);
+        }
+    }
+
+    /// Shows `entry`'s context menu on `parent` (the row, or a heading's button), at `at` in the parent when the
+    /// pointer asked.
+    fn open(self: &Rc<Self>, parent: &gtk::Widget, target: Selected, at: Option<(f64, f64)>) -> bool {
+        let sections = sections(&target);
+        if sections.is_empty() {
+            return false;
+        }
+        if let Some(action) = self.group.lookup_action("mark-all-read").and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(target.unread > 0);
+        }
+        let menu = gio::Menu::new();
+        for items in &sections {
+            let section = gio::Menu::new();
+            for item in items {
+                match item {
+                    Item::Act(label, action) => section.append(Some(label), Some(&format!("places.{action}"))),
+                    Item::Colour => {
+                        let colours = gio::Menu::new();
+                        let custom = gio::MenuItem::new(None, None);
+                        custom.set_attribute_value("custom", Some(&"colours".to_variant()));
+                        colours.append_item(&custom);
+                        section.append_submenu(Some("Colour"), &colours);
+                    }
+                }
+            }
+            menu.append_section(None, &section);
+        }
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        if items_have_colour(&sections) {
+            popover.add_child(&self.swatches(&popover, target.colour.as_deref()), "colours");
+        }
+        self.target.replace(Some(target));
+        popover.set_parent(parent);
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        if let Some((x, y)) = at {
+            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+        true
+    }
+
+    /// Proton's colours as a grid of dots, the folder's or label's own marked; one chosen asks for it and closes the menu.
+    fn swatches(self: &Rc<Self>, popover: &gtk::PopoverMenu, current: Option<&str>) -> gtk::Grid {
+        let grid = gtk::Grid::builder().row_spacing(2).column_spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        for (at, (name, hex)) in palette().into_iter().enumerate() {
+            let own = current.is_some_and(|current| current.eq_ignore_ascii_case(hex));
+            let dot = gtk::Label::new(None);
+            dot.set_markup(&format!(
+                "<span foreground=\"{hex}\" size=\"x-large\">{}</span>",
+                if own { "◉" } else { "●" }
+            ));
+            let button = gtk::Button::builder().child(&dot).tooltip_text(name).css_classes(["flat", "circular"]).build();
+            button.update_property(&[gtk::accessible::Property::Label(&if own { format!("{name}, current") } else { name.to_owned() })]);
+            let (weak, popover, hex) = (Rc::downgrade(self), popover.clone(), hex.to_owned());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(this) = weak.upgrade() {
+                    this.fire(PlaceAction::Colour(hex.clone()));
+                }
+            });
+            grid.attach(&button, (at % 5) as i32, (at / 5) as i32, 1, 1);
+        }
+        grid
+    }
+}
+
+fn items_have_colour(sections: &[Vec<Item>]) -> bool {
+    sections.iter().flatten().any(|item| *item == Item::Colour)
+}
+
+/// The Menu key's: the menu of the row selected, shown over it. False when no row is selected (or it has no menu).
+fn open_selected(menus: &Rc<Menus>, list: &gtk::ListView, selection: &gtk::SingleSelection) -> bool {
+    let Some(entry) = entry_at(selection, selection.selected()) else { return false };
+    let position = selection.selected();
+    let mut child = list.first_child();
+    while let Some(widget) = child {
+        let expander = widget.first_child().and_downcast::<gtk::TreeExpander>();
+        if let Some(expander) = expander
+            && expander.list_row().is_some_and(|row| row.position() == position)
+        {
+            return menus.open(expander.upcast_ref(), entry.selected(), None);
+        }
+        child = widget.next_sibling();
+    }
+    false
+}
+
 /// A row: the expander, the mark, the name and the count. An account's heading is a section's title (no mark, no
 /// leading arrow, not selectable), with a button at its end to close and open the section, shown on hover and focus
 /// and while closed; a closed section shows its folders' unread count.
-fn factory() -> gtk::SignalListItemFactory {
+fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
+    let menus = Rc::clone(menus);
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
+    factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let icon = gtk::Image::new();
         let dot = gtk::Label::builder().width_request(16).build();
@@ -426,14 +654,41 @@ fn factory() -> gtk::SignalListItemFactory {
         toggle.add_css_class("flat");
         toggle.add_css_class("circular");
         toggle.add_css_class("cera-section-toggle");
+        // A section's New Folder… and New Label…, on the heading with its toggle.
+        let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New Folder or Label").valign(gtk::Align::Center).visible(false).build();
+        add.add_css_class("flat");
+        add.add_css_class("circular");
+        add.add_css_class("cera-section-toggle");
+        add.update_property(&[gtk::accessible::Property::Label("New Folder or Label")]);
         let line = gtk::Box::builder().spacing(12).margin_top(3).margin_bottom(3).build();
         line.append(&icon);
         line.append(&dot);
         line.append(&avatar);
         line.append(&name);
         line.append(&count);
+        line.append(&add);
         line.append(&toggle);
         let expander = gtk::TreeExpander::builder().child(&line).indent_for_icon(true).build();
+        {
+            let (expander, menus) = (expander.downgrade(), Rc::clone(&menus));
+            add.connect_clicked(move |add| {
+                let Some(entry) = expander.upgrade().and_then(|expander| expander.list_row()).and_then(|row| entry_of(&row)) else { return };
+                menus.open(add.upcast_ref(), entry.selected(), None);
+            });
+        }
+        // A right click opens the row's menu where it was made.
+        {
+            let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+            let (weak, menus) = (expander.downgrade(), Rc::clone(&menus));
+            click.connect_pressed(move |click, _, x, y| {
+                let Some(expander) = weak.upgrade() else { return };
+                let Some(entry) = expander.list_row().and_then(|row| entry_of(&row)) else { return };
+                if menus.open(expander.upcast_ref(), entry.selected(), Some((x, y))) {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+            expander.add_controller(click);
+        }
         {
             let expander = expander.downgrade();
             toggle.connect_clicked(move |_| {
@@ -479,7 +734,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let Some(entry) = entry_of(&row) else { return };
         expander.set_list_row(Some(&row));
         let Some(line) = expander.child() else { return };
-        let (Some(icon), Some(dot), Some(avatar), Some(name), _, _) = parts(&line) else { return };
+        let (Some(icon), Some(dot), Some(avatar), Some(name), _, _, _) = parts(&line) else { return };
         icon.set_visible(matches!(entry.mark, Mark::Icon(_)));
         dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
         avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
@@ -515,8 +770,9 @@ fn factory() -> gtk::SignalListItemFactory {
 fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     let Some(entry) = entry_of(row) else { return };
     let Some(line) = expander.child() else { return };
-    let (_, _, _, _, Some(count), Some(toggle)) = parts(&line) else { return };
+    let (_, _, _, _, Some(count), Some(add), Some(toggle)) = parts(&line) else { return };
     let heading = entry.places.is_empty();
+    add.set_visible(heading);
     let open = row.is_expanded();
     let shown = entry.count > 0 && (!heading || !open);
     count.set_label(&entry.count.to_string());
@@ -553,23 +809,33 @@ fn heading_above(row: &gtk::TreeListRow) -> bool {
     false
 }
 
-type Parts =
-    (Option<gtk::Image>, Option<gtk::Label>, Option<adw::Avatar>, Option<gtk::Label>, Option<gtk::Label>, Option<gtk::Button>);
+type Parts = (
+    Option<gtk::Image>,
+    Option<gtk::Label>,
+    Option<adw::Avatar>,
+    Option<gtk::Label>,
+    Option<gtk::Label>,
+    Option<gtk::Button>,
+    Option<gtk::Button>,
+);
 
-/// A row's widgets, found again by their place in its line.
+/// A row's widgets, found again by their place in its line: the mark, dot, avatar, name, count, the heading's add
+/// button and its toggle.
 fn parts(line: &gtk::Widget) -> Parts {
     let icon = line.first_child();
     let dot = icon.as_ref().and_then(gtk::Widget::next_sibling);
     let avatar = dot.as_ref().and_then(gtk::Widget::next_sibling);
     let name = avatar.as_ref().and_then(gtk::Widget::next_sibling);
     let count = name.as_ref().and_then(gtk::Widget::next_sibling);
-    let toggle = count.as_ref().and_then(gtk::Widget::next_sibling);
+    let add = count.as_ref().and_then(gtk::Widget::next_sibling);
+    let toggle = add.as_ref().and_then(gtk::Widget::next_sibling);
     (
         icon.and_downcast(),
         dot.and_downcast(),
         avatar.and_downcast(),
         name.and_downcast(),
         count.and_downcast(),
+        add.and_downcast(),
         toggle.and_downcast(),
     )
 }
@@ -623,6 +889,54 @@ mod tests {
         assert_eq!((all.title.as_str(), all.subtitle.as_deref()), ("Inbox", Some("All Accounts")));
         let receipts = entries[2].children[0].clone().selected();
         assert_eq!((receipts.title.as_str(), receipts.subtitle.as_deref()), ("Receipts", Some("Jane")));
+    }
+
+    fn labelled(target: &Selected) -> Vec<Vec<&'static str>> {
+        sections(target)
+            .into_iter()
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|item| match item {
+                        Item::Act(label, _) => label,
+                        Item::Colour => "Colour",
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// DESIGN.md, "The sidebar", "Context menus": each kind of row has its own.
+    #[test]
+    fn every_row_has_the_context_menu_its_kind_has() {
+        let accounts = [("Jane".into(), places(1)), ("John".into(), places(100))];
+        let tree = entries(&accounts);
+        let inbox = tree[0].clone().selected();
+        assert_eq!(inbox.places.len(), 2, "a merged place holds every account's");
+        assert_eq!(labelled(&inbox), [["Mark All as Read"]], "the merged Inbox reads every account's");
+        assert_eq!(labelled(&tree[0].children[1].clone().selected()), [["Mark All as Read"]]);
+        let heading = tree[2].clone().selected();
+        assert_eq!(heading.heading(), Some(0));
+        assert_eq!(labelled(&heading), [["New Folder…", "New Label…"]], "a section's header makes places");
+        let receipts = tree[2].children[0].clone().selected();
+        assert_eq!(
+            labelled(&receipts),
+            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Colour"], vec!["Delete…"]]
+        );
+        assert_eq!(receipts.unread, 1);
+        let travel = tree[2].children[1].clone().selected();
+        assert_eq!(labelled(&travel), [vec!["Mark All as Read"], vec!["Rename…", "Colour"], vec!["Delete…"]], "no subfolder in a label");
+        assert_eq!(travel.colour.as_deref(), Some("#179fd9"));
+        assert_eq!(travel.heading(), None);
+
+        let mut with = places(1);
+        with.system.push(place(50, Kind::Spam, "Spam", 0));
+        with.system.push(place(51, Kind::Trash, "Trash", 0));
+        let tree = entries(&[("Jane".into(), with)]);
+        let named = |name: &str| tree.iter().find(|entry| entry.name == name).expect(name).clone().selected();
+        assert_eq!(labelled(&named("Spam")), [vec!["Mark All as Read"], vec!["Empty Spam…"]]);
+        assert_eq!(labelled(&named("Trash")), [vec!["Mark All as Read"], vec!["Empty Trash…"]]);
+        assert_eq!(labelled(&named("Sent")), [["Mark All as Read"]]);
     }
 
     /// Proton's "All Sent" (its "show moved" setting) is Sent in Cera's sidebar; a closed section counts its folders'

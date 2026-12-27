@@ -599,8 +599,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   selection falling back to the Inbox. Fixed on the way: a store observer dropped by an async block's partial
   capture (the views stopped following the store), a list loading above its rows opening part-way down.
 - Left of step 1: Favorites with Ctrl+1 to Ctrl+9 (a view kept on this computer, with the sections' open state
-  remembered across runs); the sidebar's context menus (Mark All as Read, New Subfolder…, Rename…, Colour, Delete…,
-  Empty Spam… and Empty Trash…); the Categories switcher above the Inbox; folders' open state from Proton's
+  remembered across runs); the Categories switcher above the Inbox; folders' open state from Proton's
   (`Sidebar::expand_folder`); Snoozed and Scheduled show only when Proton lists them (it leaves them out empty).
 - Step 2 built the same day: a row opens its conversation beside the list (`linux/cera/src/conversation.rs`), oldest
   first, each message a card that opens and folds (the last and the unread open, the view at the first unread),
@@ -648,7 +647,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   stands. The core gained `OpenAccount::system_place` and `kind_of` (tested on the fake Proton). Checked on the VM:
   each command, its undo, the next selection, several selected, the confirmation, the pane emptied when the list is.
 - Left of step 3: Snooze; Escape to clear
-  a selection; context menus on rows; Mark All as Read, Empty Spam… and Empty Trash…; Block Sender and Report
+  a selection; Block Sender and Report
   Phishing; opening a message marks it read with no Undo (as Proton's apps); the Mac.
 - Decided with the maintainer the same day and built: a conversation shows its newest message at the top; links open in the browser at once, asking only with a
   reason, which the dialog states (`cera_core::links`, unit-tested; a misleading link's warning tested through

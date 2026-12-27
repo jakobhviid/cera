@@ -29,7 +29,7 @@ usage:
   cera-dev make-label <account> <name> <colour>
                                 make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
   cera-dev delete-place <account> <id>
-                                delete a folder or label; its messages stay in their other places
+                                delete a folder or label; its messages stay in All Mail
   cera-dev find <account> <words> [proton]
                                 what the search field suggests: the search, tokens, mail on this computer, and
                                 with proton the one page a pause in typing asks Proton for

@@ -15,6 +15,7 @@ mod message_list;
 mod model;
 mod pickers;
 mod pictures;
+mod place_menus;
 mod preferences;
 mod search_field;
 mod sending;

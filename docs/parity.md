@@ -125,8 +125,8 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |
 | Sent, Drafts and Scheduled name the recipients | Built | Not built | not yet (M3) |
 | Favorites in the sidebar, first nine on keys | Designed | Designed | |
-| Folder and label management: new, subfolder, rename, colour, delete | Partly | Designed | not yet: a new folder or label from Move to…'s and Label As…'s last row built on GNOME (made in each account the selection touches); the sidebar's New Subfolder…, Rename…, Colour and Delete… later |
-| Empty Spam, Empty Trash, Mark All as Read | Designed | Designed | |
+| Folder and label management: new, subfolder, rename, colour, delete | Built | Designed | not yet: the Mac. On GNOME: New Folder… and New Label… at the section headers, in Go To and from Move to…'s and Label As…'s last row; New Subfolder…, Rename…, Colour and Delete… in the sidebar's row menu |
+| Empty Spam, Empty Trash, Mark All as Read | Built | Designed | not yet: the Mac. On GNOME in the sidebar's row menu and Go To; Mark All as Read is one request to Proton and is undone |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
 | Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
@@ -142,7 +142,7 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | Swipes on rows | N/A | Designed | on purpose: GTK lists have no swipe-action pattern; Mail's trackpad swipes on the Mac |
 | Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
-| Row context menu, grouped by meaning | Partly | Designed | built for rows; the sidebar's and a calendar row's later |
+| Row context menu, grouped by meaning | Partly | Designed | built for rows and the Mail sidebar's rows; a calendar row's later |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3); on GNOME followed by the lists and changed in Preferences, Mail, Reading, the lists following at once |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Reply (a split button with Reply All, Forward and Forward as Attachment), Archive, Trash, Move to…, Label As… and the menu (Reply, Reply All, Forward, Forward as Attachment, Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Delete Forever… in Trash and Spam) built on GNOME; Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |

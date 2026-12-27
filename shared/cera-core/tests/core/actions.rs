@@ -9,6 +9,7 @@ use cera_core::mail::MailError;
 use cera_core::places::Kind;
 use cera_core::problem::Problem;
 use crate::common::FakeProton;
+use crate::views::{inbox_message, inbox_with};
 use mail_api::services::proton::common::ConversationId;
 use mail_api::services::proton::response_data::{
     Conversation, ConversationCount, ConversationLabel, MessageCount, MessageMetadata,
@@ -174,4 +175,86 @@ async fn a_move_is_taken_back() {
     // marks it unread again.)
     asked(&fake, "/mail/v4/messages/unlabel", 1).await;
     asked(&fake, "/mail/v4/messages/label", 2).await;
+}
+
+/// Three unread messages in the inbox, each in a thread of its own, and one already read.
+async fn several_unread() -> (FakeProton, Vec<MessageMetadata>) {
+    let messages: Vec<MessageMetadata> = [("m-3", false), ("m-2", true), ("m-1", true), ("m-0", true)]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, unread))| inbox_message(id, id, 1_700_000_400 - at as u64 * 100, unread))
+        .collect();
+    (inbox_with(messages.clone()).await, messages)
+}
+
+/// Mark All as Read reads every unread message in a place with one request to Proton, however many there are (the SDK
+/// reads a conversation to a request, a message 150 to one), and Undo marks the same ones unread again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_place_is_read_in_one_request_and_unread_again() {
+    let (fake, messages) = several_unread().await;
+    let unread: Vec<_> = messages.iter().filter(|message| message.unread).map(|message| message.id.clone()).collect();
+    fake.proton.mock_put_messages_read(unread.clone(), vec![]).await;
+    fake.proton.mock_put_messages_unread(unread.clone(), vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let inbox = place_id(&account, Kind::Inbox).await;
+
+    let found = account.unread_in(inbox).await.expect("the store");
+    assert_eq!((found.messages.len(), found.conversations), (3, 3));
+    assert_eq!(account.messages_in(inbox).await.expect("the counter"), 4, "the counter has all of them");
+    let before = fake.server().received_requests().await.expect("recorded").len();
+
+    let (read, pending) = account.mark_place_read(inbox).await.expect("read");
+    assert_eq!(read, found);
+    assert_eq!(place_count(&account, Kind::Inbox).await, 0, "the store has it before Proton answers");
+    pending.done(WAIT).await.expect("Proton has it");
+    assert_eq!(fake.requests("PUT", "/mail/v4/messages/read").await.len(), 1, "three messages, one request");
+    assert_eq!(fake.requests("PUT", "/mail/v4/conversations/read").await.len(), 0, "no request to a conversation");
+    // The SDK's own prefetch of the newest unread message's body may run meanwhile; nothing else is written.
+    let after: Vec<String> = fake.server().received_requests().await.expect("recorded")[before..]
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert_eq!(after, ["PUT /api/mail/v4/messages/read"], "nothing else asked");
+    assert_eq!(account.unread_in(inbox).await.expect("the store"), Default::default(), "nothing left to read");
+
+    // Nothing unread: nothing asked, and the change is done at once.
+    let (none, pending) = account.mark_place_read(inbox).await.expect("nothing to read");
+    assert!(none.messages.is_empty());
+    pending.done(WAIT).await.expect("done");
+    assert_eq!(fake.requests("PUT", "/mail/v4/messages/read").await.len(), 1);
+
+    account.act(Act::Unread, &read.messages).await.expect("unread").done(WAIT).await.expect("Proton has it");
+    assert_eq!(place_count(&account, Kind::Inbox).await, 3, "Undo marks the same three unread");
+    assert_eq!(fake.requests("PUT", "/mail/v4/messages/unread").await.len(), 1);
+}
+
+/// Empty Trash is one request, however much is in it, and the store is empty before Proton answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_is_emptied_with_one_request() {
+    let params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::trash(), total: 2, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    let messages: Vec<MessageMetadata> = [("t-1", 1_700_000_200), ("t-0", 1_700_000_100)]
+        .into_iter()
+        .map(|(id, time)| {
+            let mut message = inbox_message(id, id, time, false);
+            message.label_ids = vec![LabelId::trash(), LabelId::all_mail()];
+            message
+        })
+        .collect();
+    fake.proton.mock_get_messages().given_label_id(&LabelId::trash()).respond_with(messages).await;
+    fake.proton.mock_empty_label(LabelId::trash()).await;
+    let (_core, account) = fake.sign_in().await;
+    let trash = place_id(&account, Kind::Trash).await;
+    assert_eq!(account.messages(trash, 10, WAIT).await.expect("the trash").len(), 2);
+    assert_eq!(account.messages_in(trash).await.expect("the counter"), 2);
+
+    let pending = account.empty_place(trash).await.expect("emptied");
+    assert_eq!(account.messages_in(trash).await.expect("the counter"), 0, "the store is empty at once");
+    pending.done(WAIT).await.expect("Proton has it");
+    assert_eq!(fake.requests("DELETE", "/mail/v4/messages/empty").await.len(), 1);
 }

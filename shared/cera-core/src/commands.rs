@@ -38,6 +38,8 @@ pub struct Context {
     pub shaped: bool,
     /// Something can be undone.
     pub can_undo: bool,
+    /// How many unread messages the place listed holds, as its sidebar row counts them.
+    pub unread_here: usize,
 }
 
 impl Context {
@@ -401,6 +403,38 @@ pub const COMMANDS: &[Definition] = &[
         })
     },
     Definition {
+        aliases: "read all, seen all, clear unread",
+        linux: &["<Control><Alt><Shift>c"],
+        mac: Some("⌥⇧⌘C"),
+        places: &[ContextMenu, Key],
+        ..command("mark-all-read", "Mark All as Read", |context| listing(context) && context.place.is_some() && context.unread_here > 0)
+    },
+    Definition {
+        aliases: "erase junk, clear spam",
+        linux: &["<Control><Alt>j"],
+        mac: Some("⌥⌘J"),
+        destructive: true,
+        places: &[ContextMenu, Key],
+        ..command("empty-spam", "Empty Spam…", |context| listing(context) && in_place(context, &[PlaceKind::Spam]))
+    },
+    Definition {
+        aliases: "empty bin, clear trash",
+        destructive: true,
+        places: &[ContextMenu],
+        ..command("empty-trash", "Empty Trash…", |context| listing(context) && in_place(context, &[PlaceKind::Trash]))
+    },
+    Definition {
+        aliases: "make folder, create folder",
+        linux: &["<Control><Shift>n"],
+        places: &[ContextMenu, Key],
+        ..command("new-folder", "New Folder…", always)
+    },
+    Definition {
+        aliases: "make label, create label",
+        places: &[ContextMenu],
+        ..command("new-label", "New Label…", always)
+    },
+    Definition {
         aliases: "compose, write, email",
         linux: &["<Control>n"],
         mac: Some("⌘N"),
@@ -537,7 +571,7 @@ mod tests {
         let contexts = [
             Context { can_undo: true, shaped: true, shape: Shape { sort: Sort::Size, ..Shape::default() }, ..inbox(3, 3, 0) },
             Context { can_undo: true, ..inbox(3, 0, 3) },
-            Context { place: Some(PlaceKind::Spam), ..inbox(3, 3, 3) },
+            Context { place: Some(PlaceKind::Spam), unread_here: 5, ..inbox(3, 3, 3) },
             Context { place: Some(PlaceKind::Trash), ..inbox(1, 0, 0) },
         ];
         for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
@@ -556,6 +590,30 @@ mod tests {
         assert!(registry(Platform::Linux).check(&[]).is_empty(), "{:?}", registry(Platform::Linux).check(&[]));
         assert_eq!(definition("archive").expect("archive").key(Platform::Mac).as_deref(), Some("⌃⌘A"));
         assert!(definition("delete-forever").expect("delete").destructive);
+    }
+
+    /// The place's commands (the sidebar's context menus): Mark All as Read where something is unread, Empty Spam… and
+    /// Empty Trash… in their own place and asking first, New Folder… and New Label… anywhere; none over search results.
+    #[test]
+    fn the_places_commands_apply_where_the_place_says() {
+        let here = |place: PlaceKind, unread_here: usize| Context { place: Some(place), unread_here, ..Context::default() };
+        let has = |context: &Context, title: &str| titles(context).contains(&title.to_owned());
+        assert!(has(&here(PlaceKind::Inbox, 2), "Mark All as Read"));
+        assert!(!has(&here(PlaceKind::Inbox, 0), "Mark All as Read"), "nothing unread, nothing to read");
+        assert!(!has(&Context { searching: true, ..here(PlaceKind::Inbox, 2) }, "Mark All as Read"), "not over search results");
+        assert!(has(&here(PlaceKind::Spam, 0), "Empty Spam…") && !has(&here(PlaceKind::Trash, 0), "Empty Spam…"));
+        assert!(has(&here(PlaceKind::Trash, 0), "Empty Trash…") && !has(&here(PlaceKind::Inbox, 0), "Empty Trash…"));
+        for title in ["New Folder…", "New Label…"] {
+            assert!(has(&Context::default(), title) && has(&here(PlaceKind::Label, 0), title), "{title}");
+            assert!(row(&shown(&Context::default()), title).is_some_and(|row| !row.opens), "{title} asks in a window, no list");
+        }
+        for name in ["empty-spam", "empty-trash"] {
+            assert!(definition(name).expect(name).destructive, "{name} asks first");
+        }
+        let keys = |name: &str| definition(name).expect(name).linux.first().copied();
+        assert_eq!(keys("mark-all-read"), Some("<Control><Alt><Shift>c"));
+        assert_eq!(keys("empty-spam"), Some("<Control><Alt>j"));
+        assert_eq!(keys("new-folder"), Some("<Control><Shift>n"));
     }
 
     #[test]

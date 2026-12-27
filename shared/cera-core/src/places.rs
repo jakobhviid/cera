@@ -8,7 +8,7 @@ use mail_common::Sidebar;
 use mail_common::models::ConversationCounter;
 use mail_common::actions::labels::{Create, Delete, Update};
 use mail_core_common::datatypes::{LabelType, LocalLabelId, WellKnownLabelColor};
-use mail_core_common::models::Label;
+use mail_core_common::models::{Label, ModelExtension as _};
 use mail_stash::orm::Model as _;
 use mail_common::datatypes::LabelDescription;
 use mail_common::datatypes::labels::custom_folder::CustomFolder;
@@ -237,6 +237,23 @@ pub fn merged(accounts: &[&Places]) -> Vec<Merged> {
         .collect()
 }
 
+/// Why `name` cannot be the name of a folder or label (`kind` Folder or Label) of the account with `places`, or none
+/// if it can: Proton's names are unique within a kind, however the folders nest, and a name needs a letter.
+/// `except` is the place being renamed, whose own name is no clash.
+pub fn name_problem(places: &Places, kind: Kind, name: &str, except: Option<u64>) -> Option<&'static str> {
+    fn taken(list: &[Place], name: &str, except: Option<u64>) -> bool {
+        list.iter().any(|place| {
+            (Some(place.id) != except && place.name.trim().to_lowercase() == name) || taken(&place.children, name, except)
+        })
+    }
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return Some("A name is needed");
+    }
+    let list = if kind == Kind::Label { &places.labels } else { &places.folders };
+    taken(list, &name, except).then_some(if kind == Kind::Label { "A label of this name exists" } else { "A folder of this name exists" })
+}
+
 /// The colours Proton lets folders and labels have, as (name, `#rrggbb`), in Proton's order.
 pub fn palette() -> Vec<(&'static str, &'static str)> {
     use WellKnownLabelColor::*;
@@ -249,9 +266,35 @@ pub fn palette() -> Vec<(&'static str, &'static str)> {
     .collect()
 }
 
+/// The palette's colour (`#RRGGBB`) nearest `hex` by distance in RGB: `hex` itself when the palette has it.
+pub fn nearest_colour(hex: &str) -> String {
+    fn rgb(hex: &str) -> Option<[i32; 3]> {
+        let hex = hex.strip_prefix('#')?;
+        let value = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?;
+        Some([(value >> 16) as i32 & 255, (value >> 8) as i32 & 255, value as i32 & 255])
+    }
+    let held = hex.to_uppercase();
+    let colours = palette();
+    if colours.iter().any(|(_, known)| known.eq_ignore_ascii_case(&held)) {
+        return held;
+    }
+    let Some(want) = rgb(&held) else { return colours[0].1.to_owned() };
+    let distance = |known: &str| rgb(known).map_or(i32::MAX, |have| (0..3).map(|at| (have[at] - want[at]).pow(2)).sum());
+    colours.iter().min_by_key(|(_, known)| distance(known)).map_or_else(|| colours[0].1.to_owned(), |(_, known)| (*known).to_owned())
+}
+
 fn colour(hex: &str) -> Result<WellKnownLabelColor, MailError> {
     WellKnownLabelColor::from_hex_code(&hex.to_uppercase())
         .ok_or_else(|| MailError::Sdk(format!("{hex} is not one of Proton's colours (places::palette)")))
+}
+
+/// A folder or label as an edit starts from it.
+struct Editable {
+    kind: LabelType,
+    name: String,
+    colour: String,
+    parent: Option<u64>,
+    notify: bool,
 }
 
 /// A place made in the store and on its way to Proton.
@@ -340,6 +383,60 @@ impl OpenAccount {
         self.queue_place(Update::new_custom_label(id.into(), name.to_owned(), colour(colour_hex)?)).await
     }
 
+    /// Renames the folder or label `id`, keeping its colour, its place among the folders and its notifications.
+    pub async fn rename_place(&self, id: u64, name: &str) -> Result<Pending, MailError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(MailError::Sdk("a place needs a name".into()));
+        }
+        let current = self.editable(id).await?;
+        self.edit_place(id, current.kind, name, &current.colour, current.parent, current.notify).await
+    }
+
+    /// Gives the folder or label `id` one of Proton's colours ([`palette`]), keeping the rest as it is.
+    pub async fn recolour_place(&self, id: u64, colour_hex: &str) -> Result<Pending, MailError> {
+        let current = self.editable(id).await?;
+        self.edit_place(id, current.kind, &current.name, colour_hex, current.parent, current.notify).await
+    }
+
+    async fn edit_place(
+        &self,
+        id: u64,
+        kind: LabelType,
+        name: &str,
+        colour_hex: &str,
+        parent: Option<u64>,
+        notify: bool,
+    ) -> Result<Pending, MailError> {
+        match kind {
+            LabelType::Folder => self.edit_folder(id, name, colour_hex, parent, notify).await,
+            _ => self.edit_label(id, name, colour_hex).await,
+        }
+    }
+
+    /// What a folder or label is now, from the store, for an edit that changes one thing of it: the SDK's update
+    /// takes every field, so the ones left alone are passed as they are. A colour Proton's palette lacks (an older
+    /// account's, or another client's) becomes the nearest the palette has ([`nearest_colour`]), so the edit is
+    /// still taken, as the SDK's update takes the palette's colours only.
+    async fn editable(&self, id: u64) -> Result<Editable, MailError> {
+        let tether = self.context().user_stash().connection();
+        let label = Label::find_by_id(LocalLabelId::from(id), &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk(format!("the account has no place {id}")))?;
+        if !matches!(label.label_type, LabelType::Folder | LabelType::Label) {
+            return Err(MailError::Sdk("only the person's own folders and labels can be edited".into()));
+        }
+        let colour = nearest_colour(&label.color.to_string());
+        Ok(Editable {
+            kind: label.label_type,
+            name: label.name,
+            colour,
+            parent: label.local_parent_id.map(|parent| parent.as_u64()),
+            notify: label.notify,
+        })
+    }
+
     /// Deletes a folder (and the folders inside it) or a label; the messages in it stay, in their other places.
     pub async fn delete_place(&self, id: u64) -> Result<Pending, MailError> {
         self.queue_place(Delete::new(id.into())).await
@@ -367,6 +464,40 @@ mod tests {
 
     fn places(system: Vec<Place>) -> Places {
         Places { system, folders: Vec::new(), labels: Vec::new() }
+    }
+
+    #[test]
+    fn a_name_is_free_unless_a_place_of_its_kind_has_it() {
+        let place = |id, name: &str, kind, children| Place { id, name: name.into(), kind, color: None, count: 0, children };
+        let places = Places {
+            system: Vec::new(),
+            folders: vec![place(1, "Work", Kind::Folder, vec![place(2, "Clients", Kind::Folder, Vec::new())])],
+            labels: vec![place(3, "Travel", Kind::Label, Vec::new())],
+        };
+        assert_eq!(name_problem(&places, Kind::Folder, "  ", None), Some("A name is needed"));
+        assert!(name_problem(&places, Kind::Folder, " work ", None).is_some(), "case and spaces do not make a new name");
+        assert!(name_problem(&places, Kind::Folder, "CLIENTS", None).is_some(), "nor does nesting");
+        assert!(name_problem(&places, Kind::Folder, "Clients", Some(2)).is_none(), "a place keeps its own name");
+        assert!(name_problem(&places, Kind::Folder, "Travel", None).is_none(), "a label's name is not a folder's");
+        assert!(name_problem(&places, Kind::Label, "travel", None).is_some());
+        assert!(name_problem(&places, Kind::Label, "Work", None).is_none());
+    }
+
+    #[test]
+    fn a_colour_off_the_palette_becomes_the_nearest_one() {
+        let colours = palette();
+        for (_, hex) in &colours {
+            assert_eq!(nearest_colour(hex), *hex, "the palette's own colours stay");
+            assert_eq!(nearest_colour(&hex.to_lowercase()), *hex, "in either case");
+        }
+        // One step off the first of them is still that one.
+        let first = colours[0].1;
+        let last = u32::from_str_radix(&first[1..], 16).expect("hex");
+        let off = format!("#{:06x}", if last == 0 { 1 } else { last - 1 });
+        assert_eq!(nearest_colour(&off), first, "{off} is one step from {first}");
+        assert!(colours.iter().any(|(_, hex)| *hex == nearest_colour("#0000aa")), "any colour finds one");
+        assert_eq!(nearest_colour("blue"), colours[0].1, "not a colour: the first");
+        assert_eq!(nearest_colour(""), colours[0].1);
     }
 
     #[test]
