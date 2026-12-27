@@ -128,6 +128,8 @@ pub struct FakeProton {
     guards: std::sync::Mutex<Vec<Arc<cera_core::guard::Guard>>>,
     /// Set by a test that trips the guard on purpose.
     stops_expected: std::sync::atomic::AtomicBool,
+    /// The keyring every core opened on this fake shares, as one computer's does across runs.
+    keyring: Arc<InMemory>,
 }
 
 impl Drop for FakeProton {
@@ -188,6 +190,7 @@ impl FakeProton {
             folder: tempfile::tempdir().expect("a folder"),
             guards: std::sync::Mutex::default(),
             stops_expected: std::sync::atomic::AtomicBool::new(false),
+            keyring: Arc::default(),
         }
     }
 
@@ -212,7 +215,7 @@ impl FakeProton {
 
     async fn sign_in_at(&self, url: &str) -> (Core, OpenAccount) {
         let paths = Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") };
-        let core = Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("{url}/api")))
+        let core = Core::open(&paths, self.keyring.clone(), Server::Custom(format!("{url}/api")))
             .await
             .expect("the core opens");
         self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
@@ -230,6 +233,19 @@ impl FakeProton {
             assert!(started.elapsed() < Duration::from_secs(10), "the account never finished opening");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        (core, account)
+    }
+
+    /// A run of Cera after the one `core` was: `core` is closed, and a new core opens the same folders with the same
+    /// keyring and the account kept in them, as the app starts again.
+    pub async fn restart(&self, core: Core) -> (Core, OpenAccount) {
+        drop(core);
+        let paths = Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") };
+        let core = Core::open(&paths, self.keyring.clone(), Server::Custom(format!("{}/api", self.server().uri())))
+            .await
+            .expect("the core opens again");
+        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
+        let account = core.open_account(TEST_USER_ID, false).await.expect("the kept account opens");
         (core, account)
     }
 

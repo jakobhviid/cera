@@ -45,6 +45,12 @@ const ACCOUNT_OPENED: Budget = Budget { first: 28, again: 0 };
 const INBOX_LISTED: Budget = Budget { first: 32, again: 2 };
 /// A message opened: its body, once, which the listing's prefetch may have fetched already.
 const MESSAGE_OPENED: Budget = Budget { first: 1, again: 0 };
+/// A body's three inline pictures asked for, as a window asks for each: one request each, the first time. Asked again
+/// in the same run, nothing: the SDK keeps each picture in its attachment cache, a folder of the account's own.
+const PICTURES_SHOWN: Budget = Budget { first: 3, again: 0 };
+/// The same pictures after Cera was closed and started again with the same store: Cera keeps no decrypted file beyond
+/// a run (`cera_core::core`, ARCHITECTURE.md, "Signing in"), so each is fetched once more, and no more than once.
+const PICTURES_SHOWN_AFTER_A_RESTART: Budget = Budget { first: 3, again: 0 };
 /// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
 const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
@@ -819,4 +825,107 @@ async fn changing_contacts_keeps_to_its_budget() {
     within("a contact made", &CONTACT_MADE, made - before, 0);
     within("a contact changed", &CONTACT_CHANGED, changed - made, undone - changed);
     within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
+}
+
+/// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
+/// inbox of a fake whose attachment answers are counted, not expected: the SDK prefetches inline pictures when a body
+/// is opened, so a count is of what is asked, not of what a test knows to expect.
+async fn inbox_with_inline_pictures() -> FakeProton {
+    use mail_api::services::proton::prelude::{
+        AttachmentId, AttachmentMetadata, ContentDisposition, Disposition, MessageAttachment, MessageAttachmentHeaders,
+    };
+    use mail_common::test_utils::attachment::{testdata_attachment_data, testdata_attachment_metadata_complete};
+    let html = "<p>Look:</p><img src=\"cid:one\"><img src=\"cid:two\"><img src=\"cid:three\">";
+    let mut message = crate::bodies::message_with(html);
+    let complete = testdata_attachment_metadata_complete(message.metadata.id.clone(), message.metadata.conversation_id.clone());
+    let ids = [("pic-one", "one"), ("pic-two", "two"), ("pic-three", "three")];
+    message.metadata.num_attachments = 3;
+    message.metadata.attachments_metadata = ids
+        .iter()
+        .map(|(id, name)| AttachmentMetadata {
+            id: AttachmentId::from(*id),
+            size: 61,
+            name: format!("{name}.png"),
+            mime_type: "image/png".into(),
+            disposition: Disposition::Inline,
+        })
+        .collect();
+    message.body.attachments = ids
+        .iter()
+        .map(|(id, name)| MessageAttachment {
+            id: AttachmentId::from(*id),
+            disposition: Disposition::Inline,
+            enc_signature: None,
+            headers: MessageAttachmentHeaders {
+                content_disposition: ContentDisposition::One("inline".into()),
+                content_id: Some(format!("<{name}>")),
+                content_transfer_encoding: None,
+                image_height: None,
+                image_width: None,
+            },
+            key_packets: complete.key_packets.clone(),
+            mime_type: "image/png".into(),
+            name: format!("{name}.png"),
+            signature: None,
+            size: 61,
+        })
+        .collect();
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/mail/v4/attachments/pic-[a-z]+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(testdata_attachment_data()))
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// A window asks for each picture of an opened body by its `cid:`.
+async fn pictures_shown(account: &cera_core::core::OpenAccount, message: u64) {
+    for cid in ["one", "two", "three"] {
+        let picture = account.picture(message, &format!("cid:{cid}")).await.expect("the picture");
+        assert_eq!(picture.data, b"attachment", "{cid}");
+    }
+}
+
+/// How many times Proton was asked for a picture's bytes.
+async fn picture_requests(fake: &FakeProton) -> usize {
+    let mut asked = 0;
+    for id in ["pic-one", "pic-two", "pic-three"] {
+        asked += fake.requests("GET", &format!("/mail/v4/attachments/{id}")).await.len();
+    }
+    asked
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bodys_inline_pictures_are_fetched_once() {
+    let fake = inbox_with_inline_pictures().await;
+    let (core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let id = inbox[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    pictures_shown(&account, id).await;
+    let opened = settled_count(&fake).await;
+    assert_eq!(picture_requests(&fake).await, 3, "each picture once, the SDK's prefetch and the window's ask together");
+    // Opened and asked for again, in this run.
+    account.open(id, Showing::default()).await.expect("opened again");
+    pictures_shown(&account, id).await;
+    let again = settled_count(&fake).await - opened;
+    within("a body's pictures shown", &PICTURES_SHOWN, picture_requests(&fake).await, again);
+    // Each account's files are in its own folder (`third_party/patches/0016`): two accounts' local IDs and file names
+    // are alike, so a folder for all of them let one account's picture stand for another's.
+    let kept = fake.folder().join("cache").join("mail").join(TEST_USER_ID).join("attachments");
+    assert_eq!(std::fs::read_dir(&kept).expect("the account's own folder").count(), 3, "{}", kept.display());
+    assert!(!fake.folder().join("cache").join("mail").join("attachments").exists(), "no folder for every account");
+
+    // The same body after a restart on the same store: the body is stored, so it asks nothing; the decrypted pictures
+    // were cleared with the run, so they are fetched again, once each (the maintainer decides if they should not be).
+    let (_core, account) = fake.restart(core).await;
+    let started = picture_requests(&fake).await;
+    let restarted = settled_count(&fake).await;
+    account.open(id, Showing::default()).await.expect("opened after the restart");
+    pictures_shown(&account, id).await;
+    let after = picture_requests(&fake).await - started;
+    let asked_again = settled_count(&fake).await - restarted;
+    within("a body's pictures shown after a restart", &PICTURES_SHOWN_AFTER_A_RESTART, after, asked_again - after);
+    assert_eq!(asked_again, after, "only the pictures are asked for: the body is in the store");
 }

@@ -952,6 +952,12 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   that says how many events it will load (one request for the count, then about one per hundred events, never
   automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
   person's own looking would, so it needs the maintainer's word.
+- **Inline pictures fetched again at each run** (found 2026-12-27, `docs/design/review-mail-robustness.md`, R13). The
+  cause is Cera's own rule that no decrypted attachment stays on disk beyond a run (ARCHITECTURE.md, "Signing in"), not
+  the SDK: a newsletter's 15 pictures are 15 requests at each start, once only within a run (tested,
+  `tests/core/guard.rs`). To ask nothing after a restart, Cera could keep each picture as Proton sent it, still
+  encrypted to the account's key (a patch to the SDK's fetch, in the account's own folder, bounded by the cache's size),
+  decrypting on each read; or keep the decrypted files, which the rule forbids. Left as it is until the maintainer says.
 - Whether Cera locks itself (drops keys) when the screen locks.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`

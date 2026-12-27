@@ -195,14 +195,23 @@ fn remove_named(folder: &Path, user_id: &str) {
     }
 }
 
-/// Removes the attachments the SDK decrypted to files for opening; the SDK fetches one again when it finds its file
-/// gone (`AttachmentCache::path_from_cache_and_update_metadata`).
+/// Removes the attachments the SDK decrypted to files for opening, each account's (`mail/{user ID}/attachments`,
+/// `third_party/patches/0016`) and the shared folder older builds used (`mail/attachments`); the SDK fetches one again
+/// when it finds its file gone (`AttachmentCache::path_from_cache_and_update_metadata`).
 fn clear_attachments(cache: &Path) {
-    let attachments = cache.join("mail").join("attachments");
-    match std::fs::remove_dir_all(&attachments) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!("{}: {error}", attachments.display()),
+    let mail = cache.join("mail");
+    let mut folders = vec![mail.join("attachments")];
+    for entry in std::fs::read_dir(&mail).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            folders.push(entry.path().join("attachments"));
+        }
+    }
+    for attachments in folders {
+        match std::fs::remove_dir_all(&attachments) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => tracing::warn!("{}: {error}", attachments.display()),
+        }
     }
 }
 

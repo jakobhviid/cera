@@ -332,11 +332,19 @@ impl Attachment {
         filename: &str,
     ) -> Result<(PathBuf, String), MailContextError> {
         // We will write the attachment to
-        // {CACHE_PATH}/attachments/{id}/{name}
+        // {CACHE_PATH}/{user id}/attachments/{id}/{name}
         // The reason for this scheme is twofold:
         // - The clients require that the name of the attachment be the name
         // - Two different attachments might share the same name.
-        let mut path = ctx.mail_context().attachments_cache_path();
+        //
+        // (Cera, patch 0016.) Each account has its own folder: the local ID counts from 1 in each account's own
+        // database, so one folder for every account made two accounts' attachments of the same ID and name one file,
+        // and an account's clean-up deleted by its own records what might be another's. The folder goes with the
+        // account when it is deleted (`MailContext::delete_account` removes `mail_cache_path_for`).
+        let mut path = ctx
+            .mail_context()
+            .mail_cache_path_for(ctx.user_id())
+            .join("attachments");
         path.push(format!("{attachment_id}"));
         tokio::fs::create_dir_all(&path).await?;
         path.push(sanitize_filename(filename));

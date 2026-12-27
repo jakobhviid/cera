@@ -90,6 +90,17 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/core.rs"
+source = "sdk"
+how = "follows"
+# Where the SDK keeps an account's decrypted attachments (patch 0016), which `clear_attachments` removes: the path
+# scheme, the cache record that finds a file gone and fetches it again, and the account's mail cache removed on sign-out.
+paths = [
+    "project/mail/rust/mail/mail-common/src/models/attachment_cache.rs",
+    "project/mail/rust/mail/mail-common/src/context.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/forwarding.rs"
 source = "sdk"
 how = "follows"
