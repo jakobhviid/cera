@@ -28,8 +28,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
-   attachments, Password, Expiration, Attach Public Key and Plain Text and Rich Text are built, below): what is left
-   of each part below that needs no other window (tokens dragged between fields, Forward as Attachment), and the
+   attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text and tokens dragged between fields
+   are built, below): what is left of each part below that needs no other window (Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
 2. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
@@ -462,8 +462,12 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   from the SDK's own checks (`cera_core::recipients`, the mapping unit-tested, the guards tested against the fake:
   ARCHITECTURE.md, "Using the SDK"), Edit, Copy Address and Remove, a pasted list as tokens, Backspace, a draft
   opened with its tokens; Send's tooltip saying when no recipient can be sent to. Left: Show
-  Contact and the person popover (with the Contacts window), tokens dragged between fields, picks learned (with
-  Forget in Privacy), the Mac.
+  Contact and the person popover (with the Contacts window), picks learned (with Forget in Privacy), the Mac.
+- Tokens dragged between fields built 2026-12-27 (DESIGN.md, "The composer"; `docs/design/drag-and-drop.md`, section
+  3): moved to another field of the composer (Ctrl copies), copied to another composer, the field outlined while one
+  hovers, "Name <address>" out of Cera, address text dropped from elsewhere as tokens; the token menu's Move to To,
+  Cc or Bcc. Left: a token dropped at a place among the others (it goes last, as a token typed does); Shift to force
+  a move to another composer (it copies, another container, and Proton holds each draft apart); the Mac.
 - Step 5's sending built 2026-12-27 (DESIGN.md, "The composer", Sending and Schedule Send; `cera_core::sending`,
   `linux/cera/src/sending.rs`): Send and Ctrl+Return close the composer at once, the message through the action queue;
   "Sending…" with Undo (and Ctrl+Z) for Proton's undo-send delay, then "Sent"; offline it waits and says so, and goes

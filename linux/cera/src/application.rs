@@ -148,10 +148,13 @@ button.cera-letter label { font-size: 15px; min-width: 16px; }
 .cera-on { color: @accent_color; }
 .cera-extras { background-color: alpha(@accent_bg_color, 0.08); }
 /* A recipient's token: a quiet pill; selected, the accent; being checked or not checked, dimmed; mail that cannot go
-   to it, the error colour; the lock in the accent colour, a key problem's warning in the warning colour. */
+   to it, the error colour; the lock in the accent colour, a key problem's warning in the warning colour; one being
+   dragged, faint where it was; a field a token would drop in, outlined in the accent. */
 .cera-token { background-color: alpha(currentColor, 0.08); border-radius: 999px; padding: 2px 8px; min-height: 22px; }
 .cera-token:focus, .cera-token.selected { background-color: @accent_bg_color; color: @accent_fg_color; outline: none; }
 .cera-token.waiting { opacity: 0.55; }
+.cera-token.dragged { opacity: 0.4; }
+.cera-recipients:drop(active) { box-shadow: inset 0 0 0 2px @accent_color; border-radius: 6px; }
 .cera-token.invalid { background-color: alpha(@error_color, 0.12); color: @error_color; }
 .cera-token image.lock { color: @accent_color; }
 .cera-token image.warning { color: @warning_color; }

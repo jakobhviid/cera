@@ -392,6 +392,7 @@ impl Composer {
         let cc_row = row("Cc", cc.widget());
         cc_row.set_visible(false);
         let bcc = Recipients::new(Field::Bcc, "Bcc");
+        Recipients::join(&[&to, &cc, &bcc]);
         let bcc_row = row("Bcc", bcc.widget());
         bcc_row.set_visible(false);
         // A field shown needs no button.

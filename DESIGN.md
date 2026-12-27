@@ -468,7 +468,13 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   online); a group shows its worst member's and lists each member's in its tooltip. A click selects a token;
   Backspace at the field's start selects the last, a second removes it, Delete too; Left and Right move between
   tokens; a letter typed goes back to the text. Its menu on a secondary click, the Menu key or Shift+F10: Edit (the
-  token back as text), Copy Address, Remove. Show Contact waits for the Contacts window, and the person popover with
+  token back as text), Copy Address, Move to To, Cc or Bcc (the two other fields, the keys' way to the drag), Remove.
+  A token dragged to another field of the composer moves there, its state kept (with Ctrl held at the drop it is
+  copied, GNOME's copy key); dragged to another composer it is copied, being another container; dropped back on its
+  own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
+  GNOME's accent outline, and the token dragged stays faint where it was; a Cc or Bcc folded away opens when a token
+  is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
+  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). Show Contact waits for the Contacts window, and the person popover with
   it. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
   "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
   first" until one is there, and Send and Schedule Send are offered only then. Not learned yet: picks in the list

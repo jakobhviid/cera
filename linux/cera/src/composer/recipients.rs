@@ -12,7 +12,11 @@
 //!   as text. Leaving the field makes a token of an address typed in it.
 //! - **A token**: a click selects it; Backspace at the field's start selects the last, a second removes it; Delete
 //!   too; Left and Right move between tokens. Its menu (a secondary click, the Menu key or Shift+F10): Edit, Copy
-//!   Address, Remove.
+//!   Address, Move to the composer's other fields, Remove.
+//! - **Dragging** (`docs/design/drag-and-drop.md`, section 3): a token dragged to another field of the same composer
+//!   moves there, with Ctrl it is copied; to another composer it is copied (another container); the field under it
+//!   shows the drop with GNOME's accent outline. Out of Cera it is text, "Name <address>". Address text dropped on a
+//!   field from elsewhere becomes tokens, as a paste does.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -47,6 +51,23 @@ struct Inner {
     changed: RefCell<Vec<Rc<dyn Fn()>>>,
     /// The field's text is being set from here: its change is not the person's.
     setting: Cell<bool>,
+    /// The composer's recipient fields, this one among them (`Recipients::join`): where a token dragged moves, and
+    /// what its menu's Move to offers.
+    family: RefCell<Family>,
+}
+
+type Family = Rc<RefCell<Vec<Weak<Inner>>>>;
+
+/// The token being dragged, while it is: its field and widget, and the text the drag carries, so a drop in another
+/// field (or another composer) knows it for a token and not for text from elsewhere.
+struct Dragged {
+    from: Weak<Inner>,
+    widget: gtk::Box,
+    text: String,
+}
+
+thread_local! {
+    static DRAGGED: RefCell<Option<Dragged>> = const { RefCell::new(None) };
 }
 
 /// A token shown: what it asks for, and how mail to it goes.
@@ -78,6 +99,7 @@ impl Recipients {
             .build();
         entry.update_property(&[gtk::accessible::Property::Label(name)]);
         let root = adw::WrapBox::builder().child_spacing(4).line_spacing(4).hexpand(true).build();
+        root.add_css_class("cera-recipients");
         root.append(&entry);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::Single)
@@ -118,14 +140,24 @@ impl Recipients {
             choices: RefCell::default(),
             changed: RefCell::default(),
             setting: Cell::new(false),
+            family: RefCell::default(),
         });
         let this = Self { inner };
         this.follow();
+        this.take_drops();
         this
     }
 
     pub fn widget(&self) -> &gtk::Widget {
         self.inner.root.upcast_ref()
+    }
+
+    /// Makes `fields` one composer's: a token dragged between them moves, and each token's menu offers the others.
+    pub fn join(fields: &[&Recipients]) {
+        let family: Family = Rc::new(RefCell::new(fields.iter().map(|field| field.weak()).collect()));
+        for field in fields {
+            field.inner.family.replace(Rc::clone(&family));
+        }
     }
 
     /// The field of the composer it is: To, Cc or Bcc.
@@ -558,13 +590,26 @@ impl Recipients {
         click.connect_pressed(move |gesture, _, x, y| {
             let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
             token.grab_focus();
+            // The primary button's press is left to the drag, which needs it too.
             if gesture.current_button() == gdk::BUTTON_SECONDARY {
                 this.menu(&token, Some((x, y)));
+                gesture.set_state(gtk::EventSequenceState::Claimed);
             }
-            gesture.set_state(gtk::EventSequenceState::Claimed);
         });
         widget.add_controller(click);
+        self.drag_token(widget);
         let actions = gio::SimpleActionGroup::new();
+        let move_to = gio::SimpleAction::new("move-to", Some(glib::VariantTy::STRING));
+        let (weak, token) = (self.weak(), widget.downgrade());
+        move_to.connect_activate(move |_, field| {
+            let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
+            let Some(field) = field.and_then(|field| field.get::<String>()) else { return };
+            if let Some(to) = this.relatives().into_iter().find(|other| field_name(other.field()) == field) {
+                this.hand_over(&token, &to, true);
+                to.reveal();
+            }
+        });
+        actions.add_action(&move_to);
         for name in ["edit", "copy", "remove"] {
             let action = gio::SimpleAction::new(name, None);
             let (weak, token) = (self.weak(), widget.downgrade());
@@ -644,6 +689,15 @@ impl Recipients {
         first.append(Some("Edit"), Some("token.edit"));
         first.append(Some(if group { "Copy Addresses" } else { "Copy Address" }), Some("token.copy"));
         model.append_section(None, &first);
+        // Move to the composer's other fields: the keys' way to what a drag does.
+        let moves = gio::Menu::new();
+        for other in self.relatives() {
+            let name = field_name(other.field());
+            let item = gio::MenuItem::new(Some(&format!("Move to {name}")), None);
+            item.set_action_and_target_value(Some("token.move-to"), Some(&name.to_variant()));
+            moves.append_item(&item);
+        }
+        model.append_section(None, &moves);
         let last = gio::Menu::new();
         last.append(Some("Remove"), Some("token.remove"));
         model.append_section(None, &last);
@@ -674,6 +728,133 @@ impl Recipients {
         self.show_choices();
     }
 
+    /// The composer's other recipient fields, in their order.
+    fn relatives(&self) -> Vec<Recipients> {
+        let family = Rc::clone(&self.inner.family.borrow());
+        let family = family.borrow();
+        family.iter().filter_map(Self::from).filter(|other| !Rc::ptr_eq(&other.inner, &self.inner)).collect()
+    }
+
+    /// Whether `other` is a field of the same composer as this one.
+    fn is_relative(&self, other: &Inner) -> bool {
+        self.inner.family.borrow().borrow().iter().any(|field| std::ptr::eq(field.as_ptr(), other))
+    }
+
+    /// Shows the field's row, which may be folded away (Cc and Bcc until asked for).
+    fn reveal(&self) {
+        if let Some(row) = self.inner.root.parent() {
+            row.set_visible(true);
+        }
+    }
+
+    /// Puts the token `token` of this field into `to` as it is, its state kept, unless `to` goes to every address
+    /// of it already; taken out of this field when `moving`.
+    fn hand_over(&self, token: &gtk::Box, to: &Recipients, moving: bool) {
+        let Some(at) = self.index_of(token) else { return };
+        let (wanted, protection, members) = {
+            let tokens = self.inner.tokens.borrow();
+            let shown = &tokens[at];
+            (shown.wanted.clone(), shown.protection.clone(), shown.members.clone())
+        };
+        let held = to.addresses();
+        let new = |email: &str| !held.iter().any(|known| known.eq_ignore_ascii_case(email));
+        let fresh = match &wanted {
+            Wanted::Person(address) => new(&address.email),
+            Wanted::Group { members, .. } => members.iter().any(|member| new(&member.email)),
+        };
+        if fresh {
+            to.insert(wanted, protection, members);
+            to.emit();
+        }
+        if moving {
+            self.remove(token);
+        }
+    }
+
+    /// A token can be dragged: to another field, another composer, or out as text.
+    fn drag_token(&self, widget: &gtk::Box) {
+        let source = gtk::DragSource::builder().actions(gdk::DragAction::MOVE | gdk::DragAction::COPY).build();
+        let (weak, token) = (self.weak(), widget.downgrade());
+        source.connect_prepare(move |_, _, _| {
+            let (this, token) = (Self::from(&weak)?, token.upgrade()?);
+            let at = this.index_of(&token)?;
+            let text = match &this.inner.tokens.borrow()[at].wanted {
+                Wanted::Person(address) => written(address),
+                Wanted::Group { members, .. } => members.iter().map(written).collect::<Vec<_>>().join(", "),
+            };
+            DRAGGED.with(|dragged| dragged.replace(Some(Dragged { from: Rc::downgrade(&this.inner), widget: token, text: text.clone() })));
+            Some(gdk::ContentProvider::for_value(&text.to_value()))
+        });
+        let token = widget.downgrade();
+        source.connect_drag_begin(move |source, _| {
+            let Some(token) = token.upgrade() else { return };
+            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&token))), 0, 0);
+            token.add_css_class("dragged");
+        });
+        let token = widget.downgrade();
+        source.connect_drag_end(move |_, _, _| {
+            if let Some(token) = token.upgrade() {
+                token.remove_css_class("dragged");
+            }
+            DRAGGED.with(|dragged| dragged.take());
+        });
+        widget.add_controller(source);
+    }
+
+    /// The field takes drops: a token from another field (moved, or copied with Ctrl or from another composer), and
+    /// address text from elsewhere, as tokens. Before the text in it, which would take the text as typed.
+    fn take_drops(&self) {
+        let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE | gdk::DragAction::COPY);
+        target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.weak();
+        let decide = move |target: &gtk::DropTarget| -> gdk::DragAction {
+            let Some(this) = Self::from(&weak) else { return gdk::DragAction::empty() };
+            DRAGGED.with(|dragged| match &*dragged.borrow() {
+                // A token dropped back on its own field does nothing, so it shows no drop.
+                Some(dragged) if std::ptr::eq(dragged.from.as_ptr(), Rc::as_ptr(&this.inner)) => gdk::DragAction::empty(),
+                Some(dragged) if this.is_relative_ptr(&dragged.from) && !copying(target) => gdk::DragAction::MOVE,
+                _ => gdk::DragAction::COPY,
+            })
+        };
+        let enter = decide.clone();
+        target.connect_enter(move |target, _, _| enter(target));
+        target.connect_motion(move |target, _, _| decide(target));
+        let weak = self.weak();
+        target.connect_drop(move |target, value, _, _| {
+            let (Some(this), Ok(text)) = (Self::from(&weak), value.get::<String>()) else { return false };
+            let dragged = DRAGGED.with(|dragged| {
+                dragged.borrow().as_ref().filter(|dragged| dragged.text == text).map(|dragged| (dragged.from.clone(), dragged.widget.clone()))
+            });
+            match dragged {
+                Some((from, widget)) => {
+                    let Some(from) = Self::from(&from) else { return false };
+                    if Rc::ptr_eq(&from.inner, &this.inner) {
+                        return false;
+                    }
+                    let moving = this.is_relative(&from.inner) && !copying(target);
+                    from.hand_over(&widget, &this, moving);
+                }
+                None => {
+                    let (found, _) = recipients::addresses(&text);
+                    if found.is_empty() {
+                        return false;
+                    }
+                    for address in found {
+                        this.add(Wanted::Person(address));
+                    }
+                    this.emit();
+                }
+            }
+            this.inner.entry.grab_focus();
+            true
+        });
+        self.inner.root.add_controller(target);
+    }
+
+    fn is_relative_ptr(&self, other: &Weak<Inner>) -> bool {
+        other.upgrade().is_some_and(|other| self.is_relative(&other))
+    }
+
     fn copy(&self, token: &gtk::Box) {
         let Some(at) = self.index_of(token) else { return };
         let text = match &self.inner.tokens.borrow()[at].wanted {
@@ -682,6 +863,28 @@ impl Recipients {
         };
         token.clipboard().set_text(&text);
     }
+}
+
+/// A field's name, as its label and the token menu's Move to say it.
+fn field_name(field: Field) -> &'static str {
+    match field {
+        Field::To => "To",
+        Field::Cc => "Cc",
+        Field::Bcc => "Bcc",
+    }
+}
+
+/// Whether a drop is a copy: Ctrl held (GNOME's copy key, `docs/design/drag-and-drop.md`, rule 2), read from the
+/// drop's own event or else from the keyboard, since the drop may come without its modifiers.
+fn copying(target: &gtk::DropTarget) -> bool {
+    let from_event = target.current_event_state();
+    let from_keyboard = target
+        .widget()
+        .and_then(|widget| widget.display().default_seat())
+        .and_then(|seat| seat.keyboard())
+        .map(|keyboard| keyboard.modifier_state())
+        .unwrap_or_else(gdk::ModifierType::empty);
+    (from_event | from_keyboard).contains(gdk::ModifierType::CONTROL_MASK)
 }
 
 /// An address as one would type it: "Anna Berg <anna@example.com>", or the address alone.

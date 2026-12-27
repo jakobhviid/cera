@@ -160,7 +160,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
 | Select the last token; remove a selected token | Backspace at the field's start; Backspace or Delete | ⌫; ⌫, ⌦ | Mail, Geary, Gmail | GNOME verified (VM, 2026-12-27: Backspace) |
 | Move between tokens | Left, Right | ←, → | Mail | GNOME unverified |
-| A token's menu (Edit, Copy Address, Remove) | Menu, Shift+F10, a secondary click | a secondary click | GNOME HIG's context menu keys | GNOME verified (VM, 2026-12-27: a secondary click) |
+| A token's menu (Edit, Copy Address, Move to To, Cc or Bcc, Remove) | Menu, Shift+F10, a secondary click | a secondary click | GNOME HIG's context menu keys | GNOME verified (VM, 2026-12-27: a secondary click) |
 | Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26) |
 | Leave an inline reply | Escape (after the format bar) | Escape | the focus goes to the conversation, draft kept | GNOME verified (VM, 2026-12-27) |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |

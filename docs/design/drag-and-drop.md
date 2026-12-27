@@ -95,7 +95,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | Files onto the composer, anywhere but the text | Attached as cards | none | Over 25 MB in all or over 100 files (Proton's limits), folders: the reason names the size | Attach Files… ⇧⌘A; Ctrl+O, Ctrl+T |
 | A picture into the text | Inline at the drop point | GNOME Alt: asks Inline or Attach; Mac: drop on the cards to attach | As above | Paste; Attach Files… |
 | Contact, group or address text onto To, Cc, Bcc | A token at the drop point (a group as Proton's group token) | none | A contact with no address: "Anna has no email address" | Typing with completion; Contacts' New Message |
-| A token between To, Cc and Bcc | Moves it | ⌥, Ctrl: copies | | Token menu: Move to To, Cc, Bcc *new* |
+| A token between To, Cc and Bcc | Moves it; to another composer, copies it (another container) | ⌥, Ctrl: copies | Onto its own field: no drop | Token menu: Move to To, Cc, Bcc (built on GNOME, 2026-12-27) |
 | A contact onto the text | Attaches the card's `.vcf` (Mail's) | none | | Contacts' Export…, then attach |
 | An event onto the composer | Its details as text at the drop point (or at the end), its `.ics` attached | none | | Email Event… *new*, in the event's menu |
 | An event onto To, Cc or Bcc | Its invitees as tokens | none | No invitees | Email Attendees… |
@@ -337,7 +337,7 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Message onto another account: refused, a copy once import exists | Designed | Designed | |
 | Cards and events onto another account: copied, never moved | Designed | Designed | |
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
-| Recipient tokens dragged between fields | Designed | Designed | |
+| Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Designed | Designed | |
 | Calendar copy-drag | Designed | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac |

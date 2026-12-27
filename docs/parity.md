@@ -163,7 +163,7 @@ on, what Proton cannot give, what is left out on both), and 70 are the same on b
 | New message in a window of its own | Designed | Designed | |
 | From: every address and alias, grouped by account | Designed | Designed | |
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |
-| Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address and Remove; Show Contact and the person popover with the Contacts window |
+| Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address, Move to the other fields and Remove, tokens dragged between fields (their row below); Show Contact and the person popover with the Contacts window |
 | Schedule Send: Tomorrow at 08:00, Monday at 08:00 (each with its date), Custom… on a paid plan; Edit… on a scheduled message | Built | Designed | not yet: the Mac (M3); on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac. Custom… seen only in code and tests (the lab accounts are free) |
 | Format bar behind "Aa", keys work without it | Designed | Designed | |
 | Password protection for outside recipients | Built | Designed | not yet: the Mac (M3); on purpose: a footer button and popover on GNOME (Password, Repeat, Hint, the 28 days stated), the line above the body and "Password protected" on outside tokens; a toolbar item and sheet on the Mac |
@@ -257,7 +257,7 @@ Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
 | Message onto another account: refused, a copy once import exists | Designed | Designed | |
 | Cards and events onto another account: copied, never moved | Designed | Designed | |
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
-| Recipient tokens dragged between fields | Designed | Designed | |
+| Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); on GNOME a token dragged moves to another field of the composer (Ctrl copies), copies to another composer, goes out as "Name <address>", the field outlined while it hovers; the token menu's Move to To, Cc or Bcc for the keys; address text dropped from elsewhere becomes tokens |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Designed | Designed | |
 | Calendar copy-drag | Designed | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac |
