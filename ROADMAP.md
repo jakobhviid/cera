@@ -928,6 +928,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **Two tests that flake under the machine's load** (seen 2026-12-27 with four agents building at once):
+  `views::a_page_that_brings_nothing_stops_the_asking` counts the SDK's own page retries in a 2 s window (7 against
+  6), and `quickpick`'s `a_keystroke_is_ranked_well_within_a_frame` (8 ms) at a load of about 21. Make the first count
+  only what Cera asks, and give the second a measure that does not depend on the machine's load.
 - **Recurring events at a time daylight saving skips or repeats** (found 2026-12-27 by the recurrence tests, two
   ignored in `cera-calendar`'s `recurrence.rs`): RFC 5545 drops an instance in the spring-forward gap without
   counting it (3.3.10) and takes the first of a repeated local time (3.3.5); Cera moves the first and takes the later
