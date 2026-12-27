@@ -257,3 +257,17 @@ paths = [
     "packages/shared/lib/eventManager/parseTimeoutIntervals.ts",
     "packages/shared/lib/unleash/sharedUnleashClient.ts",
 ]
+
+[[uses]]
+cera = "shared/cera-core/src/settings.rs"
+source = "webclients"
+how = "follows"
+# Each mail setting Preferences change, as the web app's own requests change it: the paths, the values' meanings,
+# the image proxy's two flags taken off in turn, and the answer kept whole.
+paths = [
+    "packages/mail/api/mailSettings.ts",
+    "packages/shared/lib/mail/mailSettings.ts",
+    "packages/mail/store/mailSettings/updateMailSetting.ts",
+    "packages/mail-settings/emailPrivacy/PreventTrackingToggle.tsx",
+    "packages/mail-settings/emailPrivacy/RemoteToggle.tsx",
+]

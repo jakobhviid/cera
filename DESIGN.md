@@ -302,7 +302,8 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 
 Fetching: through Proton's image proxy, never from the person's computer, so no sender learns who read its mail or
 from where; when a row first shows, kept for a month, and its absence kept as well, so a domain is asked about at
-most once a month. Proton's "hide sender images" setting turns off every picture but contact photos. Whether one
+most once a month. Proton's "hide sender images" setting (Show Sender Images in Reading) turns off every picture
+but contact photos, at once, Proton's logos included. Whether one
 knows a domain is answered from the contacts and two small questions to Proton per domain (its earliest message to
 one, and whether one wrote to it), kept on this computer and asked again at most daily while the answer is no. All
 of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself").
@@ -488,7 +489,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   saved to Proton.
 - **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
   shown with a quote bar, never rewritten.
-- **Sending:** the window closes; during Proton's undo-send delay (Proton's setting) Undo takes it back to the
+- **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
 - **Drafts made by replying** save as one types, as a window's do; a reply with nothing written leaves no draft.
@@ -570,7 +571,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   time is a time, and Custom… is marked).
 - **Attach Public Key, built on GNOME (2026-12-27):** in the "…" menu, a check item (GNOME's toggle in a menu: the
   mark is the draft's state), above Delete Draft. A draft begins with the sender's public key attached when the
-  account's Proton setting says so ("Attach public key", Settings at Proton), and without it otherwise; the item puts
+  account's Proton setting says so (Attach Public Key in Composing), and without it otherwise; the item puts
   the key on this draft or takes it off. The key is a file of the message ("publickey - jane@proton.me -
   0x1A2B3C4D.asc"), so it shows as a chip like any file, its × the same as taking the check off, and it is kept with
   the draft and goes with the send as Proton's own apps attach it; before the draft is first saved it says "attached
@@ -582,7 +583,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
   none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
   need a patch to the SDK, a decision for the maintainer). Signing mail to outside recipients follows the account's
-  setting ("Sign external messages") and a contact's own, which the SDK reads at each send; none of Proton's apps,
+  setting ("Sign external messages", Sign Messages to Outside Recipients in Composing) and a contact's own, which the SDK reads at each send; none of Proton's apps,
   the web app included, offers it for one message, so neither does Cera. Both are named in ROADMAP.md.
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
@@ -892,7 +893,18 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
   To, Move to… and Label As… list their rows as on the first run). A change shows at once: the conversation shown
   opens again in its new order or colours, the Reply button takes its new default, and the rest applies the next
-  time it is used. Get Beta Versions is the Mac's alone, with Sparkle: GNOME chooses its channel by what it installs
+  time it is used. **Proton's settings** follow in the same groups, each read from the account's store as the window
+  opens and written to Proton as it changes, Proton's answer kept: Group Messages into Conversations and Show Sender
+  Images (Reading), Undo Send (Off, 5, 10 or 20 seconds), Sign Messages to Outside Recipients and Attach Public Key
+  (Composing), Load Remote Content, Load Embedded Images and Block Email Trackers (Privacy and Security, Messages),
+  and Collect Usage Diagnostics (Privacy and Security, Proton). With one account a row says "Saved in your Proton
+  account, the same on every device"; with two or more it opens to one row per account, named by the account's
+  label, its second line saying each account's value ("On for every account", "On for Work, off for Private"), so
+  none speaks as if there were one account (decided by the coordinator's agent, 2026-12-27, for the maintainer to
+  confirm; Vox Nubis instead keeps one value for all and writes it to every account). Proton refusing a change puts
+  the row back and a toast says why. The Mail window follows at once: the lists in the other mode, the pictures drawn
+  again, the conversation shown loading what it now may. Categories waits for the Inbox's switcher (a switch with
+  nothing to show in Cera yet), Hover Actions for hover actions. Get Beta Versions is the Mac's alone, with Sparkle: GNOME chooses its channel by what it installs
   (`cera@beta` or the stable cask, later a release's Flatpak), as Vox Nubis's does.
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."

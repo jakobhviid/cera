@@ -136,6 +136,10 @@ usage:
   cera-dev contract <account> [record] [writes]
                                 Proton's answers to Cera's own requests against the recorded shapes (lab accounts
                                 only); record writes the shapes anew; writes makes and deletes an event too
+  cera-dev mail-settings <account> [<setting> <value>]
+                                the account's settings at Proton that Preferences show, or change one:
+                                conversations, sender-images, sign-external, attach-public-key, remote-content,
+                                embedded-images, block-trackers, usage-diagnostics (on|off), undo-send (seconds)
   cera-dev diagnostics <account> [on|off]
   cera-dev pace <account>
                                 whether the account lets Proton collect usage diagnostics, or change it
@@ -191,6 +195,11 @@ fn main() -> ExitCode {
         },
         ["reaches", account] => run(reaches(account)),
         ["pace", account] => run(pace(account)),
+        ["mail-settings", account] => run(mail_settings(account, None)),
+        ["mail-settings", account, name, value] => match parse_proton_setting(name, value) {
+            Some(setting) => run(mail_settings(account, Some(setting))),
+            None => fail(format!("not a setting and value: {name} {value}")),
+        },
         ["diagnostics", account] => run(diagnostics(account, None)),
         ["diagnostics", account, "on"] => run(diagnostics(account, Some(true))),
         ["diagnostics", account, "off"] => run(diagnostics(account, Some(false))),
@@ -1366,6 +1375,51 @@ async fn sign_out(which: &str) -> Result<(), String> {
 }
 
 /// The account's "Collect usage diagnostics", changed first when asked.
+/// One of the settings at Proton Preferences show, and its new value, as `mail-settings` takes them.
+fn parse_proton_setting(name: &str, value: &str) -> Option<cera_core::settings::ProtonSetting> {
+    use cera_core::settings::ProtonSetting;
+    let on = match value {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    };
+    Some(match name {
+        "conversations" => ProtonSetting::Conversations(on?),
+        "sender-images" => ProtonSetting::SenderImages(on?),
+        "sign-external" => ProtonSetting::SignExternal(on?),
+        "attach-public-key" => ProtonSetting::AttachPublicKey(on?),
+        "remote-content" => ProtonSetting::RemoteContent(on?),
+        "embedded-images" => ProtonSetting::EmbeddedImages(on?),
+        "block-trackers" => ProtonSetting::BlockTrackers(on?),
+        "usage-diagnostics" => ProtonSetting::UsageDiagnostics(on?),
+        "undo-send" => ProtonSetting::UndoSendSeconds(value.parse().ok()?),
+        _ => return None,
+    })
+}
+
+/// The account's settings at Proton that Preferences show, caught up on Proton's events first; with `change`, that
+/// one changed first, as Preferences change it.
+async fn mail_settings(which: &str, change: Option<cera_core::settings::ProtonSetting>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    if let Some(change) = change {
+        account.set_proton(change).await.map_err(|error| error.to_string())?;
+    }
+    let settings = account.proton_settings().await.map_err(|error| error.to_string())?;
+    let said = |on: bool| if on { "on" } else { "off" };
+    println!("conversations: {}", said(settings.conversations));
+    println!("sender-images: {}", said(settings.sender_images));
+    println!("undo-send: {} seconds", settings.undo_send_seconds);
+    println!("sign-external: {}", said(settings.sign_external));
+    println!("attach-public-key: {}", said(settings.attach_public_key));
+    println!("remote-content: {}", said(settings.remote_content));
+    println!("embedded-images: {}", said(settings.embedded_images));
+    println!("block-trackers: {}", said(settings.block_trackers));
+    println!("usage-diagnostics: {}", said(settings.usage_diagnostics));
+    Ok(())
+}
+
 async fn diagnostics(which: &str, collect: Option<bool>) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;

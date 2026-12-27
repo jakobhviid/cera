@@ -165,6 +165,12 @@ fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
     Some(texture)
 }
 
+/// Forgets the pictures shown, so each is asked of the core again: Show Sender Images changed (Preferences). A look-up
+/// under way keeps its rows waiting.
+pub fn forget() {
+    KEPT.with_borrow_mut(|kept| kept.retain(|_, state| matches!(state, State::Asking(_))));
+}
+
 /// The words for a lookalike's warning.
 pub fn lookalike_words(domain: &str) -> String {
     format!("This looks like {domain}, but is not")

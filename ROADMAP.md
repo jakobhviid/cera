@@ -31,8 +31,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
-2. **Preferences, the rest of its first part** (the window and Cera's own settings built, M2's "Preferences" below):
-   Proton's settings per account, and Go To finding settings by name.
+2. **Preferences, the rest of its first part** (the window, Cera's own settings and Proton's built, M2's
+   "Preferences" below): Go To finding settings by name.
 3. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
    and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
    rule 3).
@@ -222,8 +222,8 @@ attachments are cleared when the core opens and closes.
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
   and `set_usage_diagnostics` (the web app's `PUT core/v4/settings/telemetry`, its answer kept, so the SDK's
   `TelemetryService` and `UserMetricService`, which read the stored setting before each report, follow at once);
-  tested against the fake, and turned off and on again for lab account A with `cera-dev diagnostics`. Left: the
-  switch in Preferences.
+  tested against the fake, and turned off and on again for lab account A with `cera-dev diagnostics`; its switch is
+  in Preferences, Privacy and Security, with the account's other settings at Proton.
 - `cera-calendar`: the store, ranges, recurrence, the layout, creating and editing, reminders, invitations.
   Creating, changing and deleting an event done in the core (2026-12-26): `OpenAccount::create_event`,
   `update_event`, `delete_event` (`cera_core::calendar::edit`), one `PUT calendar/v1/{id}/events/sync` each, the
@@ -668,7 +668,12 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   Archiving or Deleting's choice, unit-tested), each followed where it is used: the conversation's order (the
   inline reply at the foot when oldest first), what is selected after a move, Mark Messages as Read's timing, the
   bodies' dark colours, the Reply button's default, Reply in a New Window, Ask Before Opening Links' Always
-  (`links::asks`, unit-tested), and Forget What Go To Has Learned. Left: the pages waiting for their features
+  (`links::asks`, unit-tested), and Forget What Go To Has Learned. Each account's settings at Proton
+  (`cera_core::settings::ProtonSettings`, `OpenAccount::set_proton`; tested on the fake Proton, each request and its
+  answer kept, nothing asked for a value already so, the trackers' two flags in turn, a refusal leaving the setting,
+  a logo hidden at once), one row per account with two or more, each followed by the Mail window (the lists in the
+  other mode, the pictures drawn again, the conversation shown loading what it now may); `cera-dev mail-settings`
+  reads and changes them. Left: Categories, with the Inbox's switcher; the pages waiting for their features
   (General with the tray, Notifications, Calendar, Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.

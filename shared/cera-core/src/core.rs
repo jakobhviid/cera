@@ -82,6 +82,8 @@ pub struct OpenAccount {
     context: Arc<MailUserContext>,
     paths: Paths,
     senders: crate::senders::Senders,
+    /// Held while one of the account's settings at Proton changes (`settings::set_proton`): one at a time.
+    settings_lock: tokio::sync::Mutex<()>,
 }
 
 impl OpenAccount {
@@ -95,6 +97,10 @@ impl OpenAccount {
 
     pub(crate) fn senders(&self) -> &crate::senders::Senders {
         &self.senders
+    }
+
+    pub(crate) fn settings_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.settings_lock
     }
 
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
@@ -339,7 +345,13 @@ impl Core {
         let options =
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
-        Ok(OpenAccount { user_id: user_id.to_owned(), context, paths: self.paths.clone(), senders: Default::default() })
+        Ok(OpenAccount {
+            user_id: user_id.to_owned(),
+            context,
+            paths: self.paths.clone(),
+            senders: Default::default(),
+            settings_lock: tokio::sync::Mutex::new(()),
+        })
     }
 }
 

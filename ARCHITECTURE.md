@@ -324,6 +324,11 @@ yet.
 | A search fetched its next page ahead even when the first page held fewer results than a page, so most searches asked Proton twice | Patch 0014: a server's short page is its last, and nothing is fetched after it (tested: a search in one place, one request; the SDK's own search tests count without it) |
 | Typing in a search field would ask Proton at each keystroke, an older search's late answer could replace a newer one's, and a search Proton never answers would say "Searching" for ever | `finding::Pacer`: two letters at least, one question per 250 ms pause, numbered, older answers dropped, answers had given again; `ask_proton` gives up after 10 s with `MailError::Timeout` (unit-tested; tested on the fake: one request with its tokens, a question never answered given up; on the VM, one request per account for a typed word) |
 | Proton gives a conversation's recipients in its canonical form (a Proton address without its dashes and dots), while a message and the person's own `Address` keep it as written, so the two never compared equal and To Me kept nothing (seen with the lab accounts, 2026-12-27) | `mail::canonical` compares both as Proton compares mailboxes (lower case, the local part without `.`, `-`, `_` and `+…`); rows keep their recipients so (unit-tested; To Me tested on the fake and checked on the VM) |
+| The SDK changes only two mail settings itself (Categories and Next Message on Move, through its queue) and offers nothing for the rest Preferences show | `OpenAccount::set_proton` makes the web app's own request for each (`PUT mail/v4/settings/...`, WebClients' `mailSettings.ts`) and keeps Proton's answer in the SDK's store at once, so the SDK's own readers (conversation mode, sending's delay, a new draft's key, the body's remote content) follow before the next poll (tested on the fake, each change read back) |
+| Each answer to a mail setting's change holds every mail setting as it stands then, so two changes in flight could put an earlier value back when the older answer is kept last | One change at a time per account (`settings_lock`), each answer kept before the next is asked (each step read back on the fake; the race itself is not shown there) |
+| A change to the value an account has already is still a request | `set_proton` compares with the store first and asks Proton nothing (tested: no request for four settings already so) |
+| Block Email Trackers is two flags of `ImageProxy` taken off by two requests, each answer holding the whole new value | Off, the flags set go one after the other, the one that stores content as attachments first, as the web app's `PreventTrackingToggle`; on, the proxy's flag alone (tested: two requests in order, only with both set) |
+| Proton's logo for a sender is kept for the process (`Senders::logos`), so a logo fetched before Show Sender Images was turned off still showed | `sender_picture` reads the setting before the logo, contacts' photos still first; GNOME's own kept pictures are forgotten as the setting changes (tested on the fake: off shows initials with nothing asked, on again shows the kept logo) |
 
 ### What Cera adds in Rust
 
@@ -447,6 +452,15 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   with its page, group, title, meaning, keywords, whose it is and its platforms. GNOME's window names its rows by
   the catalog's ids and titles them from it, so the window and Go To cannot drift apart; which pages GNOME shows is
   the catalog's too (`Page::shown_on_linux`: a page waits until it holds something built).
+- **Proton's** (`cera_core::settings`): each account's own, the same on every device: Group Messages into
+  Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote
+  Content, Load Embedded Images, Block Email Trackers, Collect Usage Diagnostics. Read from the SDK's store, which
+  the event loop keeps current (`OpenAccount::proton_settings`, no request), and changed as the web app changes them
+  (`set_proton`, guarded as "Using the SDK" lists), Proton's answer kept in the store; Cera keeps no copy. Every
+  account is a key: Preferences read and write each open account's own, and with two or more show each account's
+  value. Categories (`MailSettings::action_update_category_view`, the SDK's) waits for the Inbox's Categories
+  switcher, which Cera does not show yet, and Proton's Confirm Links is not followed (DESIGN.md, "Links"). **Flatpak
+  impact:** none: the requests go through the session the SDK already holds.
 
 ## Mail
 

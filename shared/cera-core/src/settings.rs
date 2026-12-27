@@ -1,5 +1,16 @@
-//! An account's settings at Proton that Cera's Preferences show.
+//! An account's settings at Proton that Cera's Preferences show (DESIGN.md, "Settings and Preferences": "A Proton
+//! setting says so and is written to Proton"). Each is the account's own, the same on every device: read from the
+//! SDK's store, which the event loop keeps current, and changed with the request Proton's web app makes, Proton's
+//! answer kept in the store at once, so the SDK (and every window) follows the change before its next poll. Cera
+//! keeps no copy of its own (PRINCIPLES.md, 4).
+//!
+//! The SDK changes only Categories and Next Message on Move itself; the rest Cera asks as the web app does
+//! (WebClients, `packages/mail/api/mailSettings.ts`), guarded where the SDK leaves a trap (ARCHITECTURE.md, "Using the
+//! SDK"): one change at a time per account, so a later answer never puts back an earlier value; nothing asked of
+//! Proton for a value the account has already; Block Email Trackers' two flags taken off one after the other, as the
+//! web app takes them.
 
+use mail_api::services::proton::response_data::MailSettings as ApiMailSettings;
 use mail_common::datatypes::ViewMode;
 use mail_common::models::MailSettings;
 use mail_core_api::services::proton::UserSettings as ApiUserSettings;
@@ -15,6 +26,102 @@ use crate::mail::{MailError, sdk};
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct Answer {
     user_settings: ApiUserSettings,
+}
+
+/// Proton's answer to a change of a mail setting: every mail setting as it now stands.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MailAnswer {
+    mail_settings: ApiMailSettings,
+}
+
+/// Proton's flags for its image proxy (`ImageProxy`, WebClients' `IMAGE_PROXY_FLAGS`): remote content through the
+/// proxy (Block Email Trackers), and stored as attachments too.
+const PROXY: u32 = 2;
+const INCORPORATOR: u32 = 1;
+
+/// Undo Send's choices, as Proton's web app offers them, in seconds; none is Off.
+pub const UNDO_SEND_CHOICES: [u32; 4] = [0, 5, 10, 20];
+
+/// One account's settings at Proton that Preferences show, as the SDK's store has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProtonSettings {
+    /// "Group Messages into Conversations": Proton's conversation mode (`ViewMode`).
+    pub conversations: bool,
+    /// "Show Sender Images": not `HideSenderImages`.
+    pub sender_images: bool,
+    /// "Undo Send": how long Proton holds a message sent (`DelaySendSeconds`).
+    pub undo_send_seconds: u32,
+    /// "Sign Messages to Outside Recipients" (`Sign`).
+    pub sign_external: bool,
+    /// "Attach Public Key" (`AttachPublicKey`).
+    pub attach_public_key: bool,
+    /// "Load Remote Content": not `HideRemoteImages`.
+    pub remote_content: bool,
+    /// "Load Embedded Images": not `HideEmbeddedImages`.
+    pub embedded_images: bool,
+    /// "Block Email Trackers": remote content through Proton's proxy (`ImageProxy`'s proxy flag).
+    pub block_trackers: bool,
+    /// "Collect Usage Diagnostics" (`UserSettings.Telemetry`).
+    pub usage_diagnostics: bool,
+}
+
+/// A change to one of [`ProtonSettings`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtonSetting {
+    Conversations(bool),
+    SenderImages(bool),
+    UndoSendSeconds(u32),
+    SignExternal(bool),
+    AttachPublicKey(bool),
+    RemoteContent(bool),
+    EmbeddedImages(bool),
+    BlockTrackers(bool),
+    UsageDiagnostics(bool),
+}
+
+impl ProtonSetting {
+    /// Whether `settings` have this value already.
+    pub fn is_in(self, settings: &ProtonSettings) -> bool {
+        match self {
+            Self::Conversations(on) => settings.conversations == on,
+            Self::SenderImages(on) => settings.sender_images == on,
+            Self::UndoSendSeconds(seconds) => settings.undo_send_seconds == seconds,
+            Self::SignExternal(on) => settings.sign_external == on,
+            Self::AttachPublicKey(on) => settings.attach_public_key == on,
+            Self::RemoteContent(on) => settings.remote_content == on,
+            Self::EmbeddedImages(on) => settings.embedded_images == on,
+            Self::BlockTrackers(on) => settings.block_trackers == on,
+            Self::UsageDiagnostics(on) => settings.usage_diagnostics == on,
+        }
+    }
+
+    /// The web app's requests for it, in their order, against the account's `image_proxy` flags now: each a path under
+    /// `mail/v4/settings` and its body. Usage diagnostics are a user setting of their own
+    /// ([`OpenAccount::set_usage_diagnostics`]), so none here.
+    fn requests(self, image_proxy: u32) -> Vec<(&'static str, serde_json::Value)> {
+        use serde_json::json;
+        let flag = |on: bool| u8::from(on);
+        match self {
+            // Proton's `VIEW_MODE`: 0 groups into conversations, 1 lists single messages.
+            Self::Conversations(on) => vec![("viewmode", json!({ "ViewMode": flag(!on) }))],
+            Self::SenderImages(on) => vec![("hide-sender-images", json!({ "HideSenderImages": flag(!on) }))],
+            Self::UndoSendSeconds(seconds) => vec![("delaysend", json!({ "DelaySendSeconds": seconds }))],
+            Self::SignExternal(on) => vec![("sign", json!({ "Sign": flag(on) }))],
+            Self::AttachPublicKey(on) => vec![("attachpublic", json!({ "AttachPublicKey": flag(on) }))],
+            Self::RemoteContent(on) => vec![("hide-remote-images", json!({ "HideRemoteImages": flag(!on) }))],
+            Self::EmbeddedImages(on) => vec![("hide-embedded-images", json!({ "HideEmbeddedImages": flag(!on) }))],
+            Self::BlockTrackers(true) => vec![("imageproxy", json!({ "ImageProxy": PROXY, "Action": 1 }))],
+            // Off, the proxy's flags go one after the other, the one that stores content as attachments first, and
+            // only those set: each answer holds the whole new value.
+            Self::BlockTrackers(false) => [INCORPORATOR, PROXY]
+                .into_iter()
+                .filter(|bit| image_proxy & bit != 0)
+                .map(|bit| ("imageproxy", json!({ "ImageProxy": bit, "Action": 0 })))
+                .collect(),
+            Self::UsageDiagnostics(_) => Vec::new(),
+        }
+    }
 }
 
 /// How the account reads its mail at Proton (DESIGN.md, "Reading"): what the mail list groups by, and whether the
@@ -55,6 +162,51 @@ impl OpenAccount {
             categories_offered: offered,
             categories_on: settings.mail_category_view,
         })
+    }
+
+    /// The account's settings at Proton that Preferences show, from the SDK's store: asks Proton nothing.
+    pub async fn proton_settings(&self) -> Result<ProtonSettings, MailError> {
+        let settings = MailSettings::get_or_default(&self.context().user_stash().connection()).await;
+        Ok(ProtonSettings {
+            conversations: settings.view_mode == ViewMode::Conversations,
+            sender_images: !settings.hide_sender_images,
+            undo_send_seconds: settings.delay_send_seconds,
+            sign_external: settings.sign,
+            attach_public_key: settings.attach_public_key,
+            remote_content: !settings.hide_remote_images,
+            embedded_images: !settings.hide_embedded_images,
+            block_trackers: settings.image_proxy.0 & PROXY != 0,
+            usage_diagnostics: self.usage_diagnostics().await?,
+        })
+    }
+
+    /// Changes one of the account's settings at Proton, as Proton's web app does, keeps Proton's answer, and gives the
+    /// settings as they now stand. A value the account has already asks Proton nothing; one change at a time per
+    /// account. Proton refusing it leaves the setting as it was.
+    pub async fn set_proton(&self, setting: ProtonSetting) -> Result<ProtonSettings, MailError> {
+        let _one_at_a_time = self.settings_lock().lock().await;
+        let now = self.proton_settings().await?;
+        if setting.is_in(&now) {
+            return Ok(now);
+        }
+        if let ProtonSetting::UsageDiagnostics(collect) = setting {
+            self.set_usage_diagnostics(collect).await?;
+            return self.proton_settings().await;
+        }
+        if let ProtonSetting::UndoSendSeconds(seconds) = setting
+            && !UNDO_SEND_CHOICES.contains(&seconds)
+        {
+            return Err(MailError::Unsupported("an undo-send delay Proton's apps do not offer"));
+        }
+        let stored = MailSettings::get_or_default(&self.context().user_stash().connection()).await;
+        for (name, body) in setting.requests(stored.image_proxy.0) {
+            let request = HttpReq::new(Method::PUT, format!("/mail/v4/settings/{name}")).body_json(body).map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            let answer: MailAnswer = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+            let mut settings = MailSettings::from(answer.mail_settings);
+            self.context().user_stash().connection().write_tx(async |tx| settings.save(tx).await).await.map_err(sdk)?;
+        }
+        self.proton_settings().await
     }
 
     /// Whether the person lets Proton collect usage diagnostics from their apps ("Collect usage diagnostics",

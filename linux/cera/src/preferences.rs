@@ -3,20 +3,40 @@
 //! A page with nothing built to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`).
 //! One at a time: asked again, the open one comes to the front. Opened from the main menu, Go To and Ctrl+comma.
 //!
+//! Proton's settings are each account's own, read from the SDK's store as the window opens and written to Proton
+//! (`cera_core::settings`): with one account a row is the account's, saying it is saved in the Proton account; with
+//! two or more it opens to one row per account, its second line saying each account's value ("On for Work, off for
+//! Private"), so no row speaks as if there were one account.
+//!
 //! Every row Go To finds is named by its id in `cera_core::settings_rows`, which gives its title and meaning too, so
 //! the two cannot drift apart. [`show_row`] opens the window at one: its page, scrolled to it, focused and lit for two
 //! seconds; it never changes the setting.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
+use cera_core::core::OpenAccount;
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences};
-use cera_core::settings_rows::{GO_TO, LINKS, Page, SettingId, SettingRow};
+use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
+use cera_core::settings_rows::{GO_TO, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, per_account};
 use gtk::glib;
 
 use crate::mail_window::MailWindow;
 use crate::model::{label, shown_name};
-use crate::settings;
+use crate::{settings, tasks};
+
+/// One open account's settings at Proton, as the window shows them: its label, the account, and the values last read
+/// or written.
+struct Held {
+    label: String,
+    account: Arc<OpenAccount>,
+    settings: Cell<ProtonSettings>,
+}
+
+/// The open accounts whose settings at Proton were read, in the core's order.
+type Accounts = Rc<Vec<Held>>;
 
 thread_local! {
     /// The window while it is open, and its parts that Go To reaches.
@@ -24,6 +44,8 @@ thread_local! {
     static TOASTS: RefCell<glib::WeakRef<adw::ToastOverlay>> = RefCell::new(glib::WeakRef::new());
     static PAGES: RefCell<glib::WeakRef<gtk::ListBox>> = RefCell::new(glib::WeakRef::new());
     static STACK: RefCell<glib::WeakRef<gtk::Stack>> = RefCell::new(glib::WeakRef::new());
+    /// The window is being made: its accounts' settings are being read.
+    static OPENING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A page's icon in the sidebar.
@@ -65,18 +87,55 @@ fn open_window() -> Option<adw::Window> {
 
 /// Opens Preferences over the Mail window, or brings it to the front.
 pub fn show(mail: &MailWindow) {
+    show_then(mail, || {});
+}
+
+/// Opens Preferences, or brings it to the front, then calls `then`. Each open account's settings at Proton are read
+/// from the store first (no request; a moment), so every row shows its value from the start.
+fn show_then(mail: &MailWindow, then: impl FnOnce() + 'static) {
     if let Some(open) = open_window() {
         open.present();
+        then();
         return;
     }
+    if OPENING.replace(true) {
+        return;
+    }
+    let opened = mail.opened();
+    let mail = mail.clone();
+    tasks::run(
+        async move {
+            let mut read = Vec::new();
+            for (account, open) in opened {
+                let settings = open.proton_settings().await;
+                read.push((crate::model::label(&account), open, settings));
+            }
+            read
+        },
+        move |read| {
+            OPENING.set(false);
+            let mut accounts = Vec::new();
+            for (label, account, settings) in read {
+                match settings {
+                    Ok(settings) => accounts.push(Held { label, account, settings: Cell::new(settings) }),
+                    Err(problem) => mail.toast(&format!("The settings of {label} could not be read: {problem}")),
+                }
+            }
+            build(&mail, Rc::new(accounts));
+            then();
+        },
+    );
+}
+
+fn build(mail: &MailWindow, accounts: Accounts) {
     let pages: Vec<(Page, adw::PreferencesPage)> = Page::ALL
         .into_iter()
         .filter(|page| page.shown_on_linux())
         .map(|page| {
             let made = match page {
                 Page::Accounts => accounts_page(mail),
-                Page::Mail => mail_page(mail),
-                _ => privacy_page(mail),
+                Page::Mail => mail_page(mail, &accounts),
+                _ => privacy_page(mail, &accounts),
             };
             (page, made)
         })
@@ -232,8 +291,8 @@ fn accounts_page(mail: &MailWindow) -> adw::PreferencesPage {
     page
 }
 
-/// Mail: Reading and Composing.
-fn mail_page(_mail: &MailWindow) -> adw::PreferencesPage {
+/// Mail: Reading and Composing, Cera's own settings first, then the accounts' at Proton.
+fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let reading = adw::PreferencesGroup::builder().title(cera_core::settings_rows::READING).build();
     reading.add(&own_switch(SettingId::NewestFirst, |kept| kept.newest_first, |kept, on| kept.newest_first = on));
@@ -244,26 +303,218 @@ fn mail_page(_mail: &MailWindow) -> adw::PreferencesPage {
         kept.mark_read = choice;
     }));
     reading.add(&own_switch(SettingId::DarkBackgrounds, |kept| kept.dark_backgrounds, |kept, on| kept.dark_backgrounds = on));
+    add_proton(&reading, mail, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
+    add_proton(&reading, mail, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));
     page.add(&reading);
     let composing = adw::PreferencesGroup::builder().title(cera_core::settings_rows::COMPOSING).build();
     composing.add(&own_choice(SettingId::DefaultReply, &DefaultReply::ALL, DefaultReply::title, |kept| kept.default_reply, |kept, choice| {
         kept.default_reply = choice;
     }));
     composing.add(&own_switch(SettingId::ReplyInWindow, |kept| kept.reply_in_window, |kept, on| kept.reply_in_window = on));
+    add_proton(&composing, mail, accounts, SettingId::UndoSend, Value::Seconds(|now| now.undo_send_seconds, ProtonSetting::UndoSendSeconds));
+    add_proton(&composing, mail, accounts, SettingId::SignExternal, Value::Switch(|now| now.sign_external, ProtonSetting::SignExternal));
+    add_proton(&composing, mail, accounts, SettingId::AttachPublicKey, Value::Switch(|now| now.attach_public_key, ProtonSetting::AttachPublicKey));
     page.add(&composing);
     page
 }
 
-/// Privacy and Security: links, and forgetting what Go To learned.
-fn privacy_page(mail: &MailWindow) -> adw::PreferencesPage {
+/// Privacy and Security: what a message loads (Proton's), links, Proton's usage diagnostics, and forgetting what Go To
+/// learned.
+fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
+    if !accounts.is_empty() {
+        let messages = adw::PreferencesGroup::builder().title(MESSAGES).build();
+        add_proton(&messages, mail, accounts, SettingId::RemoteContent, Value::Switch(|now| now.remote_content, ProtonSetting::RemoteContent));
+        add_proton(&messages, mail, accounts, SettingId::EmbeddedImages, Value::Switch(|now| now.embedded_images, ProtonSetting::EmbeddedImages));
+        add_proton(&messages, mail, accounts, SettingId::BlockTrackers, Value::Switch(|now| now.block_trackers, ProtonSetting::BlockTrackers));
+        page.add(&messages);
+    }
     let links = adw::PreferencesGroup::builder().title(LINKS).build();
     links.add(&own_choice(SettingId::AskLinks, &AskLinks::ALL, AskLinks::title, |kept| kept.ask_links, |kept, choice| {
         kept.ask_links = choice;
     }));
     page.add(&links);
+    if !accounts.is_empty() {
+        let proton = adw::PreferencesGroup::builder().title(PROTON).build();
+        add_proton(&proton, mail, accounts, SettingId::UsageDiagnostics, Value::Switch(|now| now.usage_diagnostics, ProtonSetting::UsageDiagnostics));
+        page.add(&proton);
+    }
     page.add(&forget_group(mail));
     page
+}
+
+/// What one of Proton's settings holds: a switch, or Undo Send's seconds.
+#[derive(Clone, Copy)]
+enum Value {
+    Switch(fn(&ProtonSettings) -> bool, fn(bool) -> ProtonSetting),
+    Seconds(fn(&ProtonSettings) -> u32, fn(u32) -> ProtonSetting),
+}
+
+impl Value {
+    /// The value's words in a row's second line: "On", "Off", "10 Seconds".
+    fn words(self, settings: &ProtonSettings) -> String {
+        match self {
+            Value::Switch(get, _) => (if get(settings) { "On" } else { "Off" }).to_owned(),
+            Value::Seconds(get, _) => seconds_words(get(settings)),
+        }
+    }
+}
+
+fn seconds_words(seconds: u32) -> String {
+    match seconds {
+        0 => "Off".to_owned(),
+        1 => "1 Second".to_owned(),
+        seconds => format!("{seconds} Seconds"),
+    }
+}
+
+/// Undo Send's choices for an account: Proton's apps' own, and the account's value where it holds another.
+fn seconds_choices(now: u32) -> Vec<u32> {
+    let mut choices = UNDO_SEND_CHOICES.to_vec();
+    if !choices.contains(&now) {
+        choices.push(now);
+        choices.sort_unstable();
+    }
+    choices
+}
+
+/// Adds one of Proton's settings to `group`: with one account its row, saying it is saved in the Proton account; with
+/// two or more a row that opens to one per account, its second line saying each account's value.
+fn add_proton(group: &adw::PreferencesGroup, mail: &MailWindow, accounts: &Accounts, id: SettingId, value: Value) {
+    let meaning = SettingRow::of(id).meaning;
+    match accounts.as_slice() {
+        [] => {}
+        [_] => {
+            let row = account_row(mail, accounts, 0, value, Rc::new(|| {}));
+            searchable(row.clone(), id);
+            if let Some(action) = row.dynamic_cast_ref::<adw::ActionRow>() {
+                action.set_subtitle(&format!("{meaning}\nSaved in your Proton account, the same on every device"));
+            }
+            group.add(&row);
+        }
+        _ => {
+            let expander = searchable(adw::ExpanderRow::new(), id);
+            let summary = {
+                let (expander, accounts) = (expander.downgrade(), Rc::clone(accounts));
+                Rc::new(move || {
+                    let Some(expander) = expander.upgrade() else { return };
+                    let each: Vec<(String, String)> =
+                        accounts.iter().map(|held| (held.label.clone(), value.words(&held.settings.get()))).collect();
+                    expander.set_subtitle(&format!("{meaning}\n{}", glib::markup_escape_text(&per_account(&each))));
+                })
+            };
+            summary();
+            for at in 0..accounts.len() {
+                let row = account_row(mail, accounts, at, value, Rc::clone(&summary) as Rc<dyn Fn()>);
+                row.set_title(&glib::markup_escape_text(&accounts[at].label));
+                expander.add_row(&row);
+            }
+            group.add(&expander);
+        }
+    }
+}
+
+/// The row for one account's value of a Proton setting, its change written to Proton; `changed` is told once Proton
+/// has it. Proton refusing it puts the row back as it was and says why.
+fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, changed: Rc<dyn Fn()>) -> adw::PreferencesRow {
+    let held = &accounts[at];
+    let quiet = Rc::new(Cell::new(false));
+    match value {
+        Value::Switch(get, make) => {
+            let row = adw::SwitchRow::builder().active(get(&held.settings.get())).build();
+            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            row.connect_active_notify(move |row| {
+                if quiet_now.get() {
+                    return;
+                }
+                let on = row.is_active();
+                let (row, quiet) = (row.downgrade(), Rc::clone(&quiet_now));
+                write(&mail, &accounts, at, make(on), Rc::clone(&changed), move |now| {
+                    if let Some(row) = row.upgrade() {
+                        quiet.set(true);
+                        row.set_active(get(now));
+                        quiet.set(false);
+                    }
+                });
+            });
+            row.upcast()
+        }
+        Value::Seconds(get, make) => {
+            let choices = seconds_choices(get(&held.settings.get()));
+            let words: Vec<String> = choices.iter().map(|seconds| seconds_words(*seconds)).collect();
+            let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
+            let current = choices.iter().position(|seconds| *seconds == get(&held.settings.get())).unwrap_or(0);
+            let row = adw::ComboRow::builder().model(&model).selected(current as u32).build();
+            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            row.connect_selected_notify(move |row| {
+                if quiet_now.get() {
+                    return;
+                }
+                let Some(seconds) = choices.get(row.selected() as usize).copied() else { return };
+                let (row, quiet, choices) = (row.downgrade(), Rc::clone(&quiet_now), choices.clone());
+                write(&mail, &accounts, at, make(seconds), Rc::clone(&changed), move |now| {
+                    if let Some(row) = row.upgrade() {
+                        quiet.set(true);
+                        row.set_selected(choices.iter().position(|seconds| *seconds == get(now)).unwrap_or(0) as u32);
+                        quiet.set(false);
+                    }
+                });
+            });
+            row.upcast()
+        }
+    }
+}
+
+/// Writes `setting` to the account at `at`'s Proton; once Proton has it, keeps its answer and lets the Mail window
+/// follow it; refused, `put_back` shows the value Proton has and a toast says why.
+fn write(mail: &MailWindow, accounts: &Accounts, at: usize, setting: ProtonSetting, changed: Rc<dyn Fn()>, put_back: impl FnOnce(&ProtonSettings) + 'static) {
+    let account = Arc::clone(&accounts[at].account);
+    let (mail, accounts) = (mail.clone(), Rc::clone(accounts));
+    tasks::run(async move { account.set_proton(setting).await }, move |written| {
+        let held = &accounts[at];
+        match written {
+            Ok(now) => {
+                held.settings.set(now);
+                changed();
+                follow(&mail, setting);
+            }
+            Err(problem) => {
+                put_back(&held.settings.get());
+                let title = SettingRow::of(setting_id(setting)).title;
+                toast(&mail, &format!("Proton did not change {title} for {}: {problem}", held.label));
+            }
+        }
+    });
+}
+
+/// The catalog's id of a change.
+fn setting_id(setting: ProtonSetting) -> SettingId {
+    match setting {
+        ProtonSetting::Conversations(_) => SettingId::Conversations,
+        ProtonSetting::SenderImages(_) => SettingId::SenderImages,
+        ProtonSetting::UndoSendSeconds(_) => SettingId::UndoSend,
+        ProtonSetting::SignExternal(_) => SettingId::SignExternal,
+        ProtonSetting::AttachPublicKey(_) => SettingId::AttachPublicKey,
+        ProtonSetting::RemoteContent(_) => SettingId::RemoteContent,
+        ProtonSetting::EmbeddedImages(_) => SettingId::EmbeddedImages,
+        ProtonSetting::BlockTrackers(_) => SettingId::BlockTrackers,
+        ProtonSetting::UsageDiagnostics(_) => SettingId::UsageDiagnostics,
+    }
+}
+
+/// What the Mail window shows follows a change at Proton at once: the lists in the other mode, the pictures drawn
+/// again, the conversation shown loading what it now may. The rest (Undo Send, signing, the public key) applies the
+/// next time it is used, read by the SDK from the store.
+fn follow(mail: &MailWindow, setting: ProtonSetting) {
+    match setting {
+        ProtonSetting::Conversations(_) => mail.reload(),
+        ProtonSetting::SenderImages(_) => {
+            crate::pictures::forget();
+            mail.relist();
+        }
+        ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => mail.reopen_conversation(),
+        _ => {}
+    }
 }
 
 /// Forget What Go To Has Learned: asks, then empties what Go To and Move to… and Label As… learned on this computer;

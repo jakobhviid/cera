@@ -124,3 +124,33 @@ async fn a_lookalike_of_a_verified_sender_is_told() {
     assert_eq!(fake_one.lookalike.as_deref(), Some("paypal.com"));
     assert!(fake.requests("GET", "/core/v4/images").await.is_empty(), "no website icon for an unknown domain");
 }
+
+/// Show Sender Images turned off at Proton takes Proton's logo away at once, though its answer was kept, and asks
+/// for it no more; turned on again, the kept logo shows with nothing asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn sender_images_turned_off_hide_a_logo_kept() {
+    use cera_core::settings::ProtonSetting;
+    use mail_common::test_utils::message_body::message_body_test_mail_settings;
+    let fake = inbox_with(vec![inbox_message("m-1", "service@paypal.com", 1_700_000_100, checked())]).await;
+    fake.proton.mock_get_images_logo("service@paypal.com", LOGO.to_vec()).await;
+    for hide in [true, false] {
+        let settings = mail_api::services::proton::response_data::MailSettings { hide_sender_images: hide, ..message_body_test_mail_settings() };
+        Mock::given(method("PUT"))
+            .and(path("/api/mail/v4/settings/hide-sender-images"))
+            .and(wiremock::matchers::body_json(serde_json::json!({ "HideSenderImages": u8::from(hide) })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "MailSettings": settings })))
+            .expect(1)
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let source = async || account.sender_picture(&rows[0], false).await.expect("a picture").expect("the message is kept").source;
+
+    assert_eq!(source().await, Source::Certified);
+    account.set_proton(ProtonSetting::SenderImages(false)).await.expect("turned off");
+    assert_eq!(source().await, Source::Initials);
+    account.set_proton(ProtonSetting::SenderImages(true)).await.expect("turned on");
+    assert_eq!(source().await, Source::Certified);
+    assert_eq!(fake.requests("GET", "/core/v4/images/logo").await.len(), 1, "the logo asked once");
+}

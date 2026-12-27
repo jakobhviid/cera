@@ -436,13 +436,19 @@ impl OpenAccount {
             return Ok(SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None });
         }
 
-        // 2. Proton's logo, which also says whether the person hides sender pictures.
+        // The person's "Show Sender Images" off leaves contacts' photos alone. Read before Proton's logo: the logo's
+        // answer is kept for the process, so a logo fetched before the setting was turned off would show still.
+        let tether = self.context().user_stash().connection();
+        if MailSettings::get_or_default(&tether).await.hide_sender_images {
+            return Ok(SenderPicture::INITIALS);
+        }
+
+        // 2. Proton's logo.
         if let Some(logo) = self.proton_logo(message, dark).await {
             self.change_known(|known| known.verified.insert(org.clone())).await;
             return Ok(SenderPicture { image: Some(logo), source: Source::Certified, lookalike: None });
         }
-        let tether = self.context().user_stash().connection();
-        if MailSettings::get_or_default(&tether).await.hide_sender_images || shared(&org) {
+        if shared(&org) {
             return Ok(SenderPicture::INITIALS);
         }
 

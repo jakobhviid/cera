@@ -1082,11 +1082,34 @@ impl MailWindow {
             show_default_reply(&reading.reply, after.default_reply);
         }
         if before.newest_first != after.newest_first || before.dark_backgrounds != after.dark_backgrounds {
-            let shown = self.opening.borrow().clone();
-            if let Some((account, opening)) = shown {
-                self.showing.replace(None);
-                self.open_conversation(account, opening);
-            }
+            self.reopen_conversation();
+        }
+    }
+
+    /// Opens the conversation shown again, as it now reads (Preferences changed its order, its colours, what loads).
+    pub fn reopen_conversation(&self) {
+        let shown = self.opening.borrow().clone();
+        if let Some((account, opening)) = shown {
+            self.showing.replace(None);
+            self.open_conversation(account, opening);
+        }
+    }
+
+    /// Lists the place shown again, its rows drawn anew (Show Sender Images changed).
+    pub fn relist(&self) {
+        let selected = self.selected.borrow().clone();
+        if self.searching.borrow().is_none()
+            && let Some(selected) = selected
+        {
+            self.open_list(&selected, false);
+        }
+    }
+
+    /// Shows the mail anew, the places and their counts read again (Proton's conversation mode changed).
+    pub fn reload(&self) {
+        let model = self.model.borrow().clone();
+        if let Some(model) = model {
+            self.show(model);
         }
     }
 

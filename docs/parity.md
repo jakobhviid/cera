@@ -31,14 +31,14 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 39 | 0 |
-| Partly | 16 | 0 |
-| Designed | 132 | 164 |
+| Partly | 17 | 0 |
+| Designed | 131 | 164 |
 | Not built | 4 | 21 |
 | N/A | 9 | 15 |
 
-Of the 200 rows, 56 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 17 of them
+Of the 200 rows, 57 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 17 of them
 differ **on purpose** too), 1 **not planned**, 66 more **on purpose**, 6 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 71 are the same on both. No gaps.
+on, what Proton cannot give, what is left out on both), and 70 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -90,7 +90,7 @@ on, what Proton cannot give, what is left out on both), and 71 are the same on b
 | Default Reply: Reply or Reply All on the conversation's Reply button, the keys unchanged | Built | Designed | not yet (M3); on purpose: the split button's main act on GNOME; the toolbar's Reply on the Mac |
 | Forget What Go To Has Learned (Go To, Move to…, Label As…), asking first | Built | Designed | not yet (M3) |
 | Get Beta Versions, a setting | N/A | Designed | on purpose: the Mac's in-app updates (Sparkle) need a channel; GNOME chooses by what it installs (`cera@beta` or the stable cask, a release's Flatpak), as Vox Nubis's does |
-| Proton's settings read from and written to Proton, marked so | Designed | Designed | |
+| Proton's settings read from and written to Proton, marked so | Partly | Designed | not yet: on GNOME Group Messages into Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote Content, Load Embedded Images, Block Email Trackers and Collect Usage Diagnostics, each account's own (one row per account with two or more); Categories with the Inbox's switcher, Calendar's with Calendar; the Mac's in M3 |
 | Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
 | Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
 | Keyboard shortcuts list | Designed | Designed | on purpose: `AdwShortcutsDialog` (Ctrl+?) on GNOME; Help ▸ Keyboard Shortcuts read from the menus on the Mac |
@@ -130,7 +130,7 @@ on, what Proton cannot give, what is left out on both), and 71 are the same on b
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Partly | Designed | not yet: built on GNOME (Unread by Proton's own filter, the rest, To Me by each account's own addresses, and every other order over the store, kept per mailbox); the Mac's in M3 |
 | Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
-| Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`) |
+| Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`); Show Sender Images (Proton's) in Preferences, Mail, Reading on GNOME, followed at once |
 | A lookalike sender's warning in the conversation | Built | Designed | not yet: the Mac |
 | Rows dated: the time today, Yesterday, the weekday, the day, the date | Built | Not built | not yet (M3) |
 | Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
@@ -141,14 +141,14 @@ on, what Proton cannot give, what is left out on both), and 71 are the same on b
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Designed | Designed | |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
-| Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3) |
+| Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3); on GNOME followed by the lists and changed in Preferences, Mail, Reading, the lists following at once |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Reply (a split button with Reply All and Forward), Archive, Trash, Move to…, Label As… and the menu (Reply, Reply All, Forward, Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Delete Forever… in Trash and Spam) built on GNOME; Snooze later; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Designed | Designed | |
 | Forward as Attachment | Designed | Designed | |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
 | Proton badge; trackers shield with its list | Designed | Designed | |
 | Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: up to three shown on GNOME, Proton's verdict first, with Load and Show; Unsubscribe's button later; not yet seen on live mail (the lab's mail has none) |
-| Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content |
+| Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content; Load Remote Content, Load Embedded Images and Block Email Trackers in Preferences, Privacy and Security on GNOME |
 | Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's, and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always) |
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
@@ -168,12 +168,12 @@ on, what Proton cannot give, what is left out on both), and 71 are the same on b
 | Format bar behind "Aa", keys work without it | Designed | Designed | |
 | Password protection for outside recipients | Built | Designed | not yet: the Mac (M3); on purpose: a footer button and popover on GNOME (Password, Repeat, Hint, the 28 days stated), the line above the body and "Password protected" on outside tokens; a toolbar item and sheet on the Mac |
 | Expiration | Built | Designed | not yet: the Mac (M3); on GNOME 1 hour, 1 day, 3 days, 1 week and Custom… each with its time, the choice in force marked, "Expires in 1 day" on the button, the line above the body naming recipients it cannot reach, Send asking first; on purpose: as Password |
-| Attach Public Key | Built | Designed | not yet: the Mac (M3); on GNOME a check item in the composer's "…" menu, from the account's Proton setting, the key a chip like any file, kept with the draft and sent, kept across a From change |
+| Attach Public Key | Built | Designed | not yet: the Mac (M3); on GNOME a check item in the composer's "…" menu, from the account's Proton setting, the key a chip like any file, kept with the draft and sent, kept across a From change; the account's setting in Preferences, Mail, Composing |
 | Sign, Request Read Receipt | Not built | Not built | left out on both: Proton's SDK keeps no read-receipt flag on a draft (a patch, for the maintainer) and signs mail to outside recipients only as the account's setting says, which none of Proton's apps offers per message (DESIGN.md, "The composer") |
 | Insert Free Times, Insert Booking Link | Designed | Designed | |
 | Attachments by button, drop, paste; inline pictures; size refused at once | Built | Designed | not yet: the Mac (M3); on GNOME Attach (the file chooser, several at once), a drop anywhere, a paste, a picture dropped or pasted into the text going inline, chips with upload state, Retry and Remove, refused at once over Proton's 25 MB and 100 files, Send waiting for every upload, a forward's files kept, files over the limits refused while a drag hovers, saying why. Left: Alt to ask Inline or Attach, Forward as Attachment |
 | Drafts saved as one types; close never asks; draft state shown | Designed | Designed | on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac |
-| Undo send | Built | Designed | not yet: the Mac (M3); on purpose: a toast with Undo and Ctrl+Z on GNOME (a notification with no Mail window open); the sidebar's foot and ⌘Z on the Mac |
+| Undo send | Built | Designed | not yet: the Mac (M3); on purpose: a toast with Undo and Ctrl+Z on GNOME (a notification with no Mail window open); the sidebar's foot and ⌘Z on the Mac; the delay (Off, 5, 10, 20 seconds) in Preferences, Mail, Composing on GNOME |
 | Not sent: Open Draft, Retry; offline sends wait and go | Built | Designed | not yet: the Mac (M3); Retry only where sending again may help; Outbox rows not built on either |
 | Signatures per address from Proton | Designed | Designed | |
 | Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
