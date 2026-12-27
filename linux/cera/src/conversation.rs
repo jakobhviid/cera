@@ -21,6 +21,7 @@ use gtk::glib;
 
 use crate::body_view::{BodyView, Crash};
 use crate::mail_window::MailWindow;
+use crate::message_tools::Tools;
 use crate::tasks;
 
 /// The bodies made for a conversation, by message, so a text size change reaches those already shown and a message
@@ -64,6 +65,8 @@ struct Reading {
     bodies: Bodies,
     viewport: gtk::Viewport,
     fetching: Fetching,
+    /// What each message offers beside its text (`message_tools`).
+    tools: Tools,
 }
 
 /// The pane's content; dropping it lets its views go, and ends its watch of the store.
@@ -85,6 +88,7 @@ pub struct ConversationView {
     /// The task that watches the store for this conversation.
     watching: tokio::task::AbortHandle,
     pane: Rc<RefCell<Pane>>,
+    tools: Tools,
 }
 
 impl Drop for ConversationView {
@@ -108,6 +112,7 @@ struct Pane {
     fetching: Fetching,
     messages: Rc<RefCell<Vec<u64>>>,
     gone: Rc<Cell<bool>>,
+    tools: Tools,
     showing: Showing,
     newest_first: bool,
     /// A conversation, or one message in single-message mode.
@@ -135,6 +140,7 @@ impl Pane {
             bodies: Rc::clone(&self.bodies),
             viewport: self.viewport.clone(),
             fetching: self.fetching.clone(),
+            tools: self.tools.clone(),
         }
     }
 }
@@ -228,6 +234,7 @@ impl ConversationView {
         }
 
         let Opening { account, place, row, account_name } = opening;
+        let tools = Tools::new(window, &account);
         let preferences = crate::settings::get();
         let newest_first = preferences.newest_first;
         // The bodies keep their own light colours in the dark style where Preferences say so.
@@ -250,6 +257,7 @@ impl ConversationView {
             fetching: fetching.clone(),
             messages: Rc::clone(&messages),
             gone: Rc::clone(&gone),
+            tools: tools.clone(),
             showing,
             newest_first,
             conversation,
@@ -354,7 +362,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane }
+        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane, tools }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -364,6 +372,11 @@ impl ConversationView {
     /// The messages' local IDs, newest first; empty until read.
     pub fn messages(&self) -> Vec<u64> {
         self.messages.borrow().clone()
+    }
+
+    /// What each message offers beside its text: Show Headers, Show Original, Save as File, Print, light or dark.
+    pub fn tools(&self) -> Tools {
+        self.tools.clone()
     }
 
     /// Whether the pane says its conversation was deleted elsewhere.
@@ -640,7 +653,7 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     warning.append(&warning_text);
     let told = warning.clone();
     let marks = Marks::new(&message);
-    let head = head(window, account, &message, account_name, &marks, move |shown| {
+    let head = head(window, account, &message, account_name, &marks, &reading.tools, move |shown| {
         if let Some(found) = &shown.lookalike {
             warning_text.set_label(&crate::pictures::lookalike_words(found));
             told.set_visible(true);
@@ -680,6 +693,7 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
         toggling();
     });
     head.add_controller(click);
+    head.add_controller(reading.tools.drag_source(message.id));
     head.set_focusable(true);
     let key = gtk::EventControllerKey::new();
     let keyed = toggle.clone();
@@ -707,6 +721,7 @@ fn head(
     message: &MessageRow,
     account_name: Option<String>,
     marks: &Marks,
+    tools: &Tools,
     told: impl Fn(&crate::pictures::Shown) + 'static,
 ) -> gtk::Widget {
     let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
@@ -753,7 +768,15 @@ fn head(
     }
     let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     who.append(&sender_button);
-    who.append(&recipients);
+    // The recipients' line also holds the message's buttons (the light or dark switch and the "…" menu), so the sender's
+    // line keeps its room (`message_tools`).
+    let second = gtk::Box::builder().build();
+    recipients.set_hexpand(true);
+    second.append(&recipients);
+    for button in tools.head_buttons(message) {
+        second.append(&button);
+    }
+    who.append(&second);
     let line = gtk::Box::builder().spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
     line.append(&avatar);
     line.append(&who);
@@ -925,6 +948,8 @@ fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showi
                 fill(&reading, &area, &slot, id, opened, showing, reload, edit);
                 // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2).
                 crate::invitation_card::add(&reading.account, id, &area);
+                // Its files, as cards under the body (`attachments`).
+                crate::attachments::add(&reading.window, &reading.account, id, &area);
             }
             Err(error) => {
                 let label = gtk::Label::builder()
@@ -990,6 +1015,7 @@ fn fill(
     reload: impl Fn(Showing) + Clone + 'static,
     edit: impl Fn() + Clone + 'static,
 ) {
+    reading.tools.shown(id, showing, Rc::new(reload.clone()), slot);
     for notice in shown_notices(&opened.notices) {
         let (text, button) = words(notice);
         let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();

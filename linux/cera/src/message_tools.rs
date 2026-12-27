@@ -1,0 +1,398 @@
+//! What one message offers beside its text (DESIGN.md, "The conversation"): Show Headers, Show Original, Save as File…,
+//! Print… and, in the dark style, a switch that shows just that message with a light or a dark background. Each
+//! message's head has a sun or moon button (the switch) and a "…" menu with the five; the window's menu, keys and Go To
+//! run the same on the conversation's newest message (`cera_core::commands`).
+//!
+//! Show Headers and Show Original read the body the store holds and ask Proton nothing. Save as File writes the message
+//! as an `.eml` where the file chooser says (the portal in a Flatpak), after asking when the message expires, since a
+//! saved copy will not. Print goes through GTK's print dialog (the portal in a Flatpak).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::bodies::Showing;
+use cera_core::core::OpenAccount;
+use cera_core::mail::MessageRow;
+use gtk::{gio, glib};
+
+use crate::body_view::BodyView;
+use crate::mail_window::MailWindow;
+use crate::tasks;
+
+/// A card's web view, made when its body is near the visible part of the pane.
+pub type Slot = Rc<RefCell<Option<BodyView>>>;
+
+/// What the message tools do, by the name of the window action that runs them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Headers,
+    Original,
+    SaveAsFile,
+    Print,
+    LightOrDark,
+}
+
+impl Tool {
+    /// The window actions, which are the commands' names in `cera_core::commands`.
+    pub const ALL: [(&'static str, Tool); 5] = [
+        ("show-headers", Tool::Headers),
+        ("show-original", Tool::Original),
+        ("save-as-file", Tool::SaveAsFile),
+        ("print", Tool::Print),
+        ("light-or-dark", Tool::LightOrDark),
+    ];
+}
+
+/// One message of the pane: its row, and once its body is shown, how, and what changes it.
+struct Entry {
+    row: MessageRow,
+    /// When it expires, once read (the store, no request): such a message is not dragged out.
+    expires: Option<u64>,
+    showing: Option<Showing>,
+    reload: Option<Rc<dyn Fn(Showing)>>,
+    slot: Option<Slot>,
+    /// Told when the body is shown again, for the switch's look.
+    watchers: Vec<Rc<dyn Fn()>>,
+}
+
+/// The tools of one conversation's messages; cloning shares them.
+#[derive(Clone)]
+pub struct Tools {
+    window: MailWindow,
+    account: Arc<OpenAccount>,
+    entries: Rc<RefCell<HashMap<u64, Entry>>>,
+}
+
+impl Tools {
+    pub fn new(window: &MailWindow, account: &Arc<OpenAccount>) -> Self {
+        Self { window: window.clone(), account: Arc::clone(account), entries: Rc::default() }
+    }
+
+    /// A message's body is shown (again) as `showing`, and `reload` shows it as another; `slot` holds its web view.
+    pub fn shown(&self, id: u64, showing: Showing, reload: Rc<dyn Fn(Showing)>, slot: &Slot) {
+        let watchers = {
+            let mut entries = self.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(&id) else { return };
+            entry.showing = Some(showing);
+            entry.reload = Some(reload);
+            entry.slot = Some(Rc::clone(slot));
+            entry.watchers.clone()
+        };
+        for watch in watchers {
+            watch();
+        }
+    }
+
+    /// Shows message `id` with a light or a dark background, the other of the two it has now (the dark style only).
+    fn flip(&self, id: u64) {
+        let (showing, reload) = {
+            let entries = self.entries.borrow();
+            let Some(entry) = entries.get(&id) else { return };
+            (entry.showing, entry.reload.clone())
+        };
+        if let (Some(showing), Some(reload)) = (showing, reload) {
+            reload(Showing { light: !showing.light, ..showing });
+        }
+    }
+
+    /// Whether message `id` is shown light now (None before its body is).
+    fn light(&self, id: u64) -> Option<bool> {
+        self.entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.light)
+    }
+
+    /// Runs `tool` on message `id`.
+    pub fn run(&self, tool: Tool, id: u64) {
+        let Some(row) = self.entries.borrow().get(&id).map(|entry| entry.row.clone()) else { return };
+        match tool {
+            Tool::Headers => show_text(&self.window, &self.account, id, "Headers", false),
+            Tool::Original => show_text(&self.window, &self.account, id, "Original", true),
+            Tool::SaveAsFile => save_as_file(&self.window, &self.account, id, &row.subject),
+            Tool::Print => {
+                let slot = self.entries.borrow().get(&id).and_then(|entry| entry.slot.clone());
+                let view = slot.and_then(|slot| slot.borrow().clone());
+                match view {
+                    Some(view) => view.print(self.window.window(), &print_head(&row)),
+                    None => self.window.toast("The message is not shown yet"),
+                }
+            }
+            Tool::LightOrDark => {
+                if adw::StyleManager::default().is_dark() {
+                    self.flip(id);
+                } else {
+                    self.window.toast("Messages have a light background in the light style");
+                }
+            }
+        }
+    }
+
+    /// What dragging message `id`'s head out gives: its `.eml`, written when the receiving app asks (a waiting content
+    /// provider), in the runtime folder's `drag` folder (`attachments::staging`). A message that expires is not dragged
+    /// out, and says why: a copy would outlive it (`docs/design/drag-and-drop.md`, section 8).
+    pub fn drag_source(&self, id: u64) -> gtk::DragSource {
+        let source = gtk::DragSource::builder().actions(gtk::gdk::DragAction::COPY).build();
+        let tools = self.clone();
+        source.connect_prepare(move |_, _, _| {
+            let expires = tools.entries.borrow().get(&id).and_then(|entry| entry.expires);
+            if let Some(until) = expires {
+                tools.window.toast(&format!("This message expires on {}: use Save as File… to keep a copy", crate::attachments::when_long(until)));
+                return None;
+            }
+            let account = Arc::clone(&tools.account);
+            let make: crate::attachments::Make = Box::new(move || {
+                let account = Arc::clone(&account);
+                Box::pin(async move {
+                    account.stage_message_eml(id, &crate::attachments::staging()).await.map_err(|error| crate::attachments::words(&error))
+                })
+            });
+            Some(crate::attachments::Staged::new(make).upcast::<gtk::gdk::ContentProvider>())
+        });
+        source
+    }
+
+    /// The buttons of message `row`'s head: the sun or moon switch, then the "…" menu. The switch shows only in the dark
+    /// style, once the body is shown.
+    pub fn head_buttons(&self, row: &MessageRow) -> Vec<gtk::Widget> {
+        let id = row.id;
+        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, reload: None, slot: None, watchers: Vec::new() });
+        {
+            let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
+            tasks::run(async move { account.message_expires(id).await.ok().flatten() }, move |expires| {
+                if let Some(entries) = entries.upgrade()
+                    && let Some(entry) = entries.borrow_mut().get_mut(&id)
+                {
+                    entry.expires = expires;
+                }
+            });
+        }
+        let switch = gtk::Button::builder().valign(gtk::Align::Center).visible(false).build();
+        switch.add_css_class("flat");
+        switch.add_css_class("circular");
+        {
+            let tools = self.clone();
+            switch.connect_clicked(move |_| tools.flip(id));
+        }
+        // What the switch looks like follows the message's state and the style; held weakly, so neither outlives the other.
+        let entries = Rc::downgrade(&self.entries);
+        let weak = switch.downgrade();
+        let look: Rc<dyn Fn()> = Rc::new(move || {
+            let (Some(entries), Some(switch)) = (entries.upgrade(), weak.upgrade()) else { return };
+            let light = entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.light);
+            switch.set_visible(light.is_some() && adw::StyleManager::default().is_dark());
+            // The icon is what a press changes it to: the moon while it is light, the sun while it is dark.
+            let (icon, words) = if light.unwrap_or(true) {
+                ("weather-clear-night-symbolic", "Show This Message with a Dark Background")
+            } else {
+                ("weather-clear-symbolic", "Show This Message with a Light Background")
+            };
+            switch.set_icon_name(icon);
+            switch.set_tooltip_text(Some(&crate::tooltips::mail("light-or-dark", words)));
+            switch.update_property(&[gtk::accessible::Property::Label(words)]);
+        });
+        if let Some(entry) = self.entries.borrow_mut().get_mut(&id) {
+            entry.watchers.push(Rc::clone(&look));
+        }
+        let style = adw::StyleManager::default();
+        let handler = {
+            let look = Rc::clone(&look);
+            style.connect_dark_notify(move |_| look())
+        };
+        let handler = std::cell::Cell::new(Some(handler));
+        switch.connect_destroy(move |_| {
+            if let Some(handler) = handler.take() {
+                adw::StyleManager::default().disconnect(handler);
+            }
+        });
+
+        let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").valign(gtk::Align::Center).build();
+        menu.add_css_class("flat");
+        menu.add_css_class("circular");
+        menu.set_tooltip_text(Some("More"));
+        menu.update_property(&[gtk::accessible::Property::Label("More actions for this message")]);
+        let group = gio::SimpleActionGroup::new();
+        for (name, tool) in Tool::ALL {
+            let action = gio::SimpleAction::new(name, None);
+            let tools = self.clone();
+            action.connect_activate(move |_, _| tools.run(tool, id));
+            group.add_action(&action);
+        }
+        menu.insert_action_group("message", Some(&group));
+        {
+            let tools = self.clone();
+            menu.set_create_popup_func(move |button| {
+                let model = gio::Menu::new();
+                let words = gio::Menu::new();
+                words.append(Some("Show Headers"), Some("message.show-headers"));
+                words.append(Some("Show Original"), Some("message.show-original"));
+                words.append(Some("Save as File…"), Some("message.save-as-file"));
+                words.append(Some("Print…"), Some("message.print"));
+                model.append_section(None, &words);
+                if adw::StyleManager::default().is_dark() && tools.light(id).is_some() {
+                    let switch = gio::Menu::new();
+                    let item = if tools.light(id) == Some(true) { "Show with a Dark Background" } else { "Show with a Light Background" };
+                    switch.append(Some(item), Some("message.light-or-dark"));
+                    model.append_section(None, &switch);
+                }
+                button.set_menu_model(Some(&model));
+            });
+        }
+        vec![switch.upcast(), menu.upcast()]
+    }
+}
+
+/// Adds the window's actions for the tools (disabled until a conversation is shown): the keys, the menu and Go To run
+/// them on the conversation's newest message.
+pub fn add_actions(window: &MailWindow) {
+    for (name, tool) in Tool::ALL {
+        let action = gio::SimpleAction::new(name, None);
+        action.set_enabled(false);
+        let this = window.clone();
+        action.connect_activate(move |_, _| this.with_conversation(|view| {
+            if let Some(&newest) = view.messages().first() {
+                view.tools().run(tool, newest);
+            } else {
+                this.toast("The conversation is still opening");
+            }
+        }));
+        window.window().add_action(&action);
+    }
+}
+
+/// The window's tool actions, by name.
+pub const ACTIONS: [&str; 5] = ["show-headers", "show-original", "save-as-file", "print", "light-or-dark"];
+
+/// The menu section of the tools, for the conversation's "…" menu.
+pub fn menu_section() -> gio::Menu {
+    let section = gio::Menu::new();
+    section.append(Some("Show Headers"), Some("win.show-headers"));
+    section.append(Some("Show Original"), Some("win.show-original"));
+    section.append(Some("Save as File…"), Some("win.save-as-file"));
+    section.append(Some("Print…"), Some("win.print"));
+    section.append(Some("Light or Dark Message"), Some("win.light-or-dark"));
+    section
+}
+
+/// The most of a message's text the dialog shows.
+const MOST_SHOWN: usize = 1024 * 1024;
+
+/// Show Headers (`original` false) or Show Original: the message's own text, read from the store, in a dialog with Copy.
+fn show_text(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, title: &str, original: bool) {
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    let copy = gtk::Button::with_label("Copy");
+    copy.set_sensitive(false);
+    header.pack_start(&copy);
+    toolbar.add_top_bar(&header);
+    let view = gtk::TextView::builder()
+        .editable(false)
+        .cursor_visible(false)
+        .monospace(true)
+        .wrap_mode(if original { gtk::WrapMode::Char } else { gtk::WrapMode::WordChar })
+        .top_margin(12)
+        .bottom_margin(12)
+        .left_margin(12)
+        .right_margin(12)
+        .build();
+    view.update_property(&[gtk::accessible::Property::Label(title)]);
+    let scrolled = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
+    toolbar.set_content(Some(&scrolled));
+    let dialog = adw::Dialog::builder().title(title).content_width(760).content_height(560).child(&toolbar).build();
+    {
+        let view = view.clone();
+        copy.connect_clicked(move |button| {
+            let buffer = view.buffer();
+            let (start, end) = buffer.bounds();
+            button.clipboard().set_text(&buffer.text(&start, &end, false));
+        });
+    }
+    dialog.present(Some(window.window()));
+    let (account, shown, title) = (Arc::clone(account), window.clone(), title.to_owned());
+    tasks::run(
+        async move { if original { account.message_original(id).await } else { account.message_headers(id).await } },
+        move |text| match text {
+            Ok(text) => {
+                let cut = text.len() > MOST_SHOWN;
+                let end = if cut { (0..=MOST_SHOWN).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0) } else { text.len() };
+                view.buffer().set_text(&text[..end]);
+                if cut {
+                    view.buffer().insert_at_cursor("\n\n[Only the start is shown; Save as File… gives all of it.]");
+                }
+                copy.set_sensitive(true);
+            }
+            Err(error) => {
+                dialog.close();
+                shown.toast(&format!("The {} could not be read: {}", title.to_lowercase(), crate::sending::words(&error)));
+            }
+        },
+    );
+}
+
+/// Save as File…: the message as an `.eml`. A message that expires asks first, since the saved copy will not.
+fn save_as_file(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, subject: &str) {
+    let (reading, window, account, name) = (Arc::clone(account), window.clone(), Arc::clone(account), cera_core::forwarding::eml_name(subject));
+    tasks::run(async move { reading.message_expires(id).await.ok().flatten() }, move |expires| {
+        if expires.is_none() {
+            choose(&window, &account, id, &name);
+            return;
+        }
+        let dialog = adw::AlertDialog::builder().heading("Save a Copy?").body("A saved copy will not expire.").build();
+        dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save…")]);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let parent = window.window().clone();
+        dialog.connect_response(None, move |_, response| {
+            if response == "save" {
+                choose(&window, &account, id, &name);
+            }
+        });
+        dialog.present(Some(&parent));
+    });
+}
+
+/// The file chooser for the `.eml`, then the writing.
+fn choose(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, name: &str) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Messages (.eml)"));
+    filter.add_suffix("eml");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder().title("Save as File").accept_label("Save").initial_name(name).filters(&filters).modal(true).build();
+    let (window, account) = (window.clone(), Arc::clone(account));
+    dialog.save(Some(&window.window().clone()), gio::Cancellable::NONE, move |chosen| {
+        let path = match chosen {
+            Ok(file) => file.path(),
+            Err(error) => {
+                if !error.matches(gtk::DialogError::Dismissed) && !error.matches(gtk::DialogError::Cancelled) {
+                    window.toast(&format!("The file chooser did not open: {}", error.message()));
+                }
+                None
+            }
+        };
+        let Some(path) = path else { return };
+        window.toast("Saving the message…");
+        let toasts = window.clone();
+        tasks::run(async move { account.save_message_as_file(id, &path).await.map(|()| path) }, move |saved| match saved {
+            Ok(path) => toasts.toast(&format!("Saved {}", path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())),
+            Err(error) => toasts.toast(&format!("The message was not saved: {}", crate::attachments::words(&error))),
+        });
+    });
+}
+
+/// The head a printed message begins with: its subject, who it is from and to, and when.
+fn print_head(row: &MessageRow) -> String {
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let from = if row.from_name.is_empty() { escape(&row.from) } else { format!("{} &lt;{}&gt;", escape(&row.from_name), escape(&row.from)) };
+    let when = glib::DateTime::from_unix_local(row.time as i64)
+        .ok()
+        .and_then(|time| time.format("%A %e %B %Y").ok().map(|day| format!("{}, {}", day.replace("  ", " ").trim(), crate::clock::clock_of(&time))))
+        .unwrap_or_default();
+    let to = if row.to.is_empty() { String::new() } else { format!("<div>To: {}</div>", escape(&row.to)) };
+    format!(
+        "<div style=\"font-family:sans-serif;font-size:11pt;color:#000;border-bottom:1px solid #888;margin:0 0 16px;padding:0 0 10px\">\
+         <div style=\"font-size:14pt;font-weight:bold\">{}</div><div>From: {from}</div>{to}<div>{}</div></div>",
+        escape(&row.subject),
+        escape(&when)
+    )
+}

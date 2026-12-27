@@ -127,12 +127,13 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Page down, up | Space, Shift+Space | Space, ⇧Space | Geary | GNOME verified |
 | Back to the list | Escape | Escape | DESIGN.md | unverified |
 | Find in message | Ctrl+F | ⌘F | Geary; Mail (Everywhere) | verified |
-| Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | unverified |
-| Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | unverified |
+| Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
+| Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Preview attachment | Space on the card | Space, ⌘Y | Quick Look | unverified |
 | Load Remote Content | none (the notice's Load, Go To) | none | Geary's Ctrl+I is the HIG's Italic | unverified |
-| Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | unverified |
-| Print | Ctrl+P | ⌘P | both HIGs | verified |
+| Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | GNOME verified (VM, 2026-12-27) |
+| Print | Ctrl+P | ⌘P | both HIGs | GNOME built (the menu on the VM, 2026-12-27); key unverified |
+| Light or Dark Message (the sun or moon on a message) | Ctrl+Alt+L | ⌥⌘L | new; Outlook's reading-pane switch, Apple Mail's Show with Light Background; Ctrl+Shift+L is Merge in Contacts and ⇧⌘L is Star on the Mac, and Ctrl+Alt+L is no GNOME key | GNOME verified (VM, 2026-12-27) |
 | Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Zoom Out | Ctrl+minus | ⌘− | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Actual Size | Ctrl+0 | ⌘0 | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |

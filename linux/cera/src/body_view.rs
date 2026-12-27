@@ -392,6 +392,34 @@ impl BodyView {
         });
     }
 
+    /// Prints the message: its `head` (subject, from, to, date) above the body, through GTK's print dialog (the portal in
+    /// a Flatpak). A page of its own is made the same way a body is (no script, no network) and printed once it has
+    /// loaded; what is on the screen is left as it is.
+    pub fn print(&self, parent: &adw::ApplicationWindow, head: &str) {
+        let name = self.view.widget_name();
+        let known = shared().showing.borrow().get(name.as_str()).cloned();
+        let Some((account, message)) = known else { return };
+        let body = self.html.borrow().clone().unwrap_or_default();
+        let page = BodyView::new(parent, account, message);
+        // The print has no use for the screen's measuring or its person's zoom.
+        page.view.set_zoom_level(1.0);
+        // The page and the operation are kept until the print is done or cancelled, and not a moment longer.
+        let kept: Rc<RefCell<Option<(BodyView, webkit6::PrintOperation)>>> = Rc::default();
+        let (parent, held, started) = (parent.clone(), page.clone(), Rc::new(Cell::new(false)));
+        page.view.connect_load_changed(move |view, event| {
+            if event == webkit6::LoadEvent::Finished && !started.replace(true) {
+                let operation = webkit6::PrintOperation::new(view);
+                let done = Rc::clone(&kept);
+                operation.connect_finished(move |_| {
+                    done.borrow_mut().take();
+                });
+                kept.replace(Some((held.clone(), operation.clone())));
+                operation.run_dialog(Some(&parent));
+            }
+        });
+        page.show(format!("{head}{body}"), |why| tracing::warn!("a message could not be printed: {why}"));
+    }
+
     /// Measures the body again when the column's width changed, from the person's size with no fit applied: a body
     /// that fills its view reads as fitting at any zoom, so only a fresh start finds that it fits at a larger one now.
     pub fn measure(&self) {

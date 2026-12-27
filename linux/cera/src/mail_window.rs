@@ -283,6 +283,7 @@ impl MailWindow {
         this.window.add_action(&open_draft);
         this.add_triage();
         this.add_zoom();
+        crate::message_tools::add_actions(&this);
         place_menus::add_actions(&this);
         this.add_finding();
         this.add_keys(app);
@@ -652,6 +653,7 @@ impl MailWindow {
             can_undo: self.has_undo(),
             unread_here: self.selected.borrow().as_ref().map_or(0, |selected| selected.unread as usize),
             conversation: self.conversation.borrow().is_some(),
+            dark: adw::StyleManager::default().is_dark(),
         };
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
@@ -1208,6 +1210,9 @@ impl MailWindow {
         for name in ["reply", "reply-all", "forward", "forward-as-attachment"] {
             self.enable(name, answerable);
         }
+        for name in crate::message_tools::ACTIONS {
+            self.enable(name, rows.len() == 1);
+        }
         if let Some(reading) = &*self.reading.borrow() {
             self.fill_triage_menu(&reading.menu, rows, false);
         }
@@ -1245,6 +1250,7 @@ impl MailWindow {
             steps.append(Some("Next Unread Message"), Some("win.next-unread"));
             steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
             menu.append_section(None, &steps);
+            menu.append_section(None, &crate::message_tools::menu_section());
             let zoom = gio::Menu::new();
             let item = gio::MenuItem::new(None, None);
             item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
@@ -1331,6 +1337,13 @@ impl MailWindow {
         if let Some(reply) = Composer::reply(self, key.0, newest, how, key) {
             view.put_reply(reply.widget());
             self.keep_reply(key, reply);
+        }
+    }
+
+    /// Runs `then` on the conversation shown, if one is.
+    pub fn with_conversation(&self, then: impl FnOnce(&ConversationView)) {
+        if let Some(view) = self.conversation.borrow().as_ref() {
+            then(view);
         }
     }
 

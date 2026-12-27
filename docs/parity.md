@@ -30,15 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 74 | 0 |
+| Built | 78 | 0 |
 | Partly | 45 | 0 |
-| Designed | 86 | 179 |
+| Designed | 82 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 112 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 36 of them
-differ **on purpose** too), 1 **not planned**, 58 more **on purpose**, 6 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 41 are the same on both. No gaps.
+Of the 218 rows, 114 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 37 of them
+differ **on purpose** too), 1 **not planned**, 57 more **on purpose**, 7 for another reason (a check they wait
+on, what Proton cannot give, what is left out on both), and 39 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -162,10 +162,10 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's, and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always) |
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac; on GNOME drawn on the GPU where it works and on the CPU where WebKit's GPU path would paint it blank (`CERA_WEBKIT_GPU`), which the Mac's WKWebView does not need |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
-| Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |
-| Dark backgrounds for messages | Built | Designed | not yet: the Mac (M3) |
+| Attachments: preview, open, save, save all, drag out | Built | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac. On GNOME cards under the body (icon, name, size; no file fetched to draw one), a click or Space previews (a picture, or text, in a dialog with Open and Save…), the card's menu has Preview, Open and Save…, Save All… asks for a folder; save writes from memory to the chosen place, open uses the private folder of decrypted files; drag out in the row below. Not yet: thumbnails |
+| Dark backgrounds for messages, off by default; a sun or moon on the open message, in its menu and in Go To (Light or Dark Message) flips just that message | Built | Designed | not yet: the Mac (M3: Mail's Show with Light Background is the model); on GNOME the switch shows only in the dark style |
 | Message text zoom | Built | Designed | not yet: the Mac (M3) |
-| Show Headers, Show Original, Save as File, Print | Designed | Designed | |
+| Show Headers, Show Original, Save as File, Print | Built | Designed | not yet: the Mac (M3); on GNOME each message's "…" menu, the conversation's menu, the keys and Go To; Show Headers and Show Original read the store (Show Original is the headers and the body as sent, no file), Save as File writes an `.eml` and asks first for a message that expires, Print goes through the print dialog with the subject, From, To and date above the body |
 | Spam, Report Phishing, Block Sender, Unsubscribe | Designed | Designed | |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
 | Search: server search, filters as tokens, scope, results open at the message, the field always shown | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or the place shown); results open the message alone, not its conversation at it; the Mac in M3 |
@@ -279,8 +279,8 @@ Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month (a fixed second); the view control and the Mac later |
 | Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
-| Drag out written only when asked; staging | Designed | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac |
-| Expiring messages kept from drag out | Designed | Designed | |
+| Drag out written only when asked; staging | Built | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac. Built on GNOME for an attachment card and a message's head (an `.eml`); not for the list's rows (the Mail drag package). In a Flatpak the file-transfer portal is still to build (the Flatpak package) |
+| Expiring messages kept from drag out | Built (unchecked) | Designed | on GNOME a card or head of a message that expires does not drag, and says when it expires and to use Save…; Save as File… asks first |
 | Files dropped on the app's icon | Designed | Designed | on purpose: on Plasma's task and docks that pass files; GNOME's dash takes no file drops; the Dock does |
 | Tray and menu bar item as drop targets | N/A | N/A | neither protocol has drops |
 | Drops announced to screen readers | Designed | Designed | on purpose: `gtk_accessible_announce`; the Mac's announcement notification |

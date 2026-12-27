@@ -168,6 +168,7 @@ pub fn run() -> glib::ExitCode {
         glib::ExitCode::SUCCESS
         }
     });
+    app.connect_shutdown(|_| crate::attachments::clear_staging());
     app.connect_startup(|app| {
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
         app.add_action_entries([quit]);
@@ -190,6 +191,8 @@ pub fn run() -> glib::ExitCode {
         }
         // Closing the last window leaves Cera running unless Run in Background is off (DESIGN.md).
         crate::tray::keep_running(app, crate::settings::get().run_in_background);
+        // What a drag out of an attachment wrote is cleared at each start and stop (`attachments`).
+        crate::attachments::clear_staging();
         // The shortcuts action is window-local, so each window registers its own accelerator.
         for command in cera_core::shortcuts::APP_COMMANDS {
             if command.name != "show-shortcuts" {

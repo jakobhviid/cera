@@ -351,8 +351,8 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month; the view control and the Mac later |
 | Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
-| Drag out written only when asked; staging | Designed | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac |
-| Expiring messages kept from drag out | Designed | Designed | |
+| Drag out written only when asked; staging | Built | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac. Built on GNOME for an attachment card and a message's head |
+| Expiring messages kept from drag out | Built (unchecked) | Designed | on GNOME for a card and a head; the toast says to use Save… |
 | Files dropped on the app's icon | Designed (Plasma, docks that pass files) | Designed | on purpose: GNOME's dash takes no file drops; the Dock does |
 | Tray and menu bar item as drop targets | N/A | N/A | neither protocol has drops |
 | Drops announced to screen readers | Designed | Designed | on purpose: `gtk_accessible_announce`; the Mac's announcement notification |

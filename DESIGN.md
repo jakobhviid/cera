@@ -437,10 +437,15 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   pixels) in a pane of 550 keeps fitting up to about 180%; past that the text size wins, the body never shrinking below
   half the chosen size, and it scrolls sideways. The row in the menu is made again each time the menu opens, since a
   popover menu loses a custom child when its model is refilled.
-- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off** at first: in
-  the dark style a message's body stays light until the person turns it on (maintainer, 2026-12-27: dark bodies
-  always on is bad for someone who lives in dark mode). A per-message light and dark switch is planned (ROADMAP.md,
-  package 1A).
+- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off by default**
+  (maintainer, 2026-12-27: dark bodies always on is bad for someone who lives in dark mode; a body made for a light
+  page and painted dark is often hard to read). **A sun or moon on the open message** flips just that message, for as long as the conversation is
+  open (Outlook's reading-pane switch, Apple Mail's Show with Light Background): the moon where the message is light
+  ("Show This Message with a Dark Background"), the sun where it is dark. It shows only in the dark style, at the end of
+  the message's head, and is also in the message's "…" menu, in the conversation's menu and in Go To as **Light or Dark
+  Message** (Ctrl+Alt+L, ⌥⌘L; Go To lists it only in the dark style). The setting is the starting point of every message;
+  switched on, messages start dark and the button offers light. Nothing is asked of Proton: the body is read again from
+  the store.
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
@@ -458,6 +463,39 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   (`docs/parity.md`).
 - **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
   Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
+- **Attachments, built on GNOME (2026-12-27):** under the body, a strip of cards, one for each file that is not a
+  picture of the body ("1 Attachment", "3 Attachments" with **Save All…**): the file type's icon, its name (cut in the
+  middle), its size as Proton's apps say it, and a "…" menu with Preview, Open and Save…. No thumbnail: a file is not
+  fetched to draw its card. A click or Space (Return) previews it in a dialog titled by its name, with **Open** and
+  **Save…** in its bar: a picture is shown scaled down to fit, a plain-text file as monospace text (the first 200 KB,
+  said when cut), anything else says "No Preview" and offers Open. **Open** decrypts the file into the account's
+  private folder (`0700`, cleared when Cera starts and stops) and hands it to the default app through the portal
+  (`gtk::FileLauncher`); **Save…** asks where with the file chooser (the portal in a Flatpak), the name proposed, and
+  writes the file there from memory, so no other decrypted copy is made; **Save All…** asks for a folder and writes each
+  card under its own name, a taken name getting " 2" before its extension (nothing is written over), and says how many
+  went where and the first that failed and why. A file is fetched from Proton once, when one of these is done, and is
+  kept encrypted as Proton sent it; showing the cards fetches nothing. Dragging a card out gives the file to Files, an
+  email or an editor: the file is written only when the receiving app asks for it (a waiting content provider), into
+  the runtime folder's `dev.hviid.Cera/drag` (memory, `0700`, the sandbox's own in a Flatpak), cleared at each start and
+  stop, never the disk cache; a drag within Cera or one cancelled before any app asked writes nothing. **A message that
+  expires does not drag out** (its card, or its head): the window says "This message expires on 2 January at 14:00: use
+  Save… to keep its files" (Save as File… for the message), since a copy would outlive the sender's end; Save… and Open
+  do work, as in Proton's web app. **Flatpak impact:** the file chooser and Open go through the file chooser and
+  open-URI portals with no extra permission, and so does Print's dialog; the drag folder is inside the sandbox's own
+  `$XDG_RUNTIME_DIR`. A receiving app outside the sandbox cannot read a path there from a `text/uri-list`, so the Flatpak
+  must hand the drag over through the file-transfer portal (GTK does for a file list); it is not built or tried yet and
+  is part of the Flatpak package (ROADMAP.md, 4D). Not yet: Quick Look's Space on the Mac.
+- **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
+  style, the sun or moon; the conversation's menu, the keys and Go To run the same on the newest message.
+  **Show Headers** (Ctrl+Shift+H) opens a dialog with the message's headers as Proton keeps them; **Show Original**
+  (Ctrl+Alt+U) the headers, a blank line and the body as it was sent (HTML or text, uncleaned, no file fetched; the
+  first megabyte, said when cut), each with **Copy**; both read the store and ask Proton nothing. **Save as File…**
+  (Ctrl+Shift+S) writes the message as an `.eml` named by its subject, where the file chooser says; a message that
+  expires asks first, "Save a Copy? A saved copy will not expire." (Cancel the default), and its files are fetched, once
+  each, as Forward as Attachment's are. **Print…** (Ctrl+P) prints the message through the print dialog (the portal in a
+  Flatpak) with its subject, From, To and date above the body, on a page of its own made as bodies are (no script, no
+  network). Dragging a message's head out gives its `.eml`, written when the receiving app asks, as a card's file is,
+  and not for a message that expires. Not yet: the plain-text form of that drag.
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
   Out to a window; Composing's "Reply in a New Window", for Mail's habit, opens it in a window at once. A new message
   always opens in a window. Composing's "Default Reply" (Reply or Reply All) is what the Reply button does, the other
