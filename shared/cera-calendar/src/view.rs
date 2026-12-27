@@ -280,6 +280,26 @@ pub struct Block {
     pub columns: usize,
 }
 
+/// The events a day of the time grid shows side by side at most, in Week: a busier hour shows three and "+N" in the
+/// fourth, which opens the day (Day shows them all).
+pub const GRID_COLUMNS: usize = 4;
+
+/// The rows the all-day row shows at most; the rest of a day's are its "N more", which opens the day.
+pub const ALL_DAY_ROWS: usize = 3;
+
+/// Events of a day in the time grid that do not fit its columns ([`GRID_COLUMNS`]): `count` of them, over the minutes
+/// `start..end`, in the last column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridMore {
+    /// The day's place in the period.
+    pub day: usize,
+    pub start: Minutes,
+    pub end: Minutes,
+    pub count: usize,
+    pub column: usize,
+    pub columns: usize,
+}
+
 /// One thing in a row of days: an event's bar over some days, or a day's "3 more".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strip {
@@ -296,12 +316,14 @@ pub struct Row {
     pub rows: usize,
 }
 
-/// Day and Week laid out: the all-day row (every event that lasts all day or 24 hours or more, none hidden) and the
-/// time grid's blocks, overlapping events side by side.
+/// Day and Week laid out: the all-day row (every event that lasts all day or 24 hours or more, in at most
+/// [`ALL_DAY_ROWS`] rows and a row of "N more") and the time grid's blocks, overlapping events side by side (in Week at
+/// most [`GRID_COLUMNS`] of them, the rest in `more`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DaysLayout {
     pub all_day: Row,
     pub blocks: Vec<Block>,
+    pub more: Vec<GridMore>,
 }
 
 fn over_days(event: &Event) -> bool {
@@ -332,25 +354,35 @@ fn row_of(events: &[Event], order: &[usize], first: Date, days: i64, visible: us
 pub fn lay_out_days(events: &[Event], period: &Period) -> DaysLayout {
     let order = ordered(events);
     let (long, short): (Vec<usize>, Vec<usize>) = order.iter().partition(|at| over_days(&events[**at]));
-    let all_day = row_of(events, &long, period.first, period.days, usize::MAX);
+    let mut all_day = row_of(events, &long, period.first, period.days, ALL_DAY_ROWS);
+    // The rows shown, and one for the "N more" (or the one event shown in its place).
+    all_day.rows = all_day.rows.min(ALL_DAY_ROWS + 1);
     let grid: Vec<Event> = short.iter().map(|at| events[*at]).collect();
     let first = day_number(period.first);
     let per_day = layout::split_time_grid_per_day(&grid, start_of(period.first), start_of(period.last()));
     let mut blocks = Vec::new();
+    let mut more = Vec::new();
     for (day, spans) in per_day {
-        let placed = layout::layout(&spans.iter().map(|span| (span.start, span.end)).collect::<Vec<_>>());
+        let day = usize::try_from(day - first).unwrap_or(0);
+        let times: Vec<(i64, i64)> = spans.iter().map(|span| (span.start, span.end)).collect();
+        let placed = layout::layout(&times);
+        // Day has the room for every column; Week's days do not.
+        let max = if period.days > 1 { GRID_COLUMNS } else { usize::MAX };
+        let (placed, hidden) = layout::cap_columns(&times, &placed, max);
         for (span, placement) in spans.iter().zip(placed) {
-            blocks.push(Block {
-                event: short[span.index],
-                day: usize::try_from(day - first).unwrap_or(0),
-                start: span.start,
-                end: span.end,
-                column: placement.column,
-                columns: placement.columns,
-            });
+            let Some(placement) = placement else { continue };
+            blocks.push(Block { event: short[span.index], day, start: span.start, end: span.end, column: placement.column, columns: placement.columns });
         }
+        more.extend(hidden.into_iter().map(|hidden| GridMore {
+            day,
+            start: hidden.start,
+            end: hidden.end,
+            count: hidden.count,
+            column: GRID_COLUMNS - 1,
+            columns: GRID_COLUMNS,
+        }));
     }
-    DaysLayout { all_day, blocks }
+    DaysLayout { all_day, blocks, more }
 }
 
 /// The Month view of `period`, week by week, each in at most `visible` rows with the rest counted in its days' "3
@@ -548,6 +580,32 @@ mod tests {
         assert_eq!((block(0).day, block(0).column, block(0).columns), (0, 0, 2));
         assert_eq!((block(2).column, block(2).columns, block(2).start, block(2).end), (1, 2, 10 * 60 + 30, 12 * 60));
         assert_eq!((block(3).day, block(3).columns), (3, 1));
+    }
+
+    #[test]
+    fn a_busy_week_caps_its_all_day_row_and_its_columns_and_a_day_shows_all() {
+        let monday = date(2026, 12, 28);
+        let week = Period::new(View::Week, monday, Weekday::Monday, 7);
+        // Five all-day events on Monday: three rows, and "2 more" in the fourth.
+        let days: Vec<Event> = (0..5).map(|_| whole(monday, monday)).collect();
+        let laid = lay_out_days(&days, &week);
+        assert_eq!(laid.all_day.rows, ALL_DAY_ROWS + 1);
+        assert_eq!(laid.all_day.strips.iter().filter(|strip| matches!(strip, Strip::Bar { .. })).count(), 3);
+        assert!(laid.all_day.strips.contains(&Strip::More { day: 0, count: 2 }));
+        // Six events at once on Monday: three columns of four, and "+3" in the last over the hours of the three it
+        // counts (the shortest, as the longest go first).
+        let busy: Vec<Event> = (0..6).map(|at| timed(monday, (10, 0), (11, i8::try_from(at).unwrap_or(0) * 5))).collect();
+        let laid = lay_out_days(&busy, &week);
+        assert_eq!(laid.blocks.len(), 3);
+        assert!(laid.blocks.iter().all(|block| block.columns == GRID_COLUMNS && block.column < GRID_COLUMNS - 1));
+        assert_eq!(laid.more, [GridMore { day: 0, start: 10 * 60, end: 11 * 60 + 10, count: 3, column: 3, columns: 4 }]);
+        // Four at once fit as they are; Day shows six side by side.
+        let laid = lay_out_days(&busy[..4], &week);
+        assert_eq!((laid.blocks.len(), laid.more.len()), (4, 0));
+        let day = Period::new(View::Day, monday, Weekday::Monday, 7);
+        let laid = lay_out_days(&busy, &day);
+        assert_eq!((laid.blocks.len(), laid.more.len()), (6, 0));
+        assert!(laid.blocks.iter().all(|block| block.columns == 6));
     }
 
     #[test]

@@ -776,6 +776,10 @@ dragging mail in.
   back online.", or "Proton cannot be asked now: ..." when Proton is busy or the request guard has stopped a kind),
   not a toast for each read; the calendars listed are the last Proton gave. Once the account is back online the
   window reads again by itself.
+- **A busy week keeps its shape (2026-12-27):** the all-day row shows three rows and a day's "2 more" below them;
+  the time grid shows four events side by side at most, a busier hour three and "+3" in the fourth over the hours of
+  those it counts; each opens the day, where Day shows them all. The core lays it out (`cera_calendar::view`), so the
+  Mac's is the same.
 - **A calendar deleted or made elsewhere (GNOME, 2026-12-27):** one deleted at Proton (or left) leaves the window
   once its next poll hears so, its events with it; the window lists the calendars again when it comes back into use
   five minutes or more after it last did, so one made in the web app appears then.

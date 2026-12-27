@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use adw::prelude::*;
 use cera_calendar::recurrence::When;
 use cera_calendar::layout::{MINUTES_PER_DAY, Minutes, day_of};
-use cera_calendar::view::{Period, Strip, View, agenda, day_number, lay_out_days, lay_out_weeks, start_of};
+use cera_calendar::view::{ALL_DAY_ROWS, Period, Strip, View, agenda, day_number, lay_out_days, lay_out_weeks, start_of};
 use gtk::{gdk, glib, graphene};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -656,11 +656,18 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     bars.push(caption.upcast());
     places.push((-1, -1, 0));
     for strip in &laid.all_day.strips {
-        if let Strip::Bar { event, row, first, end } = strip {
-            let button = makes.button(window, &items[*event], AreaKind::AllDay, true, false);
-            buttons.insert(items[*event].key(), button.clone().upcast());
-            bars.push(button.upcast());
-            places.push((*first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
+        match strip {
+            Strip::Bar { event, row, first, end } => {
+                let button = makes.button(window, &items[*event], AreaKind::AllDay, true, false);
+                buttons.insert(items[*event].key(), button.clone().upcast());
+                bars.push(button.upcast());
+                places.push((*first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
+            }
+            // A busy day's all-day events past the rows shown: their count, which opens the day.
+            Strip::More { day, count } => {
+                bars.push(more_button(window, period.day(*day as i64), &format!("{count} more")).upcast());
+                places.push((*day as i64, *day as i64 + 1, i32::try_from(ALL_DAY_ROWS).unwrap_or(3)));
+            }
         }
     }
     all_day.set_children(
@@ -692,6 +699,11 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
         blocks.push(button.upcast());
         spots.push((block.day, block.start, block.end, block.column, block.columns));
+    }
+    // A busy hour's events past the columns shown: their count in the last column, which opens the day.
+    for more in &laid.more {
+        blocks.push(more_button(window, period.day(more.day as i64), &format!("+{}", more.count)).upcast());
+        spots.push((more.day, more.start, more.end, more.column, more.columns));
     }
     grid.set_children(
         blocks,
@@ -874,11 +886,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
                 }
                 Strip::More { day, count } => {
                     let date = period.day(week * 7 + *day as i64);
-                    let more = gtk::Button::builder().label(format!("{count} more")).css_classes(["flat", "cera-more"]).build();
-                    more.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
-                    let window = window.clone();
-                    more.connect_clicked(move |_| window.show_day(date));
-                    children.push(more.upcast());
+                    children.push(more_button(window, date, &format!("{count} more")).upcast());
                     spots.push((week, *day as i64, *day as i64 + 1, i32::try_from(rows.max(1)).unwrap_or(1)));
                 }
             }
@@ -1060,4 +1068,13 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         parts: Parts::Agenda(parts),
         made: Made::new(),
     }
+}
+
+/// A count of events that do not fit, which opens their day in Day: the all-day row's "2 more", the grid's "+3".
+fn more_button(window: &CalendarWindow, date: Date, label: &str) -> gtk::Button {
+    let more = gtk::Button::builder().label(label).css_classes(["flat", "cera-more"]).build();
+    more.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+    let window = window.clone();
+    more.connect_clicked(move |_| window.show_day(date));
+    more
 }

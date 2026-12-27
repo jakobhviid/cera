@@ -144,6 +144,44 @@ pub fn layout(spans: &[(i64, i64)]) -> Vec<Placement> {
     placements
 }
 
+/// Events of a group of overlapping ones not given a column of their own ([`cap_columns`]): how many, and the minutes
+/// they take, from the first's start to the last's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hidden {
+    pub start: i64,
+    pub end: i64,
+    pub count: usize,
+}
+
+/// Caps a day's columns at `max` (two or more): in a group of overlapping events that needs more, the first `max - 1`
+/// columns show, each event of the rest is none and counted in the group's [`Hidden`], drawn in the last column; the
+/// group's events have `max` columns. Groups that fit are as [`layout`] placed them.
+pub fn cap_columns(spans: &[(i64, i64)], placements: &[Placement], max: usize) -> (Vec<Option<Placement>>, Vec<Hidden>) {
+    let mut capped: Vec<Option<Placement>> = placements.iter().copied().map(Some).collect();
+    let mut hidden = Vec::new();
+    for group in collision_groups(spans) {
+        if group.first().is_none_or(|first| placements[*first].columns <= max) {
+            continue;
+        }
+        let mut counted: Option<Hidden> = None;
+        for at in group {
+            let placement = placements[at];
+            if placement.column + 1 < max {
+                capped[at] = Some(Placement { column: placement.column, columns: max });
+                continue;
+            }
+            capped[at] = None;
+            let (start, end) = spans[at];
+            let seen = counted.get_or_insert(Hidden { start, end, count: 0 });
+            seen.start = seen.start.min(start);
+            seen.end = seen.end.max(end);
+            seen.count += 1;
+        }
+        hidden.extend(counted);
+    }
+    (capped, hidden)
+}
+
 /// The events of the days from `first_day` to `last_day` (each the start of the day) in the week's time grid, per day,
 /// as minutes into the day, each at least [`MIN_DURATION`] long and kept inside the day.
 pub fn split_time_grid_per_day(events: &[Event], first_day: Minutes, last_day: Minutes) -> BTreeMap<i64, Vec<Span>> {
