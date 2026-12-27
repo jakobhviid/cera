@@ -883,6 +883,11 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   calendars last given is kept in the store (`cera_calendar_list`), so a window opened offline lists them. The GNOME
   window says so in one banner, and offline reads again once the SDK's network monitor has the account back, asking
   nothing until then. Flatpak impact: none.
+- **A calendar gone, or new:** a change log Proton answers "not found" (2501, 2061, or a 404) forgets the
+  calendar's store and the kept list and rings `watch_calendar_list`, so the windows list the calendars again and the
+  log is never asked again; each list fetched forgets what the store holds of a calendar it no longer names. The
+  GNOME window lists them again on that ring and when it comes back into use five minutes or more after its last
+  listing, as reopening it would, so a calendar made elsewhere shows: no timer asks Proton. Flatpak impact: none.
 - **Filled at start-up** (`OpenAccount::warm_calendar`): a cache, not an offline mirror. Ten seconds after the
   accounts open, with no Calendar window open and nothing stopped by the request guard, GNOME fills the store's weeks
   around today (each shown calendar's mini month) and the invitations' half year, asking only for the days the store

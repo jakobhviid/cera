@@ -99,6 +99,8 @@ pub(crate) struct KeptList {
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
     /// for every follower and warm-up of the account to go by (`poll`, `warm`).
     polled: std::sync::Mutex<HashMap<String, Instant>>,
+    /// Rung when the list of calendars is to be read again: Proton said a calendar is gone.
+    changed: std::sync::OnceLock<tokio::sync::watch::Sender<u64>>,
 }
 
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
@@ -355,6 +357,12 @@ fn list_of(answer: serde_json::Value) -> Result<Vec<CalendarInfo>, MailError> {
     Ok(listed.into_iter().map(|(info, _)| info).collect())
 }
 
+/// Whether Proton says the calendar asked about is not there (`NOT_FOUND_ERROR` 2501, `INVALID_ID_ERROR` 2061, or a
+/// 404): deleted, or the person left it.
+fn gone(error: &MailError) -> bool {
+    matches!(error, MailError::Proton(crate::problem::Problem::Refused { code: 2501 | 2061 | 404, .. }))
+}
+
 /// Whether Proton could not be asked, or asked to be asked later: offline, busy, slowing Cera down, the request guard
 /// stopping the kind. What the store holds is read instead, and the window says so.
 pub fn out_of_reach(error: &MailError) -> bool {
@@ -388,6 +396,11 @@ impl OpenAccount {
         let answer = match asked.await {
             Ok(answer) => {
                 store::keep_list(&mut tether, &answer).await?;
+                // A calendar deleted at Proton, or left: what the store holds of it goes.
+                let listed = list_of(answer.clone())?;
+                for gone in store::calendars_kept(&mut tether).await?.into_iter().filter(|id| !listed.iter().any(|calendar| &calendar.id == id)) {
+                    store::forget_calendar(&mut tether, &gone).await?;
+                }
                 answer
             }
             Err(error) if out_of_reach(&error) => {
@@ -423,6 +436,12 @@ impl OpenAccount {
             WeekStart::Sunday => Some(jiff::civil::Weekday::Sunday),
             WeekStart::Default => None,
         }
+    }
+
+    /// A watch that rings when the list of calendars is to be read again (Proton said one of them is gone), for a
+    /// window to list them anew. Asks nothing.
+    pub fn watch_calendar_list(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.calendar_list().changed.get_or_init(|| tokio::sync::watch::channel(0).0).subscribe()
     }
 
     /// Forgets the kept list of calendars, so the next look asks Proton: after the person made one.
@@ -795,7 +814,21 @@ impl OpenAccount {
         self.note_polled(calendar_id);
         let mut changed = false;
         loop {
-            let body = self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/{since}")).await?;
+            let body = match self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/{since}")).await {
+                Ok(body) => body,
+                Err(error) if gone(&error) => {
+                    // Deleted at Proton, or the person left it: its store goes, and the windows list the calendars
+                    // again. With no log kept, it is never asked again.
+                    tracing::info!(calendar = calendar_id, "a calendar Proton no longer has is forgotten");
+                    store::forget_calendar(&mut tether, calendar_id).await?;
+                    self.forget_calendars().await;
+                    if let Some(changed) = self.calendar_list().changed.get() {
+                        changed.send_modify(|count| *count += 1);
+                    }
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            };
             let flag = |name: &str| body.get(name).and_then(serde_json::Value::as_u64).is_some_and(|value| value != 0);
             if flag("Refresh") {
                 store::forget_calendar(&mut tether, calendar_id).await?;

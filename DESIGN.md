@@ -776,6 +776,9 @@ dragging mail in.
   back online.", or "Proton cannot be asked now: ..." when Proton is busy or the request guard has stopped a kind),
   not a toast for each read; the calendars listed are the last Proton gave. Once the account is back online the
   window reads again by itself.
+- **A calendar deleted or made elsewhere (GNOME, 2026-12-27):** one deleted at Proton (or left) leaves the window
+  once its next poll hears so, its events with it; the window lists the calendars again when it comes back into use
+  five minutes or more after it last did, so one made in the web app appears then.
 - **An account signed out (GNOME, 2026-12-27):** its calendars, events and invitations leave the window at once, with
   Ctrl+Z's changes and the event copied from it; a popover or the form open on one of its events closes, and a toast
   names the account. When the last account is signed out the window stops asking Proton and "No Accounts" shows; an

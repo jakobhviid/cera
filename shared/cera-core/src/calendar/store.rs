@@ -551,6 +551,18 @@ pub(crate) async fn bootstrap(tether: &mut Tether, calendar_id: &str) -> Result<
     Ok(kept.and_then(|kept| serde_json::from_str(&kept).ok()))
 }
 
+/// The calendars the store holds anything of.
+pub(crate) async fn calendars_kept(tether: &mut Tether) -> Result<Vec<String>, MailError> {
+    tables(tether).await?;
+    tether
+        .query_values::<_, String>(
+            "SELECT calendar_id AS value FROM cera_calendar_since UNION SELECT calendar_id FROM cera_calendar_ranges              UNION SELECT calendar_id FROM cera_calendar_events",
+            vec![],
+        )
+        .await
+        .map_err(sdk)
+}
+
 /// The list of calendars as Proton last gave it (`GET calendar/v1`'s answer), for a window opened offline.
 pub(crate) async fn list(tether: &mut Tether) -> Result<Option<Value>, MailError> {
     tables(tether).await?;

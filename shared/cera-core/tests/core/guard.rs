@@ -1670,3 +1670,49 @@ async fn filling_the_contacts_cards_keeps_to_its_budget() {
     }
     assert_eq!(settled_count(&fake).await - opened, 0, "a card or picture asked Proton after the fill");
 }
+
+/// Each calendar's mini month around today read, so the store holds both calendars and follows their logs.
+async fn both_read(account: &cera_core::core::OpenAccount) {
+    the_windows_first_look(account, &jiff::tz::TimeZone::system()).await;
+}
+
+/// A calendar Proton no longer has (deleted, or the person left it): its change log answered "not found", the store
+/// forgets it, the list is asked again and the windows are told, and its log is never asked again. A list given
+/// without a calendar the store holds forgets that one too, its log never asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_proton_no_longer_has_is_forgotten_and_never_asked_again() {
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    both_read(&account).await;
+    let told = account.watch_calendar_list();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/cal2/modelevents/m1"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Calendar does not exist" })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    assert!(account.poll_calendar("cal2").await.is_err(), "said");
+    assert!(told.has_changed().expect("a watch"), "the windows told to list the calendars again");
+    let logs = || async { fake.requests("GET", "/calendar/v1/cal2/modelevents/m1").await.len() };
+    let asked = logs().await;
+    assert!(!account.poll_calendar("cal2").await.expect("nothing to ask"), "no log kept");
+    assert_eq!(logs().await, asked, "never asked again");
+    assert!(!account.poll_calendar("cal1").await.expect("the other followed"));
+    let lists = fake.requests("GET", "/calendar/v1").await.len();
+    account.calendars().await.expect("listed again");
+    assert_eq!(fake.requests("GET", "/calendar/v1").await.len(), lists + 1, "the list asked again, not kept");
+
+    // A list without cal1 (left at Proton): opened again, the account's list forgets what the store held of it.
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let again = core.open_account(mail_common::test_utils::message_body::TEST_USER_ID, false).await.expect("opened again");
+    assert!(again.calendars().await.expect("the list").is_empty());
+    let cal1_logs = fake.requests("GET", "/calendar/v1/cal1/modelevents/m1").await.len();
+    assert!(!again.poll_calendar("cal1").await.expect("nothing to ask"), "forgotten");
+    assert_eq!(fake.requests("GET", "/calendar/v1/cal1/modelevents/m1").await.len(), cal1_logs, "never asked again");
+}

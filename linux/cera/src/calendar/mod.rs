@@ -185,6 +185,8 @@ pub struct Inner {
     held_banner: adw::Banner,
     /// While offline: the check, every few seconds and asking nothing, for the account to be back, to read again.
     back_online: RefCell<Option<glib::SourceId>>,
+    /// When the calendars were last listed: the window lists them again when it comes back into use after a while.
+    listed_at: Cell<Option<std::time::Instant>>,
 }
 
 thread_local! {
@@ -216,6 +218,9 @@ pub fn zone() -> TimeZone {
 /// at the latest.
 const RING_QUIET: std::time::Duration = std::time::Duration::from_millis(400);
 const RING_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long after its last listing the window lists the calendars again when it comes back into use.
+const RELIST_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 /// How often a ring reads the Invitations row again at most.
 const INVITATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -377,6 +382,7 @@ impl CalendarWindow {
             searching: Cell::new(false),
             held_banner: adw::Banner::new(""),
             back_online: RefCell::default(),
+            listed_at: Cell::new(None),
         }));
         this.build();
         this.add_actions(app);
@@ -554,6 +560,16 @@ impl CalendarWindow {
         for property in ["visible", "suspended", "is-active"] {
             let this = self.clone();
             inner.window.connect_notify_local(Some(property), move |_, _| this.tell_followers());
+        }
+        // Back in use after a while: the calendars listed again (one made or deleted elsewhere), as reopening would.
+        {
+            let this = self.clone();
+            inner.window.connect_is_active_notify(move |window| {
+                let stale = this.inner().listed_at.get().is_some_and(|at| at.elapsed() >= RELIST_AFTER);
+                if window.is_active() && stale {
+                    this.relist();
+                }
+            });
         }
         // The now-line moves, and the day turns.
         let weak = Rc::downgrade(&self.0);
@@ -838,6 +854,7 @@ impl CalendarWindow {
 
     fn listed(&self, found: Vec<Result<Calendars, (Account, String)>>, week_start: Option<Weekday>) {
         let inner = self.inner();
+        inner.listed_at.set(Some(std::time::Instant::now()));
         // Proton's, else the system's: a person who goes back to the system's gets it back.
         inner.week_start.set(week_start.unwrap_or_else(locale_week_start));
         let mut accounts = Vec::new();
@@ -889,6 +906,24 @@ impl CalendarWindow {
     /// (a change written before Proton answers, then with its answer) has been quiet for a moment, and at most
     /// [`RING_LONGEST`] after its first ring, so a steady stream of rings still reads.
     fn watch(&self, open: Arc<OpenAccount>) {
+        // The account's list to be read again (a calendar Proton no longer has): the window lists them anew.
+        let (told, hear) = async_channel::unbounded::<()>();
+        let mut list = open.watch_calendar_list();
+        let task = tasks::runtime().spawn(async move {
+            while list.changed().await.is_ok() {
+                if told.send(()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.inner().watching.borrow_mut().push(task.abort_handle());
+        let weak = Rc::downgrade(&self.0);
+        glib::spawn_future_local(async move {
+            while hear.recv().await.is_ok() {
+                let Some(inner) = weak.upgrade() else { break };
+                CalendarWindow(inner).relist();
+            }
+        });
         let (sender, receiver) = async_channel::unbounded::<()>();
         let task = tasks::runtime().spawn(async move {
             let Ok(watch) = open.watch_calendar_store().await else { return };
@@ -1140,7 +1175,8 @@ impl CalendarWindow {
     }
 
     /// A setting the window follows changed in Preferences (Show Week Numbers at Proton, Show and Hide Calendars on
-    /// Every Device): the calendars and their settings read again, as the core keeps them, and drawn as they say.
+    /// Every Device), a calendar is gone, or the window is back in use after a while: the calendars and their
+    /// settings read again, as the core keeps them, and drawn as they say.
     pub fn relist(&self) {
         let model = self.inner().model.borrow().clone();
         if let Some(model) = model {
