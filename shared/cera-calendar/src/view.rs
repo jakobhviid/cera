@@ -450,8 +450,8 @@ mod tests {
         Event { start: start_of(first), end: start_of(last), all_day: true, all_part_day: false }
     }
 
-    /// The header's short title: a week as its days and month ("5 to 11 Dec"), across months both, across years both
-    /// years, another year than today's named; in the locale's names where the platform gives them.
+    /// The header's short title: a week as its days and month ("5 to 11 Dec"), across months both, across years its last
+    /// year, another year than today's named; in the locale's names where the platform gives them.
     #[test]
     fn short_titles_name_the_days_in_the_locales_months() {
         let names = DateNames::default();
@@ -461,15 +461,19 @@ mod tests {
         assert_eq!(week(date(2026, 12, 9), true), "Week 50, 7 to 13 Dec");
         assert_eq!(week(date(2026, 12, 1), false), "30 Nov to 6 Dec", "across two months");
         assert_eq!(week(date(2026, 12, 30), true), "Week 53, 28 Dec to 3 Jan 2027", "across two years, the last named");
+        assert_eq!(week(date(2026, 12, 30), false), "28 Dec to 3 Jan 2027", "across two years without a number");
         assert_eq!(week(date(2027, 1, 6), false), "4 to 10 Jan 2027", "another year than today's");
         let working = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 5).short_title(today, false, &names);
         assert_eq!(working, "7 to 11 Dec", "five days");
-        let sunday = Period::new(View::Week, date(2026, 12, 9), Weekday::Sunday, 7).short_title(today, false, &names);
-        assert_eq!(sunday, "6 to 12 Dec", "a week from Sunday");
+        let sunday = Period::new(View::Week, date(2026, 12, 9), Weekday::Sunday, 7);
+        assert_eq!(sunday.short_title(today, false, &names), "6 to 12 Dec", "a week from Sunday");
+        assert_eq!(sunday.short_title(today, true, &names), "Week 50, 6 to 12 Dec", "a numbered week from Sunday");
 
         let day = |day: Date| Period::new(View::Day, day, Weekday::Monday, 7).short_title(today, true, &names);
-        assert_eq!(day(date(2026, 12, 27)), "Sun 27 Dec");
+        assert_eq!(day(today), "Wed 9 Dec", "today");
+        assert_eq!(day(date(2026, 12, 27)), "Sun 27 Dec", "another day");
         assert_eq!(day(date(2027, 1, 4)), "Mon 4 Jan 2027");
+        assert_eq!(Period::new(View::Month, today, Weekday::Monday, 7).short_title(today, true, &names), "December 2026");
         let month = Period::new(View::Month, date(2027, 1, 4), Weekday::Monday, 7);
         assert_eq!(month.short_title(today, true, &names), "January 2027", "a month always names its year");
         assert_eq!(Period::new(View::Agenda, today, Weekday::Monday, 7).short_title(today, false, &names), "December 2026");
@@ -477,13 +481,40 @@ mod tests {
 
         // Danish, as the C library's `da_DK` names them.
         let mut danish = DateNames::default();
+        danish.months[0] = "januar".to_owned();
         danish.months[11] = "december".to_owned();
+        danish.short_months[0] = "jan".to_owned();
+        danish.short_months[10] = "nov".to_owned();
         danish.short_months[11] = "dec".to_owned();
+        danish.short_weekdays[0] = "man".to_owned();
+        danish.short_weekdays[2] = "ons".to_owned();
         danish.short_weekdays[6] = "søn".to_owned();
-        let week = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 7);
-        assert_eq!(week.short_title(today, false, &danish), "7 to 13 dec");
-        assert_eq!(Period::new(View::Day, date(2026, 12, 27), Weekday::Monday, 7).short_title(today, false, &danish), "søn 27 dec");
+        let week = |day: Date, numbers: bool| {
+            Period::new(View::Week, day, Weekday::Monday, 7).short_title(today, numbers, &danish)
+        };
+        assert_eq!(week(date(2026, 12, 9), false), "7 to 13 dec");
+        assert_eq!(week(date(2026, 12, 9), true), "Week 50, 7 to 13 dec");
+        assert_eq!(week(date(2026, 12, 1), false), "30 nov to 6 dec", "across two months");
+        assert_eq!(week(date(2026, 12, 30), true), "Week 53, 28 dec to 3 jan 2027", "across two years");
+        assert_eq!(week(date(2026, 12, 30), false), "28 dec to 3 jan 2027", "across two years without a number");
+        assert_eq!(week(date(2027, 1, 6), false), "4 to 10 jan 2027", "another year than today's");
+        let working = Period::new(View::Week, date(2026, 12, 9), Weekday::Monday, 5);
+        assert_eq!(working.short_title(today, false, &danish), "7 to 11 dec", "five days");
+        let sunday = Period::new(View::Week, date(2026, 12, 9), Weekday::Sunday, 7);
+        assert_eq!(sunday.short_title(today, false, &danish), "6 to 12 dec", "a week from Sunday");
+        assert_eq!(sunday.short_title(today, true, &danish), "Week 50, 6 to 12 dec");
+
+        let day = |day: Date| Period::new(View::Day, day, Weekday::Monday, 7).short_title(today, true, &danish);
+        assert_eq!(day(today), "ons 9 dec", "today");
+        assert_eq!(day(date(2026, 12, 27)), "søn 27 dec", "another day");
+        assert_eq!(day(date(2027, 1, 4)), "man 4 jan 2027");
         assert_eq!(Period::new(View::Month, today, Weekday::Monday, 7).short_title(today, false, &danish), "december 2026");
+        assert_eq!(
+            Period::new(View::Month, date(2027, 1, 4), Weekday::Monday, 7).short_title(today, false, &danish),
+            "januar 2027",
+            "a month always names its year"
+        );
+        assert_eq!(Period::new(View::Agenda, today, Weekday::Monday, 7).short_title(today, false, &danish), "december 2026");
     }
 
     #[test]
