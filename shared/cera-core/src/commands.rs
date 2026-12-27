@@ -40,6 +40,8 @@ pub struct Context {
     pub can_undo: bool,
     /// How many unread messages the place listed holds, as its sidebar row counts them.
     pub unread_here: usize,
+    /// A conversation is shown in the reading pane, including one opened from search results.
+    pub conversation: bool,
 }
 
 impl Context {
@@ -157,6 +159,10 @@ fn some(context: &Context) -> bool {
 
 fn always(_: &Context) -> bool {
     true
+}
+
+fn conversation(context: &Context) -> bool {
+    context.conversation
 }
 
 /// One conversation or message selected that one can answer: not a draft's or a scheduled message's.
@@ -334,6 +340,24 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⌥⌘↑"),
         places: &[Menu, Key],
         ..command("previous-unread", "Previous Unread Message", always)
+    },
+    Definition {
+        linux: &["<Control>plus", "<Control>equal"],
+        mac: Some("⌘+"),
+        places: &[Menu, Key],
+        ..command("zoom-in", "Zoom In", conversation)
+    },
+    Definition {
+        linux: &["<Control>minus"],
+        mac: Some("⌘−"),
+        places: &[Menu, Key],
+        ..command("zoom-out", "Zoom Out", conversation)
+    },
+    Definition {
+        linux: &["<Control>0"],
+        mac: Some("⌘0"),
+        places: &[Menu, Key],
+        ..command("zoom-reset", "Actual Size", conversation)
     },
     Definition {
         aliases: "find",
@@ -576,10 +600,16 @@ mod tests {
         assert_eq!(titles.len(), COMMANDS.len(), "two commands of one title");
         // Every command with a key shows it in a context where it applies and the selection agrees.
         let contexts = [
-            Context { can_undo: true, shaped: true, shape: Shape { sort: Sort::Size, ..Shape::default() }, ..inbox(3, 3, 0) },
-            Context { can_undo: true, ..inbox(3, 0, 3) },
-            Context { place: Some(PlaceKind::Spam), unread_here: 5, ..inbox(3, 3, 3) },
-            Context { place: Some(PlaceKind::Trash), ..inbox(1, 0, 0) },
+            Context {
+                can_undo: true,
+                shaped: true,
+                shape: Shape { sort: Sort::Size, ..Shape::default() },
+                conversation: true,
+                ..inbox(3, 3, 0)
+            },
+            Context { can_undo: true, conversation: true, ..inbox(3, 0, 3) },
+            Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, ..inbox(3, 3, 3) },
+            Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
         ];
         for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
             let shown_with_key = contexts.iter().any(|context| {
@@ -701,5 +731,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn message_zoom_commands_apply_only_with_a_conversation() {
+        let reading = Context { conversation: true, ..Context::default() };
+        for name in ["zoom-in", "zoom-out", "zoom-reset"] {
+            let definition = definition(name).expect(name);
+            assert!(!(definition.applies)(&Context::default()), "{name} without a conversation");
+            assert!((definition.applies)(&reading), "{name} with a conversation");
+            assert!(definition.places.contains(&Menu));
+            assert!(definition.places.contains(&Key));
+        }
+        let zoom_in = definition("zoom-in").expect("zoom in");
+        assert_eq!(zoom_in.linux, &["<Control>plus", "<Control>equal"][..]);
+        assert_eq!(zoom_in.key(Platform::Mac).as_deref(), Some("⌘+"));
+        let zoom_out = definition("zoom-out").expect("zoom out");
+        assert_eq!(zoom_out.linux, &["<Control>minus"][..]);
+        assert_eq!(zoom_out.key(Platform::Mac).as_deref(), Some("⌘−"));
+        let reset = definition("zoom-reset").expect("actual size");
+        assert_eq!(reset.linux, &["<Control>0"][..]);
+        assert_eq!(reset.key(Platform::Mac).as_deref(), Some("⌘0"));
     }
 }

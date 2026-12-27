@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 58 | 0 |
-| Partly | 45 | 0 |
-| Designed | 94 | 173 |
+| Built | 60 | 0 |
+| Partly | 44 | 0 |
+| Designed | 94 | 174 |
 | Not built | 4 | 22 |
 | N/A | 9 | 15 |
 
-Of the 210 rows, 104 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 32 of them
+Of the 211 rows, 105 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 32 of them
 differ **on purpose** too), 1 **not planned**, 57 more **on purpose**, 5 for another reason (a check they wait
 on, what Proton cannot give, what is left out on both), and 43 are the same on both. No gaps.
 
@@ -156,7 +156,8 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac; on GNOME drawn on the GPU where it works and on the CPU where WebKit's GPU path would paint it blank (`CERA_WEBKIT_GPU`), which the Mac's WKWebView does not need |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
 | Attachments: preview, open, save, save all, drag out | Designed | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac |
-| Text zoom; dark backgrounds for messages | Partly | Designed | not yet: on GNOME Use Dark Backgrounds for Messages (Preferences, Mail, Reading; off, every body keeps its light colours in the dark style); text zoom later; the Mac (M3) |
+| Dark backgrounds for messages | Built | Designed | not yet: the Mac (M3) |
+| Message text zoom | Built | Designed | not yet: the Mac (M3) |
 | Show Headers, Show Original, Save as File, Print | Designed | Designed | |
 | Spam, Report Phishing, Block Sender, Unsubscribe | Designed | Designed | |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |

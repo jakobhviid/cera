@@ -10,7 +10,7 @@
 //! from outside the page (WebKit's `enable-javascript-markup` off keeps the page's own scripts from running, while
 //! the app may still ask the page's height).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -168,6 +168,8 @@ pub struct BodyView {
     links: Rc<RefCell<Links>>,
     /// The body shown, to show again on the CPU if its web process crashes on the GPU.
     html: Rc<RefCell<Option<String>>>,
+    /// The person's text size as a multiplier, shared by clones of this view.
+    person: Rc<Cell<f64>>,
 }
 
 /// What the core said of a body's links: those not to open without asking, and whether the message is suspect.
@@ -180,12 +182,14 @@ struct Links {
 impl BodyView {
     pub fn new(window: &impl IsA<gtk::Widget>, account: Arc<OpenAccount>, message: u64) -> Self {
         let shared = shared();
+        let person = Rc::new(Cell::new(f64::from(crate::settings::get().message_zoom) / 100.0));
         let view = webkit6::WebView::builder()
             .network_session(&shared.session)
             .user_content_manager(&shared.content)
             .vexpand(false)
             .hexpand(true)
             .build();
+        view.set_zoom_level(person.get());
         let name = format!("cera-body-{}", shared.next.get());
         shared.next.set(shared.next.get() + 1);
         view.set_widget_name(&name);
@@ -247,14 +251,17 @@ impl BodyView {
             true
         });
         // Measured when the body has loaded, and again a little later for the pictures that came after it.
-        view.connect_load_changed(|view, event| {
+        let load_person = Rc::clone(&person);
+        view.connect_load_changed(move |view, event| {
             if event == webkit6::LoadEvent::Finished {
-                measure(view, TRIES);
+                view.set_zoom_level(load_person.get());
+                measure(view, TRIES, Rc::clone(&load_person));
                 for delay in [300, 1500] {
                     let view = view.downgrade();
+                    let person = Rc::clone(&load_person);
                     glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
                         if let Some(view) = view.upgrade() {
-                            measure(&view, TRIES);
+                            measure(&view, TRIES, person);
                         }
                     });
                 }
@@ -281,7 +288,7 @@ impl BodyView {
                 view.load_html(html, None);
             }
         });
-        Self { view, links, html }
+        Self { view, links, html, person }
     }
 
     /// What the core said of the body's links ([`cera_core::bodies::Opened`]), before it is shown.
@@ -303,13 +310,21 @@ impl BodyView {
         });
     }
 
-    /// Measures the body again when the column's width changed, from full size: a body that fills its view reads as
-    /// fitting at any zoom, so only a fresh start finds that it fits at a larger one now.
+    /// Measures the body again when the column's width changed, from the person's size with no fit applied: a body
+    /// that fills its view reads as fitting at any zoom, so only a fresh start finds that it fits at a larger one now.
     pub fn measure(&self) {
-        if self.view.zoom_level() < 1.0 {
-            self.view.set_zoom_level(1.0);
-        }
-        measure(&self.view, TRIES);
+        self.view.set_zoom_level(self.person.get());
+        measure(&self.view, TRIES, Rc::clone(&self.person));
+    }
+
+    /// Changes the person's text size without reloading the body or asking Proton for anything.
+    pub fn set_person_zoom(&self, percentage: i32) {
+        let percentage = percentage.clamp(
+            cera_core::preferences::MIN_MESSAGE_ZOOM,
+            cera_core::preferences::MAX_MESSAGE_ZOOM,
+        );
+        self.person.set(f64::from(percentage) / 100.0);
+        self.measure();
     }
 }
 
@@ -381,13 +396,15 @@ impl BodyView {
 /// How often a measure waits for the page to take the view's new width, 60 ms apart.
 const TRIES: u8 = 20;
 
-/// The smallest zoom a wide body is shrunk to; past it, the reader zooms in or the body scrolls sideways.
+/// The smallest fit factor a wide body is shrunk to; past it, the reader zooms in or the body scrolls sideways. The
+/// person's size is multiplied after this factor.
 const LEAST_ZOOM: f64 = 0.5;
 
 /// Makes the view as tall as its body, and shrinks a body laid out wider than the view (a newsletter's fixed
 /// 600-pixel table, say) to fit it, as Apple Mail and Geary do. It measures again after a zoom, until the two agree,
 /// and while the page is still laid out for an old width (the web process takes a resize a moment after GTK does).
-fn measure(view: &webkit6::WebView, tries: u8) {
+fn measure(view: &webkit6::WebView, tries: u8, person: Rc<Cell<f64>>) {
+    let person_zoom = person.get();
     let weak = view.downgrade();
     view.evaluate_javascript(
         // The height is the content's own, not the root's box: a page styled `height: 100%` keeps the root as tall
@@ -406,21 +423,30 @@ fn measure(view: &webkit6::WebView, tries: u8) {
         move |measured| {
             let (Some(view), Ok(measured)) = (weak.upgrade(), measured) else { return };
             let Some((content, inner, height)) = sizes(&measured.to_str()) else { return };
+            if person.get() != person_zoom {
+                view.set_zoom_level(person.get());
+                measure(&view, tries, Rc::clone(&person));
+                return;
+            }
             let zoom = view.zoom_level();
             let stale = view.width() > 0 && (inner * zoom - f64::from(view.width())).abs() > 2.0;
             if stale && tries > 0 {
                 let weak = view.downgrade();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
                     if let Some(view) = weak.upgrade() {
-                        measure(&view, tries - 1);
+                        measure(&view, tries - 1, Rc::clone(&person));
                     }
                 });
                 return;
             }
-            let fit = fitting_zoom(zoom, content, inner);
+            let fit = if person_zoom == 1.0 {
+                fitting_zoom(zoom, content, inner)
+            } else {
+                fitting_zoom_with_person(zoom, content, inner, person_zoom)
+            };
             if (fit - zoom).abs() > 0.01 && tries > 0 {
                 view.set_zoom_level(fit);
-                measure(&view, tries - 1);
+                measure(&view, tries - 1, Rc::clone(&person));
                 return;
             }
             // WebKit's natural height is the larger of the document and the view; above the view's own height, the
@@ -441,13 +467,20 @@ fn sizes(measured: &str) -> Option<(f64, f64, f64)> {
     Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?))
 }
 
-/// The zoom at which `content` CSS pixels fit the view, now `inner` CSS pixels wide at `zoom`: never above 1, never
-/// below the least.
+/// The zoom at which `content` CSS pixels fit the view at the person's 100% size: never above 1, never below the
+/// least fit. Kept as the 100% form of [`fitting_zoom_with_person`].
 fn fitting_zoom(zoom: f64, content: f64, inner: f64) -> f64 {
-    if content <= 0.0 || inner <= 0.0 {
+    fitting_zoom_with_person(zoom, content, inner, 1.0)
+}
+
+/// The total WebKit zoom: the fit multiplied by the person's size. `zoom` and `inner` describe the current total;
+/// dividing by `person` finds the fit alone, so the same measurement works at every saved size.
+fn fitting_zoom_with_person(zoom: f64, content: f64, inner: f64, person: f64) -> f64 {
+    if content <= 0.0 || inner <= 0.0 || person <= 0.0 {
         return zoom;
     }
-    (zoom * inner / content).clamp(LEAST_ZOOM, 1.0)
+    let fit = (zoom * inner / content / person).clamp(LEAST_ZOOM, 1.0);
+    fit * person
 }
 
 /// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
@@ -510,5 +543,12 @@ mod tests {
         assert_eq!(fitting_zoom(0.75, 600.0, 1200.0), 1.0);
         assert_eq!(fitting_zoom(1.0, 2000.0, 400.0), LEAST_ZOOM);
         assert_eq!(sizes("600 450 1234.5"), Some((600.0, 450.0, 1234.5)));
+    }
+
+    #[test]
+    fn person_zoom_multiplies_the_fit() {
+        assert_eq!(fitting_zoom_with_person(2.0, 600.0, 450.0, 2.0), 1.5);
+        assert_eq!(fitting_zoom_with_person(2.0, 2000.0, 200.0, 2.0), 1.0);
+        assert_eq!(fitting_zoom_with_person(0.5, 600.0, 450.0, 0.5), 0.375);
     }
 }

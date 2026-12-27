@@ -27,6 +27,8 @@ pub struct ConversationView {
     column: gtk::Box,
     /// The messages' local IDs, newest first, once read: what Reply answers.
     messages: Rc<RefCell<Vec<u64>>>,
+    /// Every body made for this conversation, so a text size change reaches bodies already shown.
+    bodies: Rc<RefCell<Vec<BodyView>>>,
     /// The newest message is at the top, so an inline reply goes there; oldest first, at the foot.
     newest_first: bool,
 }
@@ -90,6 +92,7 @@ impl ConversationView {
         let id = row.id;
         let unread = row.unread;
         let alone = row.clone();
+        let kept_bodies = Rc::clone(&bodies);
         tasks::run(
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
@@ -139,7 +142,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column: kept_column, messages, newest_first }
+        Self { widget, column: kept_column, messages, bodies: kept_bodies, newest_first }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -149,6 +152,13 @@ impl ConversationView {
     /// The messages' local IDs, newest first; empty until read.
     pub fn messages(&self) -> Vec<u64> {
         self.messages.borrow().clone()
+    }
+
+    /// Applies a new text size to every body already made, without opening the conversation again.
+    pub fn set_message_zoom(&self, percentage: i32) {
+        for body in self.bodies.borrow().iter() {
+            body.set_person_zoom(percentage);
+        }
     }
 
     /// Puts an inline reply above the newest message (DESIGN.md, "The conversation"): at the top, or at the foot when

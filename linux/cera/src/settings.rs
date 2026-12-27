@@ -1,7 +1,7 @@
 //! Cera's own settings on this computer (`cera_core::preferences`), kept in `settings.json` in the data folder, read
 //! once and kept for the process. A change is kept at once and told to the Mail window, which follows it in what it
-//! shows (the conversation's order, the Reply button); the rest is read where it is used (what is selected after a
-//! move, when a message is marked read, whether a link asks).
+//! shows (the conversation's order, the Reply button and message text size); the rest is read where it is used (what
+//! is selected after a move, when a message is marked read, whether a link asks).
 
 use std::cell::RefCell;
 use std::path::PathBuf;

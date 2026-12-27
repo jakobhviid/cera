@@ -133,6 +133,9 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Load Remote Content | none (the notice's Load, Go To) | none | Geary's Ctrl+I is the HIG's Italic | unverified |
 | Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | unverified |
 | Print | Ctrl+P | ⌘P | both HIGs | verified |
+| Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer | GNOME: not yet checked on the VM |
+| Zoom Out | Ctrl+minus | ⌘− | message bodies; maintainer | GNOME: not yet checked on the VM |
+| Actual Size | Ctrl+0 | ⌘0 | message bodies; maintainer | GNOME: not yet checked on the VM |
 
 ### Composer
 

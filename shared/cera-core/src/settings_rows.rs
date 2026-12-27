@@ -111,6 +111,7 @@ setting_ids! {
     AfterMove = "after-move",
     MarkRead = "mark-read",
     DarkBackgrounds = "dark-backgrounds",
+    MessageZoom = "message-zoom",
     Conversations = "conversations",
     SenderImages = "sender-images",
     DefaultReply = "default-reply",
@@ -200,6 +201,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "In the dark style; off, messages keep their own light colours",
         keywords: "dark mode, night, colours",
         ..row(SettingId::DarkBackgrounds, Page::Mail, READING, "Use Dark Backgrounds for Messages", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The size of message text, from 50% to 300%",
+        keywords: "text size, font size, magnification",
+        ..row(SettingId::MessageZoom, Page::Mail, READING, "Message Text Size", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, each message is its own row; Snooze needs conversations",
@@ -548,5 +554,14 @@ mod tests {
             each(&[("Work", "On"), ("Private", "On"), ("Personal", "Off")]),
             "On for Work, on for Private, off for Personal"
         );
+    }
+
+    #[test]
+    fn message_text_size_is_found_in_reading() {
+        let row = SettingRow::of(SettingId::MessageZoom);
+        assert_eq!(row.title, "Message Text Size");
+        assert_eq!(row.page, Page::Mail);
+        assert_eq!(row.group, READING);
+        assert!(goto_rows(Platform::Linux).iter().any(|row| row.id == "set:message-zoom"));
     }
 }

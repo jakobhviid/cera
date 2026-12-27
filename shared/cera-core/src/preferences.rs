@@ -136,6 +136,38 @@ impl AskLinks {
     }
 }
 
+/// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
+pub const ZOOM_STEPS: &[i32] = &[50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200, 240, 300];
+pub const MIN_MESSAGE_ZOOM: i32 = 50;
+pub const MAX_MESSAGE_ZOOM: i32 = 300;
+pub const DEFAULT_MESSAGE_ZOOM: i32 = 100;
+
+const fn default_message_zoom() -> i32 {
+    DEFAULT_MESSAGE_ZOOM
+}
+
+/// The next size above `current`, or the largest size at the upper end. Between steps, the next size above is used.
+pub fn zoom_in(current: i32) -> i32 {
+    if current < MIN_MESSAGE_ZOOM {
+        return MIN_MESSAGE_ZOOM;
+    }
+    if current >= MAX_MESSAGE_ZOOM {
+        return MAX_MESSAGE_ZOOM;
+    }
+    ZOOM_STEPS.iter().copied().find(|step| *step > current).unwrap_or(MAX_MESSAGE_ZOOM)
+}
+
+/// The next size below `current`, or the smallest size at the lower end. Between steps, the next size below is used.
+pub fn zoom_out(current: i32) -> i32 {
+    if current > MAX_MESSAGE_ZOOM {
+        return MAX_MESSAGE_ZOOM;
+    }
+    if current <= MIN_MESSAGE_ZOOM {
+        return MIN_MESSAGE_ZOOM;
+    }
+    ZOOM_STEPS.iter().copied().rev().find(|step| *step < current).unwrap_or(MIN_MESSAGE_ZOOM)
+}
+
 /// Cera's own settings, each with the default DESIGN.md decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,6 +198,9 @@ pub struct Preferences {
     /// outside them are tinted. Cera's own (the web calendar keeps no working hours).
     pub day_starts: u8,
     pub day_ends: u8,
+    /// The message bodies' text size, as a percentage. The list, headers and window never zoom with it.
+    #[serde(default = "default_message_zoom")]
+    pub message_zoom: i32,
 }
 
 /// The hours Day starts and ends at, until the person says (a working day, 8 to 18).
@@ -187,6 +222,7 @@ impl Default for Preferences {
             days_per_week: 7,
             day_starts: DAY_STARTS,
             day_ends: DAY_ENDS,
+            message_zoom: DEFAULT_MESSAGE_ZOOM,
         }
     }
 }
@@ -213,6 +249,8 @@ impl Preferences {
             days_per_week: field(&kept, "daysPerWeek", defaults.days_per_week),
             day_starts: field(&kept, "dayStarts", defaults.day_starts),
             day_ends: field(&kept, "dayEnds", defaults.day_ends),
+            message_zoom: field(&kept, "messageZoom", defaults.message_zoom)
+                .clamp(MIN_MESSAGE_ZOOM, MAX_MESSAGE_ZOOM),
         }
         .sane()
     }
@@ -294,6 +332,7 @@ mod tests {
             days_per_week: 5,
             day_starts: 9,
             day_ends: 17,
+            message_zoom: 130,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -399,6 +438,7 @@ mod tests {
                 ask_links: AskLinks::Always,
                 calendars_on_every_device: true,
                 show_declined: true,
+                message_zoom: 100,
                 ..Preferences::default()
             }
         );
@@ -418,9 +458,40 @@ mod tests {
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
             show_declined: true,
+            message_zoom: 130,
             ..Preferences::default()
         };
         kept.save(&path).expect("save settings");
         assert_eq!(Preferences::load(&path), kept);
+    }
+
+    #[test]
+    fn message_zoom_steps_in_both_directions() {
+        for pair in ZOOM_STEPS.windows(2) {
+            assert_eq!(zoom_in(pair[0]), pair[1]);
+            assert_eq!(zoom_out(pair[1]), pair[0]);
+        }
+        assert_eq!(zoom_in(300), 300);
+        assert_eq!(zoom_out(50), 50);
+        assert_eq!(zoom_in(75), 80);
+        assert_eq!(zoom_out(75), 67);
+        assert_eq!(zoom_in(-10), 50);
+        assert_eq!(zoom_out(400), 300);
+    }
+
+    #[test]
+    fn message_zoom_is_clamped_when_read() {
+        assert_eq!(Preferences::default().message_zoom, DEFAULT_MESSAGE_ZOOM);
+        assert_eq!(Preferences::from_json(b"{}").message_zoom, 100);
+        assert_eq!(Preferences::from_json(br#"{"messageZoom": 20}"#).message_zoom, 50);
+        assert_eq!(Preferences::from_json(br#"{"messageZoom": 500}"#).message_zoom, 300);
+        assert_eq!(Preferences::from_json(br#"{"messageZoom": "large"}"#).message_zoom, 100);
+    }
+
+    #[test]
+    fn message_zoom_survives_a_round_trip() {
+        let kept = Preferences { message_zoom: 150, ..Preferences::default() };
+        let json = serde_json::to_vec(&kept).expect("settings JSON");
+        assert_eq!(Preferences::from_json(&json), kept);
     }
 }

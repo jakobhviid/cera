@@ -60,6 +60,8 @@ struct Reading {
     menu: gio::Menu,
     /// Reply, with Reply All and Forward on its arrow; Reply All first where Preferences say so.
     reply: adw::SplitButton,
+    /// The percentage button in the conversation menu's custom zoom row.
+    zoom_percentage: gtk::Button,
 }
 
 /// How folded the window is, as its breakpoints say: the places overlaying, and one pane at a time.
@@ -228,6 +230,7 @@ impl MailWindow {
         }
         this.window.add_action(&open_draft);
         this.add_triage();
+        this.add_zoom();
         place_menus::add_actions(&this);
         this.add_finding();
         this.add_keys(app);
@@ -314,6 +317,77 @@ impl MailWindow {
             let this = self.clone();
             action.connect_activate(move |_, _| open(&this));
             self.window.add_action(&action);
+        }
+    }
+
+    /// Message text zoom, whose keys and menu items come from the core's command table.
+    fn add_zoom(&self) {
+        for name in ["zoom-in", "zoom-out", "zoom-reset"] {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let this = self.clone();
+            action.connect_activate(move |_, _| this.change_message_zoom(name));
+            self.window.add_action(&action);
+        }
+    }
+
+    fn change_message_zoom(&self, name: &str) {
+        let current = crate::settings::get().message_zoom;
+        let next = match name {
+            "zoom-in" => cera_core::preferences::zoom_in(current),
+            "zoom-out" => cera_core::preferences::zoom_out(current),
+            "zoom-reset" => cera_core::preferences::DEFAULT_MESSAGE_ZOOM,
+            _ => return,
+        };
+        crate::settings::change(|kept| kept.message_zoom = next);
+    }
+
+    fn zoom_actions_follow(&self) {
+        let shown = self.conversation.borrow().is_some();
+        for name in ["zoom-in", "zoom-out", "zoom-reset"] {
+            self.enable(name, shown);
+        }
+    }
+
+    /// The custom row in the conversation menu: minus, the current size, and plus. Each button uses its command's
+    /// action and key-derived tooltip, so the row and the keyboard cannot drift apart.
+    fn zoom_row(&self) -> (gtk::Box, gtk::Button) {
+        let row = gtk::Box::builder()
+            .spacing(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .halign(gtk::Align::Center)
+            .build();
+        let minus = gtk::Button::builder()
+            .label("−")
+            .action_name("win.zoom-out")
+            .tooltip_text(crate::tooltips::mail("zoom-out", "Zoom Out"))
+            .css_classes(["flat"])
+            .build();
+        let percentage = gtk::Button::builder()
+            .label(format!("{}%", crate::settings::get().message_zoom))
+            .action_name("win.zoom-reset")
+            .tooltip_text(crate::tooltips::mail("zoom-reset", "Actual Size"))
+            .css_classes(["flat"])
+            .build();
+        let plus = gtk::Button::builder()
+            .label("+")
+            .action_name("win.zoom-in")
+            .tooltip_text(crate::tooltips::mail("zoom-in", "Zoom In"))
+            .css_classes(["flat"])
+            .build();
+        row.append(&minus);
+        row.append(&percentage);
+        row.append(&plus);
+        (row, percentage)
+    }
+
+    fn show_zoom_percentage(&self) {
+        let percentage = crate::settings::get().message_zoom;
+        if let Some(reading) = &*self.reading.borrow() {
+            reading.zoom_percentage.set_label(&format!("{percentage}%"));
         }
     }
 
@@ -515,6 +589,7 @@ impl MailWindow {
             shaped: !saved.is_default(),
             can_undo: !self.undos.borrow().is_empty(),
             unread_here: self.selected.borrow().as_ref().map_or(0, |selected| selected.unread as usize),
+            conversation: self.conversation.borrow().is_some(),
         };
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
@@ -957,6 +1032,8 @@ impl MailWindow {
         if let Some(reading) = &*self.reading.borrow() {
             self.fill_triage_menu(&reading.menu, rows, false);
         }
+        self.zoom_actions_follow();
+        self.show_zoom_percentage();
     }
 
     /// Fills the conversation's menu or a row's context menu from the same sections.
@@ -989,6 +1066,11 @@ impl MailWindow {
             steps.append(Some("Next Unread Message"), Some("win.next-unread"));
             steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
             menu.append_section(None, &steps);
+            let zoom = gio::Menu::new();
+            let item = gio::MenuItem::new(None, None);
+            item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
+            zoom.append_item(&item);
+            menu.append_section(None, &zoom);
         }
         if triage::deletes_forever(self.kind()) {
             let delete = gio::Menu::new();
@@ -1088,6 +1170,7 @@ impl MailWindow {
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
+        self.zoom_actions_follow();
         let threads = rows.iter().all(|row| row.row.conversation);
         let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
         reading.title.set_title("");
@@ -1103,6 +1186,7 @@ impl MailWindow {
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
+        self.zoom_actions_follow();
         let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
         reading.title.set_title(&subject);
         reading.page.set_title(&subject);
@@ -1193,8 +1277,8 @@ impl MailWindow {
     }
 
     /// Cera's own settings changed in Preferences: what the window shows now follows them. The conversation shown
-    /// opens again in its new order or colours; the Reply button takes its new default. The rest is read as it is
-    /// used.
+    /// opens again in its new order or colours; the Reply button takes its new default. Message text zoom changes
+    /// existing bodies in place. The rest is read as it is used.
     pub fn settings_changed(&self, before: &cera_core::preferences::Preferences, after: &cera_core::preferences::Preferences) {
         if before.default_reply != after.default_reply
             && let Some(reading) = &*self.reading.borrow()
@@ -1203,6 +1287,12 @@ impl MailWindow {
         }
         if before.newest_first != after.newest_first || before.dark_backgrounds != after.dark_backgrounds {
             self.reopen_conversation();
+        }
+        if before.message_zoom != after.message_zoom {
+            if let Some(view) = &*self.conversation.borrow() {
+                view.set_message_zoom(after.message_zoom);
+            }
+            self.show_zoom_percentage();
         }
     }
 
@@ -1418,6 +1508,8 @@ impl MailWindow {
             view.put_reply(reply.widget());
         }
         self.conversation.replace(Some(view));
+        self.zoom_actions_follow();
+        self.show_zoom_percentage();
         if let Some(split) = &*self.split.borrow() {
             split.set_show_content(true);
         }
@@ -1434,6 +1526,7 @@ impl MailWindow {
             let empty = adw::StatusPage::builder().icon_name("mail-read-symbolic").title("No Message Selected").build();
             reading.toolbar.set_content(Some(&empty));
         }
+        self.zoom_actions_follow();
     }
 
     /// The sign-in for one more account, from the mail, with the way back to it.
@@ -1496,6 +1589,7 @@ impl MailWindow {
         self.overlay.replace(None);
         self.split.replace(None);
         self.toasts.set_child(Some(&toolbar));
+        self.zoom_actions_follow();
     }
 
     /// The filter's menu (DESIGN.md, "The list"): what to show, one account's mail in a merged mailbox, the order.
@@ -1659,9 +1753,13 @@ impl MailWindow {
             reading_header.pack_start(&button);
         }
         let reading_menu = gio::Menu::new();
+        self.fill_triage_menu(&reading_menu, &[], false);
+        let (zoom_row, zoom_percentage) = self.zoom_row();
+        let reading_popover = gtk::PopoverMenu::from_model(Some(&reading_menu));
+        reading_popover.add_child(&zoom_row, "message-zoom");
         let reading_menu_button = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
-            .menu_model(&reading_menu)
+            .popover(&reading_popover)
             .tooltip_text("Message Menu")
             .build();
         reading_header.pack_end(&reading_menu_button);
@@ -1682,7 +1780,14 @@ impl MailWindow {
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();
-        self.reading.replace(Some(Reading { toolbar: reading_toolbar, title: reading_title, page: reading.clone(), menu: reading_menu, reply }));
+        self.reading.replace(Some(Reading {
+            toolbar: reading_toolbar,
+            title: reading_title,
+            page: reading.clone(),
+            menu: reading_menu,
+            reply,
+            zoom_percentage,
+        }));
         self.clear_reading();
 
         let split = adw::NavigationSplitView::builder()

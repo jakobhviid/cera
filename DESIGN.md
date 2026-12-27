@@ -351,8 +351,14 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   Proton's proxy); Unsubscribe where the message offers one. Never a yellow banner.
 - **An invitation** shows a calendar card above the body ("Moving between the windows", 2).
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
-  folded; zoom with ⌘ or Ctrl and plus, minus, 0; a setting for dark backgrounds in the dark style (Mail's "Use Dark
-  Backgrounds for Messages").
+  folded. **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
+  80%, 90%, 100%, 110%, 120%, 133%, 150%, 170%, 200%, 240% and 300%. Ctrl+plus or Ctrl+equal, and ⌘+, zoom in;
+  Ctrl+minus and ⌘− zoom out; Ctrl+0 and ⌘0 restore 100% ("Actual Size"). The conversation's "…" menu has a
+  "− 100% +" row: minus, the current percentage as a reset button, and plus, each with its key in the tooltip.
+  Preferences, Mail, Reading has **Message Text Size** with the same steps. The choice is kept on this computer and
+  applies at once to bodies already shown and to bodies opened later, with no request to Proton. A wide body still
+  shrinks to fit the pane; that fit is multiplied by the chosen text size.
+- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages").
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says

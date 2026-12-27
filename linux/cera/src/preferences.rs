@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences};
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
@@ -398,6 +398,30 @@ fn own_choice<T: Copy + PartialEq + 'static>(
     row
 }
 
+/// Message Text Size, with the core's steps. An off-step value in an old hand-edited file stays visible rather than
+/// silently changing when Preferences opens.
+fn own_message_zoom() -> adw::ComboRow {
+    let current = settings::get().message_zoom;
+    let mut choices = ZOOM_STEPS.to_vec();
+    if !choices.contains(&current) {
+        choices.push(current);
+        choices.sort_unstable();
+    }
+    let words: Vec<String> = choices.iter().map(|zoom| format!("{zoom}%")).collect();
+    let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
+    let selected = choices.iter().position(|choice| *choice == current).unwrap_or(0) as u32;
+    let row = searchable(
+        adw::ComboRow::builder().model(&model).selected(selected).build(),
+        SettingId::MessageZoom,
+    );
+    row.connect_selected_notify(move |row| {
+        if let Some(choice) = choices.get(row.selected() as usize).copied() {
+            settings::change(|kept| kept.message_zoom = choice);
+        }
+    });
+    row
+}
+
 /// Accounts: each account open with its address, and Add Account…; an account that must sign in again says so. The
 /// rest of an account's page (its name, signatures, Sign Out…) comes later (ROADMAP.md).
 fn accounts_page(mail: &MailWindow) -> adw::PreferencesPage {
@@ -442,6 +466,7 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
         kept.mark_read = choice;
     }));
     reading.add(&own_switch(SettingId::DarkBackgrounds, |kept| kept.dark_backgrounds, |kept, on| kept.dark_backgrounds = on));
+    reading.add(&own_message_zoom());
     add_proton(&reading, mail, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
     add_proton(&reading, mail, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));
     page.add(&reading);
