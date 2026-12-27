@@ -429,6 +429,8 @@ pub(crate) struct Memory {
     pub(crate) password: bool,
     /// Its hint, the only part of it a composer shows.
     pub(crate) password_hint: Option<String>,
+    /// The recipients the person has seen cannot receive an expiring message, and sends to anyway.
+    pub(crate) unexpiring: Vec<String>,
 }
 
 impl Memory {

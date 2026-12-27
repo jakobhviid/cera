@@ -1,26 +1,103 @@
 //! Proton's extras on a draft (DESIGN.md, "The composer"): a password for recipients outside Proton, who open the
-//! message on Proton's page with it.
+//! message on Proton's page with it, and a time the message expires, in Proton's mailboxes and on its page.
 //!
 //! The SDK keeps the extras only in its store, beside the draft, never at Proton (Proton's draft holds neither), and
 //! opening a draft that Proton has wipes them as it takes Proton's copy: a draft closed and opened again would lose
-//! its password without a word, and be sent without it. `OpenAccount::open_draft` keeps them across the opening
-//! ([`Kept`]).
+//! its password and expiry without a word, and be sent without them. `OpenAccount::open_draft` keeps them across the
+//! opening ([`Kept`]).
+//!
+//! An expiry reaches only those whose mail Proton keeps: Proton's own addresses, and outside recipients while the
+//! message has a password. To the rest the message goes all the same and stays; [`OpenDraft::expiry_reach`] names
+//! them, and a send is refused until the person has seen them ([`OpenDraft::accept_unexpiring`]).
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::{Local, TimeZone as _};
 use mail_common::datatypes::LocalMessageId;
-use mail_common::draft::{Error as DraftError, MIN_PASSWORD_LEN, PasswordError};
+use mail_common::draft::{
+    DraftExpirationTime, Error as DraftError, ExpirationError, MIN_EXPIRATION_TIME_SECONDS, MIN_PASSWORD_LEN, PasswordError,
+};
 use mail_common::models::DraftMetadata;
 use mail_common::{MailContextError, MailUserContext};
+use mail_core_api::services::proton::PrivateEmail;
 use mail_core_common::db::account::EncryptedPassword;
 use mail_stash::orm::Model as _;
 
 use crate::drafts::OpenDraft;
-use crate::mail::{MailError, sdk};
+use crate::mail::{MailError, SendFailure, sdk};
+
+/// The longest Proton keeps an expiring message: 28 days.
+pub const EXPIRY_MOST: u64 = 28 * 24 * 60 * 60;
+/// The soonest an expiry may be, from the send: 15 minutes (`MIN_EXPIRATION_TIME_SECONDS`).
+pub const EXPIRY_LEAST: u64 = MIN_EXPIRATION_TIME_SECONDS;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs()).unwrap_or_default()
+}
+
+/// When a message expires, as the composer offers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expiry {
+    Never,
+    /// An hour, a day or three days after it is sent: Proton's own choices, counted from the send.
+    OneHour,
+    OneDay,
+    ThreeDays,
+    /// At a time (seconds since the Unix epoch): a week from when it was chosen, or a time of one's own.
+    At(u64),
+}
+
+impl Expiry {
+    /// How long after the send a counted choice expires, in seconds.
+    pub fn after_send(self) -> Option<u64> {
+        match self {
+            Expiry::OneHour => Some(60 * 60),
+            Expiry::OneDay => Some(24 * 60 * 60),
+            Expiry::ThreeDays => Some(3 * 24 * 60 * 60),
+            Expiry::Never | Expiry::At(_) => None,
+        }
+    }
+
+    fn from_sdk(time: DraftExpirationTime) -> Self {
+        match time {
+            DraftExpirationTime::Never => Expiry::Never,
+            DraftExpirationTime::OneHour => Expiry::OneHour,
+            DraftExpirationTime::OneDay => Expiry::OneDay,
+            DraftExpirationTime::ThreeDays => Expiry::ThreeDays,
+            DraftExpirationTime::Custom(at) => Expiry::At(at.timestamp().max(0) as u64),
+        }
+    }
+
+    fn to_sdk(self) -> Result<DraftExpirationTime, MailError> {
+        Ok(match self {
+            Expiry::Never => DraftExpirationTime::Never,
+            Expiry::OneHour => DraftExpirationTime::OneHour,
+            Expiry::OneDay => DraftExpirationTime::OneDay,
+            Expiry::ThreeDays => DraftExpirationTime::ThreeDays,
+            Expiry::At(at) => DraftExpirationTime::Custom(
+                Local.timestamp_opt(at as i64, 0).single().ok_or(MailError::Unsupported("that time"))?,
+            ),
+        })
+    }
+}
+
+/// Who an expiry reaches: the recipients it does not (outside Proton with no password: the message stays in their
+/// mailbox), and those not checked yet (offline, or being checked), so it is not yet known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExpiryReach {
+    pub unreached: Vec<String>,
+    pub unchecked: Vec<String>,
+}
 
 /// Why an extra was not set, said before anything is kept.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExtraRefusal {
     #[error("the password must have at least 8 characters")]
     PasswordTooShort,
+    #[error("choose a time at least 15 minutes from now")]
+    ExpiryTooSoon,
+    #[error("Proton keeps an expiring message at most 28 days")]
+    ExpiryTooLate,
 }
 
 /// The password a draft has, as a composer shows it: never the password itself, only that there is one and its hint.
@@ -34,6 +111,7 @@ pub struct Password {
 pub(crate) struct Kept {
     password: Option<EncryptedPassword>,
     hint: Option<String>,
+    expiry: DraftExpirationTime,
 }
 
 /// What the store keeps of the draft `id`'s extras.
@@ -41,8 +119,12 @@ pub(crate) async fn kept(context: &MailUserContext, id: u64) -> Result<Kept, Mai
     let tether = context.user_stash().connection();
     let found = DraftMetadata::find_by_message_id(LocalMessageId::from(id), &tether).await.map_err(sdk)?;
     Ok(match found {
-        Some(metadata) => Kept { password: metadata.password.clone(), hint: metadata.password_hint.clone() },
-        None => Kept { password: None, hint: None },
+        Some(metadata) => Kept {
+            password: metadata.password.clone(),
+            hint: metadata.password_hint.clone(),
+            expiry: metadata.expiration_time(),
+        },
+        None => Kept { password: None, hint: None, expiry: DraftExpirationTime::Never },
     })
 }
 
@@ -55,19 +137,26 @@ impl Kept {
 
 /// Puts back what opening the draft `id` wiped of `kept`.
 pub(crate) async fn restore(context: &MailUserContext, id: u64, kept: &Kept) -> Result<(), MailError> {
-    if kept.password.is_none() {
+    if kept.password.is_none() && kept.expiry == DraftExpirationTime::Never {
         return Ok(());
     }
     let mut tether = context.user_stash().connection();
     let Some(mut now) = DraftMetadata::find_by_message_id(LocalMessageId::from(id), &tether).await.map_err(sdk)? else {
         return Ok(());
     };
-    if now.password.is_some() {
-        return Ok(());
+    let mut changed = false;
+    if now.password.is_none() && kept.password.is_some() {
+        now.password = kept.password.clone();
+        now.password_hint = kept.hint.clone();
+        changed = true;
     }
-    now.password = kept.password.clone();
-    now.password_hint = kept.hint.clone();
-    tether.write_tx(async |tx| now.save(tx).await).await.map_err(sdk)?;
+    if now.expiration_time() == DraftExpirationTime::Never && kept.expiry != DraftExpirationTime::Never {
+        now.set_expiration_time(kept.expiry);
+        changed = true;
+    }
+    if changed {
+        tether.write_tx(async |tx| now.save(tx).await).await.map_err(sdk)?;
+    }
     Ok(())
 }
 
@@ -107,5 +196,89 @@ impl OpenDraft {
         memory.password = false;
         memory.password_hint = None;
         Ok(())
+    }
+
+    /// When it expires: from the store, as kept with the draft.
+    pub async fn expiry(&self) -> Result<Expiry, MailError> {
+        Ok(Expiry::from_sdk(self.draft().expiration_time().await.map_err(sdk)?))
+    }
+
+    /// Makes it expire `expiry`, in Proton's mailboxes and on its page. A time of one's own is refused here unless it
+    /// is at least 15 minutes and at most 28 days away: the SDK measures its 28 days from the time chosen rather than
+    /// from now, so it would let any time through, and Proton would refuse it only at the send.
+    pub async fn set_expiry(&self, expiry: Expiry) -> Result<(), MailError> {
+        if let Expiry::At(at) = expiry {
+            if at < now() + EXPIRY_LEAST {
+                return Err(MailError::Extra(ExtraRefusal::ExpiryTooSoon));
+            }
+            if at > now() + EXPIRY_MOST {
+                return Err(MailError::Extra(ExtraRefusal::ExpiryTooLate));
+            }
+        }
+        self.draft().set_expiration_time(expiry.to_sdk()?).await.map_err(|error| match error {
+            MailContextError::Draft(DraftError::Expiration(ExpirationError::ExpirationTimeLessThan15Min | ExpirationError::ExpirationTimeInThePast)) => {
+                MailError::Extra(ExtraRefusal::ExpiryTooSoon)
+            }
+            MailContextError::Draft(DraftError::Expiration(ExpirationError::ExpirationTimeExceeds28Days)) => {
+                MailError::Extra(ExtraRefusal::ExpiryTooLate)
+            }
+            error => sdk(error),
+        })?;
+        self.memory().lock().expect("not poisoned").unexpiring.clear();
+        Ok(())
+    }
+
+    /// Who the expiry reaches, as the SDK's checks of the recipients found (`validate_expiration_feature`): with a
+    /// password, outside recipients are reached too. Nothing for a draft that does not expire.
+    pub async fn expiry_reach(&self) -> Result<ExpiryReach, MailError> {
+        if self.expiry().await? == Expiry::Never {
+            return Ok(ExpiryReach::default());
+        }
+        let report = self.draft().validate_expiration_feature().await.map_err(sdk)?;
+        let sorted = |set: std::collections::HashSet<PrivateEmail>| {
+            let mut all: Vec<String> = set.into_iter().map(PrivateEmail::into_clear_text_string).collect();
+            all.sort();
+            all
+        };
+        // With a password, the SDK's report leaves outside recipients out altogether, neither reached nor not: they
+        // are reached, by Proton's page.
+        if self.memory().lock().expect("not poisoned").password {
+            return Ok(ExpiryReach { unreached: Vec::new(), unchecked: Vec::new() });
+        }
+        Ok(ExpiryReach { unreached: sorted(report.unsupported), unchecked: sorted(report.unknown) })
+    }
+
+    /// The person has seen that `addresses` cannot receive an expiring message, and sends to them all the same: the
+    /// next send goes as long as no one else is unreached. Changing the expiry asks again.
+    pub fn accept_unexpiring(&self, addresses: &[String]) {
+        self.memory().lock().expect("not poisoned").unexpiring = addresses.to_vec();
+    }
+
+    /// The expiry as a send at `at` (none for now) should carry it, checked first: refused while it would not reach
+    /// someone the person has not accepted, or would come too soon after the send; a counted choice made a time from
+    /// a scheduled send's own, as the SDK would count it from the moment the send is handed to Proton, so "1 day" on a
+    /// message scheduled for Monday would expire on Sunday.
+    pub(crate) async fn expiry_for_send(&self, at: Option<u64>) -> Result<(), MailError> {
+        let expiry = self.expiry().await?;
+        if expiry == Expiry::Never {
+            return Ok(());
+        }
+        let unreached = self.expiry_reach().await?.unreached;
+        let accepted = self.memory().lock().expect("not poisoned").unexpiring.clone();
+        if !unreached.iter().all(|address| accepted.iter().any(|ok| ok.eq_ignore_ascii_case(address))) {
+            return Err(MailError::Send(SendFailure::ExpiryUnreached(unreached)));
+        }
+        let sent = at.unwrap_or_else(now).max(now());
+        match (expiry, at) {
+            (Expiry::At(when), _) if when < sent + EXPIRY_LEAST => Err(MailError::Send(SendFailure::ExpiryTooSoon)),
+            (counted, Some(at)) => match counted.after_send() {
+                Some(after) => {
+                    let when = Local.timestamp_opt((at + after) as i64, 0).single().ok_or(MailError::Unsupported("that time"))?;
+                    self.draft().set_expiration_time(DraftExpirationTime::Custom(when)).await.map_err(sdk)
+                }
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
     }
 }

@@ -143,6 +143,10 @@ pub enum SendFailure {
     /// A file is still on its way to Proton: the send waits until it is there.
     #[error("{0} is still uploading")]
     FileUploading(String),
+    /// The message expires, and these recipients cannot receive an expiring message (outside Proton, no password):
+    /// it would stay in their mailbox. Sent once the person accepts it (`OpenDraft::accept_unexpiring`).
+    #[error("{} cannot receive an expiring message", .0.join(", "))]
+    ExpiryUnreached(Vec<String>),
     /// Proton's or the SDK's own words, when it gives no reason Cera knows.
     #[error("{0}")]
     Other(String),

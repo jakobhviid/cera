@@ -33,6 +33,7 @@ use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, DraftFile, FileState, OpenDraft, SenderAddress};
+use cera_core::extras::{EXPIRY_LEAST, EXPIRY_MOST, Expiry, ExpiryReach};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
 use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
@@ -106,6 +107,19 @@ struct ExtrasView {
     expiry_text: gtk::Label,
 }
 
+/// What a time dialog asks for and allows (`Composer::pick_time`).
+struct Picking {
+    heading: &'static str,
+    accept: &'static str,
+    /// The least and most seconds from now a time may be.
+    earliest: u64,
+    latest: Option<u64>,
+    /// What a time allowed means, said under the clock.
+    said: fn(u64) -> String,
+    too_soon: &'static str,
+    too_late: &'static str,
+}
+
 /// The conversation an inline reply belongs to: the account's place among the Mail window's open accounts, the row's
 /// ID, and whether the row is a conversation.
 pub type ReplyKey = (usize, u64, bool);
@@ -170,6 +184,9 @@ pub struct Composer {
     format_toggle: gtk::ToggleButton,
     extras: ExtrasView,
     shown_extras: RefCell<Extras>,
+    /// When the draft expires, and who that reaches, as last read.
+    expiry: Cell<Expiry>,
+    reach: RefCell<ExpiryReach>,
     /// The window is narrow: Password and Expiration are in the footer's menu.
     narrow: Cell<bool>,
     fields_box: gtk::Box,
@@ -471,6 +488,8 @@ impl Composer {
             format_toggle,
             extras,
             shown_extras: RefCell::default(),
+            expiry: Cell::new(Expiry::Never),
+            reach: RefCell::default(),
             narrow: Cell::new(false),
             fields_box,
             actions: gio::SimpleActionGroup::new(),
@@ -484,6 +503,7 @@ impl Composer {
         this.add_keys();
         this.follow_changes();
         this.follow_files();
+        this.follow_expiry_menus();
         this.fold_when_narrow();
         // The format bar as the person last left it, in any composer.
         this.format_toggle.set_active(format_bar_shown());
@@ -649,7 +669,7 @@ impl Composer {
         let breakpoint = adw::Breakpoint::new(condition);
         breakpoint.add_setter(&self.extras.password, "visible", Some(&false.to_value()));
         breakpoint.add_setter(&self.extras.expiration, "visible", Some(&false.to_value()));
-        breakpoint.add_setter(&self.extras.menu, "menu-model", Some(&message_menu(true).to_value()));
+
         for narrow in [true, false] {
             let weak = Rc::downgrade(self);
             let follow = move |_: &adw::Breakpoint| {
@@ -762,12 +782,14 @@ impl Composer {
                 let files = draft.files().await.unwrap_or_default();
                 let password = draft.password().await.map_err(|error| error.to_string())?;
                 let extras = Extras { password: password.map(|password| password.hint), expiry: None };
-                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, extras))
+                let expiry = draft.expiry().await.map_err(|error| error.to_string())?;
+                let reach = draft.expiry_reach().await.unwrap_or_default();
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach)))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, extras)) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, (extras, expiry, reach))) => {
                         this.show_schedule(times);
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
@@ -788,6 +810,7 @@ impl Composer {
                         }
                         this.show(&fields, &sender, plain, new);
                         this.show_extras(&extras);
+                        this.show_expiry(expiry, reach);
                         this.show_files(files);
                         this.watch_recipients();
                     }
@@ -1495,6 +1518,143 @@ impl Composer {
         });
     }
 
+    /// Shows `expiry` and who it reaches: the button's words in the accent colour ("Expires in 1 day"), the line
+    /// above the body, and Expiration's menus rebuilt so their times are the moment's.
+    fn show_expiry(self: &Rc<Self>, expiry: Expiry, reach: ExpiryReach) {
+        self.expiry.set(expiry);
+        let mut extras = self.shown_extras.borrow().clone();
+        extras.expiry = expiry_button_words(expiry).map(|button| (button, expiry_row_words(expiry, &reach)));
+        self.reach.replace(reach);
+        self.show_extras(&extras);
+        self.extras.expiration.set_tooltip_text(Some(if expiry == Expiry::Never { "Expiration" } else { "Expiration: Change or Remove" }));
+    }
+
+    /// The expiry's menus, made afresh each time one opens, so each choice says the time it means then.
+    fn follow_expiry_menus(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.extras.expiration.set_create_popup_func(move |button| {
+            if let Some(this) = weak.upgrade() {
+                button.set_menu_model(Some(&expiration_menu(this.expiry.get())));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.extras.menu.set_create_popup_func(move |button| {
+            if let Some(this) = weak.upgrade() {
+                button.set_menu_model(Some(&message_menu(this.narrow.get(), this.expiry.get())));
+            }
+        });
+    }
+
+    /// Expiration's choice `when`: 1 hour, 1 day, 3 days (Proton's, counted from the send), 1 week (a week from now),
+    /// or a time of one's own.
+    fn expire(self: &Rc<Self>, when: &str) {
+        let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
+        match when {
+            "1h" => self.set_expiry(Expiry::OneHour),
+            "1d" => self.set_expiry(Expiry::OneDay),
+            "3d" => self.set_expiry(Expiry::ThreeDays),
+            "1w" => self.set_expiry(Expiry::At(now + 7 * 86400)),
+            "custom" => {
+                let suggested = match self.expiry.get() {
+                    Expiry::At(at) if at > now + EXPIRY_LEAST => at,
+                    _ => now + 86400,
+                };
+                let picking = Picking {
+                    heading: "Expires At",
+                    accept: "Set",
+                    earliest: EXPIRY_LEAST,
+                    latest: Some(EXPIRY_MOST),
+                    said: |at| format!("Expires {}", schedule_words(at)),
+                    too_soon: "Choose a time at least 15 minutes from now",
+                    too_late: "Proton keeps an expiring message at most 28 days",
+                };
+                self.pick_time(suggested, picking, |this, at| this.set_expiry(Expiry::At(at)));
+            }
+            _ => {}
+        }
+    }
+
+    /// Change, on the expiry's line: Expiration's menu, from its button or, in a narrow window, the folded menu.
+    fn change_expiry(self: &Rc<Self>) {
+        if self.extras.expiration.is_visible() {
+            self.extras.expiration.popup();
+        } else {
+            self.extras.menu.popup();
+        }
+    }
+
+    fn set_expiry(self: &Rc<Self>, expiry: Expiry) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(
+            async move {
+                draft.set_expiry(expiry).await?;
+                let reach = draft.expiry_reach().await.unwrap_or_default();
+                Ok::<_, MailError>((draft.expiry().await?, reach))
+            },
+            move |done| {
+                let Some(this) = weak.upgrade() else { return };
+                match done {
+                    Ok((expiry, reach)) => this.show_expiry(expiry, reach),
+                    Err(problem) => this.toast(&format!("Expiration not set: {problem}")),
+                }
+            },
+        );
+    }
+
+    /// Who the expiry reaches, read again: the recipients or the password changed.
+    fn refresh_reach(self: &Rc<Self>) {
+        if self.expiry.get() == Expiry::Never {
+            return;
+        }
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.expiry_reach().await }, move |reach| {
+            if let (Some(this), Ok(reach)) = (weak.upgrade(), reach) {
+                let expiry = this.expiry.get();
+                this.show_expiry(expiry, reach);
+            }
+        });
+    }
+
+    /// Before a send with an expiry that misses someone: says who, and sends only if the person says so (Proton's
+    /// web app's "Send without expiration?"); Set Password… instead opens the password.
+    fn confirm_unexpiring(self: &Rc<Self>, at: Option<u64>) -> bool {
+        let unreached = self.reach.borrow().unreached.clone();
+        if self.expiry.get() == Expiry::Never || unreached.is_empty() {
+            return true;
+        }
+        let (who, them) = (names(&unreached), if unreached.len() == 1 { "1 Recipient" } else { "Some Recipients" });
+        let dialog = adw::AlertDialog::builder()
+            .heading(format!("Send Without Expiration to {them}?"))
+            .body(format!(
+                "{who} cannot receive an expiring message: outside Proton and without a password, it stays in their mailbox. It still expires for the rest."
+            ))
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("password", "Set Password…");
+        dialog.add_response("send", "Send Anyway");
+        dialog.set_response_appearance("send", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            let Some(this) = weak.upgrade() else { return };
+            match response {
+                "send" => {
+                    if let Some(draft) = this.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) {
+                        draft.accept_unexpiring(&unreached);
+                    }
+                    this.send_accepted(at);
+                }
+                "password" => this.password_popover(),
+                _ => {}
+            }
+        });
+        dialog.present(Some(&self.root));
+        false
+    }
+
     /// Every token as the draft now has it: a password set or taken off changes what outside recipients get.
     fn refresh_tokens(self: &Rc<Self>) {
         let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
@@ -1513,6 +1673,7 @@ impl Composer {
                     this.recipient_field(field).update(&tokens);
                 }
                 this.show_send();
+                this.refresh_reach();
             },
         );
     }
@@ -1601,6 +1762,7 @@ impl Composer {
                     this.recipient_field(field).update(&tokens);
                 }
                 this.show_send();
+                this.refresh_reach();
             }
         });
     }
@@ -1658,6 +1820,16 @@ impl Composer {
         if !self.recipient_fields().iter().any(|field| field.can_send()) || self.files_hold_send().is_some() {
             return;
         }
+        if self.confirm_unexpiring(at) {
+            self.send_accepted(at);
+        }
+    }
+
+    /// Send, everything checked and every question answered.
+    fn send_accepted(self: &Rc<Self>, at: Option<u64>) {
+        if self.loading.get() || self.closing.get() {
+            return;
+        }
         let Some((account, open, draft)) =
             self.held.borrow().as_ref().map(|held| (held.account, Arc::clone(&held.open), Arc::clone(&held.draft)))
         else {
@@ -1709,6 +1881,21 @@ impl Composer {
     /// Custom…: a day and a time of day, in the desktop's clock format, the time it means said below before it is
     /// chosen (Go To's rule 8); Schedule only for a time far enough ahead.
     fn custom_schedule(self: &Rc<Self>, suggested: u64) {
+        let picking = Picking {
+            heading: "Schedule Send",
+            accept: "Schedule",
+            earliest: SCHEDULE_AHEAD,
+            latest: None,
+            said: |at| format!("Sends {}", schedule_words(at)),
+            too_soon: "Choose a time at least two minutes from now",
+            too_late: "",
+        };
+        self.pick_time(suggested, picking, |this, at| this.send(Some(at)));
+    }
+
+    /// A dialog for a day and a time of day, in the desktop's clock format, what the time chosen means said below
+    /// before it is accepted (Go To's rule 8), accepted only between `picking.earliest` and `picking.latest` from now.
+    fn pick_time(self: &Rc<Self>, suggested: u64, picking: Picking, picked: impl Fn(&Rc<Self>, u64) + 'static) {
         let Ok(start) = glib::DateTime::from_unix_local(suggested as i64) else { return };
         let calendar = gtk::Calendar::new();
         calendar.select_day(&start);
@@ -1738,12 +1925,12 @@ impl Composer {
         content.append(&calendar);
         content.append(&clock);
         content.append(&said);
-        let dialog = adw::AlertDialog::builder().heading("Schedule Send").build();
+        let dialog = adw::AlertDialog::builder().heading(picking.heading).build();
         dialog.set_extra_child(Some(&content));
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("schedule", "Schedule");
-        dialog.set_response_appearance("schedule", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("schedule"));
+        dialog.add_response("accept", picking.accept);
+        dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("accept"));
         dialog.set_close_response("cancel");
         let chosen: Rc<Cell<Option<u64>>> = Rc::default();
         let read = {
@@ -1759,14 +1946,16 @@ impl Composer {
                     .ok()
                     .map(|time| time.to_unix().max(0) as u64);
                 let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-                let fine = at.filter(|&at| at >= now + SCHEDULE_AHEAD);
+                let late = |at: u64| picking.latest.is_some_and(|latest| at > now + latest);
+                let fine = at.filter(|&at| at >= now + picking.earliest && !late(at));
                 said.set_label(&match (at, fine) {
-                    (_, Some(at)) => format!("Sends {}", schedule_words(at)),
-                    (Some(_), None) => "Choose a time at least two minutes from now".to_owned(),
+                    (_, Some(at)) => (picking.said)(at),
+                    (Some(at), None) if late(at) => picking.too_late.to_owned(),
+                    (Some(_), None) => picking.too_soon.to_owned(),
                     (None, None) => "That time does not exist here".to_owned(),
                 });
                 chosen.set(fine);
-                dialog.set_response_enabled("schedule", fine.is_some());
+                dialog.set_response_enabled("accept", fine.is_some());
             }
         };
         read();
@@ -1776,13 +1965,22 @@ impl Composer {
         }
         let again = read.clone();
         calendar.connect_day_selected(move |_| again());
+        // A month or year turned moves the day chosen with it, saying nothing of it: read again.
+        let again = read.clone();
+        calendar.connect_next_month(move |_| again());
+        let again = read.clone();
+        calendar.connect_prev_month(move |_| again());
+        let again = read.clone();
+        calendar.connect_next_year(move |_| again());
+        let again = read.clone();
+        calendar.connect_prev_year(move |_| again());
         half.connect_selected_notify(move |_| read());
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |_, response| {
-            if response == "schedule"
+            if response == "accept"
                 && let (Some(this), Some(at)) = (weak.upgrade(), chosen.get())
             {
-                this.send(Some(at));
+                picked(&this, at);
             }
         });
         dialog.present(Some(&self.root));
@@ -1836,11 +2034,15 @@ impl Composer {
         plain("attach", |this| this.choose_files());
         plain("password", |this| this.password_popover());
         plain("remove-password", |this| this.remove_password());
-        let remove_expiry = gio::SimpleAction::new("remove-expiry", None);
-        remove_expiry.set_enabled(false);
-        self.actions.add_action(&remove_expiry);
+        plain("remove-expiry", |this| this.set_expiry(Expiry::Never));
+        plain("change-expiry", |this| this.change_expiry());
         let expire = gio::SimpleAction::new("expire", Some(glib::VariantTy::STRING));
-        expire.set_enabled(false);
+        let weak = Rc::downgrade(self);
+        expire.connect_activate(move |_, when| {
+            if let (Some(this), Some(when)) = (weak.upgrade(), when.and_then(|when| when.get::<String>())) {
+                this.expire(&when);
+            }
+        });
         self.actions.add_action(&expire);
         for (name, mark) in [("bold", Mark::Bold), ("italic", Mark::Italic), ("underline", Mark::Underline), ("strikethrough", Mark::Strike)] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
@@ -2216,12 +2418,12 @@ fn format_bar() -> adw::WrapBox {
 }
 
 /// The footer's menu: Delete Draft, away from Send; folded in a narrow window, Password and Expiration first.
-fn message_menu(narrow: bool) -> gio::Menu {
+fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
     let menu = gio::Menu::new();
     if narrow {
         let extras = gio::Menu::new();
         extras.append(Some("Password…"), Some("composer.password"));
-        extras.append_submenu(Some("Expiration"), &expiration_menu());
+        extras.append_submenu(Some("Expiration"), &expiration_menu(expiry));
         menu.append_section(None, &extras);
     }
     let draft = gio::Menu::new();
@@ -2232,15 +2434,94 @@ fn message_menu(narrow: bool) -> gio::Menu {
     menu
 }
 
-/// Expiration's choices (DESIGN.md, "The composer").
-fn expiration_menu() -> gio::Menu {
+/// Expiration's choices (DESIGN.md, "The composer"), each saying the time it means as the menu opens ("1 Day, until
+/// tomorrow at 14:05": Proton counts the first three from the send, so the time is the one a send now gives); Custom…;
+/// and Remove Expiration while there is one.
+fn expiration_menu(expiry: Expiry) -> gio::Menu {
     let menu = gio::Menu::new();
-    for (words, after) in [("1 Hour", "1h"), ("1 Day", "1d"), ("3 Days", "3d"), ("1 Week", "1w"), ("Custom…", "custom")] {
-        let item = gio::MenuItem::new(Some(words), None);
-        item.set_action_and_target_value(Some("composer.expire"), Some(&after.to_variant()));
-        menu.append_item(&item);
+    let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
+    let choices = gio::Menu::new();
+    for (words, after, target) in [("1 Hour", 3600, "1h"), ("1 Day", 86400, "1d"), ("3 Days", 3 * 86400, "3d"), ("1 Week", 7 * 86400, "1w")] {
+        let item = gio::MenuItem::new(Some(&format!("{words}, {}", until_words(now + after))), None);
+        item.set_action_and_target_value(Some("composer.expire"), Some(&target.to_variant()));
+        choices.append_item(&item);
+    }
+    let custom = gio::MenuItem::new(Some("Custom…"), None);
+    custom.set_action_and_target_value(Some("composer.expire"), Some(&"custom".to_variant()));
+    choices.append_item(&custom);
+    menu.append_section(None, &choices);
+    if expiry != Expiry::Never {
+        let remove = gio::Menu::new();
+        remove.append(Some("Remove Expiration"), Some("composer.remove-expiry"));
+        menu.append_section(None, &remove);
     }
     menu
+}
+
+/// "until 15:04", "until tomorrow at 15:04", "until Sunday 3 January at 15:04", in the desktop's clock format.
+fn until_words(at: u64) -> String {
+    let (Ok(time), Ok(today)) = (glib::DateTime::from_unix_local(at as i64), glib::DateTime::now_local()) else { return String::new() };
+    let days = |time: &glib::DateTime| time.year() * 400 + time.day_of_year();
+    match days(&time) - days(&today) {
+        0 => format!("until {}", crate::clock::clock_of(&time)),
+        1 => format!("until tomorrow at {}", crate::clock::clock_of(&time)),
+        _ => format!("until {}", schedule_words(at)),
+    }
+}
+
+/// What an expiry's button says after "Expires": "in 1 day", or for a time, how long until it ("in 6 days").
+fn expiry_button_words(expiry: Expiry) -> Option<String> {
+    let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
+    Some(match expiry {
+        Expiry::Never => return None,
+        Expiry::OneHour => "in 1 hour".to_owned(),
+        Expiry::OneDay => "in 1 day".to_owned(),
+        Expiry::ThreeDays => "in 3 days".to_owned(),
+        Expiry::At(at) => {
+            let left = at.saturating_sub(now);
+            match left {
+                _ if left >= 2 * 86400 - 1800 => format!("in {} days", (left + 43200) / 86400),
+                _ if left >= 2 * 3600 - 300 => format!("in {} hours", (left + 1800) / 3600),
+                _ if left >= 3600 - 60 => "in 1 hour".to_owned(),
+                _ => format!("in {} minutes", (left / 60).max(1)),
+            }
+        }
+    })
+}
+
+/// "anna@example.com", "anna@example.com and bo@example.com", "a, b and c".
+fn names(addresses: &[String]) -> String {
+    match addresses {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What the line above the body says of an expiry: when, and whom it does not reach and what to do about it.
+fn expiry_row_words(expiry: Expiry, reach: &ExpiryReach) -> String {
+    let when = match expiry {
+        Expiry::Never => return String::new(),
+        Expiry::OneHour => "Expires 1 hour after it is sent".to_owned(),
+        Expiry::OneDay => "Expires 1 day after it is sent".to_owned(),
+        Expiry::ThreeDays => "Expires 3 days after it is sent".to_owned(),
+        Expiry::At(at) => format!("Expires {}", schedule_words(at)),
+    };
+    let mut said = if reach.unreached.is_empty() && reach.unchecked.is_empty() {
+        format!("{when}, for every recipient and in your Sent.")
+    } else {
+        format!("{when}.")
+    };
+    if !reach.unreached.is_empty() {
+        let (who, verb) = (names(&reach.unreached), if reach.unreached.len() == 1 { "is" } else { "are" });
+        said.push_str(&format!(
+            " {who} {verb} outside Proton and cannot receive an expiring message: it stays in their mailbox. Set a password to include them."
+        ));
+    }
+    if !reach.unchecked.is_empty() {
+        said.push_str(&format!(" Not known yet for {}: still being checked.", names(&reach.unchecked)));
+    }
+    said
 }
 
 /// The footer: at the start "Aa", Attach, Password, Expiration and the menu; at the end the draft's state and Send,
@@ -2265,13 +2546,9 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     let password = gtk::Button::builder().child(&face).action_name("composer.password").build();
     password.add_css_class("flat");
     let (face, expiration_label) = with_words("cera-expiration-symbolic");
-    let expiration = gtk::MenuButton::builder()
-        .child(&face)
-        .menu_model(&expiration_menu())
-        .sensitive(false)
-        .build();
+    let expiration = gtk::MenuButton::builder().child(&face).menu_model(&expiration_menu(Expiry::Never)).tooltip_text("Expiration").build();
     expiration.add_css_class("flat");
-    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false)).tooltip_text("Message Menu").build();
+    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false, Expiry::Never)).tooltip_text("Message Menu").build();
     menu.add_css_class("flat");
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     start.append(&format_toggle);
@@ -2279,7 +2556,7 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     start.append(&attach);
     password.set_tooltip_text(Some("Password…"));
     start.append(&password);
-    start.append(&explained(&expiration, "Expiration: not built yet"));
+    start.append(&expiration);
     start.append(&menu);
 
     let status_icon = gtk::Image::builder().icon_name("dialog-warning-symbolic").visible(false).build();
@@ -2320,7 +2597,7 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
         (line, text)
     };
     let (password_line, password_text) = line("channel-secure-symbolic", "composer.password", "composer.remove-password", "password");
-    let (expiry_line, expiry_text) = line("cera-expiration-symbolic", "composer.expire-custom", "composer.remove-expiry", "expiration");
+    let (expiry_line, expiry_text) = line("cera-expiration-symbolic", "composer.change-expiry", "composer.remove-expiry", "expiration");
     let extras =
         ExtrasView { password, password_label, expiration, expiration_label, menu, row, password_line, password_text, expiry_line, expiry_text };
     (footer, format_toggle, status, status_icon, extras, send_box, send)

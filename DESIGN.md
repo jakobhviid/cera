@@ -511,6 +511,22 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   which keeps none for a draft) and is there when it opens again; the password itself is never shown again, only that
   there is one and its hint. The 28 days are Proton's for the message's page; Cera sets no expiration of its own with
   a password (Proton's web app puts one of 28 days in Expiration; Proton's SDK, which Cera follows, does not).
+- **Expiration, built on GNOME (2026-12-27):** the hourglass (or Expiration in the "…" menu when narrow) opens its
+  menu, each choice saying the time it means as the menu opens: "1 Hour, until 15:04", "1 Day, until tomorrow at
+  14:04", "3 Days, until Wednesday 30 December at 14:04", "1 Week, until Sunday 3 January at 14:04", Custom…, and
+  Remove Expiration while one is set. 1 hour, 1 day and 3 days are Proton's own and count from the send, so the time
+  is the one a send now gives; 1 week and Custom… are a time (the SDK has no week of its own). Custom… is the time
+  dialog Schedule Send's Custom… uses, "Expires At", the time it means said under it ("Expires Monday 28 December at
+  08:00"), Set only for a time from 15 minutes to 28 days away (Proton's). Set, the button shows the accent colour and
+  "Expires in 1 day" (for a time, how long until it: "Expires in 6 days"), and the line above the body says when and
+  whom it reaches, with Change (the menu again) and Remove: "Expires 1 day after it is sent, for every recipient and
+  in your Sent." An expiry reaches Proton's own addresses, and outside recipients only while the message has a
+  password, so a recipient outside Proton without one is named: "bo@example.com is outside Proton and cannot receive
+  an expiring message: it stays in their mailbox. Set a password to include them."; one still being checked, "Not
+  known yet for …". Send then asks first, as Proton's web app does: "Send Without Expiration to 1 Recipient?", naming
+  them, with Cancel, Set Password… and Send Anyway (destructive). A scheduled message's 1 day counts from its scheduled
+  time, not from when it is handed to Proton. The expiry stays with the draft as the password does. Left: the choice
+  in force marked in the menu (each choice says what it does, so none is needed for the test).
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -536,10 +552,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach and Password
-  (above); Expiration is shown, insensitive, with a tooltip saying it is not built yet (a disabled button shows its
-  tooltip from the box around it, as GTK shows none for it). Insensitive rather than hidden, so the window has its
-  finished shape.
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built:** Attach, Password and
+  Expiration (above).
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another

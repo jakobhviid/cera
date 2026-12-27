@@ -14,9 +14,9 @@ selection), Move to… and Label As… as searchable pickers (a selection across
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply
-attachments and Password.
+attachments, Password and Expiration.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, Expiration in the composer and packaging beyond the Linux
+Mac app, the Calendar and Contacts windows and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -26,7 +26,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
-   attachments and Password are built, below): Expiration next (DESIGN.md, "The composer").
+   attachments, Password and Expiration are built, below): the "…" menu's Request Read Receipt, Attach Public Key and
+   Sign, and what is left of each part below (DESIGN.md, "The composer").
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -506,6 +507,19 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   and hint, Remove.
 - Left of Password: the Mac; a password sent to an outside recipient seen only on the fake (the lab sends only between
   its two Proton accounts).
+- Step 5's Expiration built 2026-12-27 (DESIGN.md, "The composer", Expiration; `cera_core::extras`): 1 hour, 1 day,
+  3 days, 1 week and Custom… (the time dialog, 15 minutes to 28 days) each saying its time; "Expires in 1 day" in the
+  accent colour; the line above the body with Change and Remove, naming recipients outside Proton it cannot reach;
+  Send asking first ("Send Without Expiration to 1 Recipient?", with Set Password…). The core's guards tested against
+  the fake (ARCHITECTURE.md, "Using the SDK": kept across the opening again, Proton's range refused in words, a send
+  refused until the person accepts the recipients it misses, a password reaching them, a scheduled message's expiry
+  counted from its time, the send carrying the expiry). Checked on the VM with Jane: the menu and its times, 1 Day set,
+  the outside address in Cc named and Send asking, Set Password… from the question, Custom…'s dialog; one message
+  with the password and 1 day sent to John, arriving with Proton's notice "Expires on 28 December at 02:37" (a day
+  after the send, `cera-dev open`), its copy in Jane's Sent expiring at the same time. Fixed on the way: the time
+  dialog (Schedule Send's Custom… too) kept the day chosen before when the month or year was turned.
+- Left of Expiration: the choice in force marked in its menu; the narrow window's folded menu seen only in code; an
+  expiring message to an outside recipient seen only on the fake; the Mac.
 - Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
   the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;

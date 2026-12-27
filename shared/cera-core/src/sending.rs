@@ -154,6 +154,7 @@ impl OpenDraft {
     async fn queue_send(&self, fields: &DraftFields, at: Option<u64>) -> Result<Sending, MailError> {
         // Refused here, the composer still open, rather than from the queue once it has closed.
         self.files_ready().await?;
+        self.expiry_for_send(at).await?;
         self.detach_pictures_not_in(&fields.body).await?;
         let context = Arc::clone(self.context());
         // Listening before the send is queued, so its outcome cannot be missed.

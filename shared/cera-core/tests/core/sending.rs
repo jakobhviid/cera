@@ -189,6 +189,12 @@ async fn a_free_plan_schedules_at_protons_times_only() {
 
 /// Proton's answer to a scheduled send of `draft`, to go at `at`: in Scheduled.
 async fn mock_scheduled(fake: &FakeProton, draft: &ApiMessage, at: u64) {
+    let asked = TestDraftSendRequest { delivery_time: Some(at), ..TestDraftSendRequest::default() };
+    mock_scheduled_asking(fake, draft, at, asked).await;
+}
+
+/// The same, taken only when the send asks what `asked` says.
+pub(crate) async fn mock_scheduled_asking(fake: &FakeProton, draft: &ApiMessage, at: u64, asked: TestDraftSendRequest) {
     let mut scheduled = draft.clone();
     scheduled.metadata.label_ids = vec![LabelId::all_scheduled(), LabelId::all_sent()];
     scheduled.metadata.flags.set(MessageFlags::SCHEDULED_SEND, true);
@@ -209,7 +215,6 @@ async fn mock_scheduled(fake: &FakeProton, draft: &ApiMessage, at: u64) {
         }],
         ..ApiConversation::test_default()
     };
-    let asked = TestDraftSendRequest { delivery_time: Some(at), ..TestDraftSendRequest::default() };
     fake.proton.mock_send_draft(draft.metadata.id.clone(), asked, scheduled, conversation, at).await;
 }
 
