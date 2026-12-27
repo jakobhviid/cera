@@ -1713,3 +1713,42 @@ async fn an_invitation_is_answered_from_the_calendar_once() {
     let refused = account.answer_event(&info, "ev1", Answer::Yes).await.expect_err("refused");
     assert!(matches!(&refused, MailError::Proton(Problem::Refused { code: 2001, .. })), "{refused:?}");
 }
+
+/// Offline, a period reaching past the weeks kept shows what the store holds of it and says Proton was out of reach,
+/// rather than nothing for the whole period; the list of calendars last given is read from the store by an account
+/// opened again offline, so the window still lists them.
+#[tokio::test(flavor = "multi_thread")]
+async fn offline_a_period_shows_what_the_store_holds() {
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let fake = calendar().await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let member = json!({ "ID": "member1", "CalendarID": CALENDAR, "AddressID": "a1", "Email": me, "Name": "Mine", "Color": "#273EB2",
+        "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [
+            { "ID": CALENDAR, "Type": 0, "CreateTime": 1, "Owner": { "Email": me }, "Members": [member] }] })))
+        .mount(fake.server())
+        .await;
+    let line = common::Line::to(fake.server()).await;
+    let (core, account) = fake.sign_in_through(&line).await;
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let first = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    listing(&fake, &first, 4).await;
+    let calendars = account.calendars().await.expect("the list");
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    let read = account.period_read(&calendars, &week.0, &week.1).await.expect("read");
+    assert!(read.held_only.is_none(), "online, all from Proton or kept");
+    assert_eq!(read.occurrences.iter().map(|found| found.summary.as_str()).collect::<Vec<_>>(), ["Lab review"]);
+
+    line.cut();
+    let wider = (week.0.checked_sub(jiff::Span::new().days(7)).expect("before"), week.1.checked_add(jiff::Span::new().days(7)).expect("after"));
+    let read = account.period_read(&calendars, &wider.0, &wider.1).await.expect("read offline");
+    assert_eq!(read.occurrences.iter().map(|found| found.summary.as_str()).collect::<Vec<_>>(), ["Lab review"], "what the store holds");
+    assert!(read.held_only.as_ref().is_some_and(cera_core::calendar::out_of_reach), "said: {:?}", read.held_only);
+    let again = core.open_account(TEST_USER_ID, false).await.expect("opened again offline");
+    let listed = again.calendars().await.expect("the list last given");
+    assert_eq!(listed.iter().map(|calendar| calendar.id.as_str()).collect::<Vec<_>>(), [CALENDAR]);
+    line.mend();
+}

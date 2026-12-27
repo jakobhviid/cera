@@ -56,6 +56,14 @@ pub enum CalendarKind {
     Holidays,
 }
 
+/// What [`OpenAccount::period_read`] found.
+#[derive(Debug)]
+pub struct PeriodRead {
+    pub occurrences: Vec<EventOccurrence>,
+    /// Why some calendar was read only from what the store holds: Proton out of reach ([`out_of_reach`]).
+    pub held_only: Option<MailError>,
+}
+
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarInfo {
@@ -339,11 +347,27 @@ fn calendar_of(raw: RawCalendar) -> (CalendarInfo, i64) {
     (info, priority)
 }
 
+/// The calendars in Proton's answer to `GET calendar/v1`, by kind and then in the person's order.
+fn list_of(answer: serde_json::Value) -> Result<Vec<CalendarInfo>, MailError> {
+    let calendars: Calendars = serde_json::from_value(answer).map_err(sdk)?;
+    let mut listed: Vec<(CalendarInfo, i64)> = calendars.calendars.into_iter().map(calendar_of).collect();
+    listed.sort_by_key(|(info, priority)| (info.kind, *priority));
+    Ok(listed.into_iter().map(|(info, _)| info).collect())
+}
+
+/// Whether Proton could not be asked, or asked to be asked later: offline, busy, slowing Cera down, the request guard
+/// stopping the kind. What the store holds is read instead, and the window says so.
+pub fn out_of_reach(error: &MailError) -> bool {
+    error.worth_retrying() || matches!(error, MailError::Proton(crate::problem::Problem::Stopped(_)))
+}
+
 impl OpenAccount {
     /// The account's calendars, with the name and colour the person gave each, by kind and then in the order the
     /// person's web calendar lists them. Kept for a few minutes: windows opening, Go To and a poll's look at the list
     /// within them ask Proton once. (Proton tells of a changed list only in the account's own event loop, which the
     /// SDK does not pass on.)
+    /// Out of Proton's reach (offline, Proton busy, the request guard stopping the list), the list last given is
+    /// read instead, from memory or the store, so a window opened offline shows the calendars it has.
     pub async fn calendars(&self) -> Result<Vec<CalendarInfo>, MailError> {
         let mut kept = self.calendar_list().list.lock().await;
         if let Some((at, list)) = &*kept
@@ -351,12 +375,33 @@ impl OpenAccount {
         {
             return Ok(list.clone());
         }
-        let request = crate::api::get("/calendar/v1", &[]).map_err(sdk)?;
-        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
-        let calendars: Calendars = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
-        let mut listed: Vec<(CalendarInfo, i64)> = calendars.calendars.into_iter().map(calendar_of).collect();
-        listed.sort_by_key(|(info, priority)| (info.kind, *priority));
-        let list: Vec<CalendarInfo> = listed.into_iter().map(|(info, _)| info).collect();
+        let asked = async {
+            // Known offline, nothing is tried: a request out of reach takes seconds to fail (ARCHITECTURE.md, "Using the SDK").
+            if self.known_offline() {
+                return Err(MailError::Proton(crate::problem::Problem::Offline));
+            }
+            let request = crate::api::get("/calendar/v1", &[]).map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            response.ok().map_err(sdk)?.into_body_json::<serde_json::Value>().map_err(sdk)
+        };
+        let mut tether = self.context().user_stash().connection();
+        let answer = match asked.await {
+            Ok(answer) => {
+                store::keep_list(&mut tether, &answer).await?;
+                answer
+            }
+            Err(error) if out_of_reach(&error) => {
+                if let Some((_, list)) = &*kept {
+                    return Ok(list.clone());
+                }
+                match store::list(&mut tether).await? {
+                    Some(answer) => return list_of(answer),
+                    None => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        let list = list_of(answer)?;
         *kept = Some((Instant::now(), list.clone()));
         Ok(list)
     }
@@ -403,6 +448,19 @@ impl OpenAccount {
     /// calendar that cannot be read leaves the others, the log saying why; the first such failure is given only when
     /// none could be read.
     pub async fn period(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<Vec<EventOccurrence>, MailError> {
+        Ok(self.period_read(calendars, from, to).await?.occurrences)
+    }
+
+    /// [`Self::period`], saying whether Proton was out of reach for any calendar ([`out_of_reach`]): that calendar is
+    /// read from what the store holds of the range (as a search reads it, an event kept only by its times left out),
+    /// and `held_only` says why, for the window to say it shows what this computer has.
+    pub async fn period_read(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<PeriodRead, MailError> {
+        let mut held_only = None;
+        // Known offline, nothing is tried: each calendar is read from the store at once.
+        let fetch = !self.known_offline();
+        if !fetch {
+            held_only = Some(MailError::Proton(crate::problem::Problem::Offline));
+        }
         let mut found = Vec::new();
         let mut failed = None;
         let mut read = 0;
@@ -412,11 +470,21 @@ impl OpenAccount {
         for group in calendars.chunks(CALENDARS_AT_ONCE) {
             let mut asked = Vec::with_capacity(group.len());
             for calendar in group {
-                asked.push(self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, true));
+                asked.push(self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, fetch));
             }
             reads.extend(group.iter().zip(futures::future::join_all(asked).await));
         }
         for (calendar, result) in reads {
+            let result = match result {
+                Err(error) if out_of_reach(&error) => {
+                    let held = self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, false).await;
+                    if held.is_ok() {
+                        held_only.get_or_insert(error);
+                    }
+                    held
+                }
+                result => result,
+            };
             match result {
                 Ok(occurrences) => {
                     read += 1;
@@ -434,7 +502,13 @@ impl OpenAccount {
             return Err(error);
         }
         found.sort_by_key(|found| found.occurrence.moment);
-        Ok(found)
+        Ok(PeriodRead { occurrences: found, held_only })
+    }
+
+    /// Whether the SDK's network monitor knows the account to be offline: no request, for a window to read again once
+    /// it is back.
+    pub fn offline(&self) -> bool {
+        self.known_offline()
     }
 
     /// The occurrences the store holds for `calendars`, for a search (DESIGN.md, "The Calendar window", Search): those

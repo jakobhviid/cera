@@ -84,6 +84,10 @@ impl Item {
 #[derive(Clone)]
 pub struct CalendarWindow(Rc<Inner>);
 
+/// A period's read as the window takes it: the items, the problems to say, an event's ID Proton replaced, and whether
+/// some calendar showed only what the store holds (`true` for being offline).
+type Answer = (Vec<Item>, Vec<String>, Option<(String, String)>, Option<bool>);
+
 /// Closes a popover or the form.
 type Closer = Box<dyn Fn()>;
 
@@ -174,6 +178,10 @@ pub struct Inner {
     invitations: RefCell<Vec<Item>>,
     /// The search's finds are in the grid's place (`search`): the grid is not drawn until it closes.
     searching: Cell<bool>,
+    /// Says the period shows only what this computer holds, Proton out of reach (R3 of the robustness review).
+    held_banner: adw::Banner,
+    /// While offline: the check, every few seconds and asking nothing, for the account to be back, to read again.
+    back_online: RefCell<Option<glib::SourceId>>,
 }
 
 thread_local! {
@@ -370,6 +378,8 @@ impl CalendarWindow {
             invitations_waiting: Cell::new(false),
             invitations: RefCell::default(),
             searching: Cell::new(false),
+            held_banner: adw::Banner::new(""),
+            back_online: RefCell::default(),
         }));
         this.build();
         this.add_actions(app);
@@ -479,6 +489,7 @@ impl CalendarWindow {
         }
         quick::attach(self);
         inner.content.add_top_bar(&inner.header);
+        inner.content.add_top_bar(&inner.held_banner);
         search::attach(self);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
@@ -963,6 +974,9 @@ impl CalendarWindow {
 
     fn stop_following(&self) {
         self.inner().followers.borrow_mut().clear();
+        if let Some(check) = self.inner().back_online.take() {
+            check.remove();
+        }
         for task in self.inner().watching.borrow_mut().drain(..) {
             task.abort();
         }
@@ -1216,14 +1230,20 @@ impl CalendarWindow {
                     .map(|(calendars, visible)| {
                         let (from, to) = (from.clone(), to.clone());
                         let open = Arc::clone(&calendars.open);
-                        (calendars, visible.clone(), tokio::spawn(async move { open.period(&visible, &from, &to).await }))
+                        (calendars, visible.clone(), tokio::spawn(async move { open.period_read(&visible, &from, &to).await }))
                     })
                     .collect();
+                // Whether some calendar showed only what the store holds, and whether for being offline.
+                let mut held: Option<bool> = None;
                 for (calendars, visible, read) in reads {
                     let read = read.await.unwrap_or_else(|error| Err(cera_core::mail::MailError::Sdk(error.to_string())));
                     match read {
-                        Ok(found) => {
-                            for occurrence in found {
+                        Ok(read) => {
+                            if let Some(why) = &read.held_only {
+                                let offline = matches!(why, cera_core::mail::MailError::Proton(cera_core::problem::Problem::Offline)) || calendars.open.offline();
+                                held = Some(held.unwrap_or(false) || offline);
+                            }
+                            for occurrence in read.occurrences {
                                 let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
                                 let laid = event_of(&occurrence.occurrence.when, &zone);
                                 items.push(Item {
@@ -1238,9 +1258,10 @@ impl CalendarWindow {
                         Err(error) => problems.push(format!("The calendars of {} could not be read: {error}", label(&calendars.account))),
                     }
                 }
-                (items, problems, renamed)
+                (items, problems, renamed, held)
             },
-            move |(items, problems, renamed): (Vec<Item>, Vec<String>, Option<(String, String)>)| {
+            move |read: Answer| {
+                let (items, problems, renamed, held) = read;
                 if let Some(then) = then {
                     // Once this answer is drawn.
                     let this = this.clone();
@@ -1262,6 +1283,7 @@ impl CalendarWindow {
                 this.inner().answered.set(generation);
                 this.inner().covered.set(Some((first, last)));
                 this.inner().loading.set_visible(false);
+                this.say_held(held);
                 for problem in problems {
                     this.toast(&problem);
                 }
@@ -1278,6 +1300,39 @@ impl CalendarWindow {
                 }
             },
         );
+    }
+
+    /// Says whether the period shows only what this computer holds (`held`: Proton out of reach for some calendar,
+    /// `true` for being offline), in one banner rather than a toast for each read; offline, it reads again once the
+    /// account is back, checking every few seconds and asking Proton nothing.
+    fn say_held(&self, held: Option<bool>) {
+        let inner = self.inner();
+        let Some(offline) = held else {
+            inner.held_banner.set_revealed(false);
+            if let Some(check) = inner.back_online.take() {
+                check.remove();
+            }
+            return;
+        };
+        inner.held_banner.set_title(if offline {
+            "Offline: showing what this computer has. Changes are sent when Cera is back online."
+        } else {
+            "Proton cannot be asked now: showing what this computer has"
+        });
+        inner.held_banner.set_revealed(true);
+        if offline && inner.back_online.borrow().is_none() {
+            let this = self.clone();
+            let check = glib::timeout_add_seconds_local(5, move || {
+                let back = this.inner().accounts.borrow().iter().all(|calendars| !calendars.open.offline());
+                if !back {
+                    return glib::ControlFlow::Continue;
+                }
+                this.inner().back_online.replace(None);
+                this.read_then(None);
+                glib::ControlFlow::Break
+            });
+            inner.back_online.replace(Some(check));
+        }
     }
 
     /// The period's short title ("7 to 13 Dec") in the header, the long one ("Week 50, December 2026") its tooltip and

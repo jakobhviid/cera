@@ -159,8 +159,8 @@ async fn an_event_always_listed(fake: &FakeProton, account: &cera_core::core::Op
 
 /// A read that asks Proton again each time the store rings, for a range ending a little later each time (a window's
 /// "now"): each fetch is written to the store, the write rings, and the read asks again, without end. The guard stops
-/// the kind after the same request's limit, says so once, and refuses it at once from then, asking Proton nothing;
-/// the account's other requests go on.
+/// the kind after the same request's limit, says so once, and refuses it at once from then, asking Proton nothing:
+/// the read shows what the store holds and says why; the account's other requests go on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_that_asks_again_on_every_store_write_is_stopped() {
     let fake = calendar().await;
@@ -176,10 +176,13 @@ async fn a_read_that_asks_again_on_every_store_write_is_stopped() {
     let mut rounds = 0;
     let stopped = loop {
         end = end.checked_add(5.seconds()).expect("later");
-        match account.period(&calendars, &start, &end).await {
-            Ok(_) => {}
-            Err(MailError::Proton(Problem::Stopped(stopped))) => break stopped,
-            Err(other) => panic!("an error other than the guard's: {other}"),
+        match account.period_read(&calendars, &start, &end).await {
+            Ok(read) => match read.held_only {
+                None => {}
+                Some(MailError::Proton(Problem::Stopped(stopped))) => break stopped,
+                Some(other) => panic!("held for a reason other than the guard's: {other}"),
+            },
+            Err(other) => panic!("an error: {other}"),
         }
         tokio::time::timeout(WAIT, watch.next()).await.expect("the write rang").expect("a ring");
         rounds += 1;
@@ -197,10 +200,11 @@ async fn a_read_that_asks_again_on_every_store_write_is_stopped() {
     assert_eq!((stop.account.as_str(), stop.why, stop.cool_down), (TEST_USER_ID, Why::Same, LIMITS.cool_down));
     assert!(told.try_recv().is_err(), "told once");
 
-    // Stopped for the cool-down: another read fails at once, asking nothing, and says why the same way.
+    // Stopped for the cool-down: another read asks nothing, shows what the store holds and says why the same way.
     end = end.checked_add(5.days()).expect("later");
-    let again = account.period(&calendars, &start, &end).await;
-    assert!(matches!(again, Err(MailError::Proton(Problem::Stopped(_)))), "{again:?}");
+    let again = account.period_read(&calendars, &start, &end).await.expect("read from the store");
+    assert!(matches!(again.held_only, Some(MailError::Proton(Problem::Stopped(_)))), "{:?}", again.held_only);
+    assert_eq!(again.occurrences.len(), 1, "the event the store holds");
     assert_eq!(fake.requests("GET", &events).await.len(), asked, "nothing more asked");
     assert!(told.try_recv().is_err(), "a refusal is not told again");
     // The account's other kinds of request go on.

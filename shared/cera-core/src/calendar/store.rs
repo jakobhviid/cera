@@ -58,6 +58,8 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            tx.execute("CREATE TABLE IF NOT EXISTS cera_calendar_list (id INTEGER PRIMARY KEY CHECK (id = 0), list TEXT NOT NULL)", vec![])
+                .await?;
             tx.execute(
                 "CREATE TABLE IF NOT EXISTS cera_calendar_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, \
                  calendar_id TEXT NOT NULL, items TEXT NOT NULL, ahead TEXT NOT NULL)",
@@ -547,6 +549,29 @@ pub(crate) async fn bootstrap(tether: &mut Tether, calendar_id: &str) -> Result<
         .await
         .map_err(sdk)?;
     Ok(kept.and_then(|kept| serde_json::from_str(&kept).ok()))
+}
+
+/// The list of calendars as Proton last gave it (`GET calendar/v1`'s answer), for a window opened offline.
+pub(crate) async fn list(tether: &mut Tether) -> Result<Option<Value>, MailError> {
+    tables(tether).await?;
+    let kept = tether.query_value_opt::<String>("SELECT list AS value FROM cera_calendar_list WHERE id = 0", vec![]).await.map_err(sdk)?;
+    Ok(kept.and_then(|kept| serde_json::from_str(&kept).ok()))
+}
+
+pub(crate) async fn keep_list(tether: &mut Tether, list: &Value) -> Result<(), MailError> {
+    tables(tether).await?;
+    let list = list.to_string();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute(
+                "INSERT INTO cera_calendar_list (id, list) VALUES (0, ?) ON CONFLICT (id) DO UPDATE SET list = excluded.list",
+                params(vec![Box::new(list)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
 }
 
 pub(crate) async fn keep_bootstrap(tether: &mut Tether, calendar_id: &str, bootstrap: &Value) -> Result<(), MailError> {

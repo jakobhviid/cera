@@ -315,7 +315,7 @@ impl OpenAccount {
     }
 
     /// Whether the SDK's network monitor knows the account to be offline.
-    fn known_offline(&self) -> bool {
+    pub(crate) fn known_offline(&self) -> bool {
         use mail_core_api::connection_status::ConnectionStatus;
         self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
     }

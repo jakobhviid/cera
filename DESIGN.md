@@ -770,6 +770,11 @@ dragging mail in.
   every 10 seconds (an answer reads it at once). A dragged or nudged event's ghost stays where it was put until the
   change shows the event there (at most 3 seconds, at once on a refusal), so it never vanishes or jumps back. An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
   Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
+- **Offline or Proton out of reach (GNOME, 2026-12-27):** the period shows what this computer holds of it, never
+  nothing, with one banner under the header ("Offline: showing what this computer has. Changes are sent when Cera is
+  back online.", or "Proton cannot be asked now: ..." when Proton is busy or the request guard has stopped a kind),
+  not a toast for each read; the calendars listed are the last Proton gave. Once the account is back online the
+  window reads again by itself.
 - **An account signed out (GNOME, 2026-12-27):** its calendars, events and invitations leave the window at once, with
   Ctrl+Z's changes and the event copied from it; a popover or the form open on one of its events closes, and a toast
   names the account. When the last account is signed out the window stops asking Proton and "No Accounts" shows; an
