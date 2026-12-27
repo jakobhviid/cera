@@ -228,7 +228,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 - **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account's label for one
   account's place); New Message; the search
-  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me, one account) and **Sort
+  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me: mail where one of the
+  account's own addresses is in To or Cc, a conversation where one is among its messages' recipients, each account by
+  its own in a merged mailbox; one account) and **Sort
   By** (Date, Sender, Subject, Size, Unread First; ascending or descending), shown as active while either differs
   from Date, newest first, nothing hidden: the button highlighted and the subtitle saying so ("Inbox · Unread"),
   with Clear. Both remembered per mailbox, as Apple Mail does.
@@ -382,22 +384,54 @@ default, remembered per window.
 search. In Mail it sits over the message list; in Calendar and Contacts in the same place over their list or grid.
 
 - **Typing in it shows Go To's message mode under the field** (Vox Nubis's engine, Mail's habit of suggestions under
-  its field): people, subjects, folders and labels, and the filters as tokens (From, To, Subject, Label, Folder, Has
-  Attachment, Date, Account), local results at once, Proton's below. A suggestion picked goes there.
+  its field), a list on the engine that follows Go To's rules: the filters as tokens (From, To, Subject, Label,
+  Folder, Has Attachment, Date, Account), local results at once, Proton's below. A suggestion picked goes there. Built
+  on GNOME (2026-12-27, decided by the coordinator's agent from the rules, for the maintainer to confirm), in fixed
+  sections that hold still:
+  - **First, "Search Mail for “budget”",** with where it searches under it ("in All Mailboxes", "From: Anna Berg · in
+    Inbox"), highlighted from the start, so Return lists every result, as a search field's Return always does (rules 7
+    and 11). Go To keeps its search row last, as searching is one of many places it goes; in the field searching is
+    the field's own act, and a first row that opened a message would make Return do something else as the list
+    filled.
+  - **Then the tokens the words find,** each a row of kind Filter saying the token ("From: Anna Berg" with the address
+    under it, "With Attachments", "Date: This Week" with what it was read as, "Since Monday 21 December" (rule 8), a
+    year typed as its number, "Account: Work" with several accounts): Enter puts it in the field as a chip before the
+    words, in place of the words that found it, and a token of the same kind replaces the one there. People are the
+    contacts and the senders of the mail on this computer, each once. Backspace at the field's start takes the last
+    chip off; its × does too. To, Subject, Label and Folder are not built.
+  - **Then the messages already on this computer** that match (every word in the subject, the sender's name or
+    address), the best match first, then the newest, at most eight: the subject, then who sent it, when, and whose
+    account; Enter opens it in the conversation's pane, the list's selection let go so no triage key acts on another
+    row, and the focus goes to the message.
+  - **Proton's matches below them** once typing rests (two letters at least or a token, a pause of 250 ms, one page of
+    ten per account), appended and never between, the ones already shown left out. Enter on one the store lacks
+    fetches that one message and opens it.
+  - **The line under the list** says what is awaited, in words: "Type two letters to search Proton", "Searching
+    Proton…", "No messages found", "Not connected: only mail on this computer is searched", "Proton did not answer:
+    only mail on this computer is searched".
+  - Escape empties the field (chips too) and gives the place back, the focus going to the list; a click elsewhere
+    closes the suggestions and keeps what is typed.
 - **Return shows all the results in the list,** with the scope "All Mailboxes" or the current place, so they can be
-  triaged as any list is (select all, archive, label). Escape or the field's clear button gives the place back.
+  triaged as any list is (select all, archive, label). Escape or the field's clear button gives the place back. The
+  scope shows in the subtitle ("“budget” · From: Anna Berg in Inbox") and in a switch over the results, Mail's scope
+  bar: All Mailboxes or the place the results replaced. The place searched is the place in each account it is of (a
+  merged Inbox searches every account's Inbox); the choice holds for the window's life, All Mailboxes at first.
 - **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K focuses Mail's field when Mail is in front, and opens Go To's
   message mode from Calendar and Contacts, as Vox Nubis's does; ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
-- Proton's server search over sender, subject and dates; bodies only with the local encrypted index on (Settings,
-  Privacy). Without it the first result row says "Searching subjects and senders. Search message content in
-  Settings." "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the conversation at
-  the message.
+- Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
+  attachments, dates); bodies only with the local encrypted index on (Settings, Privacy). Without it a line over the
+  results says "Proton searches subjects, senders and recipients, not what messages say." (Proton's web app's own
+  search guide says the same of its search), with "Search message content in Settings." once the index and the
+  Settings window exist. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
+  conversation at the message.
 - **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
   people and filters the list as one types.
 - **On GNOME:** a `GtkSearchEntry` always shown at the top of the list's pane (as GNOME Settings and Files keep
-  theirs in view), placeholder "Search Mail", its key in the tooltip; the suggestions in a popover under it. Not a
-  hidden `GtkSearchBar`: search must be seen. When the window folds to one pane the field stays at the list's top.
+  theirs in view), placeholder "Search Mail" ("Add words" beside chips), its key in the tooltip; the tokens as chips
+  before it; the suggestions in a popover under it that leaves the focus in the field, drawn by Go To's own list; the
+  scope as an `AdwToggleGroup` over the results. Not a hidden `GtkSearchBar`: search must be seen. When the window
+  folds to one pane the field stays at the list's top.
 - **On the Mac:** Mail's permanent toolbar search field, with its suggestions and tokens under it and Mail's scope
   bar over the results; Calendar.app's and Contacts.app's fields in the same place.
 
@@ -933,7 +967,7 @@ what Enter will do, without remembering anything done earlier in the list?**
    ending in "…": Enter opens a window that asks for more ("Snooze Until Custom…", "New Folder…"). A "›" at the row's
    end: Enter opens a list in the same place ("Move to…  ›" opens the folders; a person's row opens their actions).
    Its kind (Mailbox, Folder, Label, Person, Event, Message, Command, Setting; Search on the last row, New on a
-   creation row) is dim at the end, with its key.
+   creation row, Filter on a search token in the search field's suggestions) is dim at the end, with its key.
 3. **An object with one act people want most acts on Enter:** a place goes there, a command does itself, a message
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
    shows at the top which one it is (name and address, or title and time, so the right one of three Peters is
@@ -970,7 +1004,8 @@ what Enter will do, without remembering anything done earlier in the list?**
    through as any list; Go To's last row, "Search Mail for “…”" with the field's key, hands its text to the field, as
    ⇧⌘K or Ctrl+Shift+K pressed in Go To does. The field's suggestions
    while typing (people, and messages already on this computer, Proton's below them later) follow these rules; Enter
-   on a message opens it.
+   on a message opens it. There the search row comes first, highlighted from the start, so Return in the field lists
+   every result as it always has; a token's row (kind Filter) puts the token in the field ("Search", above).
 
 **Go To is Vox Nubis's palette** (Vox Nubis's `docs/palette.md`, settled with the maintainer 2026-12-23), so the
 family's apps work alike; the rules above hold for both (Vox's → and Tab for a row's actions, its ⌘Return on a row and

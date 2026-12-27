@@ -268,6 +268,7 @@ pub const COMMANDS: &[Definition] = &[
     command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread),
     command("show-starred", "Show Starred Only", |context| listing(context) && !context.shape.starred),
     command("show-attachments", "Show Only With Attachments", |context| listing(context) && !context.shape.attachments),
+    Definition { aliases: "to me, mine, addressed", ..command("show-to-me", "Show Only Mail to Me", |context| listing(context) && !context.shape.to_me) },
     Definition { aliases: "reset", ..command("clear-filter", "Show All Messages", |context| context.shaped) },
     command("sort-date", "Sort by Date", |context| listing(context) && context.shape.sort != Sort::Date),
     Definition {

@@ -227,6 +227,8 @@ rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that
 | Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | GNOME verified (VM, 2026-12-27) |
 | Label As…: add or take off a label | type, Return on "Label As Travel" or "Remove Label Travel"; Escape | the same | rule 5 | GNOME verified (VM, 2026-12-27) |
 | Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | unverified |
+| The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27) |
+| The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27) |
 
 ## 3. Clash check
 

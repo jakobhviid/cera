@@ -1,0 +1,563 @@
+//! The Mail window's search field (DESIGN.md, "Search"), always shown over the list: its tokens as chips before the
+//! words, and as one types Go To's message mode under it, the suggestions of `cera_core::finding` on the one list of
+//! every list on the engine ([`RowList`]) in a popover. The first row, highlighted from the start, is "Search Mail for
+//! “…”": Return lists every result, as it always has. ↓ reaches the tokens ("From: Anna Berg", Enter adds it in place
+//! of the words) and the messages already on this computer (Enter opens one); Proton's matches come below them once
+//! typing rests, appended, so nothing moves under the highlight. The line under the list says what is awaited.
+//!
+//! **The test** for the suggestions, as for every list on the engine: from what is on the screen, can the person tell
+//! exactly what Enter will do, without remembering anything done earlier in the list? Enter (or a click) is the only
+//! key that acts on a row; ↑, ↓, Page Up, Page Down, Home and End move the highlight; Escape clears the field and gives
+//! the place back, the focus going to the list; Backspace at the field's start takes the last token off.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+use adw::prelude::*;
+use cera_core::core::OpenAccount;
+use cera_core::finding::{self, Found, Gathered, Pace, Pacer, Pick, Query, Said, Scope, Sources, Suggested, Token};
+use cera_core::mail::{MailError, MessageRow};
+use cera_core::problem::Problem;
+use gtk::{gdk, glib};
+use jiff::Zoned;
+
+use crate::goto::{RowList, Shown};
+use crate::tasks;
+
+/// An account a search covers: its place among the window's open accounts, the account, the place searched in it
+/// (none for every mailbox), its Proton user ID, and its label (shown on rows when several are searched).
+#[derive(Clone)]
+pub struct Target {
+    pub opened: usize,
+    pub account: Arc<OpenAccount>,
+    pub place: Option<u64>,
+    pub user_id: String,
+    pub label: String,
+}
+
+/// Where a search looks now: the accounts and the scope.
+#[derive(Clone)]
+pub struct Targets {
+    pub accounts: Vec<Target>,
+    pub scope: Scope,
+}
+
+/// Opens a message found, in the account searched it was found in.
+pub type Opens = Box<dyn Fn(&Target, MessageRow)>;
+
+/// What the window does for the field.
+pub struct Hooks {
+    /// Where a search looks now.
+    pub targets: Box<dyn Fn() -> Targets>,
+    /// Lists every result of the query (Return, the first row).
+    pub search: Box<dyn Fn(Query)>,
+    /// The field was emptied: the place comes back.
+    pub cleared: Box<dyn Fn()>,
+    /// Escape: the focus goes to the list.
+    pub leave: Box<dyn Fn()>,
+    /// Opens a message found in an account searched.
+    pub open: Opens,
+    /// Says something in a toast.
+    pub toast: Box<dyn Fn(&str)>,
+}
+
+/// Proton's answer to one pause: each account's matches, or why it gave none.
+type Answer = Rc<Vec<(usize, Result<Vec<Found>, Said>)>>;
+
+struct Inner {
+    bar: gtk::Box,
+    chips: gtk::Box,
+    entry: gtk::SearchEntry,
+    popover: gtk::Popover,
+    list: RowList,
+    footer: gtk::Label,
+    hooks: Hooks,
+    tokens: RefCell<Vec<Token>>,
+    /// What Enter on each row shown does, in the list's order.
+    picks: RefCell<Vec<Pick>>,
+    suggested: RefCell<Suggested>,
+    /// What was gathered on this computer as the suggestions opened, and for which targets.
+    gathered: RefCell<Option<(Vec<String>, Vec<Gathered>)>>,
+    /// Counts the gatherings, so an older one's answer is dropped.
+    gathering: Cell<u64>,
+    targets: RefCell<Option<Targets>>,
+    pacer: RefCell<Pacer<Answer>>,
+    /// The text was set by the window, not typed: no suggestions for it.
+    quiet: Cell<bool>,
+}
+
+/// The field, kept for the window's life; cloning it shares it.
+#[derive(Clone)]
+pub struct SearchField {
+    inner: Rc<Inner>,
+}
+
+impl SearchField {
+    pub fn new(hooks: Hooks) -> Self {
+        let entry = gtk::SearchEntry::builder()
+            .placeholder_text("Search Mail")
+            .tooltip_text("Search Mail (Ctrl+Shift+K)")
+            .hexpand(true)
+            .build();
+        let chips = gtk::Box::builder().spacing(4).visible(false).build();
+        let bar = gtk::Box::builder().spacing(6).margin_start(6).margin_end(6).margin_bottom(6).build();
+        bar.append(&chips);
+        bar.append(&entry);
+        let list = RowList::new("Suggestions");
+        list.widget().set_propagate_natural_height(true);
+        list.widget().set_max_content_height(420);
+        list.widget().set_vexpand(false);
+        let footer = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(4)
+            .margin_bottom(6)
+            .visible(false)
+            .build();
+        footer.add_css_class("dimmed");
+        footer.add_css_class("caption");
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        column.append(list.widget());
+        column.append(&footer);
+        let popover = gtk::Popover::builder()
+            .child(&column)
+            .autohide(false)
+            .has_arrow(false)
+            .position(gtk::PositionType::Bottom)
+            .can_focus(false)
+            .build();
+        popover.set_parent(&bar);
+        // A popover's parent must let it go before it goes itself.
+        {
+            let popover = popover.downgrade();
+            bar.connect_destroy(move |_| {
+                if let Some(popover) = popover.upgrade() {
+                    popover.unparent();
+                }
+            });
+        }
+        let inner = Rc::new(Inner {
+            bar,
+            chips,
+            entry,
+            popover,
+            list,
+            footer,
+            hooks,
+            tokens: RefCell::default(),
+            picks: RefCell::default(),
+            suggested: RefCell::default(),
+            gathered: RefCell::default(),
+            gathering: Cell::new(0),
+            targets: RefCell::default(),
+            pacer: RefCell::default(),
+            quiet: Cell::new(false),
+        });
+        let field = SearchField { inner };
+        field.connect();
+        field
+    }
+
+    /// The bar: the chips and the field.
+    pub fn widget(&self) -> &gtk::Box {
+        &self.inner.bar
+    }
+
+    pub fn entry(&self) -> &gtk::SearchEntry {
+        &self.inner.entry
+    }
+
+    /// What the field asks: its words and tokens.
+    pub fn query(&self) -> Query {
+        Query { words: self.inner.entry.text().to_string(), tokens: self.inner.tokens.borrow().clone() }
+    }
+
+    /// Puts `query` in the field without suggesting anything for it: a search the window starts itself (Go To's last
+    /// row, a person's Show Mail).
+    pub fn set_quietly(&self, query: &Query) {
+        self.inner.quiet.set(true);
+        self.inner.tokens.replace(query.tokens.clone());
+        self.draw_chips();
+        self.inner.entry.set_text(&query.words);
+        self.inner.quiet.set(false);
+        self.hide();
+    }
+
+    /// Empties the field, quietly.
+    pub fn clear(&self) {
+        self.set_quietly(&Query::default());
+    }
+
+    /// The suggestions closed.
+    pub fn hide(&self) {
+        self.inner.popover.popdown();
+        self.inner.pacer.borrow_mut().listed();
+    }
+
+    fn connect(&self) {
+        let inner = &self.inner;
+        {
+            let field = self.clone();
+            inner.entry.connect_changed(move |_| field.changed());
+        }
+        {
+            let field = self.clone();
+            inner.entry.connect_activate(move |_| field.enter());
+        }
+        // Escape is the field's own: it clears the field and gives the place back.
+        {
+            let field = self.clone();
+            inner.entry.connect_stop_search(move |_| field.escape());
+        }
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let field = self.clone();
+            keys.connect_key_pressed(move |_, key, _, modifiers| {
+                let inner = &field.inner;
+                if key == gdk::Key::Escape {
+                    field.escape();
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::BackSpace
+                    && inner.entry.position() == 0
+                    && inner.entry.text().is_empty()
+                    && !inner.tokens.borrow().is_empty()
+                    && !modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+                {
+                    inner.tokens.borrow_mut().pop();
+                    field.draw_chips();
+                    field.changed();
+                    return glib::Propagation::Stop;
+                }
+                if inner.popover.is_visible() && inner.list.step(key, modifiers) {
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        inner.entry.add_controller(keys);
+        {
+            let field = self.clone();
+            inner.list.connect_activate(move |at| field.act(at));
+        }
+        // The suggestions close when the focus leaves the field (a click elsewhere, Tab).
+        let focus = gtk::EventControllerFocus::new();
+        {
+            let field = self.clone();
+            focus.connect_leave(move |_| {
+                let field = field.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                    let entry = &field.inner.entry;
+                    let inside = entry.has_focus() || entry.delegate().is_some_and(|inner| inner.has_focus());
+                    if !inside {
+                        field.hide();
+                    }
+                });
+            });
+        }
+        inner.entry.add_controller(focus);
+    }
+
+    /// The tokens as chips before the words, each with its × to take it off.
+    fn draw_chips(&self) {
+        let inner = &self.inner;
+        while let Some(child) = inner.chips.first_child() {
+            inner.chips.remove(&child);
+        }
+        let tokens = inner.tokens.borrow().clone();
+        for (at, token) in tokens.iter().enumerate() {
+            let chip = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
+            chip.add_css_class("cera-token");
+            chip.append(&gtk::Label::new(Some(&token.words())));
+            let remove = gtk::Button::builder()
+                .icon_name("window-close-symbolic")
+                .tooltip_text(format!("Remove {}", token.words()))
+                .valign(gtk::Align::Center)
+                .build();
+            remove.add_css_class("flat");
+            remove.add_css_class("circular");
+            remove.set_size_request(20, 20);
+            let field = self.clone();
+            remove.connect_clicked(move |_| {
+                {
+                    let mut tokens = field.inner.tokens.borrow_mut();
+                    if at < tokens.len() {
+                        tokens.remove(at);
+                    }
+                }
+                field.draw_chips();
+                field.inner.entry.grab_focus();
+                field.changed();
+            });
+            chip.append(&remove);
+            inner.chips.append(&chip);
+        }
+        inner.chips.set_visible(!tokens.is_empty());
+        inner.entry.set_placeholder_text(Some(if tokens.is_empty() { "Search Mail" } else { "Add words" }));
+    }
+
+    /// The field changed: the suggestions for it, at once from this computer, Proton's once typing rests.
+    fn changed(&self) {
+        let inner = &self.inner;
+        if inner.quiet.get() {
+            return;
+        }
+        let query = self.query();
+        if query.is_empty() {
+            self.hide();
+            (inner.hooks.cleared)();
+            return;
+        }
+        if !inner.popover.is_visible() {
+            self.open();
+        }
+        self.refill(&query);
+        let pace = inner.pacer.borrow_mut().typed(&query, Instant::now());
+        match pace {
+            Pace::Short => self.say(Some(Said::TypeMore)),
+            Pace::Rest(wait) => {
+                self.say(Some(Said::Searching));
+                let field = self.clone();
+                glib::timeout_add_local_once(wait, move || field.due());
+            }
+            Pace::Asking => self.say(Some(Said::Searching)),
+            Pace::Known(answer) => self.take(&answer),
+        }
+    }
+
+    /// The suggestions open: what is searched on this computer is gathered now, once (rule 7).
+    fn open(&self) {
+        let inner = &self.inner;
+        let targets = (inner.hooks.targets)();
+        let width = inner.bar.width().max(320);
+        if let Some(child) = inner.popover.child() {
+            child.set_size_request(width - 12, -1);
+        }
+        inner.popover.popup();
+        let keys: Vec<String> = targets.accounts.iter().map(|target| format!("{}:{:?}", target.user_id, target.place)).collect();
+        let known = inner.gathered.borrow().as_ref().is_some_and(|(gathered_for, _)| *gathered_for == keys);
+        inner.targets.replace(Some(targets.clone()));
+        if known {
+            return;
+        }
+        inner.gathered.replace(Some((keys.clone(), vec![Gathered::default(); targets.accounts.len()])));
+        let generation = inner.gathering.get() + 1;
+        inner.gathering.set(generation);
+        let field = self.clone();
+        let work: Vec<(Arc<OpenAccount>, Option<u64>)> =
+            targets.accounts.iter().map(|target| (Arc::clone(&target.account), target.place)).collect();
+        tasks::run(
+            async move {
+                let mut gathered = Vec::new();
+                for (account, place) in work {
+                    gathered.push(account.gather(place).await.unwrap_or_default());
+                }
+                gathered
+            },
+            move |gathered| {
+                let inner = &field.inner;
+                if inner.gathering.get() != generation {
+                    return;
+                }
+                inner.gathered.replace(Some((keys, gathered)));
+                // Shown again only while the highlight is on the first row, so nothing moves under it.
+                if inner.popover.is_visible() && inner.list.highlighted() == 0 {
+                    let query = field.query();
+                    field.refill(&query);
+                    if let Pace::Known(answer) = inner.pacer.borrow_mut().typed(&query, Instant::now()) {
+                        field.take(&answer);
+                    }
+                }
+            },
+        );
+    }
+
+    /// The rows for `query` from this computer, in place of what showed.
+    fn refill(&self, query: &Query) {
+        let inner = &self.inner;
+        let Some(targets) = inner.targets.borrow().clone() else { return };
+        let gathered = inner.gathered.borrow().as_ref().map(|(_, gathered)| gathered.clone()).unwrap_or_default();
+        let accounts: Vec<(String, String)> =
+            targets.accounts.iter().map(|target| (target.user_id.clone(), target.label.clone())).collect();
+        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &targets.scope };
+        let suggested = finding::suggestions(query, &sources, &Zoned::now());
+        let (shown, picks): (Vec<Shown>, Vec<Pick>) = suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
+        inner.list.set(shown);
+        inner.picks.replace(picks);
+        inner.suggested.replace(suggested);
+    }
+
+    /// Typing has rested: Proton is asked once, each account searched, unless the field has changed since.
+    fn due(&self) {
+        let inner = &self.inner;
+        let Some(number) = inner.pacer.borrow_mut().due(Instant::now()) else { return };
+        let Some(targets) = inner.targets.borrow().clone() else { return };
+        let query = self.query();
+        let asked: Vec<(usize, Arc<OpenAccount>, Option<u64>)> = targets
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| query.account().is_none_or(|only| only == target.user_id))
+            .map(|(at, target)| (at, Arc::clone(&target.account), target.place))
+            .collect();
+        let field = self.clone();
+        tasks::run(
+            async move {
+                let now = Zoned::now();
+                let questions: Vec<_> = asked
+                    .into_iter()
+                    .map(|(at, account, place)| {
+                        let (query, now) = (query.clone(), now.clone());
+                        let question = tokio::spawn(async move {
+                            account.ask_proton(&query, place, finding::PROTON_PAGE, finding::ANSWER_WAIT, &now).await
+                        });
+                        (at, question)
+                    })
+                    .collect();
+                let mut answers = Vec::new();
+                for (at, question) in questions {
+                    let answer = match question.await {
+                        Ok(Ok(found)) => Ok(found),
+                        Ok(Err(MailError::Proton(Problem::Offline))) => Err(Said::Offline),
+                        _ => Err(Said::NoAnswer),
+                    };
+                    answers.push((at, answer));
+                }
+                answers
+            },
+            move |answers| {
+                let inner = &field.inner;
+                if answers.iter().all(|(_, answer)| answer.is_err()) {
+                    let why = answers.iter().find_map(|(_, answer)| answer.as_ref().err().copied()).unwrap_or(Said::NoAnswer);
+                    if inner.pacer.borrow_mut().failed(number) {
+                        field.say(Some(why));
+                    }
+                    return;
+                }
+                let answer: Answer = Rc::new(answers);
+                let current = inner.pacer.borrow_mut().answered(number, Rc::clone(&answer));
+                if let Some(answer) = current {
+                    field.take(&answer);
+                }
+            },
+        );
+    }
+
+    /// Proton's answer for what the field asks: each account's matches appended below what shows.
+    fn take(&self, answer: &Answer) {
+        let inner = &self.inner;
+        let Some(targets) = inner.targets.borrow().clone() else { return };
+        let several = targets.accounts.len() > 1;
+        let mut failed = None;
+        for (at, found) in answer.iter() {
+            match found {
+                Ok(found) => {
+                    let name = several.then(|| targets.accounts.get(*at).map(|target| target.label.as_str())).flatten();
+                    let late = inner.suggested.borrow_mut().append(*at, found, name);
+                    let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
+                    inner.list.append(shown);
+                    inner.picks.borrow_mut().extend(picks);
+                }
+                Err(why) => failed = Some(*why),
+            }
+        }
+        let any = inner.picks.borrow().iter().any(|pick| matches!(pick, Pick::Message { .. } | Pick::Remote { .. }));
+        self.say(failed.or((!any).then_some(Said::NoneFound)));
+    }
+
+    /// The line under the list.
+    fn say(&self, said: Option<Said>) {
+        let footer = &self.inner.footer;
+        match said {
+            Some(said) => {
+                footer.set_label(said.words());
+                footer.set_visible(true);
+            }
+            None => footer.set_visible(false),
+        }
+    }
+
+    /// Return: what the highlighted row does, or with no suggestions shown, every result listed.
+    fn enter(&self) {
+        let inner = &self.inner;
+        if inner.popover.is_visible() && inner.list.len() > 0 {
+            self.act(inner.list.highlighted());
+        } else {
+            let query = self.query();
+            if !query.is_empty() {
+                self.hide();
+                (inner.hooks.search)(query);
+            }
+        }
+    }
+
+    /// Enter on row `at`.
+    fn act(&self, at: u32) {
+        let inner = &self.inner;
+        let Some(pick) = inner.picks.borrow().get(at as usize).cloned() else { return };
+        match pick {
+            Pick::Search => {
+                self.hide();
+                (inner.hooks.search)(self.query());
+            }
+            Pick::Token(token) => {
+                let query = self.query().with(token);
+                inner.tokens.replace(query.tokens);
+                self.draw_chips();
+                inner.quiet.set(true);
+                inner.entry.set_text("");
+                inner.quiet.set(false);
+                self.changed();
+            }
+            Pick::Message { account, row } => {
+                self.hide();
+                let target = inner.targets.borrow().as_ref().and_then(|targets| targets.accounts.get(account).cloned());
+                if let Some(target) = target {
+                    (inner.hooks.open)(&target, row);
+                }
+            }
+            Pick::Remote { account, remote, .. } => {
+                self.hide();
+                let Some(target) = inner.targets.borrow().as_ref().and_then(|targets| targets.accounts.get(account).cloned()) else {
+                    return;
+                };
+                let field = self.clone();
+                let opening = Arc::clone(&target.account);
+                tasks::run(async move { opening.found_message(&remote).await }, move |found| match found {
+                    Ok(row) => (field.inner.hooks.open)(&target, row),
+                    Err(error) => (field.inner.hooks.toast)(&format!("The message could not open: {error}")),
+                });
+            }
+        }
+    }
+
+    /// Escape: the field emptied, the place back, the focus on the list.
+    fn escape(&self) {
+        self.clear();
+        (self.inner.hooks.cleared)();
+        (self.inner.hooks.leave)();
+    }
+}
+
+/// A suggestion as shown: a message's second line gains its time, as the list shows it.
+fn dated(mut row: cera_core::goto::Row, pick: &Pick) -> Shown {
+    let message = match pick {
+        Pick::Message { row: message, .. } | Pick::Remote { row: message, .. } => Some(message),
+        _ => None,
+    };
+    // After who sent it, before whose account it is: the account's name may be long and is cut first.
+    if let (Some(message), Some(detail)) = (message, row.detail.as_mut()) {
+        let sender = if message.from_name.is_empty() { &message.from } else { &message.from_name };
+        let time = crate::message_list::when(message.time);
+        *detail = match detail.strip_prefix(sender.as_str()) {
+            Some(rest) => format!("{sender} · {time}{rest}"),
+            None => format!("{detail} · {time}"),
+        };
+    }
+    Shown::of(row)
+}

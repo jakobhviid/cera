@@ -90,11 +90,112 @@ pub struct Level {
     pub act: Act,
 }
 
-/// A row as shown: the row, and the word at its end.
+/// A row as shown: the row, and the word at its end (its kind's, or "Suggested").
 #[derive(Clone)]
-struct Shown {
-    row: Row,
-    kind: &'static str,
+pub struct Shown {
+    pub row: Row,
+    pub kind: &'static str,
+}
+
+impl Shown {
+    pub fn of(row: Row) -> Self {
+        Shown { kind: row.kind.word(), row }
+    }
+}
+
+/// **The one list** every list on the engine is drawn with: Go To and the pickers in their dialog, the search field's
+/// suggestions in a popover under the field (`search_field.rs`). Its rows are the core's ([`Row`]), drawn the same
+/// everywhere (the title with its second line, then dimly the kind and the key, and "›" where Enter opens a list); the
+/// focus stays in the field above it, the keys of rule 1 move the highlight ([`RowList::step`]), and a click is
+/// Enter.
+#[derive(Clone)]
+pub struct RowList {
+    store: gio::ListStore,
+    selection: gtk::SingleSelection,
+    view: gtk::ListView,
+    scrolled: gtk::ScrolledWindow,
+}
+
+impl RowList {
+    /// An empty list, named `label` for a screen reader.
+    pub fn new(label: &str) -> Self {
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let selection = gtk::SingleSelection::builder().model(&store).autoselect(true).build();
+        let view = gtk::ListView::builder()
+            .model(&selection)
+            .factory(&factory())
+            .single_click_activate(true)
+            // The focus stays in the field; a click is Enter.
+            .can_focus(false)
+            .build();
+        view.add_css_class("navigation-sidebar");
+        view.update_property(&[gtk::accessible::Property::Label(label)]);
+        let scrolled =
+            gtk::ScrolledWindow::builder().child(&view).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        RowList { store, selection, view, scrolled }
+    }
+
+    pub fn widget(&self) -> &gtk::ScrolledWindow {
+        &self.scrolled
+    }
+
+    /// Shows `rows` in place of what was shown, the first highlighted: what Enter does from the start (rule 7).
+    pub fn set(&self, rows: Vec<Shown>) {
+        let objects: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
+        self.store.splice(0, self.store.n_items(), &objects);
+        if self.store.n_items() > 0 {
+            self.selection.set_selected(0);
+            if self.view.is_mapped() {
+                self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            }
+        }
+    }
+
+    /// Adds `rows` at the end, never between: the highlighted row stays where it is (rule 7).
+    pub fn append(&self, rows: Vec<Shown>) {
+        let objects: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
+        self.store.splice(self.store.n_items(), 0, &objects);
+    }
+
+    pub fn len(&self) -> u32 {
+        self.store.n_items()
+    }
+
+    /// The row highlighted: what Enter does.
+    pub fn highlighted(&self) -> u32 {
+        self.selection.selected()
+    }
+
+    /// The row at `at`, as shown.
+    pub fn shown(&self, at: u32) -> Option<Shown> {
+        self.store.item(at).and_downcast::<glib::BoxedAnyObject>().map(|item| item.borrow::<Shown>().clone())
+    }
+
+    /// `activated` is told the row clicked.
+    pub fn connect_activate(&self, activated: impl Fn(u32) + 'static) {
+        self.view.connect_activate(move |_, at| activated(at));
+    }
+
+    /// Moves the highlight for one of rule 1's keys (↑, ↓, Page Up, Page Down, Home, End, with no modifier); false
+    /// for any other key, which the field keeps.
+    pub fn step(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        let count = self.selection.n_items();
+        if count == 0 || !modifiers.is_empty() {
+            return false;
+        }
+        let at = self.selection.selected().min(count - 1);
+        let next = match key {
+            gdk::Key::Down | gdk::Key::KP_Down => (at + 1).min(count - 1),
+            gdk::Key::Up | gdk::Key::KP_Up => at.saturating_sub(1),
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => (at + 8).min(count - 1),
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => at.saturating_sub(8),
+            gdk::Key::Home | gdk::Key::KP_Home => 0,
+            gdk::Key::End | gdk::Key::KP_End => count - 1,
+            _ => return false,
+        };
+        self.view.scroll_to(next, gtk::ListScrollFlags::SELECT, None);
+        true
+    }
 }
 
 /// A level opened, with what was typed in it when the next one opened over it.
@@ -136,7 +237,7 @@ impl Open {
         let mut shown: Vec<Shown> = hits
             .iter()
             .filter_map(|hit| self.index.get(hit.id()))
-            .map(|&at| Shown { row: level.rows[at].clone(), kind: level.rows[at].kind.word() })
+            .map(|&at| Shown::of(level.rows[at].clone()))
             .collect();
         if level.suggest
             && text.trim().is_empty()
@@ -148,13 +249,13 @@ impl Open {
         if let Some((creates, names)) = &level.create
             && let Some(row) = creation(text, names.iter().map(String::as_str), *creates)
         {
-            shown.push(Shown { kind: row.kind.word(), row });
+            shown.push(Shown::of(row));
         }
         if let Some(key) = &level.search
             && !query.commands_only
             && let Some(row) = search_row(text, key.clone())
         {
-            shown.push(Shown { kind: row.kind.word(), row });
+            shown.push(Shown::of(row));
         }
         shown
     }
@@ -207,19 +308,7 @@ impl GoTo {
     /// Opens `level` over `parent` with `text` typed; what was shown before closes.
     pub fn open(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, level: Level, text: &str) {
         self.close();
-        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let selection = gtk::SingleSelection::builder().model(&store).autoselect(true).build();
-        let list = gtk::ListView::builder()
-            .model(&selection)
-            .factory(&factory())
-            .single_click_activate(true)
-            // The focus stays in the field; a click is Enter.
-            .can_focus(false)
-            .build();
-        list.add_css_class("navigation-sidebar");
-        list.update_property(&[gtk::accessible::Property::Label("Results")]);
-        let scrolled =
-            gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        let list = RowList::new("Results");
         let entry = gtk::SearchEntry::builder().hexpand(true).build();
         let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Escape)").visible(false).build();
         back.add_css_class("flat");
@@ -247,24 +336,13 @@ impl GoTo {
         top.append(&header);
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&top);
-        toolbar.set_content(Some(&scrolled));
+        toolbar.set_content(Some(list.widget()));
         let dialog = adw::Dialog::builder().content_width(560).content_height(440).child(&toolbar).build();
 
         let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(vec![Open::new(level)]));
         let fill = {
-            let (levels, store, list, selection) = (Rc::clone(&levels), store.clone(), list.clone(), selection.clone());
-            move |text: &str| {
-                let rows = levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default();
-                let objects: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
-                store.splice(0, store.n_items(), &objects);
-                // The first row is what Enter does, highlighted from the start.
-                if store.n_items() > 0 {
-                    selection.set_selected(0);
-                    if list.is_mapped() {
-                        list.scroll_to(0, gtk::ListScrollFlags::NONE, None);
-                    }
-                }
-            }
+            let (levels, list) = (Rc::clone(&levels), list.clone());
+            move |text: &str| list.set(levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default())
         };
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
         // Shows the top level: its words, its header, and the back button below the first.
@@ -318,13 +396,10 @@ impl GoTo {
         };
         let go_back: Rc<dyn Fn()> = Rc::new(go_back);
         let choose = {
-            let (levels, store, entry, dialog, fill, dress) =
-                (Rc::clone(&levels), store.clone(), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
+            let (levels, list, entry, dialog, fill, dress) =
+                (Rc::clone(&levels), list.clone(), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
             move |at: u32| {
-                let Some(shown) = store.item(at).and_downcast::<glib::BoxedAnyObject>().map(|item| item.borrow::<Shown>().clone())
-                else {
-                    return;
-                };
+                let Some(shown) = list.shown(at) else { return };
                 let typed = entry.text().to_string();
                 let (learned, act) = {
                     let levels = levels.borrow();
@@ -357,12 +432,11 @@ impl GoTo {
             entry.connect_search_changed(move |entry| fill(&entry.text()));
         }
         {
-            let (choose, selection) = (choose.clone(), selection.clone());
-            entry.connect_activate(move |_| choose(selection.selected()));
+            let (choose, list) = (choose.clone(), list.clone());
+            entry.connect_activate(move |_| choose(list.highlighted()));
         }
         {
-            let choose = choose.clone();
-            list.connect_activate(move |_, at| choose(at));
+            list.connect_activate(choose.clone());
         }
         {
             let go_back = Rc::clone(&go_back);
@@ -376,8 +450,7 @@ impl GoTo {
         // The keys that move the highlight while the focus stays in the field, and Backspace in the empty field.
         let keys = gtk::EventControllerKey::new();
         {
-            let (selection, list, levels, entry, go_back) =
-                (selection.clone(), list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back));
+            let (list, levels, entry, go_back) = (list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back));
             keys.connect_key_pressed(move |_, key, _, modifiers| {
                 // The keys that open, switch or close the list do not act on a row and stay (rule 1): Ctrl+K closes,
                 // Ctrl+Shift+K hands the text to the window's search field. The window's own shortcuts do not reach
@@ -399,22 +472,7 @@ impl GoTo {
                     go_back();
                     return glib::Propagation::Stop;
                 }
-                let count = selection.n_items();
-                if count == 0 || !modifiers.is_empty() {
-                    return glib::Propagation::Proceed;
-                }
-                let at = selection.selected().min(count - 1);
-                let next = match key {
-                    gdk::Key::Down | gdk::Key::KP_Down => (at + 1).min(count - 1),
-                    gdk::Key::Up | gdk::Key::KP_Up => at.saturating_sub(1),
-                    gdk::Key::Page_Down | gdk::Key::KP_Page_Down => (at + 8).min(count - 1),
-                    gdk::Key::Page_Up | gdk::Key::KP_Page_Up => at.saturating_sub(8),
-                    gdk::Key::Home | gdk::Key::KP_Home => 0,
-                    gdk::Key::End | gdk::Key::KP_End => count - 1,
-                    _ => return glib::Propagation::Proceed,
-                };
-                list.scroll_to(next, gtk::ListScrollFlags::SELECT, None);
-                glib::Propagation::Stop
+                if list.step(key, modifiers) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
             });
         }
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

@@ -68,7 +68,9 @@ pub fn words(saved: &Saved, account: Option<&str>) -> Option<String> {
     if let Some(account) = account {
         parts.push(account.to_owned());
     }
-    for (on, word) in [(shape.unread, "Unread"), (shape.starred, "Starred"), (shape.attachments, "With Attachments")] {
+    for (on, word) in
+        [(shape.unread, "Unread"), (shape.starred, "Starred"), (shape.attachments, "With Attachments"), (shape.to_me, "To Me")]
+    {
         if on {
             parts.push(word.to_owned());
         }
@@ -112,6 +114,8 @@ mod tests {
         assert_eq!(words(&Saved::default(), None), None);
         let saved = Saved { shape: Shape { unread: true, sort: Sort::Sender, ..Shape::default() }, account: None };
         assert_eq!(words(&saved, None).as_deref(), Some("Unread · Sorted by Sender"));
+        let mine = Saved { shape: Shape { to_me: true, ..Shape::default() }, account: None };
+        assert_eq!(words(&mine, None).as_deref(), Some("To Me"));
         let oldest = Saved { shape: Shape { reversed: true, ..Shape::default() }, account: Some("u1".into()) };
         assert_eq!(words(&oldest, Some("jane@proton.me")).as_deref(), Some("jane@proton.me · Oldest First"));
         assert!(!oldest.is_default());

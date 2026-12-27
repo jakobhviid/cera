@@ -409,9 +409,10 @@ opened, a week never fetched) pretends to work.
   match), a person's actions (`person_actions`) and the last row (`search_row`); the command rows come from the table
   (`commands::rows`), only those that would do something, the toggle key (Ctrl+D, Ctrl+U) only on the row it does
   (`toggled`, which the key's own action follows too). The windows rank and draw them, so GNOME and the Mac cannot
-  disagree on a row. GNOME draws every list in one dialog (`linux/cera/src/goto.rs`): a picker is Go To narrowed to
-  one verb, and a "›" row puts its list in the same place. Flatpak impact: none (Copy Address uses the toolkit's
-  clipboard, which a sandbox allows).
+  disagree on a row. GNOME draws every list with one component (`RowList` in `linux/cera/src/goto.rs`): Go To and
+  the pickers in one dialog, where a picker is Go To narrowed to one verb and a "›" row puts its list in the same
+  place, and the search field's suggestions in a popover under the field. Flatpak impact: none (Copy Address uses the
+  toolkit's clipboard, which a sandbox allows).
 - **The search field's suggestions are the core's rows too** (`cera_core::finding`, DESIGN.md, "Search"): the search
   itself first ("Search Mail for “…”", with where it searches), then the tokens the words find (a person as "From:
   Anna Berg", With Attachments, a date read aloud, an account with several open), then the messages on this computer

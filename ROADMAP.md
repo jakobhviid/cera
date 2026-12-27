@@ -11,7 +11,8 @@ window's first four steps (below, M2): the sidebar with merged places, the list 
 sender pictures with Proton's verified logo), reading (sandboxed bodies, links opening at once unless suspect,
 newest message at the top), triage (archive, trash, spam, read, star, delete, several selected, undo, the next
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
-and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
+and New Label) and finding (the search field with its suggestions, tokens and scope, Go To on `quickpick`, filter
+with To Me and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply,
 attachments, Password, Expiration and Attach Public Key.
@@ -30,13 +31,12 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox and Reply in a New Window with the Settings window and the places.
-2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
-3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
+2. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
-4. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
+3. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
    and Contacts rows, a person's Show Contact, Edit Contact and New Event With, and an event's "›" actions (DESIGN.md,
    rule 3).
-5. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
@@ -630,9 +630,26 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   as it changes (`views::shape`, `OpenAccount::open_shaped`), with a note while the store does not hold the whole
   place; kept per mailbox (`list-views.json`), the subtitle saying it. Tested: the shapes, the commands and a stored
   place sorted, filtered and changed on the fake Proton; on the VM, each part, including fast typing into Go To.
-- Left of step 4: the search field's suggestions (Go To's message mode under it), the current mailbox as a search
-  scope, and the note on searching content; To Me; Go To's Settings rows and Forget (Privacy); Calendar's and
-  Contacts' rows; the shortcuts window read from the table; the Mac.
+- **The rest of finding** built on 2026-12-27 (`cera_core::finding`, `linux/cera/src/search_field.rs`; DESIGN.md,
+  "Search"): the search field's suggestions on Go To's own list (`RowList`, now shared by the dialog and the field's
+  popover), "Search Mail for “…”" first, people as From tokens, With Attachments, dates read aloud, accounts, the
+  messages on this computer, Proton's below once typing rests (one page per account per pause, an older answer
+  dropped, an answer had given again, given up after 10 s), the states in words; tokens as chips (Backspace at the
+  start takes one off); Return's results with the scope (All Mailboxes or the place shown), a switch over them and
+  "Search All Mailboxes" from No Results; the note on what Proton searches; To Me in the filter (each account's own
+  addresses, compared as Proton compares mailboxes). The SDK patched (0014: tokens and a place as Proton's own fields,
+  no next page fetched after a short one). Tested: the tokens, periods, ranking and the pacing in the core; on the fake
+  Proton, one request with its tokens, a place searched, a question never answered, a suggestion asked beside a listed
+  search, what the store offers, To Me; on the VM with Jane and John, each kind of row and its Enter, the states,
+  the scope and its switch, Search All Mailboxes, To Me across both accounts and in Sent, Escape; a typed word asked
+  Proton once per account. `cera-dev find` shows what the field suggests, `cera-dev to-me` a place's mail To Me.
+- Left of finding: the To, Subject, Label and Folder tokens; results opening the conversation at the message (they
+  open the message alone); the triage keys on a message opened from the suggestions (the list's selection is let go,
+  so they act on nothing); what the suggestions learn of picks (they rank by what is typed alone); the offline line,
+  seen only in the core's code (`Problem::Offline` before any request), not on the VM; "Search message content in
+  Settings." with the local index and the Settings window.
+- Left of step 4: Go To's Settings rows and Forget (Privacy); Calendar's and Contacts' rows; the shortcuts window read
+  from the table; the Mac.
 - **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
   To and the keyboard"): Go To's list narrowed to one verb, the most used first and "Suggested" (Ctrl+Shift+M, Return),
   rows that say what Return does ("Label As Travel", "Remove Label Travel", both with how many each changes where

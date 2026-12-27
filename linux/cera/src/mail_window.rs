@@ -17,6 +17,8 @@ use crate::finding::{Saved, Shapes, sort_name, sort_named};
 use crate::goto::{Before, GoTo, Learned, Level};
 use crate::pickers;
 use crate::message_list::{MessageList, Source};
+use crate::search_field::{Hooks, SearchField, Target, Targets};
+use cera_core::finding::{Query, Scope};
 use crate::model::{Model, label, shown_name};
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
@@ -41,8 +43,11 @@ struct Content {
     toolbar: adw::ToolbarView,
     title: adw::WindowTitle,
     page: adw::NavigationPage,
-    search: gtk::SearchEntry,
+    field: SearchField,
     filter: gtk::MenuButton,
+    /// Over search results: where they come from, All Mailboxes or the place they replaced (DESIGN.md, "Search").
+    scope_bar: gtk::Box,
+    scope: adw::ToggleGroup,
 }
 
 /// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
@@ -96,8 +101,12 @@ pub struct MailWindow {
     /// The sidebar shown, and its row whose list shows (or showed, under search results).
     sidebar: Rc<RefCell<Option<Sidebar>>>,
     selected: Rc<RefCell<Option<Selected>>>,
-    /// The words the list shows search results for.
-    searching: Rc<RefCell<Option<String>>>,
+    /// What the list shows search results for.
+    searching: Rc<RefCell<Option<Query>>>,
+    /// Searches look in the place the list showed, not every mailbox: the scope last chosen, for the window's life.
+    narrow: Rc<Cell<bool>>,
+    /// The scope's switch is being set by the window, not the person.
+    scope_quiet: Rc<Cell<bool>>,
     /// Each mailbox's filter and order.
     shapes: Rc<RefCell<Shapes>>,
     /// Go To and the pickers: one list, and what each family of lists has learned.
@@ -167,6 +176,8 @@ impl MailWindow {
             sidebar: Rc::default(),
             selected: Rc::default(),
             searching: Rc::default(),
+            narrow: Rc::default(),
+            scope_quiet: Rc::default(),
             shapes: Rc::new(RefCell::new(Shapes::load())),
             goto: GoTo::new(),
             goto_learned: Learned::open("goto.json"),
@@ -305,13 +316,14 @@ impl MailWindow {
         plain("search", |this| {
             let handed = this.goto.hand_off();
             if let Some(content) = &*this.content.borrow() {
+                let entry = content.field.entry();
                 if let Some(text) = handed.filter(|text| !text.trim().is_empty()) {
-                    content.search.set_text(text.trim());
-                    content.search.grab_focus();
-                    content.search.set_position(-1);
+                    entry.grab_focus();
+                    entry.set_text(text.trim());
+                    entry.set_position(-1);
                 } else {
-                    content.search.grab_focus();
-                    content.search.select_region(0, -1);
+                    entry.grab_focus();
+                    entry.select_region(0, -1);
                 }
             }
         });
@@ -325,6 +337,7 @@ impl MailWindow {
             ("show-unread", (|shape: &mut Shape| shape.unread = true) as fn(&mut Shape)),
             ("show-starred", |shape| shape.starred = true),
             ("show-attachments", |shape| shape.attachments = true),
+            ("show-to-me", |shape| shape.to_me = true),
             ("sort-date", |shape| shape.sort = Sort::Date),
             ("sort-sender", |shape| shape.sort = Sort::Sender),
             ("sort-subject", |shape| shape.sort = Sort::Subject),
@@ -346,6 +359,7 @@ impl MailWindow {
             ("filter-unread", (|shape: &mut Shape, on: bool| shape.unread = on) as fn(&mut Shape, bool)),
             ("filter-starred", |shape, on| shape.starred = on),
             ("filter-attachments", |shape, on| shape.attachments = on),
+            ("filter-to-me", |shape, on| shape.to_me = on),
             ("sort-reversed", |shape, on| shape.reversed = on),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
@@ -422,6 +436,7 @@ impl MailWindow {
         set("filter-unread", saved.shape.unread.to_variant());
         set("filter-starred", saved.shape.starred.to_variant());
         set("filter-attachments", saved.shape.attachments.to_variant());
+        set("filter-to-me", saved.shape.to_me.to_variant());
         set("sort-reversed", saved.shape.reversed.to_variant());
         set("sort", sort_name(saved.shape.sort).to_variant());
         set("filter-account", saved.account.clone().unwrap_or_default().to_variant());
@@ -591,10 +606,11 @@ impl MailWindow {
 
     /// Searches mail for `words`, with them in the search field.
     fn search_for(&self, words: &str) {
+        let query = Query::new(words.trim());
         if let Some(content) = &*self.content.borrow() {
-            content.search.set_text(words);
+            content.field.set_quietly(&query);
         }
-        self.search(words);
+        self.search(query);
     }
 
     /// Reads the open accounts' contacts for Go To, in the background; the next opening finds them.
@@ -619,32 +635,98 @@ impl MailWindow {
         );
     }
 
-    /// Shows Proton's search for `words` over every mailbox of every open account in the list's pane; empty words
-    /// give the mailbox back.
-    fn search(&self, words: &str) {
-        let words = words.trim();
-        if words.is_empty() {
+    /// Where a search looks now (DESIGN.md, "Search"): every mailbox of every open account, or with the narrow scope
+    /// the place the list showed, in the accounts it is of.
+    fn search_targets(&self) -> Targets {
+        let opened = self.opened.borrow();
+        let target = |at: usize, place: Option<u64>| {
+            opened.get(at).map(|(kept, open)| Target {
+                opened: at,
+                account: Arc::clone(open),
+                place,
+                user_id: kept.user_id.clone(),
+                label: label(kept),
+            })
+        };
+        match self.selected.borrow().as_ref() {
+            Some(selected) if self.narrow.get() => Targets {
+                accounts: selected.places.iter().filter_map(|&(at, place)| target(at, Some(place))).collect(),
+                scope: Scope::Place { key: selected.key.clone(), title: selected.title.clone() },
+            },
+            _ => Targets { accounts: (0..opened.len()).filter_map(|at| target(at, None)).collect(), scope: Scope::All },
+        }
+    }
+
+    /// Shows Proton's search for `query` in the list's pane, where the scope says, with the scope's switch over it;
+    /// an empty query gives the mailbox back. An Account token keeps that account's mail alone.
+    fn search(&self, query: Query) {
+        if query.is_empty() {
             self.end_search();
             return;
         }
         let Some(content) = self.content.borrow().clone() else { return };
-        self.searching.replace(Some(words.to_owned()));
+        self.searching.replace(Some(query.clone()));
         self.kind.set(None);
-        let opened = self.opened.borrow().clone();
-        let merged = opened.len() > 1;
-        let places: Vec<(Arc<OpenAccount>, u64)> = opened.iter().map(|(_, open)| (Arc::clone(open), 0)).collect();
-        let names: Vec<Option<String>> = opened.iter().map(|(account, _)| merged.then(|| label(account))).collect();
-        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> =
-            opened.iter().enumerate().map(|(at, (_, open))| (at, Arc::clone(open), 0, names[at].clone())).collect();
+        let targets = self.search_targets();
+        let searched: Vec<&Target> =
+            targets.accounts.iter().filter(|target| query.account().is_none_or(|only| only == target.user_id)).collect();
+        let merged = self.opened.borrow().len() > 1;
+        let places: Vec<(Arc<OpenAccount>, u64)> = searched.iter().map(|target| (Arc::clone(&target.account), 0)).collect();
+        let names: Vec<Option<String>> = searched.iter().map(|target| merged.then(|| target.label.clone())).collect();
+        let accounts: Vec<(usize, Arc<OpenAccount>, u64, Option<String>)> = searched
+            .iter()
+            .zip(&names)
+            .map(|(target, name)| (target.opened, Arc::clone(&target.account), 0, name.clone()))
+            .collect();
         content.title.set_title("Search");
-        content.title.set_subtitle(&format!("“{words}” in All Mailboxes"));
+        content.title.set_subtitle(&format!("{} in {}", query.describe(), targets.scope.words()));
         content.page.set_title("Search");
         content.filter.set_sensitive(false);
+        self.show_scope(&content);
+        let narrow = matches!(targets.scope, Scope::Place { .. });
+        let source = Source::Search { query, places: searched.iter().map(|target| target.place).collect(), narrow };
         let window = self.clone();
-        let list = MessageList::new(self, places, names, false, Source::Search(words.to_owned()), move |rows| {
-            window.chosen(rows, &accounts)
-        });
+        let list = MessageList::new(self, places, names, false, source, move |rows| window.chosen(rows, &accounts));
+        if narrow {
+            let wider = self.clone();
+            list.offer("Search All Mailboxes", move || wider.set_narrow(false));
+        }
         self.put_list(&content, list);
+    }
+
+    /// The scope's switch over search results: All Mailboxes, or the place they replaced, as the scope is.
+    fn show_scope(&self, content: &Content) {
+        let title = self.selected.borrow().as_ref().map(|selected| selected.title.clone()).unwrap_or_default();
+        if let Some(place) = content.scope.toggle_by_name("place") {
+            place.set_label(Some(&title));
+            place.set_tooltip(&format!("Search {title} alone"));
+        }
+        self.scope_quiet.set(true);
+        content.scope.set_active_name(Some(if self.narrow.get() { "place" } else { "all" }));
+        self.scope_quiet.set(false);
+        content.scope_bar.set_visible(true);
+    }
+
+    /// Searches look in the place the list showed (`narrow`) or every mailbox; the search shown is made again there.
+    fn set_narrow(&self, narrow: bool) {
+        self.narrow.set(narrow);
+        let listed = self.searching.borrow().clone();
+        if let Some(query) = listed {
+            self.search(query);
+        }
+    }
+
+    /// A message the search field found opens in the conversation's pane, the list's selection let go first, so a
+    /// triage key never acts on a row other than the one shown; the focus goes to the message.
+    fn open_found(&self, target: &Target, row: cera_core::mail::MessageRow) {
+        self.with_list(MessageList::unselect);
+        let several = self.opened.borrow().len() > 1;
+        let opening = Opening { account: Arc::clone(&target.account), place: 0, row, account_name: several.then(|| target.label.clone()) };
+        self.showing.replace(None);
+        self.open_conversation(target.opened, opening);
+        if let Some(view) = &*self.conversation.borrow() {
+            view.widget().child_focus(gtk::DirectionType::TabForward);
+        }
     }
 
     /// Leaves search results for the mailbox they replaced.
@@ -1044,8 +1126,9 @@ impl MailWindow {
         // Taken before the field is cleared: clearing it is heard at once, and comes back here.
         let was_searching = self.searching.borrow_mut().take();
         if was_searching.is_some() {
-            content.search.set_text("");
+            content.field.clear();
         }
+        content.scope_bar.set_visible(false);
         content.filter.set_sensitive(true);
         let saved = self.shapes.borrow().get(&selected.key);
         let opened = self.opened.borrow();
@@ -1207,6 +1290,7 @@ impl MailWindow {
         show.append(Some("Unread Only"), Some("win.filter-unread"));
         show.append(Some("Starred Only"), Some("win.filter-starred"));
         show.append(Some("With Attachments"), Some("win.filter-attachments"));
+        show.append(Some("To Me"), Some("win.filter-to-me"));
         menu.append_section(Some("Show"), &show);
         let opened = self.opened.borrow();
         if opened.len() > 1 {
@@ -1279,53 +1363,61 @@ impl MailWindow {
             .tooltip_text("Filter and Sort (Ctrl+L)")
             .build();
         content_header.pack_end(&filter);
-        // The search field, always in sight over the list (DESIGN.md, "Search").
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search Mail")
-            .tooltip_text("Search Mail (Ctrl+Shift+K)")
-            .hexpand(true)
-            .build();
+        // The search field, always in sight over the list, its suggestions under it (DESIGN.md, "Search").
+        let field = SearchField::new(Hooks {
+            targets: Box::new({
+                let this = self.clone();
+                move || this.search_targets()
+            }),
+            search: Box::new({
+                let this = self.clone();
+                move |query| this.search(query)
+            }),
+            cleared: Box::new({
+                let this = self.clone();
+                move || this.end_search()
+            }),
+            leave: Box::new({
+                let this = self.clone();
+                move || {
+                    this.with_list(MessageList::focus);
+                }
+            }),
+            open: Box::new({
+                let this = self.clone();
+                move |target, row| this.open_found(target, row)
+            }),
+            toast: Box::new({
+                let this = self.clone();
+                move |text| this.toast(text)
+            }),
+        });
+        // Over search results, where they come from, and the switch between every mailbox and the place shown.
+        let scope = adw::ToggleGroup::builder().halign(gtk::Align::Center).build();
+        scope.add(adw::Toggle::builder().name("all").label("All Mailboxes").tooltip("Search every mailbox").build());
+        scope.add(adw::Toggle::builder().name("place").label("").build());
+        scope.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Search in")]);
         {
             let this = self.clone();
-            search.connect_activate(move |entry| this.search(&entry.text()));
-            let this = self.clone();
-            search.connect_stop_search(move |entry| {
-                entry.set_text("");
-                this.end_search();
-            });
-            // Escape in the field ends the search before anything above it takes the key.
-            let escape = gtk::EventControllerKey::new();
-            escape.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let (this, entry) = (self.clone(), search.downgrade());
-            escape.connect_key_pressed(move |_, key, _, _| {
-                if key != gtk::gdk::Key::Escape {
-                    return glib::Propagation::Proceed;
-                }
-                if let Some(entry) = entry.upgrade() {
-                    entry.set_text("");
-                }
-                this.end_search();
-                glib::Propagation::Stop
-            });
-            search.add_controller(escape);
-            let this = self.clone();
-            search.connect_search_changed(move |entry| {
-                if entry.text().is_empty() {
-                    this.end_search();
+            scope.connect_active_name_notify(move |scope| {
+                if !this.scope_quiet.get() {
+                    this.set_narrow(scope.active_name().as_deref() == Some("place"));
                 }
             });
         }
-        let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
-        search_bar.append(&search);
+        let scope_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).visible(false).build();
+        scope.set_hexpand(true);
+        scope_bar.append(&scope);
         let content_toolbar = adw::ToolbarView::new();
         content_toolbar.add_top_bar(&content_header);
-        content_toolbar.add_top_bar(&search_bar);
+        content_toolbar.add_top_bar(field.widget());
+        content_toolbar.add_top_bar(&scope_bar);
         if let Some(banner) = banner {
             content_toolbar.add_top_bar(&banner);
         }
         content_toolbar.set_content(Some(&waiting("Loading…")));
         let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
-        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone(), search, filter }));
+        self.content.replace(Some(Content { toolbar: content_toolbar, title, page: content.clone(), field, filter, scope_bar, scope }));
 
         let reading_title = adw::WindowTitle::new("", "");
         let reading_header = adw::HeaderBar::builder().title_widget(&reading_title).build();

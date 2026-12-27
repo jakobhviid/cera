@@ -12,7 +12,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
-use cera_core::finding::Query;
+use cera_core::finding::{CONTENT_NOTE, Query};
 use cera_core::views::shape::Shape;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
@@ -23,11 +23,12 @@ use crate::tasks;
 /// Rows asked for at a time: about two screens of a tall window.
 const PAGE: usize = 50;
 
-/// What a list shows: places, shaped (DESIGN.md, "The list": Filter and Sort By), or Proton's search over every place.
+/// What a list shows: places, shaped (DESIGN.md, "The list": Filter and Sort By), or Proton's search for a query, in
+/// each account over every mailbox or in the place given (DESIGN.md, "Search").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Places(Shape),
-    Search(String),
+    Search { query: Query, places: Vec<Option<u64>>, narrow: bool },
 }
 
 /// A row as the list finds it again: its account's place in the list's places, its ID, and whether a conversation.
@@ -49,6 +50,7 @@ struct Follow {
 /// The list, and the feed that keeps it current; dropping it closes the feed.
 pub struct MessageList {
     widget: gtk::Stack,
+    empty: adw::StatusPage,
     store: gio::ListStore,
     view: gtk::ListView,
     selection: gtk::MultiSelection,
@@ -103,10 +105,15 @@ impl MessageList {
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
         let empty = match &source {
-            Source::Search(_) => adw::StatusPage::builder()
+            Source::Search { narrow: true, .. } => adw::StatusPage::builder()
                 .icon_name("system-search-symbolic")
                 .title("No Results")
-                .description("Proton searched the senders and subjects of every mailbox.")
+                .description("Proton searched the subjects, senders and recipients here.")
+                .build(),
+            Source::Search { .. } => adw::StatusPage::builder()
+                .icon_name("system-search-symbolic")
+                .title("No Results")
+                .description("Proton searched the subjects, senders and recipients of every mailbox.")
                 .build(),
             Source::Places(shape) if !shape.is_default() => adw::StatusPage::builder()
                 .icon_name("mail-unread-symbolic")
@@ -128,6 +135,12 @@ impl MessageList {
             .build();
         note.add_css_class("dimmed");
         note.add_css_class("caption");
+        // Over search results, what Proton searched (DESIGN.md, "Search"): never what messages say.
+        let searching = matches!(source, Source::Search { .. });
+        if searching {
+            note.set_label(CONTENT_NOTE);
+            note.set_visible(true);
+        }
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         column.append(&note);
         column.append(&scrolled);
@@ -153,8 +166,9 @@ impl MessageList {
                 for (account, place) in opening.iter() {
                     let view = match &source {
                         Source::Places(shape) => account.open_shaped(*place, PAGE, *shape).await,
-                        Source::Search(words) => {
-                            account.open_search(&Query::new(words.as_str()), None, PAGE, &jiff::Zoned::now()).await
+                        Source::Search { query, places, .. } => {
+                            let place = places.get(views.len()).copied().flatten();
+                            account.open_search(query, place, PAGE, &jiff::Zoned::now()).await
                         }
                     };
                     views.push(view.map_err(|error| error.to_string())?);
@@ -164,7 +178,7 @@ impl MessageList {
                 };
                 let merged = match source {
                     Source::Places(shape) => MergedView::shaped(views, shape),
-                    Source::Search(_) => MergedView::new(views),
+                    Source::Search { .. } => MergedView::new(views),
                 };
                 Ok::<_, String>(Feed::new(merged, wake))
             },
@@ -184,7 +198,7 @@ impl MessageList {
                                     ));
                                     note.set_visible(true);
                                 }
-                                None => note.set_visible(false),
+                                None => note.set_visible(searching),
                             }
                             for failed in &taken.failed {
                                 window.toast(&format!("Some mail could not load: {}", failed.error));
@@ -229,11 +243,20 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, store: store_kept, view: list, selection, places, follow, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
         &self.widget
+    }
+
+    /// A button on the empty page, for what to do instead: "Search All Mailboxes" when a narrow search found nothing.
+    pub fn offer(&self, label: &str, offered: impl Fn() + 'static) {
+        let button = gtk::Button::builder().label(label).halign(gtk::Align::Center).build();
+        button.add_css_class("pill");
+        button.add_css_class("suggested-action");
+        button.connect_clicked(move |_| offered());
+        self.empty.set_child(Some(&button));
     }
 
     /// Calls `activated` when a row is activated: Return, or a double click.
@@ -616,7 +639,7 @@ impl RowParts {
 
 /// A row's time: the time of day today (as the desktop's clock shows it), "Yesterday", the weekday within the week,
 /// the day this year, the date before; as GNOME's and Apple's mail apps date their lists.
-fn when(seconds: u64) -> String {
+pub(crate) fn when(seconds: u64) -> String {
     let Ok(time) = glib::DateTime::from_unix_local(seconds as i64) else { return String::new() };
     let Ok(now) = glib::DateTime::now_local() else { return String::new() };
     match day_of(&time, &now) {
