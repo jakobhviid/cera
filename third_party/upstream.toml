@@ -129,6 +129,41 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-calendar/src/links.rs"
+source = "webclients"
+how = "ported"
+# An event's meeting link for Join: Proton's conference property, then each video service's link in the place and
+# the notes.
+paths = [
+    "packages/calendar-video-conferencing/videoConferencing/modelHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/hasValidVideoConferenceInData.ts",
+    "packages/calendar-video-conferencing/videoConferencing/videoConfHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/protonMeet/protonMeetHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/zoom/zoomHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/googleMeet/googleMeetHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/teams/teamsHelpers.ts",
+    "packages/calendar-video-conferencing/videoConferencing/slack/slackHelpers.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/zones.rs"
+source = "webclients"
+how = "ported"
+# The zones Proton refuses, sent as the ones it keeps.
+paths = ["packages/shared/lib/date/timezoneDatabase.ts", "packages/shared/lib/date/timezone.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar.rs"
+source = "webclients"
+how = "follows"
+# The calendars' kinds as the web calendar groups them, and a range fetched once while a fetch of it is on its way.
+paths = [
+    "packages/calendar/calendarTaxonomy.ts",
+    "applications/calendar/src/app/containers/calendar/eventStore/cache/fetchCalendarEvents.ts",
+    "applications/calendar/src/app/containers/calendar/eventStore/getPaginatedEvents.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/recurrence.rs"
 source = "webclients"
 how = "ported"
@@ -208,6 +243,7 @@ paths = [
     "packages/calendar/veventHelper.ts",
     "packages/calendar/serialize.ts",
     "packages/calendar-settings/hooks/useSendIcs.ts",
+    "packages/shared/lib/helpers/email.ts",
     "applications/calendar/src/app/containers/calendar/eventActions/inviteActions.ts",
     "applications/calendar/src/app/containers/calendar/eventActions/getSaveSingleEventActions.ts",
     "applications/calendar/src/app/containers/calendar/eventActions/getDeleteEventActions.ts",

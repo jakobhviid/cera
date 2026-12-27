@@ -772,6 +772,8 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     account.update_event(CALENDAR, &waiting, &renamed).await.expect("waits");
     account.delete_event(CALENDAR, "ev1").await.expect("waits");
     assert_eq!(shown().await, [(waiting.clone(), "Lab offline renamed".to_owned())]);
+    let marked = account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read");
+    assert!(marked.iter().all(|found| found.waiting), "each waiting change marked, for the window's clock");
     assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs);
 
     // Back: the waiting changes go first, in order, the change folded into the one that made the event. Proton
@@ -809,6 +811,7 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
     let mut now = shown().await;
     now.sort();
     assert_eq!(now, [("ev1".to_owned(), "Lab review".to_owned()), ("ev2".to_owned(), "Lab offline renamed".to_owned())]);
+    assert!(account.occurrences(CALENDAR, &week.0, &week.1).await.expect("read").iter().all(|found| !found.waiting), "sent");
     assert_eq!(account.event(CALENDAR, &waiting).await.expect("Proton's ID for Cera's").title, "Lab offline renamed");
     let refused = account.refused_calendar_changes().await.expect("refusals");
     assert_eq!(refused.len(), 1, "{refused:?}");
@@ -1319,4 +1322,116 @@ async fn a_first_calendar_is_made_with_a_key_the_sdk_opens() {
         .await;
     latest(&fake, MADE).await;
     assert_eq!(account.create_event(MADE, &fields("In the new calendar", 10, 11)).await.expect("made there"), "ev9");
+}
+
+/// The calendars as the window groups them: the person's own, one shared with them, a subscription and holidays, each
+/// with whether the web calendar shows it, in the web calendar's order; the list kept a while, so a second look asks
+/// Proton nothing. The mock fits Proton's recorded answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendars_are_told_apart_and_kept_a_while() {
+    use cera_core::calendar::CalendarKind;
+    let fake = FakeProton::new().await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let calendar = |id: &str, kind: u8, owner: &str, priority: i64, display: u8| {
+        json!({ "ID": id, "Type": kind, "CreateTime": 1, "Owner": { "Email": owner }, "Members": [{
+            "ID": format!("m-{id}"), "CalendarID": id, "AddressID": "a1", "Email": me, "Name": id, "Color": "#273EB2",
+            "Description": "", "Display": display, "Flags": 1, "Permissions": 127, "Priority": priority }] })
+    };
+    let answer = json!({ "Code": 1000, "Calendars": [
+        calendar("holidays", 2, "holidays@proton.me", 1, 1),
+        calendar("theirs", 0, "anna@example.org", 2, 1),
+        calendar("second", 0, &me, 3, 0),
+        calendar("feed", 1, &me, 4, 1),
+        calendar("first", 0, &me, 1, 1),
+    ] });
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/contract");
+    let recorded = cera_core::contract::recorded(&folder, "calendars").expect("a recorded shape");
+    assert!(cera_core::contract::fits(&recorded, &cera_core::contract::shape(&answer)).is_empty());
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let calendars = account.calendars().await.expect("listed");
+    let shown: Vec<(&str, CalendarKind, bool)> =
+        calendars.iter().map(|calendar| (calendar.id.as_str(), calendar.kind, calendar.shown_at_proton)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("first", CalendarKind::Mine, true),
+            ("second", CalendarKind::Mine, false),
+            ("theirs", CalendarKind::Shared, true),
+            ("feed", CalendarKind::Subscribed, true),
+            ("holidays", CalendarKind::Holidays, true),
+        ]
+    );
+    assert_eq!(calendars[2].owner, "anna@example.org");
+    assert_eq!(calendars[0].email, me);
+    account.calendars().await.expect("listed again");
+    assert_eq!(fake.requests("GET", "/calendar/v1").await.len(), 1, "kept, not asked again");
+}
+
+/// A period as the window reads it: an event with attendees the person was invited to says their answer, found by
+/// the calendar's address, with the organizer and every attendee's answer, its notes and its meeting link; the one
+/// who organizes it is not invited. Proton's range limit: a longer range is asked in parts, and two reads of the
+/// same weeks at once ask Proton once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_period_says_who_is_invited_and_asks_proton_within_its_limits() {
+    use cera_core::calendar::{CalendarInfo, CalendarKind, Invitee, Invited};
+    use cera_core::invitations::Answer;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let fake = calendar().await;
+    let packet = invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let invited = EventFields {
+        description: "Notes, then the call: https://us02web.zoom.us/j/123456?pwd=abc".to_owned(),
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new("someone@example.com")],
+        ..fields("Planning", 10, 11)
+    };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let added = sent(&fake, 1).await;
+    let mut stored = kept_event(&added["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    // As the invited one's copy: they do not organize it, and they said yes.
+    stored["IsOrganizer"] = json!(0);
+    stored["Attendees"][0]["Status"] = json!(3);
+    listing(&fake, &stored, 4).await;
+    let info = |email: &str| CalendarInfo {
+        id: CALENDAR.to_owned(),
+        name: "My calendar".to_owned(),
+        color: "#273EB2".to_owned(),
+        kind: CalendarKind::Mine,
+        email: email.to_owned(),
+        owner: email.to_owned(),
+        shown_at_proton: true,
+    };
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    let read = account.period(&[info(TEST_OTHER_USER_EMAIL)], &week.0, &week.1).await.expect("read");
+    assert_eq!(read.len(), 1);
+    let event = &read[0];
+    assert_eq!(event.invited, Some(Invited { answer: Some(Answer::Yes) }));
+    assert_eq!(event.attendees.len(), 2);
+    assert_eq!(event.attendees[1].answer, None, "the other has not answered");
+    assert!(event.organizer.as_ref().is_some_and(|organizer| organizer.email == message_body_test_addresses()[0].email));
+    assert_eq!(event.link.as_deref(), Some("https://us02web.zoom.us/j/123456?pwd=abc"));
+    assert!(event.description.as_deref().is_some_and(|notes| notes.starts_with("Notes")));
+    assert!(!event.waiting);
+    let organizer = account.period(&[info(&message_body_test_addresses()[0].email)], &week.0, &week.1).await.expect("read");
+    assert_eq!(organizer[0].invited, None, "the organizer is not invited to their own event");
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 4, "the week kept");
+
+    // Two reads at once of a range longer than Proton answers: asked once, in two parts within the limit.
+    let quarter = (at(0).checked_add(jiff::Span::new().days(30)).expect("later"), at(0).checked_add(jiff::Span::new().days(130)).expect("later"));
+    listing(&fake, &stored, 8).await;
+    let calendars = [info(TEST_OTHER_USER_EMAIL)];
+    let (first, second) = tokio::join!(account.period(&calendars, &quarter.0, &quarter.1), account.period(&calendars, &quarter.0, &quarter.1));
+    first.expect("read");
+    second.expect("read");
+    let asked = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await;
+    assert_eq!(asked.len(), 4 + 8, "two parts of four kinds, once");
+    for request in &asked[4..] {
+        let query: std::collections::HashMap<String, String> = request.url.query_pairs().into_owned().collect();
+        let (start, end): (i64, i64) = (query["Start"].parse().expect("a start"), query["End"].parse().expect("an end"));
+        assert!(end - start <= cera_core::calendar::LONGEST_FETCH.as_secs(), "within Proton's limit");
+    }
 }

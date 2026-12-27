@@ -14,6 +14,7 @@ mod series;
 pub use series::Occurrences;
 pub use reply::{Reply, ReplyState};
 pub use ahead::{OfflineChange, RefusedChange};
+pub(super) use invite::people;
 use ahead::{Offline, is_pending};
 
 use base64::Engine as _;

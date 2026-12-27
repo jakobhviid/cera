@@ -84,6 +84,10 @@ pub struct OpenAccount {
     senders: crate::senders::Senders,
     /// Held while one of the account's settings at Proton changes (`settings::set_proton`): one at a time.
     settings_lock: tokio::sync::Mutex<()>,
+    /// What the account's calendars are, kept a while (`calendar`), and one lock per calendar held while its ranges
+    /// are fetched, so two windows reading the same weeks at once ask Proton once.
+    calendar_list: crate::calendar::KeptList,
+    range_locks: crate::calendar::RangeLocks,
 }
 
 impl OpenAccount {
@@ -101,6 +105,14 @@ impl OpenAccount {
 
     pub(crate) fn settings_lock(&self) -> &tokio::sync::Mutex<()> {
         &self.settings_lock
+    }
+
+    pub(crate) fn calendar_list(&self) -> &crate::calendar::KeptList {
+        &self.calendar_list
+    }
+
+    pub(crate) fn range_locks(&self) -> &crate::calendar::RangeLocks {
+        &self.range_locks
     }
 
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
@@ -351,6 +363,8 @@ impl Core {
             paths: self.paths.clone(),
             senders: Default::default(),
             settings_lock: tokio::sync::Mutex::new(()),
+            calendar_list: Default::default(),
+            range_locks: Default::default(),
         })
     }
 }

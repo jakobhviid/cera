@@ -21,6 +21,8 @@ pub enum RowKind {
     Label,
     Person,
     Event,
+    /// One of the person's calendars, in the Calendar window: its rows show or hide it.
+    Calendar,
     Message,
     Command,
     Setting,
@@ -42,6 +44,7 @@ impl RowKind {
             RowKind::Label => "Label",
             RowKind::Person => "Person",
             RowKind::Event => "Event",
+            RowKind::Calendar => "Calendar",
             RowKind::Message => "Message",
             RowKind::Command => "Command",
             RowKind::Setting => "Setting",
@@ -353,6 +356,59 @@ pub fn search_row(typed: &str, key: Option<String>) -> Option<Row> {
     (!words.is_empty()).then(|| Row::new("search:", RowKind::Search, format!("Search Mail for “{words}”")).key(key))
 }
 
+/// A calendar as Go To offers it in the Calendar window: its key (its account's and its own ID), its name, whose it
+/// is in a list of several accounts, and whether it is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarPlace {
+    pub key: String,
+    pub name: String,
+    pub whose: Option<String>,
+    pub shown: bool,
+}
+
+/// The Calendar window's rows for the calendars (rule 5: the way that applies, said): "Hide Work" for one shown,
+/// "Show Work" for one hidden, and "Show Only Work" while it is not already the only one shown. Their IDs are
+/// `calendar-show:`, `calendar-hide:` and `calendar-only:` and the calendar's key.
+pub fn calendar_rows(calendars: &[CalendarPlace]) -> Vec<Row> {
+    let shown = calendars.iter().filter(|calendar| calendar.shown).count();
+    let mut rows = Vec::new();
+    for calendar in calendars {
+        let (way, title) = if calendar.shown { ("hide", "Hide") } else { ("show", "Show") };
+        rows.push(
+            Row::new(format!("calendar-{way}:{}", calendar.key), RowKind::Calendar, format!("{title} {}", calendar.name))
+                .name(calendar.name.clone())
+                .detail(calendar.whose.clone()),
+        );
+        if calendars.len() > 1 && !(calendar.shown && shown == 1) {
+            rows.push(
+                Row::new(format!("calendar-only:{}", calendar.key), RowKind::Calendar, format!("Show Only {}", calendar.name))
+                    .name(calendar.name.clone())
+                    .detail(calendar.whose.clone())
+                    .aliases(["only", "just"]),
+            );
+        }
+    }
+    rows
+}
+
+/// An event's row in Go To, from every window: its title, its time and calendar under it, and "›": Enter opens its
+/// actions (rule 3). Its ID is `event:` and the event's key.
+pub fn event_row(key: &str, title: &str, when: &str, calendar: &str) -> Row {
+    let title = if title.trim().is_empty() { "(No Title)" } else { title };
+    Row::new(format!("event:{key}"), RowKind::Event, title).detail(Some(format!("{when} · {calendar}"))).opens()
+}
+
+/// An event's actions as they exist today (rule 3): Open, which shows it in the Calendar window with its popover, and
+/// Join when it has a meeting link. Accept, Maybe and Decline, Show Invitation in Mail, Email Attendees and Duplicate
+/// come with answering and changing events in the window. Their IDs are `act:` and the action's name.
+pub fn event_actions(has_link: bool) -> Vec<Row> {
+    let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["show", "view", "details"])];
+    if has_link {
+        rows.push(Row::new("act:join", RowKind::Command, "Join Meeting").aliases(["call", "video", "meet", "zoom"]));
+    }
+    rows
+}
+
 /// How many of the rows have each label: the labels on each row (`rows`), counted per label, in the order first met.
 pub fn label_counts<'a>(rows: impl IntoIterator<Item = &'a [u64]>) -> Vec<(u64, usize)> {
     let mut counts: Vec<(u64, usize)> = Vec::new();
@@ -464,6 +520,29 @@ mod tests {
         assert_eq!((rows[0].key.as_deref(), rows[1].key.as_deref()), (None, Some("<Control>e")), "Archive's key does the same");
         assert!(search_row(" ", None).is_none());
         assert_eq!(search_row("anna", Some("<Control><Shift>k".into())).expect("a row").title, "Search Mail for “anna”");
+    }
+
+    #[test]
+    fn calendar_rows_say_which_way_and_show_only_where_it_changes_something() {
+        let place = |key: &str, name: &str, shown: bool| CalendarPlace { key: key.into(), name: name.into(), whose: None, shown };
+        let rows = calendar_rows(&[place("a/work", "Work", true), place("a/home", "Home", false)]);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Hide Work", "Show Home", "Show Only Home"], "Work is already the only one shown");
+        assert_eq!(rows[0].id, "calendar-hide:a/work");
+        assert!(rows.iter().all(|row| row.kind == RowKind::Calendar && !row.opens));
+        let one = calendar_rows(&[place("a/work", "Work", true)]);
+        assert_eq!(one.len(), 1, "one calendar: no Show Only");
+    }
+
+    #[test]
+    fn an_event_opens_its_actions() {
+        let row = event_row("u/c/e", "Lunch", "Fri 8 Jan, 12:30", "Work");
+        assert!(row.opens);
+        assert_eq!(row.detail.as_deref(), Some("Fri 8 Jan, 12:30 · Work"));
+        assert_eq!(row.spoken(None), "Lunch, Fri 8 Jan, 12:30 · Work, Event, opens a list");
+        let titles = |rows: Vec<Row>| rows.into_iter().map(|row| row.title).collect::<Vec<_>>();
+        assert_eq!(titles(event_actions(false)), ["Open"]);
+        assert_eq!(titles(event_actions(true)), ["Open", "Join Meeting"]);
     }
 
     #[test]

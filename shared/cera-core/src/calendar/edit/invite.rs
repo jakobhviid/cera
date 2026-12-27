@@ -88,6 +88,56 @@ pub(super) fn invitees(vevent: &ical::VEvent, raw: &Value) -> Vec<Invitee> {
         .collect()
 }
 
+/// Who an event is with, for a window: its organizer, its attendees with their names and answers as Proton keeps them,
+/// and the person's own place when they were invited, found by `email` (the calendar's address) as an attendee of an
+/// event they do not organize (Proton's `IsOrganizer`), their answer by their token.
+pub(in crate::calendar) fn people(
+    vevent: &ical::VEvent,
+    raw: &Value,
+    email: Option<&str>,
+) -> (Option<crate::invitations::Person>, Vec<super::super::Attendee>, Option<super::super::Invited>) {
+    use crate::invitations::Person;
+    let statuses = statuses(raw);
+    let name = |cn: Option<&ical::Cn>| cn.map(|cn| cn.value.as_str().to_owned()).filter(|name| !name.trim().is_empty());
+    let organizer = vevent.organizer.as_ref().and_then(|organizer| {
+        Some(Person { name: name(organizer.cn.as_ref()), email: email_of(&organizer.address)? })
+    });
+    let mut attendees = Vec::new();
+    let mut invited = None;
+    let organizing = raw.get("IsOrganizer").and_then(Value::as_u64).is_some_and(|organizing| organizing != 0);
+    for attendee in &vevent.attendees {
+        let Some(address) = email_of(&attendee.address) else { continue };
+        let token = attendee.x_pm_token.as_ref().map(|token| token.as_str().to_owned());
+        let answer = token.and_then(|token| statuses.get(&token).copied()).and_then(answer_of);
+        let is_me = email.is_some_and(|email| same_address(email, &address));
+        let is_organizer = organizer.as_ref().is_some_and(|organizer| same_address(&organizer.email, &address));
+        if is_me && !organizing && !is_organizer {
+            invited = Some(super::super::Invited { answer });
+        }
+        attendees.push(super::super::Attendee { person: Person { name: name(attendee.cn.as_ref()), email: address }, answer });
+    }
+    (organizer, attendees, invited)
+}
+
+/// Whether two addresses are one: the same without case, or the same Proton address as Proton reads one
+/// (`canonicalizeInternalEmail`: no dots, dashes or underscores in the name, nothing after a plus).
+fn same_address(first: &str, second: &str) -> bool {
+    let canonical = |address: &str| {
+        let address = address.trim().to_lowercase();
+        match address.rsplit_once('@') {
+            Some((name, domain)) if PROTON_DOMAINS.contains(&domain) => {
+                let name = name.split('+').next().unwrap_or(name).replace(['.', '-', '_'], "");
+                format!("{name}@{domain}")
+            }
+            _ => address,
+        }
+    };
+    canonical(first) == canonical(second)
+}
+
+/// Proton's own domains, where its addresses are read without dots (`PROTONMAIL_DOMAINS`).
+const PROTON_DOMAINS: [&str; 4] = ["proton.me", "protonmail.com", "protonmail.ch", "pm.me"];
+
 /// An attendee's token, as the web calendar makes it (`generateAttendeeToken`): the SHA-1 of the event's UID and
 /// the attendee's canonical address, each character taken as one byte (`binaryStringToUint8Array`), in hex.
 fn token(uid: &str, canonical: &str) -> String {

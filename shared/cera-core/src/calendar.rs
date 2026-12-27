@@ -3,6 +3,8 @@
 //! the calendar's key, and expanded into occurrences by `cera_calendar::recurrence`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
 
 use cera_calendar::recurrence::{Occurrence, Recurrence};
 use jiff::Zoned;
@@ -14,19 +16,37 @@ use mail_crypto_inbox::proton_crypto_account::keys::{AddressKeySelector, Unlocke
 use mail_ical::{VCalendar, VEvent};
 use mail_muon::http::HttpReqExt as _;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::core::OpenAccount;
+use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, sdk};
 
 mod edit;
+mod follow;
 mod poll;
 mod reminders;
 mod setup;
+pub mod shown;
 mod store;
 pub use edit::{EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
+pub use follow::Follower;
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
+
+/// What a calendar is to the person, as Proton's web calendar groups them in its sidebar (`calendarTaxonomy.ts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CalendarKind {
+    /// One of the person's own (`CALENDAR_TYPE.PERSONAL`, its owner the member).
+    Mine,
+    /// Someone else's, shared with the person.
+    Shared,
+    /// An iCal address Proton fetches (`CALENDAR_TYPE.SUBSCRIPTION`), read-only.
+    Subscribed,
+    /// One of Proton's holiday calendars (`CALENDAR_TYPE.HOLIDAYS`).
+    Holidays,
+}
 
 /// One of the account's calendars.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +55,32 @@ pub struct CalendarInfo {
     pub name: String,
     /// `#rrggbb`, as the person chose it.
     pub color: String,
+    pub kind: CalendarKind,
+    /// The person's address the calendar is theirs through (its member's).
+    pub email: String,
+    /// Whose calendar it is: for a shared one, the one who shared it.
+    pub owner: String,
+    /// Whether the person's web calendar shows it (the member's `Display`), which a window starts from.
+    pub shown_at_proton: bool,
+}
+
+/// The account's calendars as last fetched, and when; the lock held while they are fetched.
+#[derive(Default)]
+pub(crate) struct KeptList {
+    list: tokio::sync::Mutex<Option<(Instant, Vec<CalendarInfo>)>>,
+}
+
+/// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
+#[derive(Default)]
+pub(crate) struct RangeLocks {
+    locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl RangeLocks {
+    fn of(&self, calendar_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(locks.entry(calendar_id.to_owned()).or_default())
+    }
 }
 
 /// One occurrence of an event in a range.
@@ -44,12 +90,37 @@ pub struct EventOccurrence {
     pub event_id: String,
     pub summary: String,
     pub location: Option<String>,
+    /// The notes.
+    pub description: Option<String>,
     /// Whether the event repeats.
     pub recurring: bool,
     /// Whether it was cancelled (`STATUS:CANCELLED`): an invitation its organizer called off stays in the invited
     /// person's calendar, which the web calendar shows struck through until they remove it.
     pub cancelled: bool,
     pub occurrence: Occurrence,
+    pub organizer: Option<Person>,
+    /// Those invited, with their answers as Proton keeps them.
+    pub attendees: Vec<Attendee>,
+    /// The person was invited to it (not its organizer), with their answer so far.
+    pub invited: Option<Invited>,
+    /// Its meeting link, for Join (`cera_calendar::links`).
+    pub link: Option<String>,
+    /// A change to it made offline waits to go to Proton.
+    pub waiting: bool,
+}
+
+/// Someone invited to an event, as the event shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attendee {
+    pub person: Person,
+    pub answer: Option<Answer>,
+}
+
+/// The person's place in an event they were invited to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invited {
+    /// None while they have not answered.
+    pub answer: Option<Answer>,
 }
 
 /// The event kinds Proton answers apart for a range, all four asked for, as the web calendar does
@@ -58,6 +129,13 @@ const EVENT_KINDS: [u8; 4] = [0, 1, 2, 3];
 
 /// Events per page, as the web calendar asks.
 const PAGE_SIZE: &str = "100";
+
+/// The longest range asked of Proton at once: Proton refuses a longer one ("Time window is too big", code 2000; 62
+/// days answered and 120 refused for lab account A, 2026-12-27), so a longer range is asked in parts.
+pub const LONGEST_FETCH: jiff::SignedDuration = jiff::SignedDuration::from_hours(62 * 24);
+
+/// How long the list of calendars is kept before a window's next look asks Proton again.
+const LIST_KEPT: std::time::Duration = KEPT_INTERVAL;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -70,7 +148,18 @@ pub(crate) struct Calendars {
 struct RawCalendar {
     #[serde(rename = "ID")]
     id: String,
+    #[serde(default, rename = "Type")]
+    kind: u8,
+    #[serde(default)]
+    owner: Option<RawOwner>,
     members: Vec<RawMember>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawOwner {
+    #[serde(default)]
+    email: String,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +167,16 @@ struct RawCalendar {
 struct RawMember {
     name: String,
     color: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default = "shown")]
+    display: u8,
+    #[serde(default)]
+    priority: i64,
+}
+
+fn shown() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -87,24 +186,68 @@ pub(crate) struct EventsPage {
     more: u8,
 }
 
+/// A calendar as Proton lists it, and its member's priority (the order the web calendar lists them in).
+fn calendar_of(raw: RawCalendar) -> (CalendarInfo, i64) {
+    let member = raw.members.into_iter().next();
+    let email = member.as_ref().map(|member| member.email.clone()).unwrap_or_default();
+    let owner = raw.owner.map(|owner| owner.email).unwrap_or_default();
+    let kind = match raw.kind {
+        1 => CalendarKind::Subscribed,
+        2 => CalendarKind::Holidays,
+        // `getIsOwnedCalendar`: the owner is the member.
+        _ if !owner.is_empty() && !owner.eq_ignore_ascii_case(&email) => CalendarKind::Shared,
+        _ => CalendarKind::Mine,
+    };
+    let priority = member.as_ref().map_or(0, |member| member.priority);
+    let info = CalendarInfo {
+        id: raw.id,
+        name: member.as_ref().map(|member| member.name.clone()).unwrap_or_default(),
+        color: member.as_ref().map(|member| member.color.clone()).unwrap_or_default(),
+        kind,
+        email,
+        owner,
+        shown_at_proton: member.is_none_or(|member| member.display != 0),
+    };
+    (info, priority)
+}
+
 impl OpenAccount {
-    /// The account's calendars, with the name and colour the person gave each.
+    /// The account's calendars, with the name and colour the person gave each, by kind and then in the order the
+    /// person's web calendar lists them. Kept for a few minutes: windows opening, Go To and a poll's look at the list
+    /// within them ask Proton once. (Proton tells of a changed list only in the account's own event loop, which the
+    /// SDK does not pass on.)
     pub async fn calendars(&self) -> Result<Vec<CalendarInfo>, MailError> {
+        let mut kept = self.calendar_list().list.lock().await;
+        if let Some((at, list)) = &*kept
+            && at.elapsed() < LIST_KEPT
+        {
+            return Ok(list.clone());
+        }
         let request = crate::api::get("/calendar/v1", &[]).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         let calendars: Calendars = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
-        Ok(calendars
-            .calendars
-            .into_iter()
-            .map(|calendar| {
-                let member = calendar.members.into_iter().next();
-                CalendarInfo {
-                    id: calendar.id,
-                    name: member.as_ref().map(|member| member.name.clone()).unwrap_or_default(),
-                    color: member.map(|member| member.color).unwrap_or_default(),
-                }
-            })
-            .collect())
+        let mut listed: Vec<(CalendarInfo, i64)> = calendars.calendars.into_iter().map(calendar_of).collect();
+        listed.sort_by_key(|(info, priority)| (info.kind, *priority));
+        let list: Vec<CalendarInfo> = listed.into_iter().map(|(info, _)| info).collect();
+        *kept = Some((Instant::now(), list.clone()));
+        Ok(list)
+    }
+
+    /// The day the person's weeks start on, as their Proton settings say (`UserSettings.WeekStart`, which the SDK
+    /// keeps: no request); none for their locale's, which the platform knows.
+    pub async fn week_start(&self) -> Option<jiff::civil::Weekday> {
+        use mail_core_common::datatypes::WeekStart;
+        match self.context().user_context().user_settings().await.ok()?.week_start {
+            WeekStart::Monday => Some(jiff::civil::Weekday::Monday),
+            WeekStart::Saturday => Some(jiff::civil::Weekday::Saturday),
+            WeekStart::Sunday => Some(jiff::civil::Weekday::Sunday),
+            WeekStart::Default => None,
+        }
+    }
+
+    /// Forgets the kept list of calendars, so the next look asks Proton: after the person made one.
+    pub(crate) async fn forget_calendars(&self) {
+        *self.calendar_list().list.lock().await = None;
     }
 
     /// The occurrences in one calendar from `from` to `to`, decrypted, sorted by start. `zone` is the person's: the
@@ -115,15 +258,57 @@ impl OpenAccount {
         from: &Zoned,
         to: &Zoned,
     ) -> Result<Vec<EventOccurrence>, MailError> {
+        self.occurrences_as(calendar_id, None, from, to).await
+    }
+
+    /// The occurrences from `from` to `to` in each of `calendars`, as a window shows a period: each calendar read as
+    /// [`Self::occurrences`] reads it, the person's answer to an invitation found by the calendar's address. A
+    /// calendar that cannot be read leaves the others, the log saying why; the first such failure is given only when
+    /// none could be read.
+    pub async fn period(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<Vec<EventOccurrence>, MailError> {
+        let mut found = Vec::new();
+        let mut failed = None;
+        let mut read = 0;
+        for calendar in calendars {
+            match self.occurrences_as(&calendar.id, Some(&calendar.email), from, to).await {
+                Ok(occurrences) => {
+                    read += 1;
+                    found.extend(occurrences);
+                }
+                Err(error) => {
+                    tracing::warn!(calendar = %calendar.id, %error, "a calendar could not be read");
+                    failed.get_or_insert(error);
+                }
+            }
+        }
+        if read == 0
+            && let Some(error) = failed
+        {
+            return Err(error);
+        }
+        found.sort_by_key(|found| found.occurrence.moment);
+        Ok(found)
+    }
+
+    /// [`Self::occurrences`], `email` the calendar's address, by which the person is found among an event's
+    /// attendees.
+    async fn occurrences_as(
+        &self,
+        calendar_id: &str,
+        email: Option<&str>,
+        from: &Zoned,
+        to: &Zoned,
+    ) -> Result<Vec<EventOccurrence>, MailError> {
         let events = self.kept_events(calendar_id, from, to).await?;
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let (bootstrap, keys) = self.unlocked(&pgp, calendar_id).await?;
         let zone = from.time_zone().clone();
+        let waiting = self.waiting_events(calendar_id).await?;
 
         let mut decrypted = Vec::new();
-        for event in &events {
-            match keys.decrypt(self, &pgp, &bootstrap, event).await {
-                Ok(vevent) => decrypted.push((event, vevent)),
+        for (event, raw) in &events {
+            match keys.decrypt_parts(self, &pgp, &bootstrap, event).await {
+                Ok((vevent, texts)) => decrypted.push((event, raw, vevent, texts)),
                 // One event that cannot be read does not hide the others; the log says which.
                 Err(error) => tracing::warn!(event = %event.id, %error, "a calendar event could not be read"),
             }
@@ -131,14 +316,14 @@ impl OpenAccount {
 
         // An override (an event with a RECURRENCE-ID) replaces one occurrence of its series.
         let mut overridden: HashMap<String, Vec<cera_calendar::recurrence::Moment>> = HashMap::new();
-        for (_, vevent) in &decrypted {
+        for (_, _, vevent, _) in &decrypted {
             if let (Some(uid), Ok(Some(moment))) = (uid_of(vevent), Recurrence::overridden_moment(vevent, &zone)) {
                 overridden.entry(uid).or_default().push(moment);
             }
         }
 
         let mut found = Vec::new();
-        for (event, vevent) in decrypted {
+        for (event, raw, vevent, texts) in decrypted {
             let mut recurrence = match Recurrence::new(&vevent, &zone) {
                 Ok(recurrence) => recurrence,
                 Err(error) => {
@@ -151,17 +336,30 @@ impl OpenAccount {
                     recurrence.exclude(*moment);
                 }
             }
-            let summary = vevent.summary.as_ref().map(|summary| summary.value.as_str().to_owned()).unwrap_or_default();
-            let location = vevent.location.as_ref().map(|location| location.value.as_str().to_owned());
+            let text = |text: Option<&mail_ical::Text>| text.map(|text| text.as_str().to_owned()).filter(|text| !text.trim().is_empty());
+            let summary = text(vevent.summary.as_ref().map(|summary| &summary.value)).unwrap_or_default();
+            let location = text(vevent.location.as_ref().map(|location| &location.value));
+            let description = text(vevent.description.as_ref().map(|description| &description.value));
+            let conference = texts.iter().find_map(|ics| cera_calendar::links::conference_url(ics));
+            let link = cera_calendar::links::meeting_link(conference.as_deref(), location.as_deref(), description.as_deref());
+            let (organizer, attendees, invited) = edit::people(&vevent, raw, email);
+            let id = event.id.to_string();
+            let is_waiting = waiting.contains(&id);
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),
-                    event_id: event.id.to_string(),
+                    event_id: id.clone(),
                     summary: summary.clone(),
                     location: location.clone(),
+                    description: description.clone(),
                     recurring: vevent.rrule.is_some(),
                     cancelled: vevent.status == Some(mail_ical::Status::Cancelled),
                     occurrence,
+                    organizer: organizer.clone(),
+                    attendees: attendees.clone(),
+                    invited,
+                    link: link.clone(),
+                    waiting: is_waiting,
                 });
             }
         }
@@ -170,8 +368,12 @@ impl OpenAccount {
     }
 
     /// The events touching the range from the calendar's store, the range fetched first if the store has not got
-    /// all of it, and each event known only by its times fetched again by itself.
-    async fn kept_events(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<CalendarEvent>, MailError> {
+    /// all of it (in parts no longer than Proton answers, [`LONGEST_FETCH`]), and each event known only by its times
+    /// fetched again by itself. One read of a calendar at a time: a second window asking for the same weeks waits for
+    /// the first's fetch and finds them kept.
+    async fn kept_events(&self, calendar_id: &str, from: &Zoned, to: &Zoned) -> Result<Vec<(CalendarEvent, Value)>, MailError> {
+        let lock = self.range_locks().of(calendar_id);
+        let _reading = lock.lock().await;
         let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
         let mut tether = self.context().user_stash().connection();
         if !store::covers(&mut tether, calendar_id, start, end).await? {
@@ -180,8 +382,14 @@ impl OpenAccount {
                 let latest = self.calendar_latest(calendar_id).await?;
                 store::keep_since(&mut tether, calendar_id, &latest).await?;
             }
-            let fetched = self.events_between(calendar_id, from, to).await?;
-            store::keep_range(&mut tether, calendar_id, start, end, &fetched).await?;
+            let mut part_from = from.clone();
+            while part_from.timestamp() < to.timestamp() {
+                let part_to = part_from.checked_add(LONGEST_FETCH).map_err(sdk)?;
+                let part_to = if part_to.timestamp() < to.timestamp() { part_to } else { to.clone() };
+                let fetched = self.events_between(calendar_id, &part_from, &part_to).await?;
+                store::keep_range(&mut tether, calendar_id, part_from.timestamp().as_second(), part_to.timestamp().as_second(), &fetched).await?;
+                part_from = part_to;
+            }
         }
         let mut events = Vec::new();
         for (id, raw) in store::events(&mut tether, calendar_id, start, end).await? {
@@ -200,8 +408,8 @@ impl OpenAccount {
                     }
                 },
             };
-            match serde_json::from_value::<CalendarEvent>(raw) {
-                Ok(event) => events.push(event),
+            match serde_json::from_value::<CalendarEvent>(raw.clone()) {
+                Ok(event) => events.push((event, raw)),
                 Err(error) => tracing::warn!(event = %id, %error, "a kept calendar event could not be read"),
             }
         }
@@ -213,7 +421,8 @@ impl OpenAccount {
         let path = format!("/calendar/v1/{calendar_id}/events");
         let start = from.timestamp().as_second().max(0).to_string();
         let end = to.timestamp().as_second().max(0).to_string();
-        let zone = from.time_zone().iana_name().unwrap_or("UTC").to_owned();
+        // As a zone Proton keeps: it refuses `Etc/UTC` and a few others (`cera_calendar::zones`).
+        let zone = cera_calendar::zones::proton_zone(from.time_zone().iana_name().unwrap_or("UTC")).to_owned();
         let mut events = Vec::new();
         for kind in EVENT_KINDS {
             let kind = kind.to_string();
@@ -382,6 +591,17 @@ impl OpenAccount {
     }
 }
 
+/// Those invited in a few words, as an event's popover says them: "Anna Berg, Bo and 3 others".
+pub fn invitees_summary(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, rest @ ..] if rest.len() == 1 => format!("{first}, {second} and 1 other"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} others", rest.len()),
+    }
+}
+
 fn uid_of(event: &VEvent) -> Option<String> {
     event.uid.as_ref().map(|uid| uid.value.as_str().to_owned())
 }
@@ -408,6 +628,18 @@ impl<P: PGPProviderSync> Keys<P> {
         bootstrap: &CalendarBootstrap,
         event: &CalendarEvent,
     ) -> Result<VEvent, MailError> {
+        self.decrypt_parts(account, pgp, bootstrap, event).await.map(|(event, _)| event)
+    }
+
+    /// [`Self::decrypt`], with each part's iCalendar text: what the SDK's parser drops is read from it (the meeting
+    /// link, `X-PM-CONFERENCE-URL`).
+    async fn decrypt_parts(
+        &self,
+        account: &OpenAccount,
+        pgp: &P,
+        bootstrap: &CalendarBootstrap,
+        event: &CalendarEvent,
+    ) -> Result<(VEvent, Vec<String>), MailError> {
         let other = match &event.address_id {
             Some(id) if *id != bootstrap.member().address_id => {
                 let mut others = self.others.lock().await;
@@ -427,6 +659,7 @@ impl<P: PGPProviderSync> Keys<P> {
         let decryptor = CalendarEventDecryptor::new(pgp, address_keys, &self.calendar, KeyPackets::from_event(event))
             .map_err(sdk)?;
         let mut merged: Option<VEvent> = None;
+        let mut texts = Vec::new();
         for part in event.shared_events.iter().chain(&event.calendar_events).chain(&event.attendees_events) {
             let ics = if part.ty.is_encrypted() {
                 // Signatures are not checked, as in the SDK: only the person's keys can encrypt to the calendar.
@@ -435,6 +668,7 @@ impl<P: PGPProviderSync> Keys<P> {
                 part.data.as_bytes().to_vec()
             };
             let parsed = VCalendar::from_bytes(&ics).map_err(sdk)?;
+            texts.push(String::from_utf8_lossy(&ics).into_owned());
             for vevent in parsed.cal.events {
                 merged = Some(match merged {
                     None => vevent,
@@ -442,7 +676,8 @@ impl<P: PGPProviderSync> Keys<P> {
                 });
             }
         }
-        merged.ok_or_else(|| MailError::Sdk(format!("event {} has no VEVENT", event.id)))
+        let merged = merged.ok_or_else(|| MailError::Sdk(format!("event {} has no VEVENT", event.id)))?;
+        Ok((merged, texts))
     }
 }
 
@@ -484,6 +719,15 @@ fn merge(mut into: VEvent, from: VEvent) -> VEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invitees_are_summarised() {
+        let names = |count: usize| (0..count).map(|at| format!("P{at}")).collect::<Vec<_>>();
+        assert_eq!(invitees_summary(&names(1)), "P0");
+        assert_eq!(invitees_summary(&names(2)), "P0 and P1");
+        assert_eq!(invitees_summary(&names(3)), "P0, P1 and 1 other");
+        assert_eq!(invitees_summary(&names(5)), "P0, P1 and 3 others");
+    }
 
     #[test]
     fn an_events_parts_make_one_event() {

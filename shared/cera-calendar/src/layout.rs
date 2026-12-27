@@ -74,6 +74,11 @@ fn is_all_day_first(first: &Event, second: &Event) -> bool {
 /// one on its day ([`is_all_day_first`]). That order is not transitive, so this is a stable insertion sort, which never
 /// fails on it (Rust's own sorts may panic on an order that is not total). A week has hundreds of events at most.
 pub fn sort_events(events: &mut [Event]) {
+    sort_by(events, |event| *event);
+}
+
+/// [`sort_events`] over anything an event can be read from.
+pub fn sort_by<T>(items: &mut [T], event: impl Fn(&T) -> Event) {
     let goes_before = |first: &Event, second: &Event| {
         if is_all_day_first(first, second) {
             return true;
@@ -83,10 +88,10 @@ pub fn sort_events(events: &mut [Event]) {
         }
         (first.start, std::cmp::Reverse(first.end)) < (second.start, std::cmp::Reverse(second.end))
     };
-    for at in 1..events.len() {
+    for at in 1..items.len() {
         let mut place = at;
-        while place > 0 && goes_before(&events[place], &events[place - 1]) {
-            events.swap(place, place - 1);
+        while place > 0 && goes_before(&event(&items[place]), &event(&items[place - 1])) {
+            items.swap(place, place - 1);
             place -= 1;
         }
     }

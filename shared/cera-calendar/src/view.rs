@@ -1,0 +1,423 @@
+//! What the Calendar window shows of a period, worked out in the core so both platforms draw the same (ARCHITECTURE.md,
+//! "Calendar"; DESIGN.md, "The Calendar window"): the days a view covers and its title, moving by a period, the mini
+//! month's six weeks, and the events of a period laid out: the time grid's blocks side by side, the all-day row's and
+//! each month week's bars with their "3 more", the agenda's days, and which days have events.
+//!
+//! The windows give the occurrences in the person's zone ([`event_of`]) and draw the rectangles they are given; the
+//! layout itself is [`crate::layout`], ported from Proton's web calendar.
+
+use jiff::civil::{Date, DateTime, Weekday};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, ToSpan as _};
+
+use crate::layout::{self, Event, MINUTES_PER_DAY, Minutes, RowItem};
+use crate::recurrence::When;
+
+/// The views of the grid. Agenda is the narrow window's list of days, in place of Week and Month (GNOME Calendar's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    Day,
+    Week,
+    Month,
+    Agenda,
+}
+
+/// Days since 1970-01-01.
+pub fn day_number(date: Date) -> i64 {
+    i64::from(date.since(Date::constant(1970, 1, 1)).map_or(0, |span| span.get_days()))
+}
+
+fn date_of(day: i64) -> Date {
+    Date::constant(1970, 1, 1).checked_add(day.days()).unwrap_or(Date::constant(1970, 1, 1))
+}
+
+/// A wall-clock time as the layout's minutes.
+pub fn minutes_of(at: DateTime) -> Minutes {
+    day_number(at.date()) * MINUTES_PER_DAY + i64::from(at.hour()) * 60 + i64::from(at.minute())
+}
+
+/// The minute a day starts at.
+pub fn start_of(date: Date) -> Minutes {
+    day_number(date) * MINUTES_PER_DAY
+}
+
+/// An occurrence as the layout sees it, its times shown in `zone`: all-day days as they are written, the same in every
+/// zone; a timed event of 24 hours or more goes in the all-day row, as the web calendar shows it.
+pub fn event_of(when: &When, zone: &TimeZone) -> Event {
+    match when {
+        When::AllDay { first, last } => {
+            Event { start: start_of(*first), end: start_of(*last.max(first)), all_day: true, all_part_day: false }
+        }
+        When::Timed { start, end } => {
+            let shown_start = minutes_of(start.with_time_zone(zone.clone()).datetime());
+            let shown_end = minutes_of(end.with_time_zone(zone.clone()).datetime()).max(shown_start);
+            let length = end.timestamp().duration_since(start.timestamp());
+            Event { start: shown_start, end: shown_end, all_day: false, all_part_day: length >= SignedDuration::from_hours(24) }
+        }
+    }
+}
+
+/// The first day of the week holding `date`, for weeks starting on `first`.
+pub fn week_start(date: Date, first: Weekday) -> Date {
+    let back = (i64::from(date.weekday().to_monday_zero_offset()) - i64::from(first.to_monday_zero_offset())).rem_euclid(7);
+    date.checked_sub(back.days()).unwrap_or(date)
+}
+
+/// The days a view shows: from `first`, `days` of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Period {
+    pub view: View,
+    /// The day it is about: the day shown, a day of the week or month shown.
+    pub anchor: Date,
+    pub first: Date,
+    pub days: i64,
+}
+
+impl Period {
+    /// The period of `view` holding `anchor`, weeks starting on `week_start`, a week of `week_days` days (7, or 5 for
+    /// the working week). A month shows its whole weeks; the agenda the month's days.
+    pub fn new(view: View, anchor: Date, week_start_on: Weekday, week_days: i64) -> Self {
+        let (first, days) = match view {
+            View::Day => (anchor, 1),
+            View::Week => (week_start(anchor, week_start_on), week_days.clamp(1, 7)),
+            View::Month => {
+                let first_of_month = anchor.first_of_month();
+                let first = week_start(first_of_month, week_start_on);
+                let shown = day_number(first_of_month) - day_number(first) + i64::from(anchor.days_in_month());
+                (first, (shown + 6) / 7 * 7)
+            }
+            View::Agenda => (anchor.first_of_month(), i64::from(anchor.days_in_month())),
+        };
+        Self { view, anchor, first, days }
+    }
+
+    /// The last day shown.
+    pub fn last(&self) -> Date {
+        date_of(day_number(self.first) + self.days - 1)
+    }
+
+    /// The day `index` days into the period.
+    pub fn day(&self, index: i64) -> Date {
+        date_of(day_number(self.first) + index)
+    }
+
+    pub fn contains(&self, date: Date) -> bool {
+        self.first <= date && date <= self.last()
+    }
+
+    /// How many weeks a month shows.
+    pub fn weeks(&self) -> i64 {
+        (self.days + 6) / 7
+    }
+
+    /// The day the next or the previous period is about: a day, a week, or a month on (the day of the month kept
+    /// where the next month has it).
+    pub fn step(&self, forward: bool) -> Date {
+        let sign = if forward { 1 } else { -1 };
+        let moved = match self.view {
+            View::Day => self.anchor.checked_add(sign.days()),
+            View::Week => self.anchor.checked_add((7 * sign).days()),
+            View::Month | View::Agenda => self.anchor.checked_add(sign.months()),
+        };
+        moved.unwrap_or(self.anchor)
+    }
+
+    /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026", "December 2026". A
+    /// week over two months names both; its number is the ISO week of its middle day.
+    pub fn title(&self) -> String {
+        match self.view {
+            View::Day => self.anchor.strftime("%A %-d %B %Y").to_string(),
+            View::Week => {
+                let (first, last) = (self.first, self.last());
+                let number = self.day(self.days / 2).iso_week_date().week();
+                let months = if (first.year(), first.month()) == (last.year(), last.month()) {
+                    first.strftime("%B %Y").to_string()
+                } else if first.year() == last.year() {
+                    format!("{} and {}", first.strftime("%B"), last.strftime("%B %Y"))
+                } else {
+                    format!("{} and {}", first.strftime("%B %Y"), last.strftime("%B %Y"))
+                };
+                format!("Week {number}, {months}")
+            }
+            View::Month | View::Agenda => self.anchor.strftime("%B %Y").to_string(),
+        }
+    }
+}
+
+/// The mini month's six weeks for the month holding `date`: always six, so it keeps its size.
+pub fn mini_month(date: Date, week_start_on: Weekday) -> Period {
+    let first = week_start(date.first_of_month(), week_start_on);
+    Period { view: View::Month, anchor: date, first, days: 42 }
+}
+
+/// The events in the order Proton's web calendar lays them out ([`layout::sort_events`]), as their places in `events`.
+pub fn ordered(events: &[Event]) -> Vec<usize> {
+    let mut sorted: Vec<(Event, usize)> = events.iter().copied().zip(0..).collect();
+    layout::sort_by(&mut sorted, |(event, _)| *event);
+    sorted.into_iter().map(|(_, index)| index).collect()
+}
+
+/// One event in the time grid of a day: its minutes into the day, and its column of how many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// Its place in the events given.
+    pub event: usize,
+    /// The day's place in the period.
+    pub day: usize,
+    pub start: Minutes,
+    pub end: Minutes,
+    pub column: usize,
+    pub columns: usize,
+}
+
+/// One thing in a row of days: an event's bar over some days, or a day's "3 more".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strip {
+    /// The event at `event` in row `row`, over the days `first..end` of the row.
+    Bar { event: usize, row: usize, first: usize, end: usize },
+    /// `count` events of the day that do not fit.
+    More { day: usize, count: usize },
+}
+
+/// A row of days laid out: what to draw in reading order, and how many rows its events take.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub strips: Vec<Strip>,
+    pub rows: usize,
+}
+
+/// Day and Week laid out: the all-day row (every event that lasts all day or 24 hours or more, none hidden) and the
+/// time grid's blocks, overlapping events side by side.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaysLayout {
+    pub all_day: Row,
+    pub blocks: Vec<Block>,
+}
+
+fn over_days(event: &Event) -> bool {
+    event.all_day || event.all_part_day
+}
+
+/// Lays out a row of days from `first` (`days` of them) holding `events` (in [`ordered`]'s order, as their places),
+/// in at most `visible` rows.
+fn row_of(events: &[Event], order: &[usize], first: Date, days: i64, visible: usize) -> Row {
+    let row_events: Vec<Event> = order.iter().map(|at| events[*at]).collect();
+    let spans = layout::split_day_events_in_row(&row_events, start_of(first), start_of(date_of(day_number(first) + days - 1)));
+    let laid = layout::lay_out_day_row(&spans, visible);
+    let index = |at: i64| usize::try_from(at).unwrap_or(0);
+    let strips = laid
+        .items
+        .into_iter()
+        .map(|item| match item {
+            RowItem::Event { span, row, start, end } => {
+                Strip::Bar { event: order[spans[span].index], row, first: index(start), end: index(end) }
+            }
+            RowItem::More { day, count } => Strip::More { day: index(day), count },
+        })
+        .collect();
+    Row { strips, rows: laid.rows_needed }
+}
+
+/// The Day or Week view of `period` with `events`.
+pub fn lay_out_days(events: &[Event], period: &Period) -> DaysLayout {
+    let order = ordered(events);
+    let (long, short): (Vec<usize>, Vec<usize>) = order.iter().partition(|at| over_days(&events[**at]));
+    let all_day = row_of(events, &long, period.first, period.days, usize::MAX);
+    let grid: Vec<Event> = short.iter().map(|at| events[*at]).collect();
+    let first = day_number(period.first);
+    let per_day = layout::split_time_grid_per_day(&grid, start_of(period.first), start_of(period.last()));
+    let mut blocks = Vec::new();
+    for (day, spans) in per_day {
+        let placed = layout::layout(&spans.iter().map(|span| (span.start, span.end)).collect::<Vec<_>>());
+        for (span, placement) in spans.iter().zip(placed) {
+            blocks.push(Block {
+                event: short[span.index],
+                day: usize::try_from(day - first).unwrap_or(0),
+                start: span.start,
+                end: span.end,
+                column: placement.column,
+                columns: placement.columns,
+            });
+        }
+    }
+    DaysLayout { all_day, blocks }
+}
+
+/// The Month view of `period`, week by week, each in at most `visible` rows with the rest counted in its days' "3
+/// more".
+pub fn lay_out_weeks(events: &[Event], period: &Period, visible: usize) -> Vec<Row> {
+    let order = ordered(events);
+    (0..period.weeks()).map(|week| row_of(events, &order, period.day(week * 7), 7, visible)).collect()
+}
+
+/// Whether `event` touches `date`: an all-day event on its days, a timed one from its start's day to its end's (one
+/// ending at midnight not on the day it ends).
+fn touches(event: &Event, date: Date) -> bool {
+    let (day, start) = (day_number(date), start_of(date));
+    if event.all_day {
+        return layout::day_of(event.start) <= day && day <= layout::day_of(event.end);
+    }
+    event.start < start + MINUTES_PER_DAY && (event.end > start || (event.start == event.end && layout::day_of(event.start) == day))
+}
+
+/// The agenda: each day of `period` with events, its events in order (all-day first, then by start), and `today`
+/// always, so the list says where now is.
+pub fn agenda(events: &[Event], period: &Period, today: Date) -> Vec<(Date, Vec<usize>)> {
+    let order = ordered(events);
+    (0..period.days)
+        .map(|index| period.day(index))
+        .filter_map(|date| {
+            let mut found: Vec<usize> = order.iter().copied().filter(|at| touches(&events[*at], date)).collect();
+            found.sort_by_key(|at| !events[*at].all_day);
+            (!found.is_empty() || date == today).then_some((date, found))
+        })
+        .collect()
+}
+
+/// For each day of `period`, whether an event touches it: the mini month's dots.
+pub fn busy_days(events: &[Event], period: &Period) -> Vec<bool> {
+    (0..period.days).map(|index| period.day(index)).map(|date| events.iter().any(|event| touches(event, date))).collect()
+}
+
+/// Which of two occurrences of an event to show where one stands for it (Go To's row): one not yet over before one
+/// that is, the earlier of two to come, the later of two past. Each is its start and end; `now` the minute it is.
+pub fn shows_instead(kept: (Minutes, Minutes), new: (Minutes, Minutes), now: Minutes) -> bool {
+    match (kept.1 >= now, new.1 >= now) {
+        (true, true) => new.0 < kept.0,
+        (false, true) => true,
+        (true, false) => false,
+        (false, false) => new.0 > kept.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+
+    fn timed(day: Date, from: (i8, i8), to: (i8, i8)) -> Event {
+        Event {
+            start: minutes_of(day.at(from.0, from.1, 0, 0)),
+            end: minutes_of(day.at(to.0, to.1, 0, 0)),
+            all_day: false,
+            all_part_day: false,
+        }
+    }
+
+    fn whole(first: Date, last: Date) -> Event {
+        Event { start: start_of(first), end: start_of(last), all_day: true, all_part_day: false }
+    }
+
+    #[test]
+    fn periods_cover_their_days_and_step() {
+        let sunday = date(2026, 12, 27);
+        let week = Period::new(View::Week, sunday, Weekday::Monday, 7);
+        assert_eq!((week.first, week.last()), (date(2026, 12, 21), sunday));
+        assert_eq!(week.title(), "Week 52, December 2026");
+        assert_eq!(Period::new(View::Week, sunday, Weekday::Sunday, 7).first, sunday, "a week from Sunday");
+        let working = Period::new(View::Week, sunday, Weekday::Monday, 5);
+        assert_eq!(working.last(), date(2026, 12, 25));
+        let next = Period::new(View::Week, week.step(true), Weekday::Monday, 7);
+        assert_eq!(next.first, date(2026, 12, 28));
+        assert_eq!(next.title(), "Week 53, December 2026 and January 2027");
+
+        let month = Period::new(View::Month, sunday, Weekday::Monday, 7);
+        assert_eq!((month.first, month.last(), month.weeks()), (date(2026, 11, 30), date(2027, 1, 3), 5));
+        assert_eq!(month.title(), "December 2026");
+        assert_eq!(Period::new(View::Month, date(2026, 1, 31), Weekday::Monday, 7).step(true), date(2026, 2, 28));
+        let day = Period::new(View::Day, sunday, Weekday::Monday, 7);
+        assert_eq!(day.title(), "Sunday 27 December 2026");
+        assert_eq!(day.step(false), date(2026, 12, 26));
+        let agenda = Period::new(View::Agenda, sunday, Weekday::Monday, 7);
+        assert_eq!((agenda.first, agenda.days), (date(2026, 12, 1), 31));
+        let mini = mini_month(sunday, Weekday::Monday);
+        assert_eq!((mini.first, mini.days), (date(2026, 11, 30), 42));
+    }
+
+    #[test]
+    fn an_occurrence_is_shown_in_the_persons_zone() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let start = date(2026, 12, 28).at(9, 0, 0, 0).in_tz("UTC").expect("a time");
+        let end = date(2026, 12, 28).at(10, 30, 0, 0).in_tz("UTC").expect("a time");
+        let event = event_of(&When::Timed { start, end }, &zone);
+        assert_eq!(event, timed(date(2026, 12, 28), (10, 0), (11, 30)));
+        let long_start = date(2026, 12, 28).at(12, 0, 0, 0).in_tz("Europe/Copenhagen").expect("a time");
+        let long = event_of(&When::Timed { end: long_start.checked_add(25.hours()).expect("later"), start: long_start }, &zone);
+        assert!(long.all_part_day, "a day or more goes in the all-day row");
+        let days = event_of(&When::AllDay { first: date(2026, 12, 24), last: date(2026, 12, 26) }, &zone);
+        assert_eq!(days, whole(date(2026, 12, 24), date(2026, 12, 26)));
+    }
+
+    #[test]
+    fn a_week_lays_overlapping_events_side_by_side_and_long_ones_in_the_all_day_row() {
+        let period = Period::new(View::Week, date(2026, 12, 28), Weekday::Monday, 7);
+        let monday = date(2026, 12, 28);
+        let events = [
+            timed(monday, (10, 0), (11, 0)),
+            whole(date(2026, 12, 29), date(2026, 12, 30)),
+            timed(monday, (10, 30), (12, 0)),
+            timed(date(2026, 12, 31), (23, 0), (23, 30)),
+        ];
+        let laid = lay_out_days(&events, &period);
+        assert_eq!(laid.all_day.strips, [Strip::Bar { event: 1, row: 0, first: 1, end: 3 }]);
+        assert_eq!(laid.all_day.rows, 1);
+        let block = |event: usize| laid.blocks.iter().find(|block| block.event == event).copied().expect("laid out");
+        assert_eq!((block(0).day, block(0).column, block(0).columns), (0, 0, 2));
+        assert_eq!((block(2).column, block(2).columns, block(2).start, block(2).end), (1, 2, 10 * 60 + 30, 12 * 60));
+        assert_eq!((block(3).day, block(3).columns), (3, 1));
+    }
+
+    #[test]
+    fn a_month_counts_what_does_not_fit() {
+        let period = Period::new(View::Month, date(2026, 12, 1), Weekday::Monday, 7);
+        let tuesday = date(2026, 12, 1);
+        let events: Vec<Event> = (0..5).map(|hour| timed(tuesday, (8 + hour, 0), (8 + hour, 30))).collect();
+        let weeks = lay_out_weeks(&events, &period, 2);
+        assert_eq!(weeks.len(), 5);
+        assert_eq!(weeks[0].rows, 5);
+        assert_eq!(
+            weeks[0].strips,
+            [
+                Strip::Bar { event: 0, row: 0, first: 1, end: 2 },
+                Strip::Bar { event: 1, row: 1, first: 1, end: 2 },
+                Strip::More { day: 1, count: 3 },
+            ]
+        );
+        assert!(weeks[1].strips.is_empty());
+    }
+
+    #[test]
+    fn the_agenda_lists_days_with_events_and_today() {
+        let period = Period::new(View::Agenda, date(2026, 12, 1), Weekday::Monday, 7);
+        let events = [
+            timed(date(2026, 12, 3), (9, 0), (10, 0)),
+            whole(date(2026, 12, 3), date(2026, 12, 4)),
+            timed(date(2026, 12, 4), (23, 0), (23, 59)),
+        ];
+        let days = agenda(&events, &period, date(2026, 12, 27));
+        assert_eq!(
+            days,
+            [(date(2026, 12, 3), vec![1, 0]), (date(2026, 12, 4), vec![1, 2]), (date(2026, 12, 27), vec![])]
+        );
+        let busy = busy_days(&events, &period);
+        assert_eq!(busy.iter().filter(|busy| **busy).count(), 2);
+        assert!(busy[2] && busy[3]);
+    }
+
+    #[test]
+    fn the_occurrence_shown_is_the_next_else_the_last() {
+        let now = 1_000;
+        assert!(shows_instead((2_000, 2_060), (1_500, 1_560), now), "the sooner to come");
+        assert!(!shows_instead((1_500, 1_560), (2_000, 2_060), now));
+        assert!(shows_instead((500, 560), (2_000, 2_060), now), "one to come before one past");
+        assert!(shows_instead((500, 560), (800, 860), now), "the later of two past");
+        assert!(!shows_instead((990, 1_030), (500, 560), now), "one going on is not over");
+    }
+
+    #[test]
+    fn an_event_to_midnight_is_not_on_the_next_day() {
+        let event = Event { start: minutes_of(date(2026, 12, 3).at(22, 0, 0, 0)), end: start_of(date(2026, 12, 4)), all_day: false, all_part_day: false };
+        assert!(touches(&event, date(2026, 12, 3)));
+        assert!(!touches(&event, date(2026, 12, 4)));
+    }
+}

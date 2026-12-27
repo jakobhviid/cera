@@ -289,6 +289,20 @@ impl OpenAccount {
     }
 
     /// The changes made offline that Proton refused since the last ask, oldest first; each is given once.
+    /// The events of `calendar_id` with a change waiting in its outbox (made, changed or deleted offline), by ID:
+    /// Proton's, or the one Cera gave an event made offline.
+    pub(crate) async fn waiting_events(&self, calendar_id: &str) -> Result<std::collections::HashSet<String>, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let mut waiting = std::collections::HashSet::new();
+        for (_, items, ahead) in store::queued_changes(&mut tether, calendar_id).await? {
+            waiting.extend(items.as_array().into_iter().flatten().filter_map(|item| item["ID"].as_str().map(str::to_owned)));
+            if let Ok(ahead) = serde_json::from_value::<Ahead>(ahead) {
+                waiting.extend(ahead.made.into_iter().map(|(_, id)| id));
+            }
+        }
+        Ok(waiting)
+    }
+
     pub async fn refused_calendar_changes(&self) -> Result<Vec<RefusedChange>, MailError> {
         let kept = store::take_refusals(&mut self.context().user_stash().connection()).await?;
         Ok(kept.into_iter().filter_map(|refusal| serde_json::from_value(refusal).ok()).collect())

@@ -41,6 +41,8 @@ impl OpenAccount {
                 .find_map(|address| address.remote_id)
                 .ok_or_else(|| MailError::Sdk("the account has no address a calendar can belong to".to_owned()))?
         };
+        // The list kept is out of date once Proton has the new one.
+        self.forget_calendars().await;
         let made = self
             .calendar_send(
                 Method::POST,
@@ -73,7 +75,7 @@ impl OpenAccount {
         let id = self.create_calendar(FIRST_CALENDAR_NAME, CALENDAR_COLOURS[pick]).await?;
         let mut settings = json!({ "AutoDetectPrimaryTimezone": 1 });
         if let Some(zone) = TimeZone::system().iana_name() {
-            settings["PrimaryTimezone"] = json!(zone);
+            settings["PrimaryTimezone"] = json!(cera_calendar::zones::proton_zone(zone));
         }
         self.calendar_send(Method::PUT, "/calendar/v1/user-settings", settings).await?;
         Ok(id)
