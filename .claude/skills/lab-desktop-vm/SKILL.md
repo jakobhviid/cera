@@ -25,7 +25,6 @@ run the main checkout's scripts with your own build (`deploy.sh <your target>/de
 ```sh
 lab/gnome-vm/lock.sh take cera-<task>     # TAKEN, or BUSY and the holder: then do other work and try later
 export CERA_VM_HOLDER=cera-<task>
-lab/gnome-vm/lock.sh release cera-<task>  # when done, after stopping the VM
 lab/gnome-vm/up.sh                 # restore the fresh snapshot (seconds), or build it (about 90 s) the first time
 lab/gnome-vm/session.sh            # the headless shell, the portals, the keyring unlocked
 toolbox run -c cera cargo build -p cera     # with the linker environment (AGENTS.md)
@@ -34,6 +33,7 @@ lab/gnome-vm/run-in-session.sh -d /opt/cera/cera
 lab/gnome-vm/shot.sh ~/scratch/cera-vm/shot.png      # then look at it with the Read tool
 lab/gnome-vm/input.sh click 640 571                  # synthetic input (exp/input.sh: click, type, key, combo, scroll)
 lab/gnome-vm/down.sh               # deletes the VM, when it is stale
+lab/gnome-vm/lock.sh release cera-<task>  # when done, after stopping the VM
 ```
 
 Look after each action, again about 40 s later (the event loop's interval), then do the reverse action so the lab
