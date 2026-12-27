@@ -1716,3 +1716,33 @@ async fn a_calendar_proton_no_longer_has_is_forgotten_and_never_asked_again() {
     assert!(!again.poll_calendar("cal1").await.expect("nothing to ask"), "forgotten");
     assert_eq!(fake.requests("GET", "/calendar/v1/cal1/modelevents/m1").await.len(), cal1_logs, "never asked again");
 }
+
+/// A read no window wants any more (the person stepped past it) fetches nothing more of Proton: none at all when
+/// unwanted from the start, and one range part of a year's six when unwanted after it. Wanted again, the year asks
+/// only for the parts it lacks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_no_longer_wanted_fetches_no_more() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use cera_core::calendar::while_wanted;
+    let fake = FakeProton::new().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let calendars = [info("cal1")];
+    let first = Zoned::now().start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
+    let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
+    let events = || async { fake.requests("GET", "/calendar/v1/cal1/events").await.len() };
+
+    while_wanted(Arc::new(|| false), account.period(&calendars, &year.0, &year.1)).await.expect("read");
+    assert_eq!(events().await, 0, "unwanted from the start: nothing asked");
+
+    // Wanted for the first part only: its four kinds asked, then no more.
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&asked);
+    while_wanted(Arc::new(move || counting.fetch_add(1, Ordering::SeqCst) < 2), account.period(&calendars, &year.0, &year.1)).await.expect("read");
+    assert_eq!(events().await, 4, "one part's four kinds");
+
+    // Wanted: the year's other five parts, nothing asked twice.
+    account.period(&calendars, &year.0, &year.1).await.expect("the year");
+    assert_eq!(events().await, 24, "six parts of four kinds, each once");
+}

@@ -148,6 +148,8 @@ pub struct Inner {
     items: RefCell<Vec<Item>>,
     /// Counts the reads, so an older one's answer is dropped.
     generation: Cell<u64>,
+    /// The read the window wants, as the core's reads ask it (`calendar::while_wanted`): an older one fetches no more.
+    wanted: Arc<std::sync::atomic::AtomicU64>,
     /// The last read whose answer was drawn, and the days it read (the period's and the mini month's): what
     /// `items` holds, so a step inside them is drawn at once.
     answered: Cell<u64>,
@@ -382,6 +384,7 @@ impl CalendarWindow {
             searching: Cell::new(false),
             held_banner: adw::Banner::new(""),
             back_online: RefCell::default(),
+            wanted: Arc::default(),
             listed_at: Cell::new(None),
         }));
         this.build();
@@ -1226,6 +1229,8 @@ impl CalendarWindow {
         let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().unwrap_or(last).to_zoned(zone.clone())) else { return };
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
+        inner.wanted.store(generation, std::sync::atomic::Ordering::Relaxed);
+        let wanted = Arc::clone(&inner.wanted);
         // A new period is drawn at once from what the window holds, never the last period's events under its title:
         // a step inside the days last read shows its events, one outside them its empty days, and the read fills
         // them in place; a read of days the window does not hold shows a spinner when it takes more than a moment.
@@ -1278,9 +1283,13 @@ impl CalendarWindow {
                     .into_iter()
                     .filter(|(_, visible)| !visible.is_empty())
                     .map(|(calendars, visible)| {
-                        let (from, to) = (from.clone(), to.clone());
+                        let (from, to, visible_read) = (from.clone(), to.clone(), visible.clone());
                         let open = Arc::clone(&calendars.open);
-                        (calendars, visible.clone(), tokio::spawn(async move { open.period_read(&visible, &from, &to).await }))
+                        let wanted = Arc::clone(&wanted);
+                        let still: Arc<dyn Fn() -> bool + Send + Sync> =
+                            Arc::new(move || wanted.load(std::sync::atomic::Ordering::Relaxed) == generation);
+                        let read = cera_core::calendar::while_wanted(still, async move { open.period_read(&visible_read, &from, &to).await });
+                        (calendars, visible, tokio::spawn(read))
                     })
                     .collect();
                 // Whether some calendar showed only what the store holds, and whether for being offline.

@@ -762,10 +762,11 @@ dragging mail in.
   poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
   the events in it, never painting another place first; a step draws the new period at once from the events the window
   holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the
-  title when the read takes more than a moment. **Ready before it opens:** ten seconds after Cera starts, with the
-  Calendar window not yet open, the weeks around today are filled in the background (the shown calendars' mini month
-  and the invitations' half year, nothing more), so the window opens on its events; it asks Proton what the window's
-  own first look would, only earlier, and the window then asks nothing. **One read per change:** a change rings the
+  title when the read takes more than a moment; a quick run of steps asks Proton only for the periods the person stops
+  on. **Ready before it opens:** ten seconds after Cera starts, with the Calendar window not yet open, the weeks
+  around today are filled in the background (the shown calendars' mini month and the invitations' half year, nothing
+  more), so the window opens on its events; it asks Proton what the window's own first look would, only earlier, and
+  the window then asks nothing. **One read per change:** a change rings the
   store two or three times (written before Proton answers, then with its answer), and the window reads once the rings
   have been quiet for 400 ms, at most 1.5 s after the first, so a change is read once; the Invitations row reads again on a ring at most
   every 10 seconds (an answer reads it at once). A dragged or nudged event's ghost stays where it was put until the

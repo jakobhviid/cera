@@ -357,6 +357,23 @@ fn list_of(answer: serde_json::Value) -> Result<Vec<CalendarInfo>, MailError> {
     Ok(listed.into_iter().map(|(info, _)| info).collect())
 }
 
+tokio::task_local! {
+    /// Whether the read under way is still wanted ([`while_wanted`]).
+    static WANTED: Arc<dyn Fn() -> bool + Send + Sync>;
+}
+
+/// Runs `read` (a period's read, as a window makes it) asking `wanted` before each range it would fetch from Proton:
+/// once the window has moved past it, nothing more is fetched and the read gives what the store holds, which the
+/// window drops. Ten quick steps through cold months then ask only for the weeks the person stops on.
+pub async fn while_wanted<T>(wanted: Arc<dyn Fn() -> bool + Send + Sync>, read: impl std::future::Future<Output = T>) -> T {
+    WANTED.scope(wanted, read).await
+}
+
+/// Whether the read under way is wanted: always, outside [`while_wanted`].
+fn wanted() -> bool {
+    WANTED.try_with(|wanted| wanted()).unwrap_or(true)
+}
+
 /// Whether Proton says the calendar asked about is not there (`NOT_FOUND_ERROR` 2501, `INVALID_ID_ERROR` 2061, or a
 /// 404): deleted, or the person left it.
 fn gone(error: &MailError) -> bool {
@@ -688,7 +705,8 @@ impl OpenAccount {
         let mut tether = self.context().user_stash().connection();
         // Only the parts not kept are asked for: a range reaching a little past a kept one (a window's "now") asks
         // for that little, never the whole again (ARCHITECTURE.md, "Using the SDK").
-        let missing = if fetch { store::missing(&mut tether, calendar_id, start, end).await? } else { Vec::new() };
+        // A read no window wants any more (a step past it) fetches nothing more, and gives what is kept.
+        let missing = if fetch && wanted() { store::missing(&mut tether, calendar_id, start, end).await? } else { Vec::new() };
         if !missing.is_empty() && store::since(&mut tether, calendar_id).await?.is_none() {
             // The change log is followed from before the fetch, so nothing between the two is missed.
             let latest = self.calendar_latest(calendar_id).await?;
@@ -699,6 +717,9 @@ impl OpenAccount {
             let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|moment| moment.to_zoned(zone.clone())).map_err(sdk);
             let (mut part_from, gap_to) = (at(gap_start)?, at(gap_end)?);
             while part_from.timestamp() < gap_to.timestamp() {
+                if !wanted() {
+                    break;
+                }
                 let part_to = part_from.checked_add(LONGEST_FETCH).map_err(sdk)?;
                 let part_to = if part_to.timestamp() < gap_to.timestamp() { part_to } else { gap_to.clone() };
                 let fetched = self.events_between(calendar_id, &part_from, &part_to).await?;
