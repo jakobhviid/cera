@@ -1639,7 +1639,7 @@ impl Composer {
         title.add_css_class("heading");
         content.append(&title);
         let about = gtk::Label::builder()
-            .label("Recipients outside Proton get a link and open the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and those whose key Proton has, get it as usual.")
+            .label("Recipients outside Proton get a link and open the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users get it as usual.")
             .wrap(true)
             .xalign(0.0)
             .max_width_chars(44)

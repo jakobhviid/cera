@@ -869,11 +869,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
-- **A password and an outside recipient whose lock has words** (PGP-signed but not encrypted, or zero-access
-  encryption off): `recipients::with_password` makes only a plain token without words "Password protected". Such a
-  recipient has no encryption key either, so Proton most likely sends them the password-protected copy too, and the
-  token should say so (keeping its words to give back when the password goes). Check in WebClients and the SDK's send
-  path, then fix with a test (found 2026-12-27 by the recipient tests).
 - Proton's rate limits for the event loop with several accounts.
 - Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: only `CERA_WEBKIT_GPU=on`
   needs checking on other GPUs now, including NVIDIA's proprietary driver, a laptop with two GPUs or a remote

@@ -107,12 +107,15 @@ cera = "shared/cera-core/src/recipients.rs"
 source = "sdk"
 how = "follows"
 # A draft's recipients as Proton's apps hold them: the checked list and its states, the composer's lock, the draft's
-# updates, and the suggestions for a composer; Cera reads the states as its own (`protection`).
+# updates, and the suggestions for a composer; Cera reads the states as its own (`protection`). The send preferences
+# and the packages are who gets the password copy (`with_password`).
 paths = [
     "project/mail/rust/mail/mail-common/src/draft/recipients.rs",
     "project/mail/rust/mail/mail-common/src/draft.rs",
     "project/mail/rust/mail/mail-uniffi/src/mail/draft/recipients.rs",
     "project/mail/rust/crypto/crypto-inbox/src/lock_icon.rs",
+    "project/mail/rust/crypto/crypto-inbox/src/keys/encryption.rs",
+    "project/mail/rust/shared/mail-package-builder/src/packages.rs",
     "project/mail/rust/contacts/contacts-common/src/contact_list.rs",
 ]
 

@@ -70,8 +70,9 @@ pub enum Protection {
     /// Not end to end: as plain mail, signed only, or zero-access where a Proton recipient has turned end to end
     /// off. No lock; Proton's words, where it has some, in the tooltip.
     Plain { words: Option<String> },
-    /// Outside Proton with no key of theirs, while the draft has a password: they get a link to Proton's page and
-    /// open the message there with the password. A lock.
+    /// While the draft has a password, a recipient that is not a Proton address with its keys (outside Proton with no
+    /// key, signed only, or with a PGP key of their own; or a Proton address with end-to-end encryption off): they get
+    /// a link to Proton's page and open the message there with the password. A lock.
     PasswordProtected,
     /// A problem with the recipient's keys, saying what: a warning.
     Problem(String),
@@ -351,11 +352,23 @@ pub fn protection(state: ValidationState, lock: PrivacyLockState, known: Option<
 }
 
 /// A token's protection as the draft's password makes it. The SDK works a lock out once, when the address is put on
-/// the draft (a password then gives `SendE2EEo`), and never again as the password is set or taken off, so the plain
-/// tokens of outside recipients become password protected here, and back.
-pub fn with_password(protection: Protection, password: bool) -> Protection {
+/// the draft, and never again as the password is set or taken off, so the tokens are made over here, from the lock
+/// the SDK kept (which is why a token's own words come back when the password goes: they were never lost).
+///
+/// With a password, every recipient but a Proton address with its keys gets the password-protected copy, whatever
+/// their lock says: the SDK's `SendPreferences::from_preferences` (`crypto-inbox/src/keys/encryption.rs`, 212 to 253)
+/// takes `EncryptedOutside` first for any recipient that is not an internal contact with encryption on, so an
+/// outside address that is signed only, one with a PGP key of its own, and a Proton address whose end-to-end
+/// encryption is off (a forward) all get it, and `build_packages` (`mail-package-builder/src/packages.rs`, 82 to 84
+/// and 358) builds it for each. Proton's web composer does the same for every outside address
+/// (`sendSubPackages.ts`, 136 to 152, after `getPGPScheme` in `sendPreferences.ts`, 13 to 27, whose `isEO` branch
+/// runs only for a non-internal address, so a Proton address with end-to-end encryption off is the one place the
+/// web composer sends `SEND_PM` and the SDK the password copy). `outside` is whether the address is known not to be
+/// Proton's: a key of its own is then no reason to keep the token as it is, while an unchecked address keeps it.
+pub fn with_password(protection: Protection, password: bool, outside: bool) -> Protection {
     match (protection, password) {
-        (Protection::Plain { words: None }, true) => Protection::PasswordProtected,
+        (Protection::Plain { .. }, true) => Protection::PasswordProtected,
+        (Protection::EndToEnd { .. }, true) if outside => Protection::PasswordProtected,
         (Protection::PasswordProtected, false) => Protection::Plain { words: None },
         (protection, _) => protection,
     }
@@ -538,7 +551,11 @@ pub(crate) fn tokens(list: &RecipientList, memory: &Memory) -> Vec<Token> {
         let email = single.email.as_clear_text_str().to_owned();
         Person {
             name: single.display_name.as_ref().map(|name| name.as_clear_text_str().to_owned()).unwrap_or_default(),
-            protection: with_password(protection(single.state, single.privacy_lock, memory.known.get(&key(&email))), memory.password),
+            protection: with_password(
+                protection(single.state, single.privacy_lock, memory.known.get(&key(&email))),
+                memory.password,
+                matches!(single.state, ValidationState::Valid { proton: false, .. }),
+            ),
             email,
         }
     };
@@ -752,21 +769,77 @@ mod tests {
 
     const VALID: ValidationState = ValidationState::Valid { official: true, proton: true };
 
-    /// An outside recipient with no key is password protected while the draft has a password, and plain again when
-    /// it is taken off, whichever the SDK's lock was worked out under; end to end and signed stay as they are.
+    /// With a password every recipient but a Proton address with its keys is password protected: an outside
+    /// address with no key, one that is signed only, one with a PGP key of its own, and a Proton address whose
+    /// end-to-end encryption is off (SDK `SendPreferences::from_preferences`, which takes the password copy first).
+    /// Taken off again, the token goes back to what it was.
     #[test]
-    fn a_password_protects_only_the_plain_outside_recipients() {
+    fn a_password_protects_every_recipient_but_a_proton_address_with_keys() {
         let outside = ValidationState::Valid { official: false, proton: false };
         let plain = protection(outside, PrivacyLockState::Calculated(None), None);
-        assert_eq!(with_password(plain.clone(), true), Protection::PasswordProtected);
-        assert_eq!(with_password(plain.clone(), false), plain);
+        assert_eq!(with_password(plain.clone(), true, true), Protection::PasswordProtected);
+        assert_eq!(with_password(plain.clone(), false, true), plain);
         let under_password = protection(outside, lock(LockIcon::ClosedLock, LockTooltip::SendE2EEo), None);
         assert_eq!(under_password, Protection::PasswordProtected);
-        assert_eq!(with_password(under_password, false), Protection::Plain { words: None });
-        let e2e = protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendE2E), None);
-        assert_eq!(with_password(e2e.clone(), true), e2e);
+        assert_eq!(with_password(under_password, false, true), Protection::Plain { words: None });
+        // Signed only: the password copy goes, and the words come back with the password gone.
         let signed = protection(outside, lock(LockIcon::OpenLockWithPen, LockTooltip::SendSignOnly), None);
-        assert_eq!(with_password(signed.clone(), true), signed);
+        assert!(matches!(signed, Protection::Plain { words: Some(_) }));
+        assert_eq!(with_password(signed.clone(), true, true), Protection::PasswordProtected);
+        assert_eq!(with_password(signed.clone(), false, true), signed);
+        // A Proton address that turned end-to-end encryption off (a forward): the SDK's lock never says
+        // password, but the package is the password copy.
+        let forward = protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendZeroAccessEncryptionDisabled), None);
+        assert!(matches!(forward, Protection::Plain { words: Some(_) }));
+        assert_eq!(with_password(forward.clone(), true, false), Protection::PasswordProtected);
+        assert_eq!(with_password(forward.clone(), false, false), forward);
+        // A Proton address with its keys keeps its lock; an outside address with a PGP key of its own does not.
+        let e2e = protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendE2E), None);
+        assert_eq!(with_password(e2e.clone(), true, false), e2e);
+        let pgp = protection(outside, lock(LockIcon::ClosedLock, LockTooltip::SendE2EExternal), None);
+        assert!(matches!(pgp, Protection::EndToEnd { .. }));
+        assert_eq!(with_password(pgp.clone(), true, true), Protection::PasswordProtected);
+        assert_eq!(with_password(pgp.clone(), true, false), pgp, "not known to be outside: kept");
+        assert_eq!(with_password(pgp.clone(), false, true), pgp);
+    }
+
+    /// The tokens, made from the SDK's kept locks: a signed-only outside recipient says "Password protected" while
+    /// the draft has a password and has its own words back when it goes. Found through the same path the composer
+    /// reads (`tokens`), with the state the SDK had for the address.
+    #[test]
+    fn a_signed_recipient_is_password_protected_and_gets_its_words_back() {
+        let outside = ValidationState::Valid { official: false, proton: false };
+        let recipient = |email: &str, state, privacy_lock| SingleRecipient {
+            display_name: None,
+            email: email.into(),
+            state,
+            privacy_lock,
+        };
+        let list = RecipientList::with(vec![
+            Recipient::Single(recipient("signed@example.org", outside, lock(LockIcon::OpenLockWithPen, LockTooltip::SendSignOnly))),
+            Recipient::Single(recipient("forward@proton.me", VALID, lock(LockIcon::ClosedLock, LockTooltip::SendZeroAccessEncryptionDisabled))),
+            Recipient::Single(recipient("anna@proton.me", VALID, lock(LockIcon::ClosedLock, LockTooltip::SendE2E))),
+        ]);
+        let protections = |password: bool| {
+            let memory = Memory { password, ..Memory::default() };
+            tokens(&list, &memory)
+                .into_iter()
+                .map(|token| match token {
+                    Token::Person(person) => person.protection,
+                    Token::Group { .. } => unreachable!("no group"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = protections(false);
+        assert!(matches!(&before[0], Protection::Plain { words: Some(_) }));
+        assert!(matches!(&before[1], Protection::Plain { words: Some(_) }));
+        assert!(matches!(&before[2], Protection::EndToEnd { .. }));
+        let with = protections(true);
+        assert_eq!(with[0], Protection::PasswordProtected);
+        assert_eq!(with[1], Protection::PasswordProtected);
+        assert_eq!(with[2], before[2], "a Proton address with its keys is not password protected");
+        assert!(with[0].words().starts_with("Password protected"));
+        assert_eq!(protections(false), before, "the words are back once the password is gone");
     }
 
     #[test]
@@ -945,8 +1018,12 @@ mod tests {
                 Protection::EndToEnd { verified: true, words: "End-to-end encrypted".into() },
             ),
             (Protection::Plain { words: None }, Protection::PasswordProtected, Protection::Plain { words: None }),
-            // A plain token with words (PGP-signed, or zero-access encryption off) is left out: whether a password
-            // reaches such a recipient is to check (ROADMAP.md, "To check").
+            // A plain token with words (PGP-signed, or zero-access encryption off) gets the password copy too.
+            (
+                Protection::Plain { words: Some("PGP-signed".into()) },
+                Protection::PasswordProtected,
+                Protection::Plain { words: Some("PGP-signed".into()) },
+            ),
             (Protection::PasswordProtected, Protection::PasswordProtected, Protection::Plain { words: None }),
             (
                 Protection::Problem("bad key".into()),
@@ -960,8 +1037,8 @@ mod tests {
             ),
         ];
         for (protection, on, off) in cases {
-            assert_eq!(with_password(protection.clone(), true), on, "password on: {protection:?}");
-            assert_eq!(with_password(protection.clone(), false), off, "password off: {protection:?}");
+            assert_eq!(with_password(protection.clone(), true, false), on, "password on: {protection:?}");
+            assert_eq!(with_password(protection.clone(), false, false), off, "password off: {protection:?}");
         }
     }
 }

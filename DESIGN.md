@@ -573,13 +573,15 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   is on the composer (`docs/design/drag-and-drop.md`, rule 5). Left: Alt to ask Inline or Attach, a chip dragged out.
 - **Password, built on GNOME (2026-12-27):** the lock in the bottom bar (or Password… in the "…" menu when narrow)
   opens a popover, "Password Protection": what outside recipients get ("Recipients outside Proton get a link and open
-  the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and
-  those whose key Proton has, get it as usual."), Password and Repeat (hidden as typed, each with its eye), Hint
+  the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users get
+  it as usual."), Password and Repeat (hidden as typed, each with its eye), Hint
   (optional), a line saying what Set would do or why it cannot yet ("At least 8 characters", "The two passwords
   differ"), Set (Return in Repeat too) and, when there is a password, Remove. Set, the button shows the accent colour
   and "Password"; the line above the body says "Password protected: recipients outside Proton open it on Proton's page
   with the password (hint: “…”), for 28 days." with Change (the popover again, the password typed afresh, the hint
-  kept) and Remove; the tokens of outside recipients without a key take the lock, their tooltip "Password protected:
+  kept) and Remove; the tokens of every recipient the password reaches take the lock (an outside address with no key, one signed only, one
+  with a PGP key of its own, and a Proton address that has turned end-to-end encryption off; a Proton address with its
+  keys keeps its own), their tooltip "Password protected:
   opened with the password on Proton's page". The password stays with the draft (in Cera's store, never at Proton,
   which keeps none for a draft) and is there when it opens again; the password itself is never shown again, only that
   there is one and its hint. The 28 days are Proton's for the message's page; Cera sets no expiration of its own with
