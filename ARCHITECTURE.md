@@ -948,12 +948,20 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   log is never asked again; each list fetched forgets what the store holds of a calendar it no longer names. The
   GNOME window lists them again on that ring and when it comes back into use five minutes or more after its last
   listing, as reopening it would, so a calendar made elsewhere shows: no timer asks Proton. Flatpak impact: none.
-- **Filled at start-up** (`OpenAccount::warm_calendar`): a cache, not an offline mirror. Ten seconds after the
-  accounts open, with no Calendar window open and nothing stopped by the request guard, GNOME fills the store's weeks
+- **Filled at start-up** (`OpenAccount::warm_calendar`, then `fill_calendar_range`): a cache, not an offline mirror.
+  Ten seconds after the accounts open, with nothing stopped by the request guard, GNOME fills the store's weeks
   around today (each shown calendar's mini month) and the invitations' half year, asking only for the days the store
-  lacks; the change log keeps them fresh after, the account noting each log's last ask so no follower asks it again
-  and no range is read twice. It asks no more than the person's own first look would, only earlier, and the window
-  then asks nothing (`tests/core/guard.rs`); Flatpak impact: none.
+  lacks. Then, still in the background, it widens each shown calendar to three months back and twelve ahead
+  (docs/design/caching.md, step 3), so Calendar search and Go To's events reach it: one account, one calendar and one
+  62-day part at a time (four requests, one a kind), the days ahead of today first, the parts the store lacks only
+  (re-read under the calendar's lock for each part, so a part a window read meanwhile is not asked again), 8 seconds
+  after each part, which is 30 requests a minute. It stops, keeping what was written, when the account is known
+  offline, when the request guard has stopped anything, on a metered connection (`GNetworkMonitor`), and at the first
+  failure; the next start goes on from there. The change log keeps all of it fresh, the account noting each log's last
+  ask so no follower asks it again and no range is read twice. A calendar's fill is at most 32 requests, then none
+  again. It asks no more than the person's own first look and its wider reading would, only earlier, and the window
+  then asks nothing (`tests/core/guard.rs`); Flatpak impact: none (the metered state is GIO's, read through the
+  network portal in a sandbox).
 - **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
   bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
   forgotten when an event does not open with them; an event once decrypted is kept while Proton's form of it is the

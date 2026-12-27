@@ -42,6 +42,7 @@ pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};
+pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
 pub use user_settings::{CalendarSetting, CalendarSettings, default_calendar};

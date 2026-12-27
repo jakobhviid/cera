@@ -98,6 +98,11 @@ const WINDOW_FIRST_READ: Budget = Budget { first: 12, again: 0 };
 /// for the mini month's six weeks) and the invitations' half year. Never more than the person's own first look, which
 /// it makes early: the window opened after it, its follower and a second fill ask Proton nothing.
 const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
+/// The wider fill after the warm-up (docs/design/caching.md, step 3), two calendars: three months back and twelve
+/// ahead, four kinds of event per 62-day part the store lacks (the mini month's weeks and the invitations' half year are
+/// kept already), 32 a calendar at most. Filled again, after a window has read the weeks, and on a later start, it asks
+/// Proton nothing.
+const CALENDAR_FILLED: Budget = Budget { first: 64, again: 0 };
 /// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
 /// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
 /// after it, Proton is asked nothing.
@@ -1122,6 +1127,56 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
     // The list, the settings and the two logs: what the window's own first look asks on a later start, its follower
     // asking each log as it opens.
     assert_eq!(later, 2 + polls, "a later start's warm-up asked Proton {later} times");
+}
+
+/// The wider fill asks only the parts the store lacks of three months back and twelve ahead, one calendar and part
+/// at a time, none twice: filled again, and on a later start, it asks nothing, and a Year read after it asks nothing.
+/// Held back (offline, the guard's stop, a metered connection) it asks nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wider_calendar_fill_asks_only_what_the_range_lacks() {
+    use cera_core::calendar::shown::Shown;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    let shown = Shown::default();
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    settled_count(&fake).await;
+    let none = Duration::ZERO;
+    // Held back: nothing is asked, whatever is lacking.
+    let before = settled_count(&fake).await;
+    let held = account.fill_calendar_range(&shown, false, &zone, none, &|| true).await.expect("held back");
+    assert_eq!((held, settled_count(&fake).await - before), (0, 0), "a fill held back asked Proton");
+    // The first fill.
+    let before = settled_count(&fake).await;
+    let parts = account.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("filled");
+    let first = settled_count(&fake).await - before;
+    assert_eq!(first, parts * 4, "four kinds a part, nothing else");
+    // Again, and a Year of the range read after it.
+    let before = settled_count(&fake).await;
+    let again_parts = account.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("filled again");
+    let calendars = account.calendars().await.expect("the list");
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).start_of_day().expect("today");
+    let (back, ahead) = (today.checked_sub(3.months()).expect("back"), today.checked_add(12.months()).expect("ahead"));
+    account.period(&calendars, &back, &ahead).await.expect("the whole range");
+    let again = settled_count(&fake).await - before;
+    assert_eq!(again_parts, 0, "a second fill asked for {again_parts} parts");
+    within("the calendar's wider fill", &CALENDAR_FILLED, first, again);
+    // No range twice: each part's start is asked once per kind and calendar.
+    let asked = fake.requests("GET", "/calendar/v1/cal1/events").await;
+    let starts: Vec<String> = asked.iter().filter_map(|request| request.url.query_pairs().find(|(key, _)| key == "Start").map(|(_, v)| v.into_owned())).collect();
+    let mut once = starts.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(starts.len(), once.len() * 4, "a part asked twice: {starts:?}");
+    // A later start: nothing in memory; the range is kept, so the fill asks nothing, and the warm-up the logs only.
+    let again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    let before = settled_count(&fake).await;
+    again.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
+    let parts = again.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("filled on a later start");
+    let later = settled_count(&fake).await - before;
+    assert_eq!(parts, 0, "a later start's fill asked for {parts} parts");
+    assert_eq!(later, 2 + 2, "a later start asked {later}: the list, the settings and each calendar's log");
 }
 
 #[tokio::test(flavor = "multi_thread")]

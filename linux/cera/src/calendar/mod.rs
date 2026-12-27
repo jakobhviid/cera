@@ -1832,20 +1832,38 @@ pub const WARM_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Fills the store's weeks around today and the invitations' half year for each open account, one after another, in
 /// the background (`OpenAccount::warm_calendar`; ARCHITECTURE.md, "Filled at start-up"), so the Calendar window opens
-/// on its events. Not while the request guard has stopped anything, and the rest left at the first failure (offline).
+/// on its events, then widens each account's shown calendars to three months back and twelve ahead, paced
+/// (`OpenAccount::fill_calendar_range`; docs/design/caching.md, step 3). Not while the request guard has stopped
+/// anything, the wider fill not on a metered connection, and the rest left at the first failure (offline).
 pub fn warm(model: &Model) {
     if !model.core.guard().stops_made().is_empty() {
         return;
     }
+    let guard = model.core.guard().clone();
     let accounts = model.open_accounts();
     let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
     let (everywhere, week_start, zone) = (everywhere(), locale_week_start(), zone());
     tasks::runtime().spawn(async move {
-        for (_, open) in accounts {
+        for (_, open) in &accounts {
             match open.warm_calendar(&shown, everywhere, week_start, &zone).await {
                 Ok(read) => tracing::info!(read, "the calendar's first look made ahead of its window"),
                 Err(error) => {
                     tracing::info!(%error, "the calendar's first look could not be made ahead of its window");
+                    return;
+                }
+            }
+        }
+        // The first look of every account is made first; the wider fill follows, a part at a time. The metered state
+        // is read from GIO on the main thread's own monitor, which is thread-safe to ask.
+        let held_back = move || !guard.stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered();
+        for (_, open) in &accounts {
+            if held_back() {
+                return;
+            }
+            match open.fill_calendar_range(&shown, everywhere, &zone, cera_core::calendar::FILL_PART_GAP, &held_back).await {
+                Ok(parts) => tracing::info!(parts, "the calendar's weeks around today widened"),
+                Err(error) => {
+                    tracing::info!(%error, "the calendar's weeks could not be widened");
                     return;
                 }
             }

@@ -94,10 +94,7 @@ The maintainer's direction of 2026-12-27, decided in `docs/design/caching.md`. B
 kept on this computer (ARCHITECTURE.md, "Contacts"); checked on the fake Proton and the export's answer against lab
 account A, not yet on the VM (both lab accounts held every card already, so the fill there asked nothing). Step 2,
 attachments kept encrypted across runs (patch 0017; ARCHITECTURE.md, "Signing in"): a restart asks nothing for a
-picture seen before. Left, in this order, each with its request-budget test in `tests/core/guard.rs`:
-3. **The calendar's year around today:** the warm fill widened to three months back and twelve ahead for the shown
-   calendars, paced, the days the store lacks only (32 requests a calendar at most, none again), so Calendar search
-   and Go To's events reach it. Waits for the maintainer's word (below, "To decide").
+picture seen before. Step 3, the calendar's year (three months back, twelve ahead, paced; ARCHITECTURE.md, "Calendar"): built; on the VM a fill of six missing parts a calendar (24 requests) ran at 24 a minute and stopped by itself, and a start with the range kept asked nothing. Left, in this order, each with its request-budget test in `tests/core/guard.rs`:
 4. **The refresh indicator:** a spinner in the pane's header, "Updating…", when what is shown is being asked afresh
    and the answer takes more than a second; never for a background fill.
 5. **Content search, turned on by the person** per account in Preferences, Privacy and Security: the SDK's
@@ -1097,8 +1094,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   (`contacts/v4/contacts/export`, fifty cards a request), which the web app calls only when the person exports:
   fifty times fewer requests than opening each card, so chosen over one request per contact (built; to confirm).
   (2) Step 3 widens the calendar's start-up fill from the mini month's six weeks to fifteen months (32 requests a
-  calendar at most, once): "the weeks around today" read widely; recommended, as a smaller step than "Searching every
-  week of the calendar" below. (3) Content search fetches the whole mailbox once, only for an account whose person
+  calendar at most, once): "the weeks around today" read widely (built, as a smaller step than "Searching every
+  week of the calendar" below; to confirm). (3) Content search fetches the whole mailbox once, only for an account whose person
   turns it on, as Proton's web app does; recommended, at 30 requests a minute.
 
 - **Searching every week of the calendar.** Calendar search reads the weeks already looked at, because Proton cannot
