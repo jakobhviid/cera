@@ -13,9 +13,8 @@ export XDG_RUNTIME_DIR=/run/user/$uid
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus  # the linger user bus
 export WAYLAND_DISPLAY=wayland-0                                 # created by gnome-shell
 export XDG_SESSION_TYPE=wayland
-# Nothing here turns WebKit's GPU path off: the VM's virtio-gpu has no 3D, as some real machines lack a working one,
-# and Cera must find that itself (ARCHITECTURE.md, "Linux"). To try one way or the other, put the variable before the
-# command: `in-session -d env CERA_WEBKIT_GPU=off /opt/cera/cera`.
+# The VM's virtio-gpu has no 3D, so the CPU is the default here. CERA_WEBKIT_GPU=off is the same as unset; to
+# force the GPU for a check: `in-session -d env CERA_WEBKIT_GPU=on /opt/cera/cera`.
 export HOME=/home/$user
 cd "$HOME"
 

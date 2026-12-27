@@ -716,7 +716,6 @@ name = "cera-linux"
 version = "0.0.0"
 dependencies = [
  "cera-core",
- "libc",
  "oo7",
  "tokio",
 ]

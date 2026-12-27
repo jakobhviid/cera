@@ -51,9 +51,9 @@ web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The 
   the app; `up.sh` only for a clean check. Between rounds the VM is stopped (`../erebus/bin/incus stop --project lab
   ind-cera-gnome-1`) and started again with `incus start` and `session.sh`, which keep its disk and its sign-ins.
 - **The VM's GPU has no 3D** (virtio-gpu without virgl): WebKit's GPU path paints message bodies blank there, as on
-  some real machines, and nothing in the lab turns it off. Cera's probe finds it (`kms_swrast`) and draws bodies on
-  the CPU; the log says so ("message bodies are drawn on the CPU"). To see the failure, run the app with the GPU forced
-  on: `run-in-session.sh -d env CERA_WEBKIT_GPU=on /opt/cera/cera` (`env` puts any variable before a command).
+  some real machines. Cera draws bodies on the CPU by default; the log says so ("message bodies are drawn on the
+  CPU"). CERA_WEBKIT_GPU=off is the same as unset. To force the GPU for a check, run the app with
+  `run-in-session.sh -d env CERA_WEBKIT_GPU=on /opt/cera/cera` (`env` puts any variable before a command).
 - **The first synthetic click can be dropped:** look before assuming it landed, and click again.
 - **The keyring is unlocked by hand** in session.sh (no login unlocks it); its password is the VM's own throwaway.
 - **`input.sh` runs as root in the VM** and reaches the session itself: use `lab/gnome-vm/input.sh`, not

@@ -32,10 +32,5 @@ fn main() -> glib::ExitCode {
         println!("Cera {}", cera_core::product::version_line());
         return glib::ExitCode::SUCCESS;
     }
-    // The GPU probe's child (`cera_linux::webkit_gpu`): asks the GPU and says what answered, nothing else.
-    if std::env::args().nth(1).as_deref() == Some(cera_linux::webkit_gpu::PROBE_ARG) {
-        cera_linux::webkit_gpu::probe_main();
-        return glib::ExitCode::SUCCESS;
-    }
     application::run()
 }

@@ -7,9 +7,8 @@
 # notification, and exits with 1. Otherwise it becomes the window, with the arguments as given. Adapted from Vox
 # Nubis's (THIRD-PARTY-NOTICES.md).
 #
-# Nothing else is set here: the window itself finds where WebKit's GPU path would paint message bodies blank (NVIDIA's
-# driver, a virtual machine, Mesa's software driver) and draws them on the CPU there. To choose: CERA_WEBKIT_GPU=off
-# cera (the CPU always) or CERA_WEBKIT_GPU=on cera (the GPU always); ARCHITECTURE.md, "Linux".
+# Message bodies are drawn on the CPU always. To try the GPU, use CERA_WEBKIT_GPU=on cera; a web process crash
+# falls back to the CPU for the rest of the run. ARCHITECTURE.md, "Linux".
 
 # Where the requirements are, for someone on an older system.
 address=https://github.com/jakobhviid/cera#install

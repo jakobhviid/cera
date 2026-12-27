@@ -9,6 +9,5 @@ publish.workspace = true
 
 [dependencies]
 cera-core = { workspace = true }
-libc = { workspace = true }
 oo7 = { workspace = true }
 tokio = { workspace = true }

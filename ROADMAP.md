@@ -866,10 +866,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 ## To check
 
 - Proton's rate limits for the event loop with several accounts.
-- Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: the probe was seen on the lab
-  VM (`kms_swrast`, bodies on the CPU, painted; blank with `CERA_WEBKIT_GPU=on`) and on an Intel GPU (`iris`, kept
-  on), not yet on NVIDIA's proprietary driver, a laptop with two GPUs (whether the boot GPU is the one WebKit takes)
-  or a remote desktop session; and the GPU path's own speed beside the CPU's, which needs a desktop with a GPU.
+- Message bodies and the GPU (ARCHITECTURE.md, "Linux") on the setups the lab lacks: only `CERA_WEBKIT_GPU=on`
+  needs checking on other GPUs now, including NVIDIA's proprietary driver, a laptop with two GPUs or a remote
+  desktop session.
 - Whether WebKitGTK 6 can refuse every network load for a message body while serving Cera's own scheme.
 - The alarms endpoint (`calendar/v1/{id}/alarms`) with a lab account: its fields recorded (2026-12-26,
   `tests/contract/calendar-alarms.json`: `Occurrence`, `EventOccurrence`, `Trigger`, `Action`), and the alarm changes
