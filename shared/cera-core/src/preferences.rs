@@ -229,7 +229,7 @@ impl Default for Preferences {
             newest_first: true,
             after_move: AfterMove::default(),
             mark_read: MarkRead::default(),
-            dark_backgrounds: true,
+            dark_backgrounds: false,
             default_reply: DefaultReply::default(),
             reply_in_window: false,
             ask_links: AskLinks::default(),
@@ -318,7 +318,7 @@ mod tests {
         assert!(defaults.newest_first, "newest at the top (maintainer, 2026-12-26)");
         assert_eq!(defaults.after_move, AfterMove::Next);
         assert_eq!(defaults.mark_read, MarkRead::AtOnce);
-        assert!(defaults.dark_backgrounds);
+        assert!(!defaults.dark_backgrounds, "message bodies light in the dark style until asked (maintainer, 2026-12-27)");
         assert_eq!(defaults.default_reply, DefaultReply::Reply);
         assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);

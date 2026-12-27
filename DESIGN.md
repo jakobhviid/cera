@@ -437,7 +437,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   pixels) in a pane of 550 keeps fitting up to about 180%; past that the text size wins, the body never shrinking below
   half the chosen size, and it scrolls sideways. The row in the menu is made again each time the menu opens, since a
   popover menu loses a custom child when its model is refilled.
-- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages").
+- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off** at first: in
+  the dark style a message's body stays light until the person turns it on (maintainer, 2026-12-27: dark bodies
+  always on is bad for someone who lives in dark mode). A per-message light and dark switch is planned (ROADMAP.md,
+  package 1A).
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
