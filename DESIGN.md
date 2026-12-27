@@ -1079,6 +1079,16 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   is open, the line above the form says so, Save is off, what was typed stays, and Save is never made into another
   account (a new contact's choice can be moved to an account still open). When the last account is signed out the
   window clears: the list, the card, the selection, Ctrl+Z's changes and the watchers go, and "No Accounts" shows once.
+- **A change in the store changes only what changed (GNOME, 2026-12-27).** When the store rings (a poll that brings a
+  contact, Cera's own change) the list keeps every row that is drawn the same: no picture goes back to initials and
+  forward, the scroll stays, and the keyboard focus and the selection stay on the contact, wherever it moves in the
+  list. Only a contact added, removed or changed is touched. The sidebar is built again only when an account or a group
+  changes (a group's count of members changes where it stands), so hover and focus in it stay. The card shown is read
+  from the store again and drawn again only where it differs, field by field: it stays scrolled, a button keeps the
+  focus, an open Add to Group popover stays open and a selection in the notes stays, and nothing is asked of Proton
+  (a card whose first fetch failed is not fetched again by a ring; it is fetched when the person opens the contact). A
+  card the store holds opens in one paint, the name and addresses drawn first only if the store takes more than a
+  blink or has no card to give; after Save the card shows the values saved as the form closes.
 
 ## Moving between the windows
 

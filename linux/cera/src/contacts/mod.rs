@@ -32,6 +32,22 @@ fn card_for<'a>(read: Option<&'a (String, ContactCard)>, key: &str) -> Option<&'
     read.filter(|(kept, _)| kept == key).map(|(_, card)| card)
 }
 
+/// The groups of the contact's account, which of them its addresses are in, and whether the plan has groups: all
+/// from the store.
+async fn groups_view(open: &OpenAccount, id: u64) -> card::GroupsView {
+    let all = open.contact_groups().await.unwrap_or_default();
+    let paid = open.can_edit_contact_groups().await.unwrap_or(false);
+    let mut joined: Vec<String> = Vec::new();
+    for address in open.contact_addresses(id).await.unwrap_or_default() {
+        for group in address.groups {
+            if all.iter().any(|candidate| candidate.id == group) && !joined.contains(&group) {
+                joined.push(group);
+            }
+        }
+    }
+    card::GroupsView { paid, all, joined }
+}
+
 /// What a contact's row in the list holds: the contact, how the list calls it, and where it sits.
 #[derive(Clone)]
 struct Item {
@@ -42,6 +58,40 @@ struct Item {
     /// Its place in the list, and its heading's place among the headings.
     index: u32,
     section: u32,
+}
+
+impl Item {
+    /// Whether the row would be drawn the same: what the list shows of it, not where it sits.
+    fn same_row(&self, other: &Item) -> bool {
+        self.entry == other.entry && self.title == other.title && self.subtitle == other.subtitle && self.heading == other.heading
+    }
+}
+
+/// The part of `old` that `new` replaces: where it starts, how many items go and how many come, by what the two
+/// share at their ends. A list that changes by a contact or two splices that and nothing else, so the rows between
+/// keep their objects, their pictures and the view's place.
+fn changed_span<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize, usize) {
+    let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    (start, old.len() - start - end, new.len() - start - end)
+}
+
+/// One line of the groups sidebar, without what changes while the line stays (a group's count of members).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SideLine {
+    All,
+    Heading(String),
+    Note(&'static str),
+    Group { key: String, name: String, color: String },
+}
+
+/// What the sidebar was built from, and the parts of it that change in place.
+#[derive(Default)]
+struct Sidebar {
+    lines: Vec<SideLine>,
+    /// Each group's count label and row, by the row's name.
+    counts: HashMap<String, gtk::Label>,
+    rows: HashMap<String, gtk::ListBoxRow>,
 }
 
 /// What the list shows: every contact, or one group's.
@@ -93,6 +143,11 @@ pub struct Inner {
     search: gtk::SearchEntry,
     stack: gtk::Stack,
     store: gio::ListStore,
+    /// The sorters on the items' place and section, told when a kept item's place moves.
+    sorters: [gtk::CustomSorter; 2],
+    /// The objects in the store, by `Entry::key`, kept across reads so a row that did not change keeps its object.
+    objects: RefCell<HashMap<String, glib::BoxedAnyObject>>,
+    sidebar: RefCell<Sidebar>,
     selection: gtk::MultiSelection,
     view: gtk::ListView,
     groups: gtk::ListBox,
@@ -142,8 +197,45 @@ pub struct ContactsWindow(Rc<Inner>);
 thread_local! {
     /// The Contacts window while it is open, for Show Contact from the other windows.
     static OPEN: RefCell<Option<ContactsWindow>> = const { RefCell::new(None) };
-    /// The pictures the store gave, by contact, until the contacts are read again.
-    static PHOTOS: RefCell<HashMap<String, Option<gdk::Texture>>> = RefCell::default();
+    /// The pictures the store gave, by contact: kept across reads, so a row shows its picture at once and never goes
+    /// back to initials while it is looked at again.
+    static PHOTOS: RefCell<HashMap<String, Photo>> = RefCell::default();
+    /// The colours the groups' dots have a style for, and the one style sheet that holds them.
+    static DOTS: RefCell<(Option<gtk::CssProvider>, Vec<String>)> = const { RefCell::new((None, Vec::new())) };
+}
+
+/// A contact's picture as the store gave it.
+struct Photo {
+    bytes: Option<Vec<u8>>,
+    texture: Option<gdk::Texture>,
+    /// Asked of the store since the contacts were last read; a stale one is shown and checked in the same moment.
+    fresh: bool,
+}
+
+/// The style class of a group's dot in `color`, one per colour (Proton's palette is fixed) in one style sheet.
+fn dot_class(color: &str) -> Option<String> {
+    let parsed = gdk::RGBA::parse(color).ok()?;
+    let part = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let class = format!("cera-dot-{:02x}{:02x}{:02x}", part(parsed.red()), part(parsed.green()), part(parsed.blue()));
+    DOTS.with(|dots| {
+        let mut dots = dots.borrow_mut();
+        if !dots.1.contains(&class) {
+            dots.1.push(class.clone());
+            let rules: String = dots.1.iter().map(|name| format!("image.{name} {{ color: #{}; }}\n", &name["cera-dot-".len()..])).collect();
+            if dots.0.is_none() {
+                let provider = gtk::CssProvider::new();
+                if let Some(display) = gdk::Display::default() {
+                    #[allow(deprecated)]
+                    gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                }
+                dots.0 = Some(provider);
+            }
+            if let Some(provider) = &dots.0 {
+                provider.load_from_string(&rules);
+            }
+        }
+    });
+    Some(class)
 }
 
 /// The Contacts window, while one is open.
@@ -208,7 +300,7 @@ impl ContactsWindow {
             (Some(a), Some(b)) => a.section.cmp(&b.section).into(),
             _ => gtk::Ordering::Equal,
         });
-        let sorted = gtk::SortListModel::new(Some(store.clone()), Some(by_index));
+        let sorted = gtk::SortListModel::new(Some(store.clone()), Some(by_index.clone()));
         sorted.set_section_sorter(Some(&by_section));
         let selection = gtk::MultiSelection::new(Some(sorted.clone()));
         let view = gtk::ListView::builder().model(&selection).css_classes(["navigation-sidebar"]).single_click_activate(false).build();
@@ -233,6 +325,9 @@ impl ContactsWindow {
             search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
             stack: gtk::Stack::new(),
             store,
+            sorters: [by_index, by_section],
+            objects: RefCell::default(),
+            sidebar: RefCell::default(),
             selection,
             view,
             groups: gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build(),
@@ -461,7 +556,6 @@ impl ContactsWindow {
                 subtitle.set_label(&item.subtitle);
                 subtitle.set_visible(!item.subtitle.is_empty());
                 avatar.set_text(Some(&item.entry.title(Style::FirstLast)));
-                avatar.set_custom_image(None::<&gdk::Texture>);
                 // The row is reused as the list scrolls: a picture is put in only while it still shows this contact.
                 row.set_widget_name(&item.entry.key());
                 this.show_photo(&avatar, &row, &item.entry);
@@ -669,6 +763,7 @@ impl ContactsWindow {
         self.stop_following();
         inner.held.replace(Vec::new());
         inner.entries.replace(Vec::new());
+        inner.objects.replace(HashMap::new());
         inner.chosen.replace(Vec::new());
         inner.selected.replace(None);
         inner.read_card.replace(None);
@@ -680,7 +775,7 @@ impl ContactsWindow {
         inner.quiet.set(false);
         inner.title.set_subtitle("");
         self.enable_card_actions(false);
-        self.fill_groups();
+        self.update_groups();
         if let Some(old) = inner.stack.child_by_name("accounts") {
             inner.stack.remove(&old);
         }
@@ -746,7 +841,8 @@ impl ContactsWindow {
 
     fn loaded(&self, held: Vec<Held>, members: Option<HashSet<u64>>) {
         let inner = self.inner();
-        PHOTOS.with(|photos| photos.borrow_mut().clear());
+        // Each picture kept is shown as it is and checked once, when its row is next bound: the store may have a new one.
+        PHOTOS.with(|photos| photos.borrow_mut().values_mut().for_each(|photo| photo.fresh = false));
         let sources: Vec<Source> =
             held.iter().map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone() }).collect();
         inner.entries.replace(cera_core::contacts::merge(&sources));
@@ -772,13 +868,13 @@ impl ContactsWindow {
         } else if !inner.split.is_collapsed() && !inner.split.shows_sidebar() && inner.pending.borrow().is_none() && inner.selected.borrow().is_none() {
             inner.split.set_show_sidebar(true);
         }
-        self.fill_groups();
+        self.update_groups();
         self.resolve_pending();
         self.refresh();
-        // The card shown is read again: it may have changed at Proton.
+        // The card shown follows the store: it may have changed at Proton, and the store rang. Never a request.
         let selected = inner.selected.borrow().clone();
         if let Some(entry) = selected.and_then(|key| self.entry(&key)) {
-            self.read_card_of(&entry);
+            self.follow_card(&entry);
         }
         // A form open for an account that is gone says so.
         if self.is_editing() {
@@ -788,85 +884,111 @@ impl ContactsWindow {
         crate::application::ready(crate::application::Opens::Contacts, true);
     }
 
-    /// The sidebar: All Contacts, then each account's groups (a heading per account with two or more).
-    fn fill_groups(&self) {
+    /// The sidebar: All Contacts, then each account's groups (a heading per account with two or more). It is built
+    /// again only when its lines change (an account, a group's name or colour, a group made or deleted); a group's
+    /// count of members changes in place, and the row chosen is chosen by name, so hover and focus stay.
+    fn update_groups(&self) {
         let inner = self.inner();
-        inner.quiet.set(true);
-        while let Some(child) = inner.groups.first_child() {
-            inner.groups.remove(&child);
-        }
-        let row = |key: &str, title: &str, detail: Option<&str>, color: Option<&str>| {
-            let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
-            match color {
-                Some(color) => {
-                    let dot = gtk::Image::from_icon_name("media-record-symbolic");
-                    if let Ok(parsed) = gdk::RGBA::parse(color) {
-                        let css = gtk::CssProvider::new();
-                        css.load_from_string(&format!("image.cera-group-dot {{ color: {}; }}", parsed.to_str()));
-                        dot.add_css_class("cera-group-dot");
-                        #[allow(deprecated)]
-                        dot.style_context().add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                    }
-                    line.append(&dot);
-                }
-                None => line.append(&gtk::Image::from_icon_name("system-users-symbolic")),
-            }
-            line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
-            if let Some(detail) = detail {
-                line.append(&gtk::Label::builder().label(detail).css_classes(["dimmed", "numeric"]).build());
-            }
-            let row = gtk::ListBoxRow::builder().child(&line).build();
-            row.set_widget_name(key);
-            row
-        };
-        let all = row("all", "All Contacts", None, None);
-        inner.groups.append(&all);
         let several = inner.held.borrow().len() > 1;
-        let selected_name = match &*inner.filter.borrow() {
-            Filter::All => "all".to_owned(),
-            Filter::Group { user_id, id, .. } => format!("group:{user_id}/{id}"),
-        };
-        let mut chosen = Some(all);
+        let mut lines = vec![SideLine::All];
+        let mut counts: Vec<(String, String)> = Vec::new();
         for held in inner.held.borrow().iter() {
             let heading = if several { label(&held.account) } else { String::new() };
-            let title = gtk::Label::builder()
-                .label(if several { format!("{heading}: Groups") } else { "Groups".to_owned() })
-                .xalign(0.0)
-                .css_classes(["caption-heading", "dimmed"])
-                .margin_top(12)
-                .margin_start(8)
-                .build();
-            let header = gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build();
-            inner.groups.append(&header);
+            lines.push(SideLine::Heading(if several { format!("{heading}: Groups") } else { "Groups".to_owned() }));
             if !held.paid && held.groups.is_empty() {
-                let note = gtk::Label::builder()
-                    .label("Contact groups need a paid Proton plan")
-                    .xalign(0.0)
-                    .wrap(true)
-                    .css_classes(["caption", "dimmed"])
-                    .margin_start(8)
-                    .margin_end(8)
-                    .margin_bottom(6)
-                    .build();
-                inner.groups.append(&gtk::ListBoxRow::builder().child(&note).selectable(false).activatable(false).build());
+                lines.push(SideLine::Note("Contact groups need a paid Proton plan"));
                 continue;
             }
             if held.groups.is_empty() {
-                let note = gtk::Label::builder().label("No groups").xalign(0.0).css_classes(["caption", "dimmed"]).margin_start(8).margin_bottom(6).build();
-                inner.groups.append(&gtk::ListBoxRow::builder().child(&note).selectable(false).activatable(false).build());
+                lines.push(SideLine::Note("No groups"));
             }
             for group in &held.groups {
                 let key = format!("group:{}/{}", held.account.user_id, group.id);
-                let members = group.members.to_string();
-                let group_row = row(&key, &group.name, Some(&members), Some(&group.color));
-                if key == selected_name {
-                    chosen = Some(group_row.clone());
-                }
-                inner.groups.append(&group_row);
+                counts.push((key.clone(), group.members.to_string()));
+                lines.push(SideLine::Group { key, name: group.name.clone(), color: group.color.clone() });
             }
         }
-        inner.groups.select_row(chosen.as_ref());
+        self.apply_groups(&lines, &counts);
+    }
+
+    /// The sidebar made to show `lines` with each group's count: the lines as they are if they did not change.
+    fn apply_groups(&self, lines: &[SideLine], counts: &[(String, String)]) {
+        let inner = self.inner();
+        inner.quiet.set(true);
+        let rebuilt = inner.sidebar.borrow().lines != lines;
+        if rebuilt {
+            self.build_groups(lines, counts);
+        } else {
+            let sidebar = inner.sidebar.borrow();
+            for (key, members) in counts {
+                if let Some(label) = sidebar.counts.get(key)
+                    && label.label() != *members
+                {
+                    label.set_label(members);
+                }
+            }
+        }
+        // The row chosen: the group shown if it is still listed, else All Contacts.
+        let wanted = match &*inner.filter.borrow() {
+            Filter::Group { user_id, id, .. } => format!("group:{user_id}/{id}"),
+            Filter::All => "all".to_owned(),
+        };
+        let sidebar = inner.sidebar.borrow();
+        let row = sidebar.rows.get(&wanted).or_else(|| sidebar.rows.get("all"));
+        if inner.groups.selected_row().as_ref() != row {
+            inner.groups.select_row(row);
+        }
         inner.quiet.set(false);
+    }
+
+    /// The sidebar's lines made anew.
+    fn build_groups(&self, lines: &[SideLine], counts: &[(String, String)]) {
+        let inner = self.inner();
+        while let Some(child) = inner.groups.first_child() {
+            inner.groups.remove(&child);
+        }
+        let mut sidebar = Sidebar { lines: lines.to_vec(), ..Sidebar::default() };
+        let note = |text: &str, bottom: i32| {
+            let label = gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).margin_start(8).margin_end(8).margin_bottom(bottom).build();
+            gtk::ListBoxRow::builder().child(&label).selectable(false).activatable(false).build()
+        };
+        for line in lines {
+            let row = match line {
+                SideLine::All => {
+                    let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
+                    line.append(&gtk::Image::from_icon_name("system-users-symbolic"));
+                    line.append(&gtk::Label::builder().label("All Contacts").xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                    let row = gtk::ListBoxRow::builder().child(&line).build();
+                    row.set_widget_name("all");
+                    sidebar.rows.insert("all".to_owned(), row.clone());
+                    row
+                }
+                SideLine::Heading(text) => {
+                    let title = gtk::Label::builder().label(text).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_top(12).margin_start(8).build();
+                    gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build()
+                }
+                SideLine::Note(text) => note(text, 6),
+                SideLine::Group { key, name, color } => {
+                    let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
+                    let dot = gtk::Image::from_icon_name("media-record-symbolic");
+                    if let Some(class) = dot_class(color) {
+                        dot.add_css_class(&class);
+                    }
+                    line.append(&dot);
+                    line.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                    let members = counts.iter().find(|(kept, _)| kept == key).map(|(_, members)| members.as_str()).unwrap_or_default();
+                    let count = gtk::Label::builder().label(members).css_classes(["dimmed", "numeric"]).build();
+                    line.append(&count);
+                    let row = gtk::ListBoxRow::builder().child(&line).build();
+                    row.set_widget_name(key);
+                    sidebar.counts.insert(key.clone(), count);
+                    sidebar.rows.insert(key.clone(), row.clone());
+                    row
+                }
+            };
+            inner.groups.append(&row);
+        }
+        inner.sidebar.replace(sidebar);
     }
 
     /// The sidebar's row `name` chosen: the list shows all contacts, or one group's.
@@ -902,7 +1024,12 @@ impl ContactsWindow {
         let query = inner.search.text().to_string();
         let sections = cera_core::contacts::sections(&entries, inner.order.get(), &query);
         let style = inner.style.get();
-        let mut items = Vec::new();
+        // The objects of the list, by key: one that is drawn the same keeps its object (and so its row, its picture
+        // and the view's place), and only what was added, removed or changed is spliced into the store.
+        let before = inner.objects.take();
+        let mut objects: HashMap<String, glib::BoxedAnyObject> = HashMap::with_capacity(before.len());
+        let mut targets: Vec<glib::BoxedAnyObject> = Vec::new();
+        let mut moved = false;
         for (section, group) in sections.iter().enumerate() {
             for entry in &group.entries {
                 // The address under a name; a contact known by its address has nothing under it.
@@ -910,28 +1037,63 @@ impl ContactsWindow {
                     Some(address) if !entry.name.trim().is_empty() => address.clone(),
                     _ => String::new(),
                 };
-                items.push(glib::BoxedAnyObject::new(Item {
+                let item = Item {
                     entry: entry.clone(),
                     title: entry.title(style),
                     subtitle,
                     heading: group.heading.clone(),
-                    index: u32::try_from(items.len()).unwrap_or(u32::MAX),
+                    index: u32::try_from(targets.len()).unwrap_or(u32::MAX),
                     section: u32::try_from(section).unwrap_or(u32::MAX),
-                }));
+                };
+                let key = entry.key();
+                let object = match before.get(&key) {
+                    Some(kept) if kept.borrow::<Item>().same_row(&item) => {
+                        let mut kept_item = kept.borrow_mut::<Item>();
+                        moved |= kept_item.index != item.index || kept_item.section != item.section;
+                        (kept_item.index, kept_item.section) = (item.index, item.section);
+                        drop(kept_item);
+                        kept.clone()
+                    }
+                    other => {
+                        // A row that changed may have a new picture.
+                        if other.is_some() {
+                            PHOTOS.with(|photos| photos.borrow_mut().remove(&key));
+                        }
+                        glib::BoxedAnyObject::new(item)
+                    }
+                };
+                objects.insert(key, object.clone());
+                targets.push(object);
             }
         }
-        let count = items.len();
+        let count = targets.len();
         // What was selected stays selected where it is still listed.
         let chosen = inner.chosen.borrow().clone();
         let shown = sections.iter().flat_map(|section| &section.entries);
         let positions: Vec<usize> = shown.enumerate().filter(|(_, entry)| chosen.contains(&entry.key())).map(|(at, _)| at).collect();
         inner.quiet.set(true);
-        inner.store.splice(0, inner.store.n_items(), &items);
+        let current: Vec<glib::Object> = (0..inner.store.n_items()).filter_map(|at| inner.store.item(at)).collect();
+        let wanted: Vec<glib::Object> = targets.iter().map(|object| object.clone().upcast()).collect();
+        let (start, removed, added) = changed_span(&current, &wanted);
+        if removed > 0 || added > 0 {
+            let at = u32::try_from(start).unwrap_or(0);
+            inner.store.splice(at, u32::try_from(removed).unwrap_or(0), &targets[start..start + added]);
+        }
+        inner.objects.replace(objects);
+        // The kept items' places moved (a contact added above them, a new sort): the sorters look again, and the
+        // rows that do not move are left as they are.
+        if moved {
+            for sorter in &inner.sorters {
+                sorter.changed(gtk::SorterChange::Different);
+            }
+        }
         let bits = gtk::Bitset::new_empty();
         for at in &positions {
             bits.add(u32::try_from(*at).unwrap_or(0));
         }
-        inner.selection.set_selection(&bits, &gtk::Bitset::new_range(0, inner.selection.n_items()));
+        if !inner.selection.selection().equals(&bits) {
+            inner.selection.set_selection(&bits, &gtk::Bitset::new_range(0, inner.selection.n_items()));
+        }
         inner.quiet.set(false);
         let total = inner.entries.borrow().len();
         inner.title.set_subtitle(&match (count, total) {
@@ -1074,52 +1236,107 @@ impl ContactsWindow {
         }
     }
 
-    /// Reads `entry`'s card (its cards are fetched from Proton the first time it is opened, which is the person's
-    /// own use) and shows it; the name and addresses the list knows show meanwhile. A form being filled in is left
-    /// as it is.
+    /// The person selected `entry`: its card is read and shown. A card the store holds is drawn once, when it is read,
+    /// and the name and addresses the list knows are drawn only if that takes longer than a blink or the store has
+    /// no card; a card the store lacks is fetched, this being the person's own use of the contact. A form being
+    /// filled in is left as it is.
     fn read_card_of(&self, entry: &Entry) {
+        const BLINK: std::time::Duration = std::time::Duration::from_millis(100);
         let inner = self.inner();
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
         if card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none() {
             inner.read_card.replace(None);
             inner.card_groups.replace(card::GroupsView::default());
-            if !self.is_editing() {
-                self.show_card(entry, None);
-            }
+            let (this, shown) = (self.clone(), entry.clone());
+            glib::timeout_add_local_once(BLINK, move || this.draw_placeholder(&shown, generation));
         }
         let Some(open) = self.open_of(&entry.user_id) else { return };
         let (id, this, shown) = (entry.id, self.clone(), entry.clone());
         tasks::run(
             async move {
-                let card = open.contact(id).await;
-                let all = open.contact_groups().await.unwrap_or_default();
-                let paid = open.can_edit_contact_groups().await.unwrap_or(false);
-                let mut joined: Vec<String> = Vec::new();
-                for address in open.contact_addresses(id).await.unwrap_or_default() {
-                    for group in address.groups {
-                        if all.iter().any(|candidate| candidate.id == group) && !joined.contains(&group) {
-                            joined.push(group);
-                        }
-                    }
-                }
-                (card, card::GroupsView { paid, all, joined })
+                let stored = open.stored_contact(id).await.ok().flatten();
+                let groups = groups_view(&open, id).await;
+                (open, stored, groups)
             },
-            move |(card, groups)| {
+            move |(open, stored, groups)| {
                 if this.inner().generation.get() != generation {
                     return;
                 }
-                match card {
-                    Ok(card) => {
-                        this.inner().read_card.replace(Some((shown.key(), card.clone())));
-                        this.inner().card_groups.replace(groups);
-                        this.update_commands();
-                        if !this.is_editing() {
-                            this.show_card(&shown, Some(&card));
+                if let Some(card) = stored {
+                    this.card_read(&shown, card, groups);
+                    this.edit_when_read(&shown);
+                    return;
+                }
+                // The store has no card: the name and addresses now, and the card from Proton.
+                this.draw_placeholder(&shown, generation);
+                let (id, this) = (shown.id, this.clone());
+                tasks::run(
+                    async move {
+                        let card = open.contact(id).await;
+                        let groups = groups_view(&open, id).await;
+                        (card, groups)
+                    },
+                    move |(card, groups)| {
+                        if this.inner().generation.get() != generation {
+                            return;
                         }
-                        this.edit_when_read(&shown);
-                    }
-                    Err(error) => this.toast(&format!("The contact could not be read: {error}")),
+                        match card {
+                            Ok(card) => {
+                                this.card_read(&shown, card, groups);
+                                this.edit_when_read(&shown);
+                            }
+                            Err(error) => this.toast(&format!("The contact could not be read: {error}")),
+                        }
+                    },
+                );
+            },
+        );
+    }
+
+    /// The name and addresses of `entry` where its card will be, if it is still being waited for.
+    fn draw_placeholder(&self, entry: &Entry, generation: u64) {
+        let inner = self.inner();
+        let waiting = inner.generation.get() == generation
+            && inner.selected.borrow().as_deref() == Some(entry.key().as_str())
+            && card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none();
+        if waiting && !self.is_editing() {
+            self.show_card(entry, None);
+        }
+    }
+
+    /// The card read for `entry`, kept and shown.
+    fn card_read(&self, entry: &Entry, card: ContactCard, groups: card::GroupsView) {
+        let inner = self.inner();
+        inner.read_card.replace(Some((entry.key(), card.clone())));
+        inner.card_groups.replace(groups);
+        self.update_commands();
+        if !self.is_editing() {
+            self.show_card(entry, Some(&card));
+        }
+    }
+
+    /// The store rang: the card shown follows it. Only the store is read, never Proton, whatever the store holds (a
+    /// card whose fetch failed is not asked for again here, so a store change never causes a fetch), and the card is
+    /// touched only if it changed, so what the person is doing in it (scrolled, focused, a popover open) stays.
+    fn follow_card(&self, entry: &Entry) {
+        let Some(open) = self.open_of(&entry.user_id) else { return };
+        let (id, this, generation, key) = (entry.id, self.clone(), self.inner().generation.get(), entry.key());
+        tasks::run(
+            async move {
+                let card = open.stored_contact(id).await.ok().flatten()?;
+                Some((card, groups_view(&open, id).await))
+            },
+            move |read| {
+                let inner = this.inner();
+                let Some((card, groups)) = read else { return };
+                if inner.generation.get() != generation || inner.selected.borrow().as_deref() != Some(key.as_str()) {
+                    return;
+                }
+                let Some(entry) = this.entry(&key) else { return };
+                let same = card_for(inner.read_card.borrow().as_ref(), &key) == Some(&card) && *inner.card_groups.borrow() == groups;
+                if !same {
+                    this.card_read(&entry, card, groups);
                 }
             },
         );
@@ -1250,7 +1467,7 @@ impl ContactsWindow {
         // A search or a group that hides it is put aside.
         inner.search.set_text("");
         inner.filter.replace(Filter::All);
-        self.fill_groups();
+        self.update_groups();
         self.choose(vec![entry.key()]);
         self.enable_card_actions(!entry.emails.is_empty());
         self.refresh();
@@ -1335,20 +1552,31 @@ impl ContactsWindow {
         popover.popup();
     }
 
-    /// A contact's picture in its avatar where the store has the card (no request): kept until the list is read again.
+    /// A contact's picture in its avatar where the store has the card (no request): the one kept is put in before
+    /// anything else, never cleared for the same one, and checked against the store once after each read of the
+    /// contacts, which changes it only if it changed.
     fn show_photo(&self, avatar: &adw::Avatar, row: &gtk::Box, entry: &Entry) {
         let key = entry.key();
-        if let Some(kept) = PHOTOS.with(|photos| photos.borrow().get(&key).cloned()) {
-            avatar.set_custom_image(kept.as_ref());
-            return;
+        let kept = PHOTOS.with(|photos| photos.borrow_mut().get_mut(&key).map(|photo| (photo.texture.clone(), photo.bytes.clone(), std::mem::replace(&mut photo.fresh, true))));
+        let known = kept.as_ref().map(|(_, bytes, _)| bytes.clone());
+        match &kept {
+            Some((texture, _, fresh)) => {
+                avatar.set_custom_image(texture.as_ref());
+                if *fresh {
+                    return;
+                }
+            }
+            None => avatar.set_custom_image(None::<&gdk::Texture>),
         }
         let Some(open) = self.open_of(&entry.user_id) else { return };
         let (avatar, row, id) = (avatar.clone(), row.downgrade(), entry.id);
         tasks::run(async move { open.stored_contact_picture(id).await }, move |bytes| {
-            let texture = bytes.and_then(|bytes| crate::pictures::texture_of(&bytes));
-            PHOTOS.with(|photos| photos.borrow_mut().insert(key.clone(), texture.clone()));
-            if row.upgrade().is_some_and(|row| row.widget_name() == key) {
-                avatar.set_custom_image(texture.as_ref());
+            if known.as_ref() != Some(&bytes) {
+                let texture = bytes.as_deref().and_then(crate::pictures::texture_of);
+                PHOTOS.with(|photos| photos.borrow_mut().insert(key.clone(), Photo { bytes, texture: texture.clone(), fresh: true }));
+                if row.upgrade().is_some_and(|row| row.widget_name() == key) {
+                    avatar.set_custom_image(texture.as_ref());
+                }
             }
         });
     }
@@ -1437,5 +1665,83 @@ mod tests {
         assert!(card_for(read.as_ref(), &entry("user-a").key()).is_some());
         assert!(card_for(read.as_ref(), &entry("user-b").key()).is_none());
         assert!(card_for(None, &entry("user-a").key()).is_none());
+    }
+
+    fn contact(user: &str, id: u64, name: &str) -> Entry {
+        Entry { user_id: user.to_owned(), id, name: name.to_owned(), emails: vec![format!("{}@example.com", name.to_lowercase())], whose: None }
+    }
+
+    fn item_at(window: &ContactsWindow, at: u32) -> (String, glib::BoxedAnyObject) {
+        let object = window.inner().selection.item(at).and_downcast::<glib::BoxedAnyObject>().expect("an item");
+        let key = object.borrow::<Item>().entry.key();
+        (key, object)
+    }
+
+    #[test]
+    fn a_list_that_changes_by_a_contact_splices_that_and_nothing_else() {
+        assert_eq!(changed_span(&[1, 2, 3], &[1, 2, 3]), (3, 0, 0));
+        assert_eq!(changed_span(&[1, 2, 3], &[1, 9, 2, 3]), (1, 0, 1));
+        assert_eq!(changed_span(&[1, 2, 3], &[1, 3]), (1, 1, 0));
+        assert_eq!(changed_span(&[1, 2, 3], &[1, 9, 3]), (1, 1, 1));
+        assert_eq!(changed_span(&[1, 2, 3], &[3, 2, 1]), (0, 3, 3));
+        assert_eq!(changed_span(&[] as &[u8], &[1, 2]), (0, 0, 2));
+        assert_eq!(changed_span(&[1, 1], &[1, 1, 1]), (2, 0, 1));
+    }
+
+    /// The list read again with one contact added and one changed: the rows that did not change keep their objects
+    /// (so their rows, their pictures and the view's place), the sorted order is right, and what was selected stays.
+    #[test]
+    fn a_list_read_again_keeps_the_objects_of_the_rows_that_did_not_change() {
+        crate::gtk_test::run("a_list_read_again_keeps_the_objects_of_the_rows_that_did_not_change", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.contacts").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = ContactsWindow::new(&app);
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl"), contact("u", 3, "Eve")]);
+            window.refresh();
+            let before: Vec<(String, glib::BoxedAnyObject)> = (0..3).map(|at| item_at(&window, at)).collect();
+            assert_eq!(before.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["u/1", "u/2", "u/3"]);
+
+            // Carl selected; Bo made, which moves Carl and Eve down; Eve renamed.
+            window.choose(vec!["u/2".to_owned()]);
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 4, "Bo"), contact("u", 2, "Carl"), contact("u", 3, "Evelyn")]);
+            window.refresh();
+            let after: Vec<(String, glib::BoxedAnyObject)> = (0..4).map(|at| item_at(&window, at)).collect();
+            assert_eq!(after.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["u/1", "u/4", "u/2", "u/3"], "in order");
+            let same = |key: &str| {
+                let (old, new) = (before.iter().find(|(kept, _)| kept == key), after.iter().find(|(kept, _)| kept == key));
+                old.zip(new).is_some_and(|((_, old), (_, new))| old == new)
+            };
+            assert!(same("u/1") && same("u/2"), "an unchanged row keeps its object");
+            assert!(!same("u/3"), "a row that changed is made anew");
+            assert_eq!(inner.store.n_items(), 4);
+            assert!(inner.selection.is_selected(2) && inner.selection.selection().size() == 1, "Carl is still the one selected");
+        });
+    }
+
+    /// The sidebar made again with a group's count changed keeps its rows and changes the number; with a group renamed
+    /// it is built again.
+    #[test]
+    fn the_sidebar_changes_a_count_in_place_and_is_built_again_only_for_other_lines() {
+        crate::gtk_test::run("the_sidebar_changes_a_count_in_place_and_is_built_again_only_for_other_lines", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.contacts.sidebar").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = ContactsWindow::new(&app);
+            let group = |name: &str| SideLine::Group { key: "group:u/g".to_owned(), name: name.to_owned(), color: "#8080FF".to_owned() };
+            let lines = vec![SideLine::All, SideLine::Heading("Groups".to_owned()), group("Friends")];
+            let count = |window: &ContactsWindow| window.inner().sidebar.borrow().counts["group:u/g"].clone();
+            window.apply_groups(&lines, &[("group:u/g".to_owned(), "2".to_owned())]);
+            let (row, label) = (window.inner().sidebar.borrow().rows["group:u/g"].clone(), count(&window));
+            assert_eq!(label.label(), "2");
+
+            window.apply_groups(&lines, &[("group:u/g".to_owned(), "3".to_owned())]);
+            assert_eq!(window.inner().sidebar.borrow().rows["group:u/g"], row, "the row stays");
+            assert_eq!(label.label(), "3", "the count changes in place");
+
+            let renamed = vec![SideLine::All, SideLine::Heading("Groups".to_owned()), group("Pals")];
+            window.apply_groups(&renamed, &[("group:u/g".to_owned(), "3".to_owned())]);
+            assert_ne!(window.inner().sidebar.borrow().rows["group:u/g"], row, "a renamed group is built again");
+            assert_eq!(window.inner().groups.selected_row().map(|row| row.widget_name().to_string()).as_deref(), Some("all"));
+        });
     }
 }

@@ -9,6 +9,8 @@ mod contacts;
 mod conversation;
 mod finding;
 mod goto;
+#[cfg(test)]
+mod gtk_test;
 mod icons;
 mod invitation_card;
 mod mail_window;

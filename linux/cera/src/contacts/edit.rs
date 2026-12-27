@@ -257,24 +257,35 @@ impl ContactsWindow {
         let (this, saved) = (self.clone(), fields.clone());
         tasks::run(
             async move {
-                match editing.id {
-                    Some(id) => open.update_contact(id, &shown, &fields).await.map(|()| (id, shown)),
-                    None => open.create_contact(&fields).await.map(|id| (id, ContactFields::default())),
-                }
+                let (id, before) = match editing.id {
+                    Some(id) => open.update_contact(id, &shown, &fields).await.map(|()| (id, shown))?,
+                    None => open.create_contact(&fields).await.map(|id| (id, ContactFields::default()))?,
+                };
+                // The store has the card as saved (the core keeps it current at once): read it now, so the card is
+                // drawn with the saved values as the form closes, not the old ones until the next read.
+                let card = open.stored_contact(id).await.ok().flatten();
+                let groups = super::groups_view(&open, id).await;
+                Ok::<_, cera_core::mail::MailError>((id, before, card.map(|card| (card, groups))))
             },
             move |done| match done {
-                Ok((id, before)) => {
+                Ok((id, before, read)) => {
                     let made = editing.id.is_none();
+                    let key = format!("{user_id}/{id}");
                     let undo = if made {
                         Undo::Made { user_id: user_id.clone(), id }
                     } else {
                         Undo::Edit { user_id: user_id.clone(), id, before: Box::new(before), after: Box::new(saved) }
                     };
+                    // Drawn for the contact shown; a contact made is selected by the read below, which finds its card.
+                    if let Some((card, groups)) = read.filter(|_| this.inner().selected.borrow().as_deref() == Some(key.as_str())) {
+                        this.inner().read_card.replace(Some((key.clone(), card)));
+                        this.inner().card_groups.replace(groups);
+                    }
                     this.leave_editing();
                     this.push_undo(undo);
                     this.toast_with_undo(if made { "Contact added" } else { "Contact saved" });
                     if made {
-                        this.inner().pending.replace(Some(Pending::Key(format!("{user_id}/{id}"))));
+                        this.inner().pending.replace(Some(Pending::Key(key)));
                     }
                     this.read();
                 }

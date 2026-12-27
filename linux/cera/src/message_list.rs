@@ -936,47 +936,45 @@ mod tests {
     /// window is told nothing; a row that really leaves is not selected again.
     #[test]
     fn a_selected_row_that_moves_stays_selected() {
-        // The selection model is not a widget, but GTK must be initialised, which takes a display: with none (the
-        // gate's toolbox) the test is skipped and runs where there is one (`GDK_BACKEND=broadway`, the VM's session).
-        if gtk::init().is_err() {
-            eprintln!("no display: a_selected_row_that_moves_stays_selected skipped");
-            return;
-        }
-        let store = gio::ListStore::new::<RowObject>();
-        let selection = gtk::MultiSelection::new(Some(store.clone()));
-        let told: Rc<RefCell<Vec<Vec<RowKey>>>> = Rc::default();
-        let listening = Rc::clone(&told);
-        selection.connect_selection_changed(move |selection, _, _| {
-            listening.borrow_mut().push(selected_rows(selection).iter().map(key_of).collect());
+        // The selection model is not a widget, but GTK must be initialised, which takes a display (`gtk_test`).
+        crate::gtk_test::run("a_selected_row_that_moves_stays_selected", || {
+
+            let store = gio::ListStore::new::<RowObject>();
+            let selection = gtk::MultiSelection::new(Some(store.clone()));
+            let told: Rc<RefCell<Vec<Vec<RowKey>>>> = Rc::default();
+            let listening = Rc::clone(&told);
+            selection.connect_selection_changed(move |selection, _, _| {
+                listening.borrow_mut().push(selected_rows(selection).iter().map(key_of).collect());
+            });
+            let rows = |ids: &[u64]| ids.iter().enumerate().map(|(at, id)| (at, row(*id, &id.to_string()))).collect::<Vec<_>>();
+            apply(
+                &store,
+                taken(Changes { inserted: vec![0, 1, 2, 3], ..Changes::default() }, rows(&[4, 3, 2, 1]), 4),
+            );
+            selection.select_item(3, true);
+            told.borrow_mut().clear();
+            let key = |id| key_of(&row(id, ""));
+
+            // Row 1 (at 3) moves to the top: [1, 4, 3, 2].
+            let at = apply_keeping_selection(
+                &store,
+                &selection,
+                taken(Changes { removed: vec![3], inserted: vec![0], ..Changes::default() }, vec![(0, row(1, "1"))], 4),
+            );
+            assert_eq!(at, Some(0));
+            assert_eq!(subjects(&store), ["1", "4", "3", "2"]);
+            assert_eq!(selected_rows(&selection).iter().map(key_of).collect::<Vec<_>>(), [key(1)]);
+            assert!(told.borrow().iter().all(|keys| *keys == [key(1)]), "the selection was never empty to the window: {:?}", told.borrow());
+
+            // Row 1 leaves for good: nothing is selected again.
+            let at = apply_keeping_selection(
+                &store,
+                &selection,
+                taken(Changes { removed: vec![0], ..Changes::default() }, Vec::new(), 3),
+            );
+            assert_eq!(at, None);
+            assert!(selected_rows(&selection).is_empty());
         });
-        let rows = |ids: &[u64]| ids.iter().enumerate().map(|(at, id)| (at, row(*id, &id.to_string()))).collect::<Vec<_>>();
-        apply(
-            &store,
-            taken(Changes { inserted: vec![0, 1, 2, 3], ..Changes::default() }, rows(&[4, 3, 2, 1]), 4),
-        );
-        selection.select_item(3, true);
-        told.borrow_mut().clear();
-        let key = |id| key_of(&row(id, ""));
-
-        // Row 1 (at 3) moves to the top: [1, 4, 3, 2].
-        let at = apply_keeping_selection(
-            &store,
-            &selection,
-            taken(Changes { removed: vec![3], inserted: vec![0], ..Changes::default() }, vec![(0, row(1, "1"))], 4),
-        );
-        assert_eq!(at, Some(0));
-        assert_eq!(subjects(&store), ["1", "4", "3", "2"]);
-        assert_eq!(selected_rows(&selection).iter().map(key_of).collect::<Vec<_>>(), [key(1)]);
-        assert!(told.borrow().iter().all(|keys| *keys == [key(1)]), "the selection was never empty to the window: {:?}", told.borrow());
-
-        // Row 1 leaves for good: nothing is selected again.
-        let at = apply_keeping_selection(
-            &store,
-            &selection,
-            taken(Changes { removed: vec![0], ..Changes::default() }, Vec::new(), 3),
-        );
-        assert_eq!(at, None);
-        assert!(selected_rows(&selection).is_empty());
     }
 
     /// Today by the clock, then Yesterday, the weekday within the week, the day this year, the date before.
