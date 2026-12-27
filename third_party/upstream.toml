@@ -495,3 +495,21 @@ how = "follows"
 # A draft switched to plain text or back as the web composer switches one: the text as it reads, the pictures in the
 # text taken off the draft.
 paths = ["packages/mail-composer/src/helpers/composer/mimeTypeSwitch.ts", "packages/mail-composer/src/hooks/composer/useSwitchToPlainText.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/views/live.rs"
+source = "sdk"
+how = "follows"
+# A place's list pages through the SDK's mail scroller: when an ask brings a page, and the cap on pages that bring
+# nothing though the count says more is left (patch 0018), with what decides a fetch from Proton.
+paths = [
+    "project/mail/rust/mail/mail-common/src/mail_scroller.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/data_scroller_source.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/views/live.rs"
+source = "webclients"
+how = "follows"
+# The scroller's cap on pages that bring nothing (patch 0018) follows the web client's cap on loading a list again.
+paths = ["applications/mail/src/app/constants.ts", "applications/mail/src/app/store/elements/elementsSelectors.ts"]

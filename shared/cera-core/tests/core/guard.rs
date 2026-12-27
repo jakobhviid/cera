@@ -11,6 +11,7 @@
 
 use std::time::Duration;
 
+use cera_core::actions::Act;
 use cera_core::bodies::Showing;
 use cera_core::calendar::{CalendarInfo, CalendarKind, INVITATIONS_AHEAD_DAYS};
 use cera_core::finding::{self, Query};
@@ -2372,4 +2373,94 @@ async fn a_meeting_renamed_with_its_event_keeps_to_its_budget() {
     account.update_event(CALENDAR, "ev1", &last).await.expect("renamed again");
     let again = meet_requests(&fake).await;
     within("a meeting renamed", &MEETING_RENAMED, renamed - before, again - renamed);
+}
+
+/// A list whose count says more is left while Proton's pages after the first bring nothing (a stale count, a page that
+/// lands short of it): the first page, the pages that brought nothing up to the SDK's cap
+/// ([`mail_common::MAX_EMPTY_PAGES`], `third_party/patches/0018`; the first of them the read-ahead the first fetch
+/// sends), and the one in flight when the last came back.
+pub(crate) const EMPTY_PAGES_ASKED: usize = 1 + mail_common::MAX_EMPTY_PAGES as usize + 1;
+
+/// A page that brings nothing while the count says more is left asks Proton at most [`EMPTY_PAGES_ASKED`] pages, then
+/// nothing more: however long the list waits, however often the window asks, and however often the store is written
+/// (here a message marked read and unread again and again). Before the cap the SDK asked for the same page again on
+/// each store write, with no limit but the request guard's (ARCHITECTURE.md, "Using the SDK").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_brings_nothing_asks_a_fixed_number_of_pages() {
+    let messages: Vec<_> =
+        (0..5).map(|n| inbox_message(&format!("m{n:02}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false)).collect();
+    // Proton counts thirty but lists five: a page after the first holds only the message it starts at (the anchor,
+    // which the SDK has), so it brings nothing new.
+    let params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 30, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("LabelID")))
+        .respond_with(move |request: &wiremock::Request| {
+            let anchor = request.url.query_pairs().find(|(name, _)| name == "AnchorID").map(|(_, id)| id.into_owned());
+            let page = match anchor {
+                None => messages.clone(),
+                Some(id) => messages.iter().filter(|message| message.id.to_string() == id).cloned().collect(),
+            };
+            ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+                total: 30,
+                messages: page,
+                tasks_running: RunningTasks::none(),
+                stale: false,
+            })
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    // Marking read and unread: Proton takes each.
+    for at in ["/api/mail/v4/messages/read", "/api/mail/v4/messages/unread"] {
+        Mock::given(method("PUT"))
+            .and(path(at))
+            .respond_with(|request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).expect("a body");
+                let responses: Vec<Value> = body["IDs"]
+                    .as_array()
+                    .expect("IDs")
+                    .iter()
+                    .map(|id| json!({ "ID": id, "Response": { "Code": 1000 } }))
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+            })
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 5).await;
+    // The window asks for more, as it does at the end of a list not yet full.
+    let _ = view.load_more().await.expect("asked");
+    let _ = tokio::time::timeout(Duration::from_secs(2), view.next_change()).await;
+    let _ = settled_count(&fake).await;
+
+    // The store written again and again, the window looking and asking after each, as it does.
+    let id = view.rows()[0].id;
+    for round in 0..10 {
+        let act = if round % 2 == 0 { Act::Read } else { Act::Unread };
+        account.act(act, &[id]).await.expect("marked").done(WAIT).await.expect("Proton has it");
+        let _ = tokio::time::timeout(Duration::from_millis(500), view.next_change()).await;
+        let _ = view.release().await.expect("looked");
+        let _ = view.load_more().await.expect("asked");
+    }
+    let _ = settled_count(&fake).await;
+    let pages = pages_asked(&fake).await;
+    eprintln!("a page that brings nothing: {pages} pages (cap {EMPTY_PAGES_ASKED})");
+    assert!(pages <= EMPTY_PAGES_ASKED, "Proton was asked for {pages} pages, over {EMPTY_PAGES_ASKED}");
+
+    // However long it waits, and however often the window looks and asks: nothing more.
+    let now = settled_count(&fake).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for _ in 0..20 {
+        let _ = view.release().await.expect("looked");
+        let _ = view.load_more().await.expect("asked");
+    }
+    assert_eq!(settled_count(&fake).await, now, "asked again after the cap");
+    assert_eq!(view.rows().len(), 5, "the five Proton lists");
 }

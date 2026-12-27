@@ -815,7 +815,19 @@ where
     task: MailPaginatorJoinHandle,
     execute_on_online: Option<AbortHandle>,
     generation: u64,
+    /// Cera: pages in a row that came back from Proton and brought nothing though the label's count says more is
+    /// left, and the counts (seen, synced, total) the last of them left. See [`MAX_EMPTY_PAGES`].
+    empty_pages: (u32, Option<(u64, u64, u64)>),
 }
+
+/// Cera: how many pages in a row may come back from Proton bringing nothing while the label's count says more is
+/// left. After them the scroller asks Proton for no more pages until the counts change (an event, the page in flight
+/// bringing something) or the list is reset. A count and the pages Proton lists can disagree (a stale count, a page
+/// that lands short of it), and each fetch that found nothing asked Proton for the same page again, at once: the
+/// scroller's own fetch when online, and another on every store write the page caused (`try_fetch_first_page`), with
+/// no limit. A fetch offline or refused by Cera's request guard sends nothing and does not count. Three, as Proton's
+/// web client stops loading a list after three tries in a row of the same request (`MAX_ELEMENT_LIST_LOAD_RETRIES`).
+pub const MAX_EMPTY_PAGES: u32 = 3;
 
 struct ScrollerContext<S>
 where
@@ -1033,6 +1045,7 @@ where
             task,
             execute_on_online: None,
             generation,
+            empty_pages: (0, None),
         }
     }
 
@@ -1414,8 +1427,29 @@ where
         &mut self,
         call_src: ScrollerSource,
     ) -> Result<ScrollerUpdate<S::Item>, MailContextError> {
-        let items = self.sync_next().await?;
         let ctx = self.ctx.upgrade().ok_or(MailContextError::MissingContext)?;
+        if self.empty_pages.0 >= MAX_EMPTY_PAGES {
+            let counts = {
+                let source = self.source.read().await;
+                (
+                    source.seen_count(&ctx).await?,
+                    source.synced_total(&ctx).await?,
+                    source.all_total(&ctx).await?,
+                )
+            };
+            if Some(counts) == self.empty_pages.1 {
+                debug!("Nothing changed since {MAX_EMPTY_PAGES} pages brought nothing, not fetching");
+
+                return Ok(ScrollerListUpdate::None {
+                    src: call_src,
+                    scroller_id: self.scroller_id,
+                }
+                .into());
+            }
+            self.empty_pages = (0, None);
+        }
+
+        let (items, page_came) = self.sync_next().await?;
         let (seen, synced, total, has_more_in_source) = {
             let source = self.source.read().await;
             let seen = source.seen_count(&ctx).await?;
@@ -1430,7 +1464,18 @@ where
             "Fetch stats - seen/synced/total: {seen}/{synced}/{total}. Has more - source/label: {has_more_in_source}/{has_more_in_label}"
         );
 
-        if items.is_empty() && has_more_in_label {
+        if !items.is_empty() {
+            self.empty_pages = (0, None);
+        } else if has_more_in_label && page_came {
+            self.empty_pages = (self.empty_pages.0 + 1, Some((seen, synced, total)));
+            if self.empty_pages.0 >= MAX_EMPTY_PAGES {
+                warn!(
+                    "{MAX_EMPTY_PAGES} pages in a row brought nothing though {seen} of {total} are seen: no more until the counts change"
+                );
+            }
+        }
+
+        if items.is_empty() && has_more_in_label && self.empty_pages.0 < MAX_EMPTY_PAGES {
             if self.execute_on_online.is_none() {
                 debug!("No items to return, requesting additional fetch more");
 
@@ -1791,9 +1836,12 @@ where
         Ok(())
     }
 
-    async fn sync_next(&mut self) -> Result<Vec<S::Item>, MailContextError> {
+    /// Cera: also says whether a page asked of Proton before came back without an error.
+    async fn sync_next(&mut self) -> Result<(Vec<S::Item>, bool), MailContextError> {
         let ctx = self.ctx.upgrade().ok_or(MailContextError::MissingContext)?;
+        let awaited = self.task.is_some() && ctx.network_monitor_service().is_os_online();
         let result = self.wait_for_request().await;
+        let page_came = awaited && result.is_ok();
 
         if let Err(e) = &result {
             error!("Error occurred while waiting for previous request: {e}");
@@ -1818,7 +1866,7 @@ where
             result?;
         }
 
-        Ok(items)
+        Ok((items, page_came))
     }
 
     async fn wait_for_request(&mut self) -> Result<(), MailContextError> {
@@ -1904,6 +1952,7 @@ where
         src: ScrollerSource,
     ) -> Result<ScrollerUpdate<S::Item>, MailContextError> {
         self.items.write().clear();
+        self.empty_pages = (0, None);
         self.fetch_more(src).await?;
         self.refresh(true, src).await
     }

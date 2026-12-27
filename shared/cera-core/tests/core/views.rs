@@ -124,7 +124,8 @@ async fn two_accounts_merge_newest_first() {
 }
 
 /// When a page brings nothing though the SDK says there is more (here Proton's pages disagree with its count), the
-/// view stops asking rather than asking Proton again and again for a list that is not full.
+/// view stops asking rather than asking Proton again and again for a list that is not full, and the SDK's own asking
+/// stops at its cap (`guard::EMPTY_PAGES_ASKED`).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_that_brings_nothing_stops_the_asking() {
     // Oldest last but one: the SDK's cursor lands on the newest, and the older message never comes.
@@ -146,9 +147,11 @@ async fn a_page_that_brings_nothing_stops_the_asking() {
     })
     .await;
     assert!(asks <= 1, "asked {asks} times");
+    // Once the SDK's own asking is over: the first page, and the pages that brought nothing up to its cap.
+    let _ = fake.settled_count().await;
     let pages = fake.requests("GET", "/mail/v4/messages").await.len();
-    // The first page, and the SDK's own few tries within the one ask.
-    assert!(pages <= 6, "Proton was asked for {pages} pages");
+    let cap = crate::guard::EMPTY_PAGES_ASKED;
+    assert!(pages <= cap, "Proton was asked for {pages} pages, over {cap}");
 }
 
 /// A window's list, kept only from what a feed hands it: the changes applied, the rows given.
