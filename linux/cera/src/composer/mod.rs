@@ -404,8 +404,16 @@ impl Composer {
         let from_row = row("From", from_button.upcast_ref());
         let to = Recipients::new(Field::To, "To");
         let to_row = row("To", to.widget());
-        let cc_button = gtk::Button::builder().label("Cc").action_name("composer.show-cc").tooltip_text("Show Cc (Ctrl+Alt+C)").build();
-        let bcc_button = gtk::Button::builder().label("Bcc").action_name("composer.show-bcc").tooltip_text("Show Bcc (Ctrl+Alt+B)").build();
+        let cc_button = gtk::Button::builder()
+            .label("Cc")
+            .action_name("composer.show-cc")
+            .tooltip_text(crate::tooltips::composer("show-cc", "Show Cc"))
+            .build();
+        let bcc_button = gtk::Button::builder()
+            .label("Bcc")
+            .action_name("composer.show-bcc")
+            .tooltip_text(crate::tooltips::composer("show-bcc", "Show Bcc"))
+            .build();
         let quiet = gtk::Box::builder().valign(gtk::Align::Start).height_request(ROW).build();
         for button in [&cc_button, &bcc_button] {
             button.add_css_class("flat");
@@ -475,7 +483,7 @@ impl Composer {
         summary.add_css_class("cera-summary");
         let pop_out = gtk::Button::builder()
             .icon_name("window-new-symbolic")
-            .tooltip_text("Pop Out (Ctrl+D)")
+            .tooltip_text(crate::tooltips::composer("pop-out", "Pop Out"))
             .action_name("composer.pop-out")
             .halign(gtk::Align::End)
             .hexpand(true)
@@ -2349,42 +2357,39 @@ impl Composer {
         let shortcut = |keys: &str, action: &str| {
             gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(keys), Some(gtk::NamedAction::new(action)))
         };
+        let bindings = cera_core::composer_commands::linux_bindings();
+        let add = |controller: &gtk::ShortcutController, names: &[&str]| {
+            for (name, keys) in bindings.iter().filter(|(name, _)| names.contains(name)).copied() {
+                let action = format!("composer.{name}");
+                controller.add_shortcut(shortcut(keys, action.as_str()));
+            }
+        };
         let window = gtk::ShortcutController::new();
         window.set_scope(gtk::ShortcutScope::Local);
-        for (keys, action) in [
-            ("<Control>s", "composer.save"),
-            ("<Control><Alt>c", "composer.show-cc"),
-            ("<Control><Alt>b", "composer.show-bcc"),
-            ("<Control>o|<Control>t", "composer.attach"),
-            ("<Control><Shift>t", "composer.toggle-format"),
-            ("Escape", "composer.escape"),
-        ] {
-            window.add_shortcut(shortcut(keys, action));
-        }
+        add(&window, &["save", "show-cc", "show-bcc", "attach", "toggle-format", "escape"]);
         self.root.add_controller(window);
         // Before the text: GTK's text views and fields take Ctrl+Shift+Delete for deleting to the line's end, and the
         // text view Ctrl+Return for a new line.
         let first = gtk::ShortcutController::new();
         first.set_propagation_phase(gtk::PropagationPhase::Capture);
-        first.add_shortcut(shortcut("<Control><Shift>Delete", "composer.delete-draft"));
-        first.add_shortcut(shortcut("<Control>Return|<Control>KP_Enter", "composer.send"));
         // Before the Mail window's Star, which an inline reply's Ctrl+D would otherwise be.
-        first.add_shortcut(shortcut("<Control>d", "composer.pop-out"));
+        add(&first, &["delete-draft", "send", "pop-out"]);
         self.root.add_controller(first);
         let body = gtk::ShortcutController::new();
         body.set_propagation_phase(gtk::PropagationPhase::Capture);
-        for (keys, action) in [
-            ("<Control>b", "composer.bold"),
-            ("<Control>i", "composer.italic"),
-            ("<Control>u", "composer.underline"),
-            ("<Control><Shift>x", "composer.strikethrough"),
-            ("<Control>k", "composer.link"),
-            ("<Control>apostrophe|<Control>bracketleft", "composer.quote-more"),
-            ("<Control><Alt>apostrophe|<Control>bracketright", "composer.quote-less"),
-            ("<Control><Shift>y", "composer.remove-formatting"),
-        ] {
-            body.add_shortcut(shortcut(keys, action));
-        }
+        add(
+            &body,
+            &[
+                "bold",
+                "italic",
+                "underline",
+                "strikethrough",
+                "link",
+                "quote-more",
+                "quote-less",
+                "remove-formatting",
+            ],
+        );
         self.body.view().add_controller(body);
     }
 
@@ -2852,7 +2857,7 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     menu.add_css_class("flat");
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     start.append(&format_toggle);
-    attach.set_tooltip_text(Some("Attach Files… (Ctrl+O)"));
+    attach.set_tooltip_text(Some(&crate::tooltips::composer("attach", "Attach Files…")));
     start.append(&attach);
     password.set_tooltip_text(Some("Password…"));
     start.append(&password);

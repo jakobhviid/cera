@@ -497,6 +497,7 @@ opened, a week never fetched) pretends to work.
   The table of commands is `cera_core::commands` (Mail's) and `cera_core::calendar_commands` (the Calendar window's,
   each title said as the window stands: "Next Week", "Next Month"); GNOME's accelerators are read from them. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
   carried over by hand.
+  The composer has its own table, `cera_core::composer_commands`, for its actions and tooltips.
 - **Move to… and Label As…** take what they offer from the core (`cera_core::pickers`): for the rows selected, the
   folders and the system places a move makes sense to (not the rows' own place; no Inbox or Spam for messages moved
   out of Sent, as the SDK's `MoveTo`), and the labels with how many of the rows selected have each, from the SDK's store with no request

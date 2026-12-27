@@ -26,6 +26,12 @@ pub fn contacts(name: &str, title: &str) -> String {
     with_key(title, key)
 }
 
+/// A tooltip for a command in the composer's table.
+pub fn composer(name: &str, title: &str) -> String {
+    let key = cera_core::composer_commands::definition(name).and_then(|definition| definition.key(Platform::Linux));
+    with_key(title, key)
+}
+
 /// A tooltip for a command in the Calendar window's table.
 pub fn calendar(name: &str, title: &str) -> String {
     let key = cera_core::calendar_commands::definition(name).and_then(|definition| definition.key(Platform::Linux));
