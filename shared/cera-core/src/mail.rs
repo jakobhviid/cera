@@ -90,6 +90,9 @@ pub enum MailError {
     /// Something Cera cannot do yet, named for the window.
     #[error("Cera cannot do this yet: {0}")]
     Unsupported(&'static str),
+    /// A file not attached, and why, said before anything was copied or uploaded.
+    #[error("{0}")]
+    Attach(crate::drafts::Refusal),
 }
 
 impl MailError {
@@ -99,7 +102,7 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) => false,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) => false,
         }
     }
 }
@@ -131,6 +134,12 @@ pub enum SendFailure {
     ExpiryTooSoon,
     #[error("the password for outside recipients could not be used")]
     Password,
+    /// A file's upload failed: sent, the message would go without it, or not at all.
+    #[error("{name} did not upload ({why}): try it again or remove it")]
+    FileFailed { name: String, why: String },
+    /// A file is still on its way to Proton: the send waits until it is there.
+    #[error("{0} is still uploading")]
+    FileUploading(String),
     /// Proton's or the SDK's own words, when it gives no reason Cera knows.
     #[error("{0}")]
     Other(String),

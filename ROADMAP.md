@@ -13,9 +13,10 @@ newest message at the top), triage (archive, trash, spam, read, star, delete, se
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
-spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send) and the inline reply.
+spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply
+and attachments.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, attachments in the composer and packaging beyond the Linux
+Mac app, the Calendar and Contacts windows, Proton's extras in the composer and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -24,9 +25,8 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-1. **The rest of the composer** (step 5; the window and its drafts are built, below; recipients as tokens built,
-   below; sending and the inline reply built, below): attachments next (DESIGN.md, "The composer"; the core has
-   `drafts`, `composer`, `sending` and attaching already), then Proton's extras (Password, Expiration).
+1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply
+   and attachments are built, below): Proton's extras (Password, Expiration) next (DESIGN.md, "The composer").
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -479,6 +479,23 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   per conversation, kept while another conversation shows. Checked on the VM with Jane: a reply written, saved,
   opened from Drafts and sent (quote kept), Reply All popped out, Forward, Delete Draft inline, BackSpace and Ctrl+B
   in the reply not reaching the Mail window, Go To's Reply.
+- Step 5's attachments built 2026-12-27 (DESIGN.md, "The composer", Attachments; `composer/attachments.rs`): Attach
+  (the file chooser, several at once; Ctrl+O, Ctrl+T), a drop anywhere on the composer, a paste of files, a picture
+  dropped on the text or pasted as a picture going in inline; chips with the file's icon or thumbnail, size and upload
+  state, Retry and Remove (Delete, BackSpace); files over Proton's limits refused at once, saying the limit; Send
+  waiting until every file is up. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK": the
+  limits before anything is copied, a failed upload never sent, a send refused while a file is on its way, a picture
+  gone from the text taken off). `cera-dev files` lists a message's files and copies them decrypted. Checked on the VM
+  with Jane and John: two files by the button, a 26 MB file refused, a picture dropped as a file and one dropped on the
+  text going inline, a file and a picture pasted, chips removed by × and by Delete, the draft closed and reopened with
+  its files, the message sent from Jane and opened on John's side (in Spam, Proton's filter) with both files intact
+  (the same SHA-256) and both pictures in the text, a forward of it beginning with its two files. The VM's portal file
+  chooser fails there (xdg-desktop-portal-gnome hands it to Nautilus, which the VM lacks; the composer now says so),
+  so the button was checked with GTK's own chooser (`GDK_DEBUG=no-portals`).
+- Left of attachments: the refusal as the drag enters (it comes at the drop), Alt to ask Inline or Attach, a chip
+  dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
+  opened again (they would be fetched from Proton); a file's size once uploaded is the one Proton answers with, the
+  encrypted size (a 740-byte note shows 793 bytes), shown as given; the Mac.
 - Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
   the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;

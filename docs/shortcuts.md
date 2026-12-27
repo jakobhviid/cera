@@ -138,7 +138,9 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 |---|---|---|---|---|
 | Send | Ctrl+Return (taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27) |
 | Undo Send, a scheduled message out of Scheduled | Ctrl+Z (the Mail window's, while the toast shows) | ⌘Z | Mail's Unsend; both HIGs' Undo | GNOME verified (VM, 2026-12-27) |
-| Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | verified |
+| Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | GNOME verified (VM, 2026-12-27: the paper clip; Ctrl+O) |
+| Remove a focused file (a chip under the text) | Delete, BackSpace | ⌫, ⌦ | as a selected token; Escape keeps the composer's Escape order | GNOME verified (VM, 2026-12-27: Delete) |
+| Paste files, or a picture into the text | Ctrl+V | ⌘V | both platforms' Paste | GNOME verified (VM, 2026-12-27) |
 | Show Cc | Ctrl+Alt+C | none: Cc always shown, as Mail | Mail has no Cc key; ⌥⌘C is the HIG's Copy Style | GNOME verified (VM, 2026-12-26) |
 | Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
 | Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26) |

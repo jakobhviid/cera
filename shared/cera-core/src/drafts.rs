@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use mail_common::actions::draft::{AttachmentRemove, AttachmentUpload, Discard, Save};
 use mail_common::datatypes::Disposition;
-use mail_common::draft::attachments::DraftAttachmentState;
+use mail_common::draft::attachments::{
+    DraftAttachmentDispositionSwapError, DraftAttachmentError, DraftAttachmentRemoveError, DraftAttachmentState,
+    DraftAttachmentUploadError,
+};
 use mail_common::MailUserContext;
 use mail_common::models::Attachment;
 use mail_common::datatypes::LocalMessageId;
@@ -26,7 +29,7 @@ use crate::actions::{Pending, failed};
 use crate::bodies::Picture;
 use crate::composer::Document;
 use crate::core::OpenAccount;
-use crate::mail::{MailError, Sent, sdk, send_and_wait};
+use crate::mail::{MailError, SendFailure, Sent, sdk, send_and_wait};
 use crate::recipients::{self, Field, Memory, RecipientWatch, Token, Wanted};
 
 /// What a draft says.
@@ -74,13 +77,17 @@ const NO_SUBJECT: &str = "(No Subject)";
 /// A file attached to a draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftFile {
-    /// Its local ID, for [`OpenAccount::detach`].
+    /// Its local ID, for [`OpenDraft::detach`] and [`OpenDraft::retry`].
     pub id: u64,
     pub name: String,
     pub size: u64,
+    /// Its type, as the SDK found it from its content ("image/png").
+    pub mime: String,
     pub state: FileState,
     /// Whether it is a picture in the body (shown there, not in the list of files).
     pub inline: bool,
+    /// A picture's content ID, by which the body shows it.
+    pub cid: Option<String>,
 }
 
 /// Where a draft's file is on its way to Proton.
@@ -91,8 +98,105 @@ pub enum FileState {
     Uploaded,
     /// Out of reach; it goes when the account is online again.
     Offline,
-    /// It failed, in the SDK's words.
+    /// It failed, saying why in words; [`OpenDraft::retry`] tries it again.
     Failed(String),
+}
+
+impl FileState {
+    /// Whether it is still on its way: waiting its turn or being uploaded (not offline, which waits for the network).
+    pub fn in_flight(&self) -> bool {
+        matches!(self, FileState::Waiting | FileState::Uploading)
+    }
+}
+
+/// The most Proton sends in one message: 25 MB of files in all, pictures in the body counted (Proton's support page;
+/// the SDK's `Attachment::MAX_ATTACHMENT_SIZE`), in Proton's megabytes of 1024 kilobytes.
+pub const FILES_SIZE_LIMIT: u64 = Attachment::MAX_ATTACHMENT_SIZE;
+/// The most files Proton sends in one message (`Attachment::MAX_ATTACHMENTS_PER_MESSAGE`).
+pub const FILES_COUNT_LIMIT: usize = Attachment::MAX_ATTACHMENTS_PER_MESSAGE;
+
+/// Why a file is not attached, said before anything is copied or uploaded.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("{0} is a folder: only files can be attached")]
+    Folder(String),
+    #[error("{0} could not be read")]
+    Unreadable(String),
+    /// The files would make the message larger than Proton sends: `size` is what they would make it.
+    #[error("{} would make the message {}: Proton sends at most 25 MB in one message", .names, over_words(*.size))]
+    TooLarge { names: String, size: u64 },
+    #[error("Proton sends at most 100 files in one message")]
+    TooMany,
+}
+
+/// A size as Proton's apps say it, in units of 1024: "12 bytes", "3 KB", "2.4 MB".
+pub fn size_words(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return if bytes == 1 { "1 byte".to_owned() } else { format!("{bytes} bytes") };
+    }
+    let mut size = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if size < 10.0 && unit > 0 {
+        format!("{:.1} {}", size, UNITS[unit]).replace(".0 ", " ")
+    } else {
+        format!("{} {}", size.round() as u64, UNITS[unit])
+    }
+}
+
+/// A size over Proton's limit as a refusal says it: "26 MB", or "just over 25 MB" where it rounds to the limit.
+fn over_words(size: u64) -> String {
+    let words = size_words(size);
+    if words == size_words(FILES_SIZE_LIMIT) { format!("just over {words}") } else { words }
+}
+
+/// Whether files `adding` (each name and size) fit beside the draft's files `present`, as Proton's limits allow.
+pub fn room_for(present: &[DraftFile], adding: &[(String, u64)]) -> Result<(), Refusal> {
+    if present.len() + adding.len() > FILES_COUNT_LIMIT {
+        return Err(Refusal::TooMany);
+    }
+    let size = present.iter().map(|file| file.size).sum::<u64>() + adding.iter().map(|(_, size)| size).sum::<u64>();
+    if size > FILES_SIZE_LIMIT {
+        let names = match adding {
+            [(name, _)] => name.clone(),
+            _ => format!("These {} files", adding.len()),
+        };
+        return Err(Refusal::TooLarge { names, size });
+    }
+    Ok(())
+}
+
+/// Why a file did not reach Proton, in words.
+fn upload_failure(error: &DraftAttachmentError) -> String {
+    use DraftAttachmentUploadError as Upload;
+    match error {
+        DraftAttachmentError::Upload(upload) => match upload {
+            Upload::Crypto(_) => "it could not be encrypted".to_owned(),
+            Upload::TooManyAttachments => Refusal::TooMany.to_string(),
+            Upload::MessageAlreadySent => "the message was sent already".to_owned(),
+            Upload::AttachmentTooLarge | Upload::TotalAttachmentsTooLarge => {
+                "Proton sends at most 25 MB in one message".to_owned()
+            }
+            Upload::StorageQuotaExceeded => "your Proton storage is full".to_owned(),
+            Upload::Timeout => "Proton did not answer in time".to_owned(),
+            Upload::Unexpected => "the SDK failed".to_owned(),
+            Upload::Server(words) | Upload::BadRequest(words) => words.clone(),
+        },
+        DraftAttachmentError::DispositionSwap(swap) => match swap {
+            DraftAttachmentDispositionSwapError::Server(words) | DraftAttachmentDispositionSwapError::BadRequest(words) => {
+                words.clone()
+            }
+            _ => "it could not be moved in or out of the text".to_owned(),
+        },
+        DraftAttachmentError::Remove(remove) => match remove {
+            DraftAttachmentRemoveError::Server(words) | DraftAttachmentRemoveError::BadRequest(words) => words.clone(),
+            _ => "it could not be taken off".to_owned(),
+        },
+    }
 }
 
 /// An address a draft can go from.
@@ -473,8 +577,26 @@ impl OpenDraft {
         read_body(&self.draft).await
     }
 
-    /// Attaches the file at `path`: the SDK keeps a copy and uploads it from its queue.
+    /// Whether the files at `paths` may be attached beside what the draft has, as Proton's limits allow: refused at
+    /// once, before anything is copied, with why (a folder, a file that cannot be read, more than Proton sends).
+    pub async fn room_for(&self, paths: &[&Path]) -> Result<(), MailError> {
+        let mut adding = Vec::new();
+        for path in paths {
+            let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+            let found = tokio::fs::metadata(path).await.map_err(|_| MailError::Attach(Refusal::Unreadable(name.clone())))?;
+            if found.is_dir() {
+                return Err(MailError::Attach(Refusal::Folder(name)));
+            }
+            adding.push((name, found.len()));
+        }
+        room_for(&self.files().await?, &adding).map_err(MailError::Attach)
+    }
+
+    /// Attaches the file at `path`: the SDK keeps a copy and uploads it from its queue, saving the draft first when
+    /// Proton has none yet. A file over Proton's limits is refused here, before it is copied ([`OpenDraft::room_for`]):
+    /// the SDK would refuse it only from its queue.
     pub async fn attach(&self, path: &Path) -> Result<Pending, MailError> {
+        self.room_for(&[path]).await?;
         let address = self.draft.address_id().await.map_err(sdk)?;
         let mut tether = self.context.user_stash().connection();
         let file = Attachment::create_local(&self.context, address, Disposition::Attachment, path, None, &mut tether)
@@ -482,12 +604,15 @@ impl OpenDraft {
             .map_err(sdk)?;
         let finished = crate::actions::Finished::new(&self.context);
         let queued = self.draft.add_attachment(&file).await.map_err(sdk)?;
+        self.at_proton.store(true, Ordering::Relaxed);
         Ok(Pending::new(finished, queued, failed::<AttachmentUpload>))
     }
 
     /// Puts the picture at `path` in the body, as Proton's apps do (`add_inline`): the SDK keeps a copy and uploads
-    /// it from its queue. Gives its content ID, for the document's [`crate::composer::Picture`].
+    /// it from its queue. Gives its content ID, for the document's [`crate::composer::Picture`]. Refused over Proton's
+    /// limits as [`OpenDraft::attach`] is.
     pub async fn attach_picture(&self, path: &Path) -> Result<(String, Pending), MailError> {
+        self.room_for(&[path]).await?;
         let address = self.draft.address_id().await.map_err(sdk)?;
         let mut tether = self.context.user_stash().connection();
         let picture = Attachment::create_local(&self.context, address, Disposition::Inline, path, None, &mut tether)
@@ -496,6 +621,7 @@ impl OpenDraft {
         let cid = picture.content_id.clone().ok_or_else(|| MailError::Sdk("the picture has no content ID".to_owned()))?;
         let finished = crate::actions::Finished::new(&self.context);
         let queued = self.draft.add_attachment(&picture).await.map_err(sdk)?;
+        self.at_proton.store(true, Ordering::Relaxed);
         Ok((cid.into_inner(), Pending::new(finished, queued, failed::<AttachmentUpload>)))
     }
 
@@ -514,24 +640,40 @@ impl OpenDraft {
         Ok(Picture { data: loaded.data, mime: loaded.mime })
     }
 
-    /// The files attached.
+    /// The files attached, in the order they were attached; pictures in the body among them.
     pub async fn files(&self) -> Result<Vec<DraftFile>, MailError> {
-        Ok(self
-            .draft
-            .attachments()
-            .await
-            .map_err(sdk)?
+        let files = self.draft.attachments().await.map_err(sdk)?;
+        // The SDK's list leaves out a picture's content ID, which its own record of the file has.
+        let pictures: Vec<_> = files
+            .iter()
+            .filter(|file| file.metadata.disposition == Disposition::Inline)
+            .filter_map(|file| file.metadata.local_id)
+            .collect();
+        let cids: std::collections::HashMap<u64, String> = if pictures.is_empty() {
+            Default::default()
+        } else {
+            let tether = self.context.user_stash().connection();
+            Attachment::find_by_ids(pictures, &tether)
+                .await
+                .map_err(sdk)?
+                .into_iter()
+                .filter_map(|found| Some((found.local_id?.as_u64(), found.content_id?.into_inner())))
+                .collect()
+        };
+        Ok(files
             .into_iter()
             .map(|file| DraftFile {
+                cid: file.metadata.local_id.and_then(|id| cids.get(&id.as_u64()).cloned()),
                 id: file.metadata.local_id.map(|id| id.as_u64()).unwrap_or_default(),
                 name: file.metadata.filename,
                 size: file.metadata.size,
-                state: match file.state {
+                mime: file.metadata.mime_type.to_string(),
+                state: match &file.state {
                     DraftAttachmentState::Pending => FileState::Waiting,
                     DraftAttachmentState::Uploading => FileState::Uploading,
                     DraftAttachmentState::Uploaded => FileState::Uploaded,
                     DraftAttachmentState::Offline => FileState::Offline,
-                    DraftAttachmentState::Error(error) => FileState::Failed(format!("{error:?}")),
+                    DraftAttachmentState::Error(error) => FileState::Failed(upload_failure(error)),
                 },
                 inline: file.metadata.disposition == Disposition::Inline,
             })
@@ -543,6 +685,53 @@ impl OpenDraft {
         let finished = crate::actions::Finished::new(&self.context);
         let queued = self.draft.remove_attachment(file.into()).await.map_err(sdk)?;
         Ok(Pending::new(finished, queued, failed::<AttachmentRemove>))
+    }
+
+    /// Takes out of its files the pictures `body` no longer shows: the SDK keeps a picture deleted from the text, and
+    /// sends it as a file. A composer calls it on closing (and a send does it itself), not as each is deleted, so an
+    /// undo can put a picture back. Gives how many went.
+    pub async fn detach_pictures_not_in(&self, body: &Document) -> Result<usize, MailError> {
+        let shown: Vec<String> = body
+            .lines()
+            .iter()
+            .flat_map(|line| line.content.iter())
+            .filter_map(|inline| match inline {
+                crate::composer::Inline::Picture(picture) => Some(picture.cid.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut gone = 0;
+        for file in self.files().await? {
+            if let (true, Some(cid)) = (file.inline, &file.cid)
+                && !shown.contains(cid)
+            {
+                self.detach_picture(cid).await?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    }
+
+    /// Tries the file `file` again, whose upload failed ([`FileState::Failed`]).
+    pub async fn retry(&self, file: u64) -> Result<Pending, MailError> {
+        let finished = crate::actions::Finished::new(&self.context);
+        let queued = self.draft.retry_attachment_action(file.into()).await.map_err(sdk)?;
+        Ok(Pending::new(finished, queued, failed::<AttachmentUpload>))
+    }
+
+    /// Whether its files let it be sent now: none failed, none still on its way. The SDK checks only once the send's
+    /// turn in its queue comes: a failed upload then fails the send after the composer has closed, and a send queued
+    /// behind an upload that never finishes waits with it, saying nothing. A file offline goes with the send, as the
+    /// send waits for the network too.
+    pub async fn files_ready(&self) -> Result<(), MailError> {
+        for file in self.files().await? {
+            match file.state {
+                FileState::Failed(why) => return Err(MailError::Send(SendFailure::FileFailed { name: file.name, why })),
+                state if state.in_flight() => return Err(MailError::Send(SendFailure::FileUploading(file.name))),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Sends it, and waits until Proton has it (or refused it).
@@ -557,7 +746,33 @@ impl OpenDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::plain_document;
+    use super::{DraftFile, FileState, Refusal, plain_document, room_for, size_words};
+
+    /// Sizes as Proton's apps say them, in units of 1024.
+    #[test]
+    fn sizes_read_as_protons_apps_say_them() {
+        assert_eq!(size_words(1), "1 byte");
+        assert_eq!(size_words(12), "12 bytes");
+        assert_eq!(size_words(3 * 1024), "3 KB");
+        assert_eq!(size_words(2_516_582), "2.4 MB");
+        assert_eq!(size_words(26 * 1024 * 1024), "26 MB");
+    }
+
+    /// Proton's limits: 25 MB in all, the files there counted, and 100 files.
+    #[test]
+    fn files_fit_within_protons_limits() {
+        let file = |size| DraftFile { id: 1, name: "a".into(), size, mime: String::new(), state: FileState::Uploaded, inline: false, cid: None };
+        let mb = 1024 * 1024;
+        assert_eq!(room_for(&[file(20 * mb)], &[("b.pdf".into(), 5 * mb)]), Ok(()));
+        assert_eq!(
+            room_for(&[file(20 * mb)], &[("b.pdf".into(), 5 * mb + 1)]),
+            Err(Refusal::TooLarge { names: "b.pdf".into(), size: 25 * mb + 1 })
+        );
+        let two = room_for(&[], &[("b".into(), 13 * mb), ("c".into(), 13 * mb)]).unwrap_err();
+        assert_eq!(two.to_string(), "These 2 files would make the message 26 MB: Proton sends at most 25 MB in one message");
+        let many: Vec<DraftFile> = (0..100).map(|_| file(1)).collect();
+        assert_eq!(room_for(&many, &[("one more".into(), 1)]), Err(Refusal::TooMany));
+    }
     use crate::composer::{Block, KeptKind};
 
     /// A plain-text reply's quote is a kept block, and comes back exactly as it was.

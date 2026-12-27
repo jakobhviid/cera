@@ -54,6 +54,8 @@ usage:
                                 discard a draft, here and at Proton
   cera-dev attach-picture <account> <id> <path>
                                 put a picture at the end of a draft's body, and wait until Proton has it
+  cera-dev files <account> <message> [folder]
+                                the files a message carries; with a folder, each decrypted and copied into it
 
   cera-dev threads <account> [place]
                                 the newest threads in the account's inbox, or in a place (its ID)
@@ -308,6 +310,14 @@ fn main() -> ExitCode {
         },
         ["discard-draft", account, id] => match id.parse() {
             Ok(id) => run(discard_draft(account, id)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["files", account, id] => match id.parse() {
+            Ok(id) => run(files(account, id, None)),
+            Err(_) => fail(format!("not a message ID: {id}")),
+        },
+        ["files", account, id, folder] => match id.parse() {
+            Ok(id) => run(files(account, id, Some(folder))),
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["attach-picture", account, id, path] => match id.parse() {
@@ -684,6 +694,29 @@ async fn draft(which: &str, id: u64) -> Result<(), String> {
     println!("Subject: {}", draft.subject);
     println!();
     println!("{}", draft.body.to_text());
+    for file in account.message_files(id).await.map_err(|error| error.to_string())? {
+        println!("File: {}  {} bytes  {}{}", file.name, file.size, file.mime, if file.inline { "  in the body" } else { "" });
+    }
+    Ok(())
+}
+
+async fn files(which: &str, id: u64, folder: Option<&str>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let files = account.message_files(id).await.map_err(|error| error.to_string())?;
+    if files.is_empty() {
+        println!("No files.");
+    }
+    for file in files {
+        print!("{}  {} bytes  {}{}", file.name, file.size, file.mime, if file.inline { "  in the body" } else { "" });
+        if let Some(folder) = folder {
+            let path = account.message_file(file.id).await.map_err(|error| error.to_string())?;
+            let copy = std::path::Path::new(folder).join(&file.name);
+            let copied = std::fs::copy(&path, &copy).map_err(|error| error.to_string())?;
+            print!("  decrypted, {copied} bytes, to {}", copy.display());
+        }
+        println!();
+    }
     Ok(())
 }
 

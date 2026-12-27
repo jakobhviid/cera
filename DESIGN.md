@@ -479,6 +479,25 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   "Scheduled to send on 28 December at 08:00" with **Edit…**, which asks first ("Edit Scheduled Message?": it moves to
   Drafts and is not sent until sent or scheduled again, Proton's web app's "Edit and reschedule"), then opens it in
   the composer. Cancelling needs Proton at once, so offline it says so and nothing changes.
+- **Attachments, built on GNOME (2026-12-27):** Attach (the paper clip; Ctrl+O, Ctrl+T) opens the file chooser for
+  several files at once. Files dropped anywhere on the composer attach ("Drop to Attach" over it while they hover), and
+  files pasted attach; a picture (PNG, JPEG, GIF, WebP) dropped on the text goes in where it is dropped, and a picture
+  pasted as a picture (a screenshot) goes in at the caret; in a plain-text draft both are files. Files show as chips in
+  a strip between the text and the bottom bar: the file's icon, or a thumbnail for a picture attached here; its name;
+  its size as Proton's apps say it (1024 bytes to the kilobyte); a spinner while it uploads (the SDK tells no share
+  done, so there is no bar), the network's mark while offline, or a warning in the error colour with Retry, the reason
+  in its tooltip, when it failed; and × to remove it. Delete or BackSpace on a focused chip removes it, as on a token;
+  Escape keeps the composer's Escape order, since the key that closes the window should not be one that throws a file
+  away (decided by the agent building it, for the maintainer to confirm). Files over Proton's limits (25 MB in all,
+  pictures in the text counted; 100 files) and folders are refused at once, every file of the drop or choice, with a
+  note over the composer naming the limit ("report.zip would make the message 26 MB: Proton sends at most 25 MB in one
+  message"), before anything is copied. Send waits for the files: while one is being attached, uploading or failed,
+  Send and Schedule Send are not offered and Send's tooltip says which ("wait for report.pdf to upload", "report.pdf
+  did not upload; retry or remove it"). A new message with files is not one with nothing written; a forward's own
+  files leave it so. Files save with the draft and show when it opens again; a forward begins with the original's
+  files (its pictures in the quote). A picture deleted from the text leaves the draft on closing or sending, not at
+  once, so an undo can put it back. Left: the refusal as the drag enters (`docs/design/drag-and-drop.md`; it comes at
+  the drop), Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment.
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -504,10 +523,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach, Password
-  and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button shows its
-  tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a draft can carry
-  an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not left empty.
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach (above);
+  Password and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button
+  shows its tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a draft
+  can carry an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not left
+  empty.
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another

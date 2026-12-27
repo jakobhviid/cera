@@ -7,7 +7,8 @@ use mail_common::datatypes::message_banner::MessageBanner;
 use mail_common::datatypes::theme::MailTheme;
 use mail_common::decrypted_message::{ThemeOpts, TransformOpts};
 use mail_common::ImagePolicy;
-use mail_common::models::Message;
+use mail_common::datatypes::Disposition;
+use mail_common::models::{Attachment, Message};
 
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
@@ -94,7 +95,46 @@ pub struct Picture {
     pub mime: String,
 }
 
+/// A file a message carries, as its attachment cards show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageFile {
+    /// Its local ID, for [`OpenAccount::message_file`].
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+    /// Whether it is a picture in the body.
+    pub inline: bool,
+}
+
 impl OpenAccount {
+    /// The files the message `id` carries, from its body's metadata (fetched from Proton when the SDK has not got
+    /// the body yet, as [`OpenAccount::open`] does).
+    pub async fn message_files(&self, id: u64) -> Result<Vec<MessageFile>, MailError> {
+        let (_, body) = Message::message_body_with_sender(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
+        Ok(body
+            .metadata
+            .attachments
+            .iter()
+            .map(|file| MessageFile {
+                id: file.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+                name: file.filename.clone(),
+                size: file.size,
+                mime: file.mime_type.to_string(),
+                inline: file.disposition == Disposition::Inline,
+            })
+            .collect())
+    }
+
+    /// The file `file` of a message ([`MessageFile::id`]), decrypted into the SDK's private cache (fetched from
+    /// Proton once): where it is.
+    pub async fn message_file(&self, file: u64) -> Result<std::path::PathBuf, MailError> {
+        let context = self.context();
+        let mut tether = context.user_stash().connection();
+        let found = Attachment::get_attachment(context, file.into(), &mut tether).await.map_err(sdk)?;
+        Ok(found.data_path)
+    }
+
     /// A picture the opened body of message `id` asks for at `url`: one sent inside the message (`cid:`), or one
     /// from the web, through Proton's image proxy when the person has it on (and over `https`), as the web app
     /// loads it. A window asks only for what [`Opened::html`] shows, so remote pictures come only once the person

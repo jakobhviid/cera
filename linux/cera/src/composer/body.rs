@@ -308,6 +308,64 @@ impl Body {
         }
     }
 
+    /// Puts the picture `cid` (the draft's, `texture` what it shows) in at `at`, or at the caret, as the person's
+    /// change: never inside a kept block, where it goes after the person's own text instead.
+    pub fn insert_picture(&self, cid: &str, texture: &gdk::Texture, at: Option<gtk::TextIter>) {
+        let inner = &self.0;
+        let buffer = &inner.buffer;
+        let mut iter = at.unwrap_or_else(|| buffer.iter_at_mark(&buffer.get_insert()));
+        if iter.has_tag(&self.tag("kept", |_| {})) {
+            iter = self.end_of_own_text();
+        }
+        let index = inner.pictures.borrow().len();
+        inner.pictures.borrow_mut().push(Picture { cid: cid.to_owned(), alt: None });
+        let start = iter.offset();
+        buffer.begin_user_action();
+        buffer.insert_paintable(&mut iter, texture);
+        let tag = self.tag(&format!("picture-{index}"), |_| {});
+        buffer.apply_tag(&tag, &buffer.iter_at_offset(start), &buffer.iter_at_offset(start + 1));
+        buffer.end_user_action();
+        buffer.place_cursor(&buffer.iter_at_offset(start + 1));
+        inner.dirty.borrow_mut().push(buffer.iter_at_offset(start).line() as usize);
+        self.queue_refresh(true);
+    }
+
+    /// Where the person's own text ends: before the first kept block (the signature, a quote), or at the end.
+    fn end_of_own_text(&self) -> gtk::TextIter {
+        let buffer = &self.0.buffer;
+        let kept = self.tag("kept", |_| {});
+        let mut iter = buffer.start_iter();
+        if iter.has_tag(&kept) || iter.forward_to_tag_toggle(Some(&kept)) {
+            // Back over the break that belongs to the block.
+            if iter.offset() > 0 {
+                iter.backward_char();
+                while iter.offset() > 0 && iter.has_tag(&kept) {
+                    iter.backward_char();
+                }
+                if !iter.has_tag(&kept) {
+                    iter.forward_char();
+                }
+            }
+            iter
+        } else {
+            buffer.end_iter()
+        }
+    }
+
+    /// The place in the text at `x`, `y` in the view's own coordinates (a drop's).
+    pub fn iter_at_point(&self, x: f64, y: f64) -> Option<gtk::TextIter> {
+        let view = &self.0.view;
+        let (bx, by) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        // Past a line's end, or below the text, the place is that line's end.
+        view.iter_at_location(bx, by).or_else(|| {
+            let (mut iter, _) = view.line_at_y(by);
+            if !iter.ends_line() {
+                iter.forward_to_line_end();
+            }
+            Some(iter)
+        })
+    }
+
     /// The document shown, as the person has made it.
     pub fn document(&self) -> Document {
         let inner = &self.0;

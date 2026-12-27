@@ -9,8 +9,12 @@
 //! so the view goes into another container (the inline reply) as it is. Recipients are tokens with Proton's
 //! encryption state (`recipients.rs`), each put on the draft as it is made, so the SDK checks it at once. Send (or a
 //! time of Schedule Send's) closes the window at once and hands the message to `crate::sending`, which tells how it
-//! goes; Attach, Password and Expiration are shown but not yet built (ROADMAP.md).
+//! goes. Files come by Attach (the file chooser, through the portal in a Flatpak), a drop anywhere on the composer or a
+//! paste, a picture dropped or pasted into the text going inline; they show as chips (`attachments.rs`), refused at
+//! once over Proton's limits, and Send waits until every one is up. Password and Expiration are shown but not yet
+//! built (ROADMAP.md).
 
+mod attachments;
 mod body;
 mod recipients;
 mod spelling;
@@ -19,6 +23,7 @@ mod table;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -27,12 +32,13 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
-use cera_core::drafts::{DraftFields, OpenDraft, SenderAddress};
+use cera_core::drafts::{DraftFields, DraftFile, FileState, OpenDraft, SenderAddress};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
 use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
+use self::attachments::{Files, picture_texture};
 use self::body::{Body, Formats, Mark};
 use self::recipients::Recipients;
 use crate::mail_window::MailWindow;
@@ -53,6 +59,11 @@ const INLINE: i32 = 380;
 const INLINE_OPEN: i32 = 560;
 /// Below this width the footer folds Password and Expiration into its menu.
 const NARROW: &str = "max-width: 540sp";
+/// How often the files' uploads are looked at while one is on its way.
+const FILES_EVERY: Duration = Duration::from_millis(700);
+/// The widest or tallest a picture shows in the text, and a chip's thumbnail.
+const PICTURE_MOST: i32 = 480;
+const THUMBNAIL_MOST: i32 = 40;
 
 /// The account a draft is in, and the draft.
 struct Held {
@@ -118,6 +129,8 @@ pub struct Composer {
     /// What a new message said when it began (its signature, Proton's footer): closing on that, or on nothing, is
     /// closing on nothing written.
     initial: RefCell<Option<DraftFields>>,
+    /// The files it began with (a forward's), by ID: closing with only those is closing on nothing written.
+    initial_files: RefCell<Vec<u64>>,
     /// The draft's local ID, once it has one: a draft opened from Drafts again shows this window.
     draft_id: Cell<Option<u64>>,
     title: adw::WindowTitle,
@@ -131,6 +144,16 @@ pub struct Composer {
     bcc_row: gtk::Box,
     subject: gtk::Entry,
     body: Body,
+    /// The files attached (pictures in the body among them), as last read, and their chips.
+    attached: RefCell<Vec<DraftFile>>,
+    files: Files,
+    /// Thumbnails of pictures attached as files, by name, until the file's ID is known.
+    thumbnails: RefCell<HashMap<String, gdk::Texture>>,
+    files_timer: RefCell<Option<glib::SourceId>>,
+    /// Attaching is under way: Send waits for it.
+    attaching: Cell<usize>,
+    toasts: adw::ToastOverlay,
+    drop_hint: gtk::Box,
     status: gtk::Label,
     status_icon: gtk::Image,
     /// The box around Send, which carries its tooltip.
@@ -358,7 +381,9 @@ impl Composer {
         let format_bar = format_bar();
         let revealer = gtk::Revealer::builder().child(&format_bar).reveal_child(false).build();
         format_toggle.bind_property("active", &revealer, "reveal-child").sync_create().build();
+        let files = Files::new();
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        bottom.append(files.widget());
         bottom.append(&revealer);
         bottom.append(&footer);
 
@@ -384,7 +409,17 @@ impl Composer {
         view.add_top_bar(&summary_row);
         view.set_content(Some(&content));
         view.add_bottom_bar(&bottom);
-        let root = adw::BreakpointBin::builder().child(&view).width_request(360).height_request(if inline { INLINE } else { 200 }).build();
+        // A drop of files shows where it goes over the whole composer.
+        let drop_hint = gtk::Box::builder().can_target(false).visible(false).build();
+        drop_hint.add_css_class("cera-drop");
+        let hint = gtk::Label::builder().label("Drop to Attach").hexpand(true).vexpand(true).build();
+        hint.add_css_class("title-2");
+        drop_hint.append(&hint);
+        let dropping = gtk::Overlay::builder().child(&view).build();
+        dropping.add_overlay(&drop_hint);
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&dropping));
+        let root = adw::BreakpointBin::builder().child(&toasts).width_request(360).height_request(if inline { INLINE } else { 200 }).build();
         if inline {
             root.add_css_class("card");
             fields_box.set_visible(false);
@@ -403,6 +438,7 @@ impl Composer {
             senders: RefCell::default(),
             held: RefCell::default(),
             initial: RefCell::default(),
+            initial_files: RefCell::default(),
             draft_id: Cell::new(None),
             title,
             from_row,
@@ -415,6 +451,13 @@ impl Composer {
             bcc_row,
             subject,
             body,
+            attached: RefCell::default(),
+            files,
+            thumbnails: RefCell::default(),
+            files_timer: RefCell::default(),
+            attaching: Cell::new(0),
+            toasts,
+            drop_hint,
             status,
             status_icon,
             send_box,
@@ -436,6 +479,7 @@ impl Composer {
         this.add_actions();
         this.add_keys();
         this.follow_changes();
+        this.follow_files();
         this.fold_when_narrow();
         // The format bar as the person last left it, in any composer.
         this.format_toggle.set_active(format_bar_shown());
@@ -706,16 +750,17 @@ impl Composer {
                     }
                 }
                 let times = account.schedule_times().await.ok();
-                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times))
+                let files = draft.files().await.unwrap_or_default();
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times)) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files)) => {
                         this.show_schedule(times);
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
-                            if let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(data)) {
+                            if let Some(texture) = picture_texture(&data, PICTURE_MOST) {
                                 textures.insert(cid, texture);
                             }
                         }
@@ -727,7 +772,11 @@ impl Composer {
                             field.set_tokens(tokens);
                             field.set_suggestions(Rc::clone(&suggestions));
                         }
+                        if new {
+                            this.initial_files.replace(files.iter().map(|file| file.id).collect());
+                        }
                         this.show(&fields, &sender, plain, new);
+                        this.show_files(files);
                         this.watch_recipients();
                     }
                     Err(problem) => this.cannot_open(&problem),
@@ -817,9 +866,13 @@ impl Composer {
         }
     }
 
-    /// Whether nothing is written in a new message: it says nothing, or only what it began with.
+    /// Whether nothing is written in a new message: it says nothing, or only what it began with, and has no files
+    /// but those it began with (a forward's).
     fn nothing_written(&self, fields: &DraftFields) -> bool {
-        fields.is_blank() || self.initial.borrow().as_ref().is_some_and(|initial| initial.says_the_same(fields))
+        let initial = self.initial_files.borrow();
+        self.attached.borrow().iter().all(|file| initial.contains(&file.id))
+            && self.attaching.get() == 0
+            && (fields.is_blank() || self.initial.borrow().as_ref().is_some_and(|initial| initial.says_the_same(fields)))
     }
 
     fn fields(&self) -> DraftFields {
@@ -993,6 +1046,10 @@ impl Composer {
         }
         let saving = Arc::clone(&draft);
         self.job(self.recipients_job(&draft, async move {
+            // Pictures deleted from the text leave the draft only now, so an undo could put one back until then.
+            if let Err(error) = saving.detach_pictures_not_in(&fields.body).await {
+                glib::g_warning!("cera", "The pictures taken out of the text stayed on the draft: {error}");
+            }
             if let Ok(pending) = saving.save(&fields).await {
                 tasks::runtime().spawn(async move {
                     let _ = pending.done(Duration::from_secs(60)).await;
@@ -1007,6 +1064,283 @@ impl Composer {
                 Composer::reopen(&mail, held.account, held.open, held.draft, held.began_here, id);
             }
         });
+    }
+
+    // --- Files.
+
+    /// The chips' Remove and Retry; a drop of files anywhere on the composer, its hint shown while it hovers; and a
+    /// paste of files or a picture into the text.
+    fn follow_files(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.files.connect_remove(move |id| {
+            if let Some(this) = weak.upgrade() {
+                this.detach(id);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.files.connect_retry(move |id| {
+            if let Some(this) = weak.upgrade() {
+                this.retry(id);
+            }
+        });
+        // Before the text view's own drop of text, which would put a file's address in the text.
+        let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        target.connect_enter(move |_, _, _| {
+            let Some(this) = weak.upgrade() else { return gdk::DragAction::empty() };
+            if this.held.borrow().is_none() || this.closing.get() {
+                return gdk::DragAction::empty();
+            }
+            this.drop_hint.set_visible(true);
+            gdk::DragAction::COPY
+        });
+        let hint = self.drop_hint.clone();
+        target.connect_leave(move |_| hint.set_visible(false));
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |_, value, x, y| {
+            let Some(this) = weak.upgrade() else { return false };
+            this.drop_hint.set_visible(false);
+            let Ok(list) = value.get::<gdk::FileList>() else { return false };
+            let paths: Vec<PathBuf> = list.files().iter().filter_map(|file| file.path()).collect();
+            if paths.is_empty() {
+                return false;
+            }
+            // Over the text, a picture goes in where it is dropped.
+            let at = this.text_mark_at(x, y);
+            this.attach(paths, at);
+            true
+        });
+        self.root.add_controller(target);
+        let weak = Rc::downgrade(self);
+        self.body.view().connect_paste_clipboard(move |view| {
+            let Some(this) = weak.upgrade() else { return };
+            let clipboard = view.clipboard();
+            let formats = clipboard.formats().union_deserialize_types();
+            if formats.contains_type(gdk::FileList::static_type()) {
+                view.stop_signal_emission_by_name("paste-clipboard");
+                let weak = Rc::downgrade(&this);
+                glib::spawn_future_local(async move {
+                    let Ok(value) = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await else { return };
+                    let (Some(this), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return };
+                    let paths: Vec<PathBuf> = list.files().iter().filter_map(|file| file.path()).collect();
+                    this.attach(paths, None);
+                });
+            } else if formats.contains_type(gdk::Texture::static_type()) && !formats.contain_mime_type("text/plain") {
+                // A picture copied (a screenshot): into the text at the caret.
+                view.stop_signal_emission_by_name("paste-clipboard");
+                let weak = Rc::downgrade(&this);
+                glib::spawn_future_local(async move {
+                    let Ok(Some(texture)) = clipboard.read_texture_future().await else { return };
+                    let Some(this) = weak.upgrade() else { return };
+                    this.paste_picture(&texture);
+                });
+            }
+        });
+    }
+
+    /// A mark in the text at `x`, `y` of the composer, when that is over the text and the draft takes pictures in it.
+    fn text_mark_at(&self, x: f64, y: f64) -> Option<gtk::TextMark> {
+        if !self.format_toggle.is_visible() {
+            // Plain text has no pictures in it: dropped there, they are files.
+            return None;
+        }
+        let over = self.root.compute_point(self.body.widget(), &gtk::graphene::Point::new(x as f32, y as f32))?;
+        if !self.body.widget().contains(f64::from(over.x()), f64::from(over.y())) {
+            return None;
+        }
+        let in_view = self.root.compute_point(self.body.view(), &gtk::graphene::Point::new(x as f32, y as f32))?;
+        let iter = self.body.iter_at_point(f64::from(in_view.x()), f64::from(in_view.y()))?;
+        Some(self.body.view().buffer().create_mark(None, &iter, true))
+    }
+
+    /// Attach (Ctrl+O): the file chooser, several files at once; through the portal in a Flatpak.
+    fn choose_files(self: &Rc<Self>) {
+        if self.held.borrow().is_none() || self.closing.get() {
+            return;
+        }
+        let dialog = gtk::FileDialog::builder().title("Attach Files").accept_label("Attach").modal(true).build();
+        let parent = self.root.root().and_downcast::<gtk::Window>();
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(parent.as_ref(), gio::Cancellable::NONE, move |chosen| {
+            let Some(this) = weak.upgrade() else { return };
+            let chosen = match chosen {
+                Ok(chosen) => chosen,
+                Err(error) => {
+                    // Closed by the person says nothing; a chooser that could not open says so.
+                    if !error.matches(gtk::DialogError::Dismissed) && !error.matches(gtk::DialogError::Cancelled) {
+                        this.toast(&format!("The file chooser did not open: {}", error.message()));
+                    }
+                    return;
+                }
+            };
+            let paths: Vec<PathBuf> =
+                (0..chosen.n_items()).filter_map(|at| chosen.item(at).and_downcast::<gio::File>()).filter_map(|file| file.path()).collect();
+            this.attach(paths, None);
+            this.body.view().grab_focus();
+        });
+    }
+
+    /// Attaches the files at `paths`: refused at once, every one, when they would take the message over Proton's
+    /// limits, saying why; else each goes on the draft, a picture into the text at `at` when given (a drop on the
+    /// text), the rest as files.
+    fn attach(self: &Rc<Self>, paths: Vec<PathBuf>, at: Option<gtk::TextMark>) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        if self.closing.get() || self.loading.get() || paths.is_empty() {
+            return;
+        }
+        let inline: Vec<bool> = paths.iter().map(|path| at.is_some() && is_picture(path)).collect();
+        self.attaching.set(self.attaching.get() + 1);
+        self.show_send();
+        let weak = Rc::downgrade(self);
+        tasks::run(
+            async move {
+                let all: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+                draft.room_for(&all).await.map_err(|error| error.to_string())?;
+                let mut done = Vec::new();
+                for (path, inline) in paths.iter().zip(inline) {
+                    let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                    let data = if is_picture(path) { tokio::fs::read(path).await.ok() } else { None };
+                    let result = if inline {
+                        draft.attach_picture(path).await.map(|(cid, _)| Some(cid))
+                    } else {
+                        draft.attach(path).await.map(|_| None)
+                    };
+                    done.push((name, result.map_err(|error| error.to_string()), data));
+                }
+                Ok::<_, String>(done)
+            },
+            move |done| {
+                let Some(this) = weak.upgrade() else { return };
+                this.attaching.set(this.attaching.get().saturating_sub(1));
+                match done {
+                    Err(problem) => this.toast(&problem),
+                    Ok(done) => {
+                        for (name, result, data) in done {
+                            match result {
+                                Ok(Some(cid)) => {
+                                    let texture = data.as_deref().and_then(|data| picture_texture(data, PICTURE_MOST));
+                                    if let Some(texture) = texture {
+                                        let iter = at.as_ref().map(|mark| this.body.view().buffer().iter_at_mark(mark));
+                                        this.body.insert_picture(&cid, &texture, iter);
+                                        this.pictures.borrow_mut().insert(cid, texture);
+                                    }
+                                }
+                                Ok(None) => {
+                                    if let Some(thumbnail) = data.as_deref().and_then(|data| picture_texture(data, THUMBNAIL_MOST)) {
+                                        this.thumbnails.borrow_mut().insert(name, thumbnail);
+                                    }
+                                }
+                                Err(problem) => this.toast(&format!("{name} was not attached: {problem}")),
+                            }
+                        }
+                    }
+                }
+                if let Some(mark) = at {
+                    this.body.view().buffer().delete_mark(&mark);
+                }
+                this.refresh_files();
+                this.changed();
+            },
+        );
+    }
+
+    /// A picture pasted into the text: written to Cera's cache for the SDK to copy, then put in at the caret.
+    fn paste_picture(self: &Rc<Self>, texture: &gdk::Texture) {
+        let Some(paths) = cera_linux::paths::paths() else { return };
+        let folder = paths.cache.join("pasted");
+        let stamp = glib::DateTime::now_local().ok().and_then(|now| now.format("%Y-%m-%d %H.%M.%S").ok()).unwrap_or_default();
+        let path = folder.join(format!("Pasted picture {stamp}.png"));
+        let bytes = texture.save_to_png_bytes();
+        if std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, &bytes)).is_err() {
+            self.toast("The picture could not be pasted: Cera's cache cannot be written");
+            return;
+        }
+        let buffer = self.body.view().buffer();
+        let caret = buffer.create_mark(None, &buffer.iter_at_mark(&buffer.get_insert()), true);
+        self.attach(vec![path.clone()], Some(caret));
+        // The SDK has its own copy once attached.
+        glib::timeout_add_local_once(Duration::from_secs(30), move || {
+            let _ = std::fs::remove_file(path);
+        });
+    }
+
+    fn detach(self: &Rc<Self>, id: u64) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.detach(id).await.map(|_| ()).map_err(|error| error.to_string()) }, move |done| {
+            let Some(this) = weak.upgrade() else { return };
+            if let Err(problem) = done {
+                this.toast(&format!("Not removed: {problem}"));
+            }
+            this.refresh_files();
+            this.changed();
+        });
+    }
+
+    fn retry(self: &Rc<Self>, id: u64) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.retry(id).await.map(|_| ()).map_err(|error| error.to_string()) }, move |done| {
+            let Some(this) = weak.upgrade() else { return };
+            if let Err(problem) = done {
+                this.toast(&format!("Not tried again: {problem}"));
+            }
+            this.refresh_files();
+        });
+    }
+
+    /// Reads the draft's files again and shows them, and keeps reading while one is on its way.
+    fn refresh_files(self: &Rc<Self>) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.files().await }, move |files| {
+            if let (Some(this), Ok(files)) = (weak.upgrade(), files) {
+                this.show_files(files);
+            }
+        });
+    }
+
+    fn show_files(self: &Rc<Self>, files: Vec<DraftFile>) {
+        {
+            let mut thumbnails = self.thumbnails.borrow_mut();
+            for file in files.iter().filter(|file| !file.inline) {
+                if let Some(thumbnail) = thumbnails.remove(&file.name) {
+                    self.files.set_thumbnail(file.id, thumbnail);
+                }
+            }
+        }
+        self.files.show(&files);
+        let busy = files.iter().any(|file| file.state.in_flight());
+        self.attached.replace(files);
+        self.show_send();
+        if busy && self.files_timer.borrow().is_none() {
+            let weak = Rc::downgrade(self);
+            let timer = glib::timeout_add_local_once(FILES_EVERY, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.files_timer.replace(None);
+                    this.refresh_files();
+                }
+            });
+            self.files_timer.replace(Some(timer));
+        }
+    }
+
+    /// A short note over the composer: a file refused, and why.
+    fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::builder().title(text).timeout(6).build());
+    }
+
+    /// What keeps Send from going for the files: one being attached, on its way, or failed.
+    fn files_hold_send(&self) -> Option<String> {
+        if self.attaching.get() > 0 {
+            return Some("wait for the files to be attached".to_owned());
+        }
+        let files = self.attached.borrow();
+        if let Some(file) = files.iter().find(|file| matches!(file.state, FileState::Failed(_))) {
+            return Some(format!("{} did not upload; retry or remove it", file.name));
+        }
+        files.iter().find(|file| file.state.in_flight()).map(|file| format!("wait for {} to upload", file.name))
     }
 
     // --- Recipients.
@@ -1100,14 +1434,19 @@ impl Composer {
     /// Send, and Schedule Send's choices, once there is a recipient mail can go to; until then its tooltip says so.
     fn show_send(&self) {
         let any = !self.loading.get() && self.recipient_fields().iter().any(|field| field.can_send());
+        let held = self.files_hold_send();
         for name in ["send", "schedule"] {
             if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-                action.set_enabled(any);
+                action.set_enabled(any && held.is_none());
             }
         }
-        let tip = if any { "Send (Ctrl+Return)" } else { "Send (Ctrl+Return): add a recipient mail can go to first" };
-        self.send_box.set_tooltip_text(Some(tip));
-        self.send_button.set_tooltip_text(Some(tip));
+        let tip = match (any, held) {
+            (false, _) => "Send (Ctrl+Return): add a recipient mail can go to first".to_owned(),
+            (true, Some(why)) => format!("Send (Ctrl+Return): {why}"),
+            (true, None) => "Send (Ctrl+Return)".to_owned(),
+        };
+        self.send_box.set_tooltip_text(Some(&tip));
+        self.send_button.set_tooltip_text(Some(&tip));
     }
 
     /// Schedule Send's choices on Send's arrow, each saying the day and time it means (DESIGN.md, "The composer"):
@@ -1142,7 +1481,7 @@ impl Composer {
         for field in self.recipient_fields() {
             field.finish();
         }
-        if !self.recipient_fields().iter().any(|field| field.can_send()) {
+        if !self.recipient_fields().iter().any(|field| field.can_send()) || self.files_hold_send().is_some() {
             return;
         }
         let Some((account, open, draft)) =
@@ -1320,7 +1659,8 @@ impl Composer {
             }
         });
         self.actions.add_action(&schedule);
-        for name in ["attach", "password", "remove-extras"] {
+        plain("attach", |this| this.choose_files());
+        for name in ["password", "remove-extras"] {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
             self.actions.add_action(&action);
@@ -1365,6 +1705,7 @@ impl Composer {
             ("<Control>s", "composer.save"),
             ("<Control><Alt>c", "composer.show-cc"),
             ("<Control><Alt>b", "composer.show-bcc"),
+            ("<Control>o|<Control>t", "composer.attach"),
             ("Escape", "composer.escape"),
         ] {
             window.add_shortcut(shortcut(keys, action));
@@ -1760,7 +2101,8 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     menu.add_css_class("flat");
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     start.append(&format_toggle);
-    start.append(&explained(&attach, "Attach Files: not built yet"));
+    attach.set_tooltip_text(Some("Attach Files… (Ctrl+O)"));
+    start.append(&attach);
     start.append(&explained(&password, "Password: not built yet"));
     start.append(&explained(&expiration, "Expiration: not built yet"));
     start.append(&menu);
@@ -1832,6 +2174,14 @@ async fn merged_suggestions(accounts: &[Arc<OpenAccount>]) -> Vec<Suggestion> {
         }
     }
     merged
+}
+
+/// Whether the file at `path` is a picture that goes in the text when dropped there: one Proton's apps and the
+/// reader's mail apps show inline.
+fn is_picture(path: &Path) -> bool {
+    let (kind, _) = gio::content_type_guess(Some(path), None);
+    let mime = gio::content_type_get_mime_type(&kind).map(|mime| mime.to_string()).unwrap_or_default();
+    matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp")
 }
 
 /// `widget` in a box carrying `tip`: GTK shows no tooltip for an insensitive widget, and a button disabled until

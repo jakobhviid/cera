@@ -273,6 +273,10 @@ yet.
 | A draft is written to the store as soon as it is begun (`Draft::empty`), and stays there if dropped unsaved | A composer closing on a blank draft discards it (`OpenDraft::discard`): one never saved leaves the store with no request (tested); the From list of every account is read from the store (`OpenAccount::sending_addresses`), with no draft begun to ask it |
 | The SDK saves a draft with no subject as "(No Subject)", in the draft itself, so it opens again with those words in the subject as if typed | `OpenDraft::fields` reads that subject as none (tested) |
 | `Draft::open` on a draft Proton already has fetches it from Proton again before it opens, and Proton's copy replaces the local one | A composer window holds its draft open (`drafts::OpenDraft`): one fetch when it opens, nothing after for saving, attaching or listing (tested). `discard_draft` goes by ID (`Draft::action_discard`), with no fetch; the one-off calls by ID (`draft`, `update_draft`, `send_draft`) open it, one `GET` each (tested) |
+| The SDK refuses a file over 25 MB only as it copies it, and a message over 25 MB in all or 100 files only from its queue, when the upload's turn comes, so a file too many fails after it is shown attached | `OpenDraft::room_for` (and `attach`, `attach_picture`) refuse at once, before anything is copied, saying the limit in Proton's words and units (tested: nothing copied, nothing asked) |
+| A send whose file failed to upload fails only when its turn comes in the queue (`MissingAttachmentUploads`), after the composer has closed; a send queued behind an upload waits for it, saying nothing, however long the upload takes | `OpenDraft::files_ready`, which `send_now` and `schedule` call first, refuses a send at once while a file failed (naming it and why) or is still on its way; the composer offers Send only once every file is up, and `retry` tries a failed one again (tested: a refused upload, the send refused, the retry uploaded; a slow upload, the send refused) |
+| The SDK keeps a picture deleted from the text among the draft's files, and sends it as a file | `OpenDraft::detach_pictures_not_in` takes it off by its content ID; the composer calls it on closing and a send does it itself (tested) |
+| The SDK's list of a draft's files leaves out a picture's content ID, and gives a failed upload's reason only as an enum | `OpenDraft::files` reads the content ID from the file's own record, and words the reason (`drafts::upload_failure`) |
 | The SDK checks no recipient of a draft held with its default options; Proton's apps turn the checks on (`address_validation_enabled`) and with them its own saving, which would save to Proton at each change | `drafts::OpenDraft` holds its draft with the checks on and the SDK's saving off: Cera saves as one types (`OpenDraft::save`), and the SDK checks each address put on the draft (`OpenDraft::set_recipients`) in the background |
 | The SDK looks each new recipient up twice (`keys/all`, once for whether it exists, once for its lock), and again each time an address is taken off and put back, as an edited token is | Accepted for the first: it is Proton's own use. `recipients::set` keeps what was found of each address for the draft's life and puts it back with the address, so an edit asks nothing (tested). A token is made only of a finished address, never per keystroke |
 | A lock the SDK could not work out (a key problem, a failed request) goes back to `PrivacyLockState::Default`, the state of one never worked out, and the reason is only logged: the token would say "checking" for ever | `RecipientWatch` asks once, for that address alone and only while online, what went wrong (`recipient_send_preferences`) and shows it as a warning in words (`recipients::key_problem`; tested with a key that cannot encrypt) |
@@ -456,6 +460,13 @@ opened, a week never fetched) pretends to work.
   again). Undo is `OpenAccount::take_back_send` (cancelled in the queue before it leaves, asked of Proton while
   Proton holds it), and a scheduled message's `cancel_scheduled` (to Drafts, only online). Replies, Reply All and
   forwards begin as the SDK's reply drafts (`OpenAccount::reply_draft`), quote and all.
+- **Files are the SDK's draft attachments** (`OpenDraft::attach`, `attach_picture`, `files`, `detach`, `retry`): the
+  SDK copies each into its store and uploads it from the queue, saving the draft first when Proton has none. Cera
+  checks Proton's limits itself before anything is copied (`OpenDraft::room_for`, `drafts::room_for`: 25 MB in all,
+  pictures counted, 100 files), says why an upload failed in words, refuses a send while a file is on its way or
+  failed (`OpenDraft::files_ready`), and takes off a picture the text no longer shows on closing and before a send
+  (`detach_pictures_not_in`), so an undo can bring one back until then. A message's own files are read from its body
+  (`OpenAccount::message_files`) and decrypted into the SDK's cache on asking (`message_file`).
 - **Recipients are the SDK's checked lists** (`cera_core::recipients`): a composer puts each finished address (or a
   contact group) on the draft at once, the SDK looks it up in the background, once, and Cera reads its states
   (whether mail can go to it, and the privacy lock: how it goes) as one `Protection` per token, the same on GNOME and
@@ -690,9 +701,16 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   `AdwWrapBox` of tokens and an entry, the suggestions in a popover that never takes the focus, ranked by
   `quickpick`. The draft's work goes through one queue per window, in order: tokens put on the draft
   (`OpenDraft::set_recipients`), then each save of them, so a save never races the tokens it follows; the SDK's
-  checks come back through `OpenDraft::watch_recipients`, each token taking up its state. **Flatpak impact:** none
-  for the window (the clipboard is GTK's); the Flatpak carries libspelling beside the GNOME runtime's GtkSourceView,
-  as Vox Nubis's does.
+  checks come back through `OpenDraft::watch_recipients`, each token taking up its state. Files (`composer/
+  attachments.rs`): a strip of chips over the bottom bar, the draft's files read again every 0.7 s while one uploads;
+  Attach is `GtkFileDialog`; drops are one `GtkDropTarget` for a file list on the whole view, in the capture phase so
+  it comes before the text view's own drop of text, which would put a file's address in the text, a drop over the
+  text putting pictures in at a mark there; a paste of files or of a picture is taken before the text view's paste,
+  a pasted picture written as PNG into Cera's cache (`pasted/`) for the SDK to copy, and removed after. **Flatpak
+  impact:** none for the window: the file chooser is the portal's (`GtkFileDialog` uses it in a sandbox) and hands
+  over paths through the document portal, drops and pasted files come as a file list through the FileTransfer portal
+  (GTK reads them so), and the pasted picture goes to the app's own cache, so no filesystem permission is needed; the
+  Flatpak carries libspelling beside the GNOME runtime's GtkSourceView, as Vox Nubis's does.
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
   stays in `cera-dev`, out of every app's reach.

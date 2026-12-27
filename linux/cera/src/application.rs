@@ -157,6 +157,13 @@ button.cera-letter label { font-size: 15px; min-width: 16px; }
 .cera-token image.warning { color: @warning_color; }
 .cera-token.selected image, .cera-token:focus image { color: inherit; }
 popover.cera-completion row { padding: 4px 6px; }
+/* A file attached: a quiet pill like a token, the focus in the accent; one that did not upload in the error colour.
+   A drop of files shows its hint over the whole composer. */
+.cera-file { background-color: alpha(currentColor, 0.08); border-radius: 999px; padding: 2px 2px 2px 10px; min-height: 28px; }
+.cera-file:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; }
+.cera-file.failed { background-color: alpha(@error_color, 0.12); }
+.cera-file.failed > box > image { color: @error_color; }
+.cera-drop { background-color: alpha(@accent_bg_color, 0.15); border: 2px dashed @accent_color; border-radius: 12px; margin: 6px; }
 /* The filter's button while a filter or an order other than newest first applies (DESIGN.md, \"The list\"). */
 .cera-shaped { color: @accent_color; }
 .cera-verified { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 2px;
