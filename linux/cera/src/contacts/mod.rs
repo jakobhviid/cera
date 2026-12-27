@@ -79,6 +79,12 @@ pub struct Inner {
     card_page: adw::NavigationPage,
     title: adw::WindowTitle,
     toggle: gtk::ToggleButton,
+    /// The list header's own main menu and switcher, which stand in for the sidebar's while there is no sidebar
+    /// (one account and no groups).
+    list_header: adw::HeaderBar,
+    list_menu: gtk::MenuButton,
+    list_switcher: gtk::Box,
+    sidebar_menu: gtk::MenuButton,
     search: gtk::SearchEntry,
     stack: gtk::Stack,
     store: gio::ListStore,
@@ -213,6 +219,10 @@ impl ContactsWindow {
                 .tooltip_text(crate::tooltips::contacts("sidebar", "Show Sidebar"))
                 .visible(false)
                 .build(),
+            list_header: adw::HeaderBar::new(),
+            list_menu: Self::main_menu(),
+            list_switcher: crate::window_switcher::new(crate::window_switcher::Window::Contacts),
+            sidebar_menu: Self::main_menu(),
             search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
             stack: gtk::Stack::new(),
             store,
@@ -280,8 +290,10 @@ impl ContactsWindow {
         let inner = self.inner();
 
         // The groups, as the sidebar of an overlay split view.
+        // The header above the sidebar, as Mail's and Calendar's: the switcher as its title, the main menu at its end.
         let sidebar_header = adw::HeaderBar::new();
-        sidebar_header.set_title_widget(Some(&adw::WindowTitle::new("Groups", "")));
+        sidebar_header.set_title_widget(Some(&crate::window_switcher::new(crate::window_switcher::Window::Contacts)));
+        sidebar_header.pack_end(&inner.sidebar_menu);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&inner.groups).build()));
@@ -300,13 +312,15 @@ impl ContactsWindow {
         }
 
         // The list: a header with the sidebar toggle and the main menu, the search field, and the contacts.
-        let list_header = adw::HeaderBar::new();
+        // With no sidebar the list's header also holds the switcher and the main menu (`loaded`).
+        let list_header = &inner.list_header;
         list_header.pack_start(&inner.toggle);
         list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
-        list_header.pack_end(&self.main_menu());
+        list_header.pack_end(&inner.list_menu);
+        self.place_chrome(false);
         let list_toolbar = adw::ToolbarView::new();
-        list_toolbar.add_top_bar(&list_header);
+        list_toolbar.add_top_bar(list_header);
         let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
         search_bar.append(&inner.search);
         list_toolbar.add_top_bar(&search_bar);
@@ -491,8 +505,19 @@ impl ContactsWindow {
         }
     }
 
+    /// The main menu and the switcher are above the sidebar; with none, the list's header holds them, the switcher in
+    /// the title's place (DESIGN.md, "The Contacts window").
+    fn place_chrome(&self, has_sidebar: bool) {
+        let inner = self.inner();
+        inner.sidebar_menu.set_primary(has_sidebar);
+        inner.list_menu.set_primary(!has_sidebar);
+        inner.list_menu.set_visible(!has_sidebar);
+        let title: &gtk::Widget = if has_sidebar { inner.title.upcast_ref() } else { inner.list_switcher.upcast_ref() };
+        inner.list_header.set_title_widget(Some(title));
+    }
+
     /// The main menu: the windows, how the list is ordered and written, About.
-    fn main_menu(&self) -> gtk::MenuButton {
+    fn main_menu() -> gtk::MenuButton {
         let menu = gio::Menu::new();
         let windows = gio::Menu::new();
         windows.append(Some("Mail"), Some("app.mail"));
@@ -687,6 +712,7 @@ impl ContactsWindow {
         }
         inner.has_sidebar.set(has_sidebar);
         inner.toggle.set_visible(has_sidebar);
+        self.place_chrome(has_sidebar);
         if !has_sidebar {
             inner.split.set_show_sidebar(false);
         } else if !inner.split.is_collapsed() && !inner.split.shows_sidebar() && inner.pending.borrow().is_none() && inner.selected.borrow().is_none() {

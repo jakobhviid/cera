@@ -28,6 +28,7 @@ mod tasks;
 mod tooltips;
 mod tray;
 mod triage;
+mod window_switcher;
 
 use gtk::glib;
 
