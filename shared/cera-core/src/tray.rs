@@ -185,7 +185,8 @@ pub fn invitations_words(count: usize) -> String {
 
 /// "Jane Doe Must Sign In Again…".
 pub fn sign_in_words(name: &str) -> String {
-    format!("{name} Must Sign In Again…")
+    let name = name.trim();
+    if name.is_empty() { "Must Sign In Again…".to_owned() } else { format!("{name} Must Sign In Again…") }
 }
 
 impl Summary {
@@ -374,6 +375,10 @@ mod tests {
         format!("2027-01-12T{time}[Europe/Copenhagen]").parse().expect("a time")
     }
 
+    fn zoned(time: &str) -> Zoned {
+        time.parse().expect("a time")
+    }
+
     fn clock(time: &Zoned) -> String {
         format!("{:02}:{:02}", time.hour(), time.minute())
     }
@@ -517,5 +522,135 @@ mod tests {
         let lines = Summary { events, ..summary() }.lines(&at("13:00"), &clock);
         assert_eq!(lines[0], Line::Action("Sooner, 14:00 to 15:00, in 1 h".into(), Command::Event(1)));
         assert_eq!(lines[1], Line::Action("Later, 16:00 to 17:00".into(), Command::Event(0)));
+    }
+
+    #[test]
+    fn join_boundaries_and_exclusions_match_the_promise() {
+        let mut meeting = event("Call", "14:00:00", "15:00:00");
+        meeting.link = Some("https://meet.proton.me/x".into());
+        assert!(join_open(&meeting, &at("13:50:00")), "exactly ten minutes before");
+        assert!(!join_open(&meeting, &at("13:49:59")), "one second too early");
+        assert!(join_open(&meeting, &at("14:59:59")), "until the end");
+        assert!(!join_open(&meeting, &at("15:00:00")), "closed at the end");
+        let all_day = Event { all_day: true, link: Some("https://meet.proton.me/x".into()), ..event("Call", "14:00:00", "15:00:00") };
+        assert!(!join_open(&all_day, &at("14:30:00")), "all day has no Join");
+        let no_link = Event { link: None, ..event("Call", "14:00:00", "15:00:00") };
+        assert!(!join_open(&no_link, &at("14:30:00")), "no meeting link");
+    }
+
+    #[test]
+    fn the_countdown_reads_minutes_hours_tomorrow_and_the_day_after() {
+        let start = at("14:05");
+        assert_eq!(in_words(&start, &at("14:00")), "in 5 min");
+        assert_eq!(in_words(&start, &at("13:05")), "in 1 h");
+        let tomorrow = zoned("2027-01-13T14:05:00[Europe/Copenhagen]");
+        assert_eq!(in_words(&tomorrow, &at("14:05")), "in 24 h");
+        let day_after = zoned("2027-01-14T14:05:00[Europe/Copenhagen]");
+        assert_eq!(in_words(&day_after, &at("14:05")), "in 48 h");
+    }
+
+    #[test]
+    fn the_countdown_crosses_midnight_dst_and_started_events() {
+        let midnight = zoned("2027-01-13T00:05:00[Europe/Copenhagen]");
+        assert_eq!(in_words(&midnight, &at("23:50")), "in 15 min");
+        let dst_start = zoned("2027-03-28T03:00:00+02:00[Europe/Copenhagen]");
+        let dst_now = zoned("2027-03-28T01:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(in_words(&dst_start, &dst_now), "in 1 h", "elapsed time across the spring change");
+        let started = at("14:00");
+        assert_eq!(in_words(&started, &started), "now");
+        assert_eq!(in_words(&started, &at("14:00:01")), "now");
+    }
+
+    #[test]
+    fn inbox_and_invitation_words_cover_counts() {
+        assert_eq!(inbox_words(0), "Inbox");
+        assert_eq!(inbox_words(1), "Inbox: 1 Unread");
+        assert_eq!(inbox_words(2), "Inbox: 2 Unread");
+        assert_eq!(inbox_words(999), "Inbox: 999 Unread");
+        assert_eq!(inbox_words(1000), "Inbox: 1000 Unread");
+        assert_eq!(inbox_words(u64::MAX), "Inbox: 18446744073709551615 Unread");
+        assert_eq!(invitations_words(0), "Invitations (0)…");
+        assert_eq!(invitations_words(1), "Invitations (1)…");
+        assert_eq!(invitations_words(2), "Invitations (2)…");
+    }
+
+    #[test]
+    fn sign_in_words_keep_a_long_name() {
+        let name = "Alexandra Longname ".repeat(8);
+        assert_eq!(sign_in_words(&name), format!("{} Must Sign In Again…", name.trim()), "spaces around a name are not doubled");
+    }
+
+    #[test]
+    fn sign_in_words_with_an_empty_name() {
+        assert_eq!(sign_in_words(""), "Must Sign In Again…");
+    }
+
+    #[test]
+    fn badge_priority_covers_every_combination() {
+        let cases = [
+            (false, false, false, Badge::None),
+            (false, false, true, Badge::Offline),
+            (false, true, false, Badge::Unread),
+            (false, true, true, Badge::Unread),
+            (true, false, false, Badge::SignIn),
+            (true, false, true, Badge::SignIn),
+            (true, true, false, Badge::SignIn),
+            (true, true, true, Badge::SignIn),
+        ];
+        for (needs_sign_in, unread, offline, expected) in cases {
+            let state = Summary {
+                unread: if unread { 1 } else { 0 },
+                sign_in: if needs_sign_in { vec![SignIn { key: "k".into(), name: "Jane".into() }] } else { Vec::new() },
+                offline,
+                ..summary()
+            };
+            assert_eq!(state.badge(), expected, "sign_in={needs_sign_in}, unread={unread}, offline={offline}");
+        }
+    }
+
+    #[test]
+    fn icon_names_cover_every_badge() {
+        let cases = [
+            (Badge::None, "dev.hviid.Cera-symbolic"),
+            (Badge::Unread, "dev.hviid.Cera-unread-symbolic"),
+            (Badge::SignIn, "dev.hviid.Cera-sign-in-symbolic"),
+            (Badge::Offline, "dev.hviid.Cera-offline-symbolic"),
+        ];
+        for (badge, expected) in cases {
+            assert_eq!(icon_name("dev.hviid.Cera", badge), expected);
+        }
+    }
+
+    #[test]
+    fn the_status_line_cuts_a_long_title_to_96_characters() {
+        let title = "Design review ".to_string() + &"x".repeat(200);
+        let line = Summary { events: vec![event(&title, "14:00:00", "15:00:00")], ..summary() }.status_line(&at("13:00"), &clock);
+        assert_eq!(line, format!("Next: Design review {}…", "x".repeat(75)));
+        assert_eq!(line.chars().count(), STATUS_LINE_LONGEST);
+    }
+
+    #[test]
+    fn the_status_line_cuts_multibyte_titles_on_character_boundaries() {
+        let title = "æøå🙂".repeat(100);
+        let line = Summary { events: vec![event(&title, "14:00:00", "15:00:00")], ..summary() }.status_line(&at("13:00"), &clock);
+        let expected = format!("Next: {}æ…", "æøå🙂".repeat(22));
+        assert_eq!(line, expected, "the cut follows characters, not bytes");
+        assert_eq!(line.chars().count(), STATUS_LINE_LONGEST);
+        assert!(line.is_char_boundary(line.len() - '…'.len_utf8()));
+    }
+
+    #[test]
+    fn menu_lines_keep_account_sections_in_order() {
+        let now = at("09:00");
+        assert_eq!(texts(&Summary::default().lines(&now, &clock)), ["Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]);
+        assert_eq!(
+            texts(&summary().lines(&now, &clock)),
+            ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
+        );
+        let needs_sign_in = Summary { sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }], ..summary() };
+        assert_eq!(
+            texts(&needs_sign_in.lines(&now, &clock)),
+            ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Jane Doe Must Sign In Again…", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
+        );
     }
 }
