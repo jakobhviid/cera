@@ -1090,8 +1090,11 @@ RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261130T000000Z",
     }
 
     #[test]
-    #[ignore = "not yet: RFC 5545 3.3.10 drops an instance in the spring-forward gap uncounted; the code moves it (check Proton's web calendar first)"]
-    fn nonexistent_local_times_are_ignored_without_using_count() {
+    /// A local time the spring-forward change skips is moved forward and counted, as Proton's web calendar does
+    /// (WebClients `packages/shared/lib/date/timezone.ts`, `convertZonedDateTimeToUTC` with `moveInvalidForward`, 313
+    /// to 315; the rule expanded on the wall time, `packages/calendar/recurrence/recurring.ts` 165 to 169), not
+    /// dropped as RFC 5545 3.3.10 says: the same event then shows at the same time on every device.
+    fn a_skipped_local_time_moves_forward_and_counts_as_the_web_calendar() {
         let daily = series(
             "
 DTSTART;TZID=Europe/Copenhagen:20260328T023000
@@ -1099,20 +1102,29 @@ DTEND;TZID=Europe/Copenhagen:20260328T033000
 RRULE:FREQ=DAILY;COUNT=3",
         );
         let found = daily.first(5).unwrap();
-        assert_eq!(found.len(), 3);
-        let days: Vec<_> = found
+        let starts: Vec<_> = found
             .iter()
             .map(|occurrence| match &occurrence.when {
-                When::Timed { start, .. } => start.date(),
+                When::Timed { start, .. } => start.timestamp(),
                 _ => panic!("timed"),
             })
             .collect();
-        assert_eq!(days, [civil::date(2026, 3, 28), civil::date(2026, 3, 30), civil::date(2026, 3, 31)]);
+        assert_eq!(
+            starts,
+            [
+                utc(2026, 3, 28, 1, 30).timestamp(),
+                // 02:30 does not exist on the 29th: 03:30 summer time, still counted.
+                utc(2026, 3, 29, 1, 30).timestamp(),
+                utc(2026, 3, 30, 0, 30).timestamp(),
+            ]
+        );
     }
 
     #[test]
-    #[ignore = "not yet: RFC 5545 3.3.5 takes the first of a repeated local time; the code takes the later (check Proton's web calendar first)"]
-    fn repeated_local_times_use_the_first_occurrence() {
+    /// A local time the fall-back change repeats is the later of the two, as Proton's web calendar takes it
+    /// (`convertZonedDateTimeToUTC` with `moveAmbiguousForward`, `timezone.ts` 311 and 312, "the latest of the two"),
+    /// not the first as RFC 5545 3.3.5 says.
+    fn a_repeated_local_time_is_the_later_as_the_web_calendar() {
         let daily = series(
             "
 DTSTART;TZID=Europe/Copenhagen:20261024T023000
@@ -1131,7 +1143,8 @@ RRULE:FREQ=DAILY;COUNT=3",
             starts,
             [
                 utc(2026, 10, 24, 0, 30).timestamp(),
-                utc(2026, 10, 25, 0, 30).timestamp(),
+                // 02:30 happens twice on the 25th: the later, in winter time.
+                utc(2026, 10, 25, 1, 30).timestamp(),
                 utc(2026, 10, 26, 1, 30).timestamp(),
             ]
         );

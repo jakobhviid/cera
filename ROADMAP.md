@@ -1042,10 +1042,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Ctrl+plus and Ctrl+minus, Import, Alt+Return), and the composer's Ctrl+KP_Enter is not in the doc. Sort out which are
   bound elsewhere (a text view's own), which "verified" only meant the key was free, and which are missing; then make
   `--check` part of the docs' checks.
-- **Recurring events at a time daylight saving skips or repeats** (found 2026-12-27 by the recurrence tests, two
-  ignored in `cera-calendar`'s `recurrence.rs`): RFC 5545 drops an instance in the spring-forward gap without
-  counting it (3.3.10) and takes the first of a repeated local time (3.3.5); Cera moves the first and takes the later
-  of the second. Check what Proton's web calendar does, then follow it or the RFC.
 - Proton's rate limits for the event loop with several accounts.
 - **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
   Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and
