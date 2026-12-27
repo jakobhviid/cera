@@ -437,6 +437,7 @@ impl RowMenus {
     fn pointer(&self, item: &gtk::ListItem, at: (f64, f64)) -> bool {
         let position = item.position();
         if !self.selection.is_selected(position) {
+            self.window.skip_read_on_next_open();
             let _ = self.selection.select_item(position, true);
         }
         self.focused.set(Some(position));

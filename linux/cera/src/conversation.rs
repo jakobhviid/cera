@@ -43,7 +43,7 @@ pub struct Opening {
 }
 
 impl ConversationView {
-    pub fn new(window: &MailWindow, opening: Opening) -> Self {
+    pub fn new(window: &MailWindow, opening: Opening, skip_read: bool) -> Self {
         let widget = gtk::Stack::new();
         widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
         let column = gtk::Box::builder()
@@ -123,7 +123,7 @@ impl ConversationView {
                     if let Some(card) = target_card {
                         scroll_to(&viewport, &card);
                     }
-                    if unread && let Some(delay) = preferences.mark_read.delay() {
+                    if unread && !skip_read && let Some(delay) = preferences.mark_read.delay() {
                         mark_read(&window, &shown, account, place, id, conversation, delay);
                     }
                 }

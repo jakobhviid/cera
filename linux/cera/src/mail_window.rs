@@ -131,6 +131,8 @@ pub struct MailWindow {
     replies: Rc<RefCell<Replies>>,
     /// An inline reply has the focus: the window's keys that are the text's are its (`set_typing`).
     typing: Rc<Cell<bool>>,
+    /// A row context menu click asks the next conversation opening not to mark itself read.
+    skip_read_on_open: Rc<Cell<bool>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -193,6 +195,7 @@ impl MailWindow {
             draft: Rc::default(),
             replies: Rc::default(),
             typing: Rc::default(),
+            skip_read_on_open: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -871,6 +874,9 @@ impl MailWindow {
     /// The selection changed: one row opens, several say so, none leaves the pane empty; the triage commands follow.
     fn chosen(&self, rows: &[FeedRow], accounts: &[(usize, Arc<OpenAccount>, u64, Option<String>)]) {
         self.triage_follows(rows);
+        if rows.len() != 1 || self.kind() == Some(Kind::Drafts) {
+            self.skip_read_on_open.set(false);
+        }
         match rows {
             [] => {
                 self.clear_reading();
@@ -1330,8 +1336,19 @@ impl MailWindow {
         }
     }
 
+    /// A row context menu click asks the next conversation opening not to mark itself read.
+    pub fn skip_read_on_next_open(&self) {
+        self.skip_read_on_open.set(true);
+    }
+
+    /// Takes the one-shot skip, so only that opening is affected.
+    fn take_skip_read_on_open(&self) -> bool {
+        self.skip_read_on_open.replace(false)
+    }
+
     /// Shows a row's conversation (or message) in the pane beside the list, unless it shows already.
     fn open_conversation(&self, account: usize, opening: Opening) {
+        let skip_read = self.take_skip_read_on_open();
         let key = (account, opening.row.id, opening.row.conversation);
         if *self.showing.borrow() == Some(key) {
             return;
@@ -1342,7 +1359,7 @@ impl MailWindow {
         reading.title.set_title(&subject);
         reading.page.set_title(&subject);
         self.opening.replace(Some((account, opening.clone())));
-        let view = ConversationView::new(self, opening);
+        let view = ConversationView::new(self, opening, skip_read);
         reading.toolbar.set_content(Some(view.widget()));
         if let Some((_, reply)) = self.replies.borrow().iter().find(|(known, _)| *known == key) {
             view.put_reply(reply.widget());
@@ -1634,14 +1651,15 @@ impl MailWindow {
     }
 }
 
-/// The window's action for the core's command `name` (`cera_core::commands`): a pair of commands that turn around
-/// (Mark as Read and Unread) share one.
-/// The window's action for a command of the core's table. Star, Unstar and the Mark rows are not here: Go To runs
-/// each in its own direction ([`triage::set_mark`]), while their window actions are the keys' toggles.
+/// The window's action for the core's command `name` (`cera_core::commands`), which the command's key and menu items
+/// use: a pair that turns around (Star and Unstar, Mark as Read and Unread) shares the keys' toggle. Go To runs each of
+/// those in its own direction ([`triage::set_mark`]) before it comes here.
 fn action_of(name: &str) -> &str {
     match name {
         "calendar-window" => "app.calendar",
         "not-spam" => "spam",
+        "mark-read" | "mark-unread" => "read",
+        "unstar" => "star",
         "search-messages" | "search-field" => "search",
         other => other,
     }
