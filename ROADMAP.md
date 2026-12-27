@@ -925,6 +925,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **docs/shortcuts.md against the code** (`python3 tools/shortcuts-check.py`, 2026-12-27): 16 keys the doc marks
+  verified have no binding in the command tables (Ctrl+F in a message, Print, Refresh and F5, Redo, Calendar's
+  Ctrl+plus and Ctrl+minus, Import, Alt+Return), and the composer's Ctrl+KP_Enter is not in the doc. Sort out which are
+  bound elsewhere (a text view's own), which "verified" only meant the key was free, and which are missing; then make
+  `--check` part of the docs' checks.
 - **Two tests that flake under the machine's load** (seen 2026-12-27 with four agents building at once):
   `views::a_page_that_brings_nothing_stops_the_asking` counts the SDK's own page retries in a 2 s window (7 against
   6), and `quickpick`'s `a_keystroke_is_ranked_well_within_a_frame` (8 ms) at a load of about 21. Make the first count
