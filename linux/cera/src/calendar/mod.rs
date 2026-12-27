@@ -160,6 +160,9 @@ pub struct Inner {
     /// `items` holds, so a step inside them is drawn at once.
     answered: Cell<u64>,
     covered: Cell<Option<(Date, Date)>>,
+    /// The days the newest read asks for: an older read's answer for the same days is drawn while the newest is on its
+    /// way, so rings faster than a read never leave the window without an answer.
+    asked: Cell<Option<(Date, Date)>>,
     /// Said in the header while a period the window holds nothing of is read, after a moment.
     loading: adw::Spinner,
     followers: RefCell<Vec<Follower>>,
@@ -371,6 +374,7 @@ impl CalendarWindow {
             generation: Cell::new(0),
             answered: Cell::new(0),
             covered: Cell::new(None),
+            asked: Cell::new(None),
             loading: adw::Spinner::builder().visible(false).tooltip_text("Reading the Events").build(),
             followers: RefCell::default(),
             watching: RefCell::default(),
@@ -1244,6 +1248,7 @@ impl CalendarWindow {
         let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().unwrap_or(last).to_zoned(zone.clone())) else { return };
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
+        inner.asked.set(Some((first, last)));
         inner.wanted.store(generation, std::sync::atomic::Ordering::Relaxed);
         let wanted = Arc::clone(&inner.wanted);
         // A new period is drawn at once from what the window holds, never the last period's events under its title:
@@ -1253,12 +1258,12 @@ impl CalendarWindow {
         if drawn != Some(period) {
             self.render();
         }
-        let held = inner.covered.get().is_some_and(|(from, to)| from <= period.first && period.last() <= to);
-        if !held {
+        let holds = move |covered: Option<(Date, Date)>| covered.is_some_and(|(from, to)| from <= period.first && period.last() <= to);
+        if !holds(inner.covered.get()) {
             let this = self.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
                 let inner = this.inner();
-                if inner.generation.get() == generation && inner.answered.get() != generation {
+                if inner.generation.get() == generation && !holds(inner.covered.get()) {
                     inner.loading.set_visible(true);
                 }
             });
@@ -1351,15 +1356,21 @@ impl CalendarWindow {
                         *selected = Some(now);
                     }
                 }
-                if this.inner().generation.get() != generation {
+                // An older read's answer is drawn only for the days the newest asks too, and only if nothing newer
+                // has been: what it holds is the store's, as fresh as the newest will start from.
+                let newest = this.inner().generation.get() == generation;
+                let same_days = this.inner().asked.get() == Some((first, last)) && this.inner().answered.get() < generation;
+                if !newest && !same_days {
                     return;
                 }
                 this.inner().answered.set(generation);
                 this.inner().covered.set(Some((first, last)));
-                this.inner().loading.set_visible(false);
                 this.say_held(held);
-                for problem in problems {
-                    this.toast(&problem);
+                this.inner().loading.set_visible(false);
+                if newest {
+                    for problem in problems {
+                        this.toast(&problem);
+                    }
                 }
                 // Declined invitations are hidden unless Show Declined Events is on (Preferences, Calendar).
                 let show_declined = crate::settings::get().show_declined;

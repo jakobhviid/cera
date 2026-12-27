@@ -886,7 +886,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **A read past wanting fetches no more** (`calendar::while_wanted`): the window runs each period's read with a check
   of whether it is still the one it wants, which the store's read asks before each range part it would fetch; a read
   stepped past gives what is kept and is dropped, so ten quick steps through cold months ask only for the weeks the
-  person stops on (tested, `tests/core/guard.rs`). Flatpak impact: none.
+  person stops on (tested, `tests/core/guard.rs`). A read superseded for the same days (a ring during a read) is
+  drawn while no newer answer has been, so rings faster than a read never leave the window waiting. Flatpak impact:
+  none.
 - **A calendar gone, or new:** a change log Proton answers "not found" (2501, 2061, or a 404) forgets the
   calendar's store and the kept list and rings `watch_calendar_list`, so the windows list the calendars again and the
   log is never asked again; each list fetched forgets what the store holds of a calendar it no longer names. The
