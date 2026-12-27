@@ -14,10 +14,12 @@ use crate::actions::{Pending, failed};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
+mod book;
 mod edit;
 mod groups;
 mod picture;
 mod vcard;
+pub use book::{ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::ContactFields;
 pub use groups::{AddressGroups, ContactGroupRow};
 pub use picture::PictureLoad;
@@ -206,6 +208,24 @@ impl OpenAccount {
             card.name = name;
         }
         Ok(card)
+    }
+
+    /// The contact `id`'s own picture, only when its card is in the store already (a card is fetched from Proton the
+    /// first time it is opened, never to draw a list): a list row shows it, else initials. A picture on the web is not
+    /// loaded here (it needs a request, and tells its site who looks).
+    pub async fn stored_contact_picture(&self, id: u64) -> Option<Vec<u8>> {
+        let tether = self.context().user_stash().connection();
+        let kept: u32 = tether
+            .query_value("SELECT COUNT(*) FROM contact_cards WHERE local_contact_id = ?", mail_stash::params![LocalContactId::from(id)])
+            .await
+            .ok()?;
+        if kept == 0 {
+            return None;
+        }
+        match self.contact(id).await.ok()?.picture {
+            Some(ContactPicture::Data { data, .. }) => Some(data),
+            _ => None,
+        }
     }
 
     /// Deletes the contacts `ids`, at once in the store and then at Proton.

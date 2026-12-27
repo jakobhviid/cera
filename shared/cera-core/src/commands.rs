@@ -449,6 +449,13 @@ pub const COMMANDS: &[Definition] = &[
         ..command("calendar-window", "Go to Calendar", always)
     },
     Definition {
+        aliases: "people, address book, contacts",
+        linux: &["<Control><Alt>3"],
+        mac: Some("⌥⌘3"),
+        places: &[Menu, Key],
+        ..command("contacts-window", "Go to Contacts", always)
+    },
+    Definition {
         aliases: "sign in, login",
         places: &[Menu],
         ..command("add-account", "Add Account…", always)

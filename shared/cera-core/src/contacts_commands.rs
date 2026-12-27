@@ -1,0 +1,213 @@
+//! The Contacts window's commands (ARCHITECTURE.md, "Commands, Go To and typed times"; `docs/shortcuts.md`,
+//! "Contacts"): one table both apps read, each command's ID, the words people type for it, its keys on GNOME and on
+//! the Mac, its title as the window stands (so a row says whose card Enter acts on) and its places outside Go To.
+//! Go To lists what applies (rule 10); GNOME's accelerators come from the table. The commands that make and change
+//! cards come with the window's editing.
+
+use crate::commands::{CommandPlace, Platform};
+use crate::contacts::{Order, Style};
+use crate::goto::{Row, RowKind};
+
+use CommandPlace::{HeaderBar, Key, Menu};
+
+/// What the window shows, which the rows are decided over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Context<'a> {
+    /// The window has a sidebar (two accounts or more, or a group), and whether it is shown.
+    pub has_sidebar: bool,
+    pub sidebar: bool,
+    /// The name of the card shown, which the card's commands act on, and whether it has an address.
+    pub selected: Option<&'a str>,
+    pub has_address: bool,
+    pub order: Order,
+    pub style: Style,
+}
+
+/// A command as the table has it.
+pub struct Definition {
+    /// The ID's name, `cmd:<name>`, and the window's action.
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub linux: &'static [&'static str],
+    pub mac: Option<&'static str>,
+    pub title: fn(&Context<'_>) -> Option<String>,
+    /// Where it is offered outside Go To: a test fails a command with no place but a key.
+    pub places: &'static [CommandPlace],
+}
+
+impl Definition {
+    pub fn id(&self) -> String {
+        format!("cmd:{}", self.name)
+    }
+
+    pub fn key(&self, platform: Platform) -> Option<String> {
+        match platform {
+            Platform::Linux => self.linux.first().map(|key| (*key).to_owned()),
+            Platform::Mac => self.mac.map(str::to_owned),
+        }
+    }
+}
+
+fn plain(title: &str) -> Option<String> {
+    Some(title.to_owned())
+}
+
+fn quoted(name: &str) -> String {
+    format!("“{name}”")
+}
+
+/// Every command, in the order `>` lists them before any is used.
+pub const COMMANDS: &[Definition] = &[
+    Definition {
+        name: "new-message-to",
+        aliases: &["write", "compose", "email", "mail to"],
+        linux: &[],
+        mac: None,
+        title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("New Message to {}", quoted(name))),
+        places: &[Menu, CommandPlace::ContextMenu],
+    },
+    Definition {
+        name: "show-mail-with",
+        aliases: &["messages", "search mail", "conversations"],
+        linux: &[],
+        mac: None,
+        title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("Show Mail with {}", quoted(name))),
+        places: &[Menu, CommandPlace::ContextMenu],
+    },
+    Definition {
+        name: "copy-address",
+        aliases: &["clipboard", "email address"],
+        linux: &[],
+        mac: None,
+        title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("Copy Address of {}", quoted(name))),
+        places: &[Menu, CommandPlace::ContextMenu],
+    },
+    Definition {
+        name: "search",
+        aliases: &["find", "filter"],
+        linux: &["<Control>f"],
+        mac: Some("⌘F"),
+        title: |_| plain("Find Contacts"),
+        places: &[HeaderBar, Key],
+    },
+    Definition {
+        name: "sort-first-name",
+        aliases: &["order", "by first name"],
+        linux: &[],
+        mac: None,
+        title: |context| (context.order != Order::FirstName).then(|| "Sort by First Name".to_owned()),
+        places: &[Menu],
+    },
+    Definition {
+        name: "sort-surname",
+        aliases: &["order", "by last name", "by surname"],
+        linux: &[],
+        mac: None,
+        title: |context| (context.order != Order::Surname).then(|| "Sort by Surname".to_owned()),
+        places: &[Menu],
+    },
+    Definition {
+        name: "names-first-last",
+        aliases: &["name order"],
+        linux: &[],
+        mac: None,
+        title: |context| (context.style != Style::FirstLast).then(|| "Write Names as First Last".to_owned()),
+        places: &[Menu],
+    },
+    Definition {
+        name: "names-last-first",
+        aliases: &["name order"],
+        linux: &[],
+        mac: None,
+        title: |context| (context.style != Style::LastFirst).then(|| "Write Names as Last, First".to_owned()),
+        places: &[Menu],
+    },
+    Definition {
+        name: "sidebar",
+        aliases: &["groups", "address books"],
+        linux: &["F9"],
+        mac: Some("⌃⌘S"),
+        title: |context| context.has_sidebar.then(|| (if context.sidebar { "Hide Sidebar" } else { "Show Sidebar" }).to_owned()),
+        places: &[HeaderBar, Key],
+    },
+    Definition {
+        name: "mail-window",
+        aliases: &["inbox", "messages"],
+        linux: &["<Control><Alt>1"],
+        mac: Some("⌥⌘1"),
+        title: |_| plain("Go to Mail"),
+        places: &[Menu, Key],
+    },
+    Definition {
+        name: "calendar-window",
+        aliases: &["events", "agenda", "week"],
+        linux: &["<Control><Alt>2"],
+        mac: Some("⌥⌘2"),
+        title: |_| plain("Go to Calendar"),
+        places: &[Menu, Key],
+    },
+    Definition { name: "about", aliases: &[], linux: &[], mac: None, title: |_| plain("About Cera"), places: &[Menu] },
+];
+
+/// Go To's command rows in the Contacts window as `context` stands, in the table's order: only those that apply.
+pub fn rows(platform: Platform, context: &Context) -> Vec<Row> {
+    COMMANDS
+        .iter()
+        .filter_map(|definition| {
+            let title = (definition.title)(context)?;
+            Some(Row::new(definition.id(), RowKind::Command, title).aliases(definition.aliases.iter().copied()).key(definition.key(platform)))
+        })
+        .collect()
+}
+
+/// The definition named `name`.
+pub fn definition(name: &str) -> Option<&'static Definition> {
+    COMMANDS.iter().find(|definition| definition.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(context: &Context) -> Vec<String> {
+        rows(Platform::Linux, context).into_iter().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn rows_say_whose_card_enter_acts_on_and_leave_out_what_would_do_nothing() {
+        let none = titles(&Context::default());
+        for absent in ["New Message to", "Show Mail with", "Copy Address", "Hide Sidebar", "Show Sidebar", "Sort by First Name", "Write Names as First Last"] {
+            assert!(!none.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on, or already so");
+        }
+        for present in ["Find Contacts", "Sort by Surname", "Write Names as Last, First", "Go to Mail", "Go to Calendar", "About Cera"] {
+            assert!(none.contains(&present.to_owned()), "{present}");
+        }
+        let anna = titles(&Context { selected: Some("Anna Berg"), has_address: true, has_sidebar: true, sidebar: true, ..Context::default() });
+        for present in ["New Message to “Anna Berg”", "Show Mail with “Anna Berg”", "Copy Address of “Anna Berg”", "Hide Sidebar"] {
+            assert!(anna.contains(&present.to_owned()), "{present}");
+        }
+        let no_address = titles(&Context { selected: Some("Anna Berg"), ..Context::default() });
+        assert!(!no_address.iter().any(|title| title.contains("Anna")), "a card with no address: no mail to write or find");
+        let surname = titles(&Context { order: Order::Surname, style: Style::LastFirst, ..Context::default() });
+        assert!(surname.contains(&"Sort by First Name".to_owned()) && !surname.contains(&"Sort by Surname".to_owned()));
+        assert!(surname.contains(&"Write Names as First Last".to_owned()) && !surname.contains(&"Write Names as Last, First".to_owned()));
+    }
+
+    #[test]
+    fn every_command_has_a_place_outside_go_to_and_no_two_share_a_name_title_or_key() {
+        for command in COMMANDS {
+            assert!(command.places.iter().any(|place| !matches!(place, CommandPlace::Key)), "{} has no place but a key", command.name);
+            assert_eq!(command.places.contains(&Key), !command.linux.is_empty(), "{}: a key is recorded as a place, and the reverse", command.name);
+        }
+        let mut names: Vec<&str> = COMMANDS.iter().map(|definition| definition.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), COMMANDS.len());
+        let mut keys: Vec<&str> = COMMANDS.iter().filter_map(|definition| definition.linux.first().copied()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), COMMANDS.iter().filter(|definition| !definition.linux.is_empty()).count(), "a key once");
+        assert_eq!(definition("search").and_then(|search| search.key(Platform::Linux)).as_deref(), Some("<Control>f"));
+        assert_eq!(definition("mail-window").and_then(|window| window.key(Platform::Mac)).as_deref(), Some("⌥⌘1"));
+    }
+}

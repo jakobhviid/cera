@@ -336,17 +336,63 @@ pub enum Window {
     Mail,
 }
 
-/// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, Copy Address.
-/// Show Contact, Edit Contact and New Event With come with the Contacts and Calendar windows. Their IDs are `act:` and
-/// the action's name; none has a key of its own (Ctrl+N is a new message to no one).
+/// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, Show Contact,
+/// Copy Address. Edit Contact and New Event With come with the Contacts window's editing and the Calendar window's
+/// form. Their IDs are `act:` and the action's name; none has a key of its own (Ctrl+N is a new message to no one).
 pub fn person_actions(window: Window) -> Vec<Row> {
     match window {
         Window::Mail => vec![
             Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search"]),
             Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]),
+            Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "address book"]),
             Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]),
         ],
     }
+}
+
+/// A contact's row in Go To in the Contacts window: their name (or first address), their address under it (with the
+/// account's label when two accounts are open), and "›": Enter opens their actions (rule 3). Its ID is `contact:` and
+/// the contact's key.
+pub fn contact_row(key: &str, name: &str, addresses: &[String], whose: Option<&str>) -> Row {
+    let title = if name.trim().is_empty() { addresses.first().map_or("No Name", String::as_str) } else { name };
+    let detail = match (addresses.first(), whose) {
+        (Some(address), Some(whose)) => Some(format!("{address} · {whose}")),
+        (Some(address), None) => Some(address.clone()),
+        (None, whose) => whose.map(str::to_owned),
+    };
+    Row::new(format!("contact:{key}"), RowKind::Person, title).detail(detail).aliases(addresses.iter().cloned()).opens()
+}
+
+/// How many of a contact's addresses get verbs of their own in Go To: a few, since a list shows about seven
+/// (rule 3).
+const ADDRESSES_WITH_VERBS: usize = 2;
+
+/// A contact's actions in the Contacts window (rule 3), Show Contact first as the window's own act: with one address
+/// Show Mail, New Message and Copy Address; with several each of those for the first two, naming the address; with
+/// none, Show Contact alone. Their IDs are `act:` and the action's name, and the address after a colon for one of
+/// several.
+pub fn contact_actions(addresses: &[String]) -> Vec<Row> {
+    let mut rows = vec![Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "open"])];
+    let several = addresses.len() > 1;
+    for address in addresses.iter().take(ADDRESSES_WITH_VERBS) {
+        for (verb, id, aliases) in [
+            ("New Message", "new-message", ["write", "compose", "email"]),
+            ("Show Mail", "show-mail", ["messages", "search", "conversations"]),
+            ("Copy Address", "copy-address", ["clipboard", "", ""]),
+        ] {
+            let (row_id, title) = if several {
+                (format!("act:{id}:{address}"), match id {
+                    "new-message" => format!("New Message to {address}"),
+                    "show-mail" => format!("Show Mail with {address}"),
+                    _ => format!("Copy {address}"),
+                })
+            } else {
+                (format!("act:{id}"), verb.to_owned())
+            };
+            rows.push(Row::new(row_id, RowKind::Command, title).aliases(aliases.into_iter().filter(|alias| !alias.is_empty())));
+        }
+    }
+    rows
 }
 
 /// Go To's last row for what is typed (rule 11): "Search Mail for “…”", which hands the text to the search field and
@@ -523,8 +569,28 @@ mod tests {
         assert_eq!(person_row("", "a@example.org").title, "a@example.org");
         let actions = person_actions(Window::Mail);
         let titles: Vec<&str> = actions.iter().map(|row| row.title.as_str()).collect();
-        assert_eq!(titles, ["Show Mail", "New Message", "Copy Address"]);
+        assert_eq!(titles, ["Show Mail", "New Message", "Show Contact", "Copy Address"]);
         assert!(actions.iter().all(|row| !row.opens && row.key.is_none()), "each does itself; none has a key that would do it");
+    }
+
+    #[test]
+    fn a_contact_opens_their_actions_with_show_contact_first() {
+        let anna = contact_row("u/7", "Anna Berg", &["anna@example.org".to_owned()], Some("Jane"));
+        assert!(anna.opens && anna.id == "contact:u/7");
+        assert_eq!(anna.detail.as_deref(), Some("anna@example.org · Jane"), "which Anna, in whose account");
+        assert_eq!(anna.spoken(None), "Anna Berg, anna@example.org · Jane, Person, opens a list");
+        assert_eq!(contact_row("u/8", "", &["x@example.org".to_owned()], None).title, "x@example.org");
+        assert_eq!(contact_row("u/9", "", &[], None).title, "No Name");
+        let titles = |addresses: &[&str]| {
+            let addresses: Vec<String> = addresses.iter().map(|address| (*address).to_owned()).collect();
+            contact_actions(&addresses).into_iter().map(|row| row.title).collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&[]), ["Show Contact"]);
+        assert_eq!(titles(&["a@example.org"]), ["Show Contact", "New Message", "Show Mail", "Copy Address"]);
+        let several = titles(&["a@example.org", "b@example.org", "c@example.org"]);
+        assert_eq!(several.len(), 7, "about seven: the first two addresses get verbs");
+        assert_eq!(several[1], "New Message to a@example.org");
+        assert!(several.iter().all(|title| !title.contains("c@example.org")));
     }
 
     #[test]

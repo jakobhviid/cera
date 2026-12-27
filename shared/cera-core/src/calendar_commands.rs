@@ -272,6 +272,13 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⌥⌘1"),
         title: |_| plain("Go to Mail"),
     },
+    Definition {
+        name: "contacts-window",
+        aliases: &["people", "address book"],
+        linux: &["<Control><Alt>3"],
+        mac: Some("⌥⌘3"),
+        title: |_| plain("Go to Contacts"),
+    },
     Definition { name: "about", aliases: &[], linux: &[], mac: None, title: |_| plain("About Cera") },
 ];
 

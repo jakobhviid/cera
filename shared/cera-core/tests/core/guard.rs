@@ -53,6 +53,11 @@ const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
+/// The Contacts window's reads, everything it lists and watches: the contacts, their groups and members, each one's
+/// picture where the store has its card, and the store's watch. Nothing is asked of Proton; the window follows the
+/// store, which Proton's events keep current.
+const CONTACTS_LOOK: Budget = Budget { first: 0, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -331,4 +336,32 @@ async fn a_refused_calendar_setting_is_asked_once() {
         assert_eq!(settings.week_numbers, None);
     }
     assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1);
+}
+
+/// The Contacts window follows the store: listing, grouping, searching, the groups with their members and the pictures
+/// the store holds ask Proton nothing, however often the window reads again (a store change rings, and rings read).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_window_keeps_to_its_budget() {
+    use cera_core::contacts::{Order, Source, merge, sections};
+    let fake = crate::contacts::two_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let look = || async {
+        let _watch = account.watch_contacts().await.expect("a watch");
+        let rows = account.contacts().await.expect("the contacts");
+        let groups = account.contact_groups().await.expect("the groups");
+        for group in &groups {
+            account.contact_group_members(&group.id).await.expect("the members");
+        }
+        for row in &rows {
+            account.stored_contact_picture(row.id).await;
+        }
+        let entries = merge(&[Source { user_id: "u".to_owned(), label: "Jane".to_owned(), rows }]);
+        assert_eq!(sections(&entries, Order::Surname, "alice").len(), 1);
+    };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("the Contacts window's look", &CONTACTS_LOOK, looked - before, again);
 }

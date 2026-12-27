@@ -15,6 +15,7 @@ pub mod api;
 pub mod bodies;
 pub mod calendar;
 pub mod calendar_commands;
+pub mod contacts_commands;
 pub mod commands;
 pub mod composer;
 pub mod contract;

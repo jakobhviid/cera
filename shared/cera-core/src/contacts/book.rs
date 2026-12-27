@@ -1,0 +1,316 @@
+//! The Contacts window's list (DESIGN.md, "The Contacts window"): every open account's contacts merged, sorted by first
+//! name or surname, grouped under letter headings, and found by what is typed over names and addresses. None of it
+//! asks Proton: it works over what [`OpenAccount::contacts`] read from the store, so a window reads again whenever
+//! [`OpenAccount::watch_contacts`] rings.
+
+use mail_core_common::models::Contact;
+use mail_stash::params;
+use quickpick::fold;
+
+use crate::contacts::ContactRow;
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+
+/// One account's contacts, as the list is made from them.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub user_id: String,
+    /// The account's label, shown on each of its contacts when two accounts or more are open.
+    pub label: String,
+    pub rows: Vec<ContactRow>,
+}
+
+/// One contact in the merged list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub user_id: String,
+    /// The SDK's local ID, which is the account's own.
+    pub id: u64,
+    /// The name as the card keeps it; empty for a contact with only an address.
+    pub name: String,
+    pub emails: Vec<String>,
+    /// The account's label, with two accounts or more.
+    pub whose: Option<String>,
+}
+
+/// Which name the list sorts by (DESIGN.md: "sort by first name or surname").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    FirstName,
+    Surname,
+}
+
+/// How a name is written (DESIGN.md: "name order First Last or Last, First").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    #[default]
+    FirstLast,
+    LastFirst,
+}
+
+/// A name's first and last parts: the last word is the surname, the rest the first names. One word is a first name.
+pub fn split_name(name: &str) -> (String, String) {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match words.split_last() {
+        Some((last, first)) if !first.is_empty() => (first.join(" "), (*last).to_owned()),
+        Some((only, _)) => ((*only).to_owned(), String::new()),
+        None => (String::new(), String::new()),
+    }
+}
+
+impl Entry {
+    /// Its key in a window: the account and the contact.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.user_id, self.id)
+    }
+
+    /// What the list calls it: the name in the style, else its first address, else "No Name".
+    pub fn title(&self, style: Style) -> String {
+        if self.name.trim().is_empty() {
+            return self.emails.first().cloned().unwrap_or_else(|| "No Name".to_owned());
+        }
+        match style {
+            Style::FirstLast => self.name.split_whitespace().collect::<Vec<_>>().join(" "),
+            Style::LastFirst => match split_name(&self.name) {
+                (first, last) if !last.is_empty() => format!("{last}, {first}"),
+                (first, _) => first,
+            },
+        }
+    }
+
+    /// What the list sorts by: the name by the order, then the other part, else the address.
+    fn sort_text(&self, order: Order) -> String {
+        if self.name.trim().is_empty() {
+            return self.emails.first().cloned().unwrap_or_default();
+        }
+        let (first, last) = split_name(&self.name);
+        match order {
+            Order::FirstName => format!("{first} {last}"),
+            Order::Surname if last.is_empty() => first,
+            Order::Surname => format!("{last} {first}"),
+        }
+    }
+
+    /// The letter heading it goes under: the sort text's first letter, else "#".
+    pub fn heading(&self, order: Order) -> String {
+        heading_of(&self.sort_text(order))
+    }
+}
+
+/// The contacts of `sources` in one list, in the sources' order; each knows its account's label when there are two
+/// accounts or more.
+pub fn merge(sources: &[Source]) -> Vec<Entry> {
+    let several = sources.len() > 1;
+    sources
+        .iter()
+        .flat_map(|source| {
+            source.rows.iter().map(move |row| Entry {
+                user_id: source.user_id.clone(),
+                id: row.id,
+                name: row.name.clone(),
+                emails: row.emails.clone(),
+                whose: several.then(|| source.label.clone()),
+            })
+        })
+        .collect()
+}
+
+/// One letter heading and its contacts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub heading: String,
+    pub entries: Vec<Entry>,
+}
+
+/// The letter a text's first letter makes: Danish letters stand as their own (Æ, Ø, Å), other accents give their
+/// letter's heading (É under E); no letter, "#".
+fn heading_of(text: &str) -> String {
+    let Some(first) = text.chars().find(|character| character.is_alphabetic()) else { return "#".to_owned() };
+    if matches!(first.to_lowercase().next(), Some('æ' | 'ø' | 'å')) {
+        return first.to_uppercase().collect();
+    }
+    let folded = fold::fold(&first.to_string()).as_string();
+    folded.chars().next().filter(|letter| letter.is_alphabetic()).map_or_else(|| first.to_uppercase().collect(), |letter| letter.to_uppercase().collect())
+}
+
+/// A text's place in the order: its letters folded, Danish letters after z (æ, ø, å) as Denmark orders them, a text
+/// with no letter first of all of its kind last.
+fn collation(text: &str) -> (bool, Vec<u32>) {
+    let letters_first = text.chars().find(|character| character.is_alphabetic()).is_some();
+    let key = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|character| match character {
+            'æ' => u32::from('z') + 1,
+            'ø' => u32::from('z') + 2,
+            'å' => u32::from('z') + 3,
+            other => fold::fold(&other.to_string()).chars().first().map_or(u32::from(other), |folded| u32::from(*folded)),
+        })
+        .collect();
+    (!letters_first, key)
+}
+
+/// Whether `entry` is found by `query`: every word typed is in its name or one of its addresses, folded as Go To folds
+/// (case, accents, Danish letters typed plainly). Nothing typed finds every contact.
+pub fn found(entry: &Entry, query: &str) -> bool {
+    let words: Vec<String> = query.split_whitespace().map(|word| fold::fold(word).as_string()).collect();
+    if words.is_empty() {
+        return true;
+    }
+    let mut haystack = fold::fold(&entry.name).as_string();
+    for email in &entry.emails {
+        haystack.push(' ');
+        haystack.push_str(&fold::fold(email).as_string());
+    }
+    words.iter().all(|word| haystack.contains(word.as_str()))
+}
+
+/// The list as the window shows it: `entries` that `query` finds, sorted by `order`, under their letter headings, a
+/// heading with no letter ("#") last.
+pub fn sections(entries: &[Entry], order: Order, query: &str) -> Vec<Section> {
+    type Found<'a> = (&'a Entry, (bool, Vec<u32>), String);
+    let mut found: Vec<Found> = entries
+        .iter()
+        .filter(|entry| self::found(entry, query))
+        .map(|entry| {
+            let text = entry.sort_text(order);
+            (entry, collation(&text), entry.heading(order))
+        })
+        .collect();
+    found.sort_by(|(a, a_key, _), (b, b_key, _)| a_key.cmp(b_key).then_with(|| a.user_id.cmp(&b.user_id)).then(a.id.cmp(&b.id)));
+    let mut sections: Vec<Section> = Vec::new();
+    for (entry, _, heading) in found {
+        match sections.last_mut() {
+            Some(last) if last.heading == heading => last.entries.push(entry.clone()),
+            _ => sections.push(Section { heading, entries: vec![entry.clone()] }),
+        }
+    }
+    sections
+}
+
+/// The contact with the address `address` (compared as mail compares: case aside), the first in the list's order.
+pub fn with_address<'a>(entries: &'a [Entry], address: &str) -> Option<&'a Entry> {
+    let wanted = address.trim().to_lowercase();
+    entries.iter().find(|entry| entry.emails.iter().any(|email| email.trim().to_lowercase() == wanted))
+}
+
+/// Rings when an account's contacts change ([`OpenAccount::watch_contacts`]); a window then reads
+/// [`OpenAccount::contacts`] again, from the store.
+pub struct ContactsChanged(mail_stash::stash::WatcherHandle);
+
+impl ContactsChanged {
+    /// Waits for the next change; changes in a burst ring once.
+    pub async fn next(&mut self) {
+        // The watcher lives as long as the store; it does not hang up while this holds it.
+        let _ = self.0.receiver.recv_async().await;
+        while self.0.receiver.try_recv().is_ok() {}
+    }
+}
+
+impl OpenAccount {
+    /// Watches the account's contacts and their addresses in the SDK's store: Proton's events, Cera's own changes
+    /// and the contacts' first sync all ring it. It asks Proton nothing.
+    pub async fn watch_contacts(&self) -> Result<ContactsChanged, MailError> {
+        let (_, handle) = Contact::watch_contact_list(self.context().user_stash()).await.map_err(sdk)?;
+        Ok(ContactsChanged(handle))
+    }
+
+    /// The contacts with an address in the group `group` (Proton's ID for it), as the store has them: no request.
+    pub async fn contact_group_members(&self, group: &str) -> Result<Vec<u64>, MailError> {
+        let tether = self.context().user_stash().connection();
+        tether
+            .query_values(
+                "SELECT DISTINCT contact_emails.local_contact_id AS value FROM contact_email_groups \
+                 JOIN contact_emails ON contact_emails.local_id = contact_email_groups.local_contact_email_id \
+                 WHERE contact_email_groups.local_contact_group_id = (SELECT local_id FROM contact_group WHERE remote_id = ? LIMIT 1)",
+                params![group.to_owned()],
+            )
+            .await
+            .map_err(sdk)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: u64, name: &str, emails: &[&str]) -> ContactRow {
+        ContactRow { id, name: name.to_owned(), emails: emails.iter().map(|email| (*email).to_owned()).collect() }
+    }
+
+    fn source(user: &str, rows: Vec<ContactRow>) -> Source {
+        Source { user_id: user.to_owned(), label: format!("{user}'s"), rows }
+    }
+
+    fn names(sections: &[Section]) -> Vec<(String, Vec<String>)> {
+        sections.iter().map(|section| (section.heading.clone(), section.entries.iter().map(|entry| entry.name.clone()).collect())).collect()
+    }
+
+    #[test]
+    fn two_accounts_merge_with_their_label_and_one_has_none() {
+        let a = source("a", vec![row(1, "Anna Berg", &["anna@example.org"])]);
+        let b = source("b", vec![row(1, "Bo Christensen", &[])]);
+        let merged = merge(&[a.clone(), b]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].whose.as_deref(), Some("a's"));
+        assert_eq!(merged[1].key(), "b/1", "the same local ID in two accounts is two contacts");
+        assert_eq!(merge(&[a])[0].whose, None, "one account: no label");
+    }
+
+    #[test]
+    fn the_list_is_grouped_by_letter_and_sorted_by_the_order() {
+        let entries = merge(&[source(
+            "a",
+            vec![
+                row(1, "Anna Berg", &[]),
+                row(2, "bo christensen", &[]),
+                row(3, "Åse Dal", &[]),
+                row(4, "Zoe Adler", &[]),
+                row(5, "Ørsted", &[]),
+                row(6, "Ægir Hansen", &[]),
+                row(7, "+45 1234", &[]),
+                row(8, "Éric Dahl", &[]),
+            ],
+        )]);
+        let first = names(&sections(&entries, Order::FirstName, ""));
+        let headings: Vec<&str> = first.iter().map(|(heading, _)| heading.as_str()).collect();
+        assert_eq!(headings, ["A", "B", "E", "Z", "Æ", "Ø", "Å", "#"], "Danish letters after Z in Denmark's order, then #");
+        assert_eq!(first[0].1, ["Anna Berg"]);
+        let surname = names(&sections(&entries, Order::Surname, ""));
+        let headings: Vec<&str> = surname.iter().map(|(heading, _)| heading.as_str()).collect();
+        assert_eq!(headings, ["A", "B", "C", "D", "H", "Ø", "#"], "by surname");
+        assert_eq!(surname[3].1, ["Éric Dahl", "Åse Dal"], "Dahl before Dal, whatever the accent on the first name");
+    }
+
+    #[test]
+    fn a_name_is_written_in_the_style_and_a_contact_without_one_by_its_address() {
+        let anna = merge(&[source("a", vec![row(1, "Anna Marie Berg", &[]), row(2, "Cher", &[]), row(3, "", &["x@example.org"]), row(4, " ", &[])])]);
+        assert_eq!(anna[0].title(Style::FirstLast), "Anna Marie Berg");
+        assert_eq!(anna[0].title(Style::LastFirst), "Berg, Anna Marie");
+        assert_eq!(anna[1].title(Style::LastFirst), "Cher", "one word is a first name");
+        assert_eq!(anna[2].title(Style::LastFirst), "x@example.org");
+        assert_eq!(anna[3].title(Style::FirstLast), "No Name");
+        assert_eq!(anna[2].heading(Order::Surname), "X", "a contact with only an address is filed by it");
+    }
+
+    #[test]
+    fn typing_finds_names_and_addresses_with_danish_letters_plainly() {
+        let entries = merge(&[source("a", vec![row(1, "Søren Åbo", &["soren@example.org"]), row(2, "Anna Berg", &["ab@work.example"])])]);
+        let shown = |query: &str| names(&sections(&entries, Order::FirstName, query)).into_iter().flat_map(|(_, names)| names).collect::<Vec<_>>();
+        assert_eq!(shown("").len(), 2);
+        assert_eq!(shown("soren"), ["Søren Åbo"], "ø typed as o");
+        assert_eq!(shown("aabo"), ["Søren Åbo"], "å typed as aa");
+        assert_eq!(shown("berg anna"), ["Anna Berg"], "every word, in any order");
+        assert_eq!(shown("work.example"), ["Anna Berg"], "addresses too");
+        assert!(shown("berg søren").is_empty(), "every word must be found");
+        assert!(shown("zzz").is_empty());
+    }
+
+    #[test]
+    fn a_person_is_found_by_their_address_whatever_its_case() {
+        let entries = merge(&[source("a", vec![row(1, "Anna", &["Anna@Example.org"])]), source("b", vec![row(1, "Other", &[])])]);
+        assert_eq!(with_address(&entries, " anna@example.ORG ").map(Entry::key).as_deref(), Some("a/1"));
+        assert!(with_address(&entries, "nobody@example.org").is_none());
+    }
+}

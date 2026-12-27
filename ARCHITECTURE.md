@@ -298,6 +298,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK checks a custom expiry against 28 days from the time chosen, not from now (`calculate_next(expiration_time, 28)`), so it refuses nothing, and its check for a time in the past compares the time with itself | `OpenDraft::set_expiry` refuses a time less than 15 minutes or more than 28 days away, in words (`ExtraRefusal`, tested) |
 | The SDK counts Proton's "1 day" from when the send reaches Proton (`DraftExpirationTime::to_timestamp`), so a message scheduled for Monday with "1 day" would expire on Sunday, before it is delivered | A scheduled send makes the expiry a time counted from its scheduled time first (`expiry_for_send`; tested: Proton's fake takes the send only with the expiry a day after the time); a time too soon after the send is refused before it is queued |
 | Opening a draft Proton has wipes its expiry as it does its password | Kept across the opening with the password (tested) |
+| Opening a contact's card (`InspectableContactDetails::get_from_contact`) fetches its cards from Proton when the store has none, one request each, so drawing a picture on each row of a list would ask once per contact | The list never opens a card: `OpenAccount::stored_contact_picture` reads a card only when the store holds it already (a count of `contact_cards`), and a picture on the web is never loaded for a row; a card is fetched when the person opens it (tested: `the_contacts_window_keeps_to_its_budget`) |
 | A password under eight characters is refused by the SDK as a `PasswordError` deep in `MailContextError` | `OpenDraft::set_password` refuses it first, in words (`ExtraRefusal::PasswordTooShort`, tested) |
 | The SDK attaches the sender's public key only as the account's setting says (`MailSettings::attach_public_key`), as a draft begins: it offers no choice for one draft | `OpenDraft::set_public_key` takes the SDK's own steps for one draft (`Attachment::gen_public_key`, the file kept waiting for the draft's save as the SDK keeps it, uploaded at once when Proton has the draft), and `attaches_public_key` reads the draft's own key by its name, never a key forwarded with a message (tested: the account's setting as the default, off and on again with nothing asked of Proton before a save, uploaded with the save, taken off at Proton) |
 | The sender's key waits, unuploaded (`Pending`), for the draft's first save, and a check for files on their way took it for one: a new message with the account's setting on could not be sent until it had been saved | `DraftFile::on_its_way` leaves out the sender's key waiting for a save: the send saves the draft first, which uploads it, and the send waits for that upload (tested) |
@@ -832,6 +833,15 @@ elsewhere only at the event loop's next poll, so `update_contact` takes the fiel
 person wrote, reads the contact fresh (one request, on saving), and keeps Proton's value for each field the person
 left alone. Writing the store's older card back would undo the other device's change; the web app writes its card
 whole.
+
+The Contacts window's list (`cera_core::contacts`, `Entry`, `merge`, `sections`) is made from `OpenAccount::contacts`
+of every open account, which is the store's, and read again when `OpenAccount::watch_contacts` rings: a contact made
+or changed at Proton arrives with the contacts' events the event loop polls anyway, the store's table rings, and the
+window lists the store again. It asks Proton nothing (`guard.rs`, `the_contacts_window_keeps_to_its_budget`; a poll
+that brings a contact is `a_contact_made_elsewhere_rings_the_watch_within_a_poll`). A group's contacts are the
+store's join of addresses and groups (`contact_group_members`). The list sorts by first name or surname, groups under
+a letter (Danish letters after Z, no letter last as "#") and finds by every word typed in a name or an address, folded
+as Go To folds (`book.rs`).
 
 ## What Cera may keep itself
 

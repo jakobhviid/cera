@@ -12,7 +12,7 @@ use wiremock::{Mock, ResponseTemplate};
 const WAIT: Duration = Duration::from_secs(10);
 
 /// An account with two contacts, as Proton lists them at the account's opening.
-async fn two_contacts() -> FakeProton {
+pub(crate) async fn two_contacts() -> FakeProton {
     let mut params = message_body_test_params();
     let contact = |id: &str, name: &str| {
         json!({ "ID": id, "Name": name, "UID": format!("proton-web-{id}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] })
@@ -279,6 +279,8 @@ async fn contact_groups_are_made_filled_and_deleted() {
     let contacts = account.contacts().await.expect("contacts");
     let id = |name: &str| contacts.iter().find(|row| row.name == name).expect("the contact").id;
     let (alice, bob) = (id("Alice"), id("Bob"));
+    assert_eq!(account.contact_group_members("g-friends").await.expect("members"), [bob], "the window lists a group's contacts from the store");
+    assert!(account.contact_group_members("g-nobody").await.expect("members").is_empty());
 
     let created = account.create_contact_group("Work ", "#DB60D6").await.expect("made");
     assert_eq!(created, "g-work");
@@ -297,6 +299,8 @@ async fn contact_groups_are_made_filled_and_deleted() {
     account.set_contact_group(bob, "g-friends", &["bob@example.com".to_owned()], false).await.expect("out");
     assert!(account.contact_addresses(bob).await.expect("Bob's addresses")[0].groups.is_empty());
     assert_eq!(groups(&account).await, [("Friends".to_owned(), 0), ("Work".to_owned(), 1)]);
+    assert_eq!(account.contact_group_members("g-work").await.expect("members"), [alice]);
+    assert!(account.contact_group_members("g-friends").await.expect("members").is_empty());
 
     account.delete_contact_group("g-work").await.expect("deleted");
     assert_eq!(groups(&account).await, [("Friends".to_owned(), 0)]);
@@ -340,4 +344,42 @@ async fn a_remote_picture_comes_through_protons_proxy() {
 
     assert!(account.remote_contact_picture("file:///etc/passwd", PictureLoad::Direct).await.is_err());
     assert!(account.remote_contact_picture("cid:part1", PictureLoad::AsSet).await.is_err());
+}
+
+/// A contact made at Proton (on the web, say) arrives with Proton's next poll of the contacts' events, which rings the
+/// watch the Contacts window holds, so it lists the store again: the window asks Proton nothing itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_made_elsewhere_rings_the_watch_within_a_poll() {
+    use crate::common::{mock_event, quiet_event};
+    let fake = two_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    assert_eq!(account.contacts().await.expect("the list").len(), 2);
+
+    let carol = json!({
+        "ID": "c-carol", "Name": "Carol Danvers", "UID": "proton-web-c-carol", "Size": 100, "CreateTime": 2, "ModifyTime": 2, "LabelIDs": [],
+        "Cards": [],
+        "ContactEmails": [{
+            "ID": "e-carol", "ContactID": "c-carol", "Email": "carol@example.com", "CanonicalEmail": "carol@example.com", "Name": "Carol Danvers",
+            "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+        }],
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/c-carol"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": carol })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Contacts": [{ "ID": "c-carol", "Action": 1 }] });
+    mock_event(fake.server(), "contacts", "0", event).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    account.catch_up(WAIT).await.expect("caught up");
+    tokio::time::timeout(WAIT, watch.next()).await.expect("the watch rang");
+    let rows = account.contacts().await.expect("the list");
+    let carol = rows.iter().find(|row| row.name == "Carol Danvers").expect("Carol is listed");
+    assert_eq!(carol.emails, ["carol@example.com"]);
+    assert_eq!(account.stored_contact_picture(carol.id).await, None, "no card kept, so no picture, and none asked for");
+    assert!(fake.requests("GET", "/contacts/v4/contacts/c-carol").await.len() <= 1);
 }
