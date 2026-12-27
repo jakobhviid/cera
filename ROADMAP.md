@@ -33,17 +33,23 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
      virtual machines and remote desktops, older Mesa). Only the lab's session turns it off (`lab/gnome-vm/in-session`,
      wrongly called "a lab artefact"); the app does nothing. The app falls back by itself where it fails, the VM shows
      the failure without the lab's workaround, and the next beta carries the fix.
-1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
+1. **Every command has a place outside Go To** (maintainer, 2026-12-27): Go To is a shortcut to commands, never their
+   only home. The table records each command's places (`cera_core::commands`) and a test fails a command with none,
+   except its `KNOWN_GAPS`. To build: context menus on mail rows (right click, the Menu key, Shift+F10) with the
+   selection's commands; the conversation's up and down arrows in its header bar for Next and Previous Message and
+   Unread (emptying `KNOWN_GAPS`); the sidebar's context menus; a calendar row's menu. Hover actions on rows wait for
+   the relaxed list below.
+2. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
    attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
-2. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
+3. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
    row, inviting and removing attendees, the card in Mail), are built (below, M2); next New Event's one-line field,
    then the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. With Contacts, Go To's Contacts rows and a person's Show Contact, Edit Contact and New
    Event With.
-3. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.

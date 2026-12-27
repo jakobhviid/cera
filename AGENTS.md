@@ -40,6 +40,12 @@ lab).
   `cera_core::commands`, and their Mac counterparts), and quote the test in any brief that does. A brief, a design
   line or a review that asks for a checkbox, an Apply button, a modifier on Enter or a hidden key is wrong: raise it
   with the maintainer, never build it (maintainer, 2026-12-26).
+- **Never more requests than the person's own use.** A window reads the store only, and a store change never causes
+  a fetch: fetching is its own step per account, asking only for what is missing or stale (ARCHITECTURE.md, "Using
+  the SDK", and "The request guard"). Every path that reads from Proton has a request-budget test on the fake Proton
+  (`tests/core/guard.rs`); a guard tripping in a test is a bug, never a limit to raise without the maintainer. On the
+  VM, watch the log's per-minute request count and stop the app at once if it climbs with no reason (on 2026-12-27 a
+  loop sent Proton several hundred requests in three minutes before anyone saw it).
 - **Guard every trap in Proton's SDK where Cera meets it.** Proton's requests are not Cera's to change; how and when
   Cera makes them is. A call that panics, an error that hides its cause, a stale cache, a wasted request: guard it in
   `cera-core` (a helper, a check, a clearer error, fewer or coalesced calls), test it against the fake server where it

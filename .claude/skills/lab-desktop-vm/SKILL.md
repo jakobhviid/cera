@@ -31,6 +31,11 @@ lab/gnome-vm/down.sh               # deletes the VM, when it is stale
 Look after each action, again about 40 s later (the event loop's interval), then do the reverse action so the lab
 accounts end as they began.
 
+**Watch the requests while the app runs** (AGENTS.md, "Never more requests than the person's own use"): Cera's log
+says once a minute how many requests each account sent to Proton, by kind ("requests sent to Proton in the last
+minute"). Follow it during every check; if a count climbs with nothing being done, or one kind repeats far more than
+the action needs, stop the app at once and report it. Put the counts you saw in the check's results.
+
 ## Signing in
 
 There is no browser in the VM: up.sh makes a handler that writes every address the session opens to
