@@ -136,7 +136,7 @@ pub enum SendFailure {
 
 /// A send's failure as the SDK reports it, as a [`MailError`]: no connection is [`Problem::Offline`] (the SDK's queue
 /// tries again by itself), the rest a [`SendFailure`].
-fn send_failed(failure: DraftSendFailure) -> MailError {
+pub(crate) fn send_failed(failure: DraftSendFailure) -> MailError {
     use DraftSendFailureSave as SaveFailure;
     use DraftSendFailureSend as SendRefusal;
     let failure = match failure {

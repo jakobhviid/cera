@@ -32,10 +32,10 @@ use serde_json::json;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 /// Someone outside Proton.
-const OUTSIDE: &str = "someone@example.com";
+pub(crate) const OUTSIDE: &str = "someone@example.com";
 
 /// A message in the inbox, on the SDK's fixture.
 fn inbox_message(id: &str, subject: &str, from: &str, time: u64, unread: bool) -> MessageMetadata {
@@ -106,7 +106,7 @@ async fn an_empty_inbox_is_an_empty_list() {
 
 /// One message in the inbox, whose body Proton gives, once: listing a page also queues a prefetch of every listed
 /// message's body, and a read right after waits for it (`third_party/patches/0010`).
-async fn one_in_the_inbox(message: &ApiMessage) -> FakeProton {
+pub(crate) async fn one_in_the_inbox(message: &ApiMessage) -> FakeProton {
     let fake = FakeProton::with(inbox_of(1, 0)).await;
     fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
     fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
@@ -238,7 +238,7 @@ async fn slowing_down_is_worth_trying_again() {
 }
 
 /// No keys: someone outside Proton, sent to in the clear.
-fn no_keys() -> GetKeysAllResponse {
+pub(crate) fn no_keys() -> GetKeysAllResponse {
     GetKeysAllResponse {
         address_keys: Default::default(),
         catch_all_keys: None,
@@ -250,7 +250,7 @@ fn no_keys() -> GetKeysAllResponse {
 }
 
 /// Proton's side of a send up to the send itself: `to`'s keys, and the draft saved, which Proton answers in Drafts.
-async fn mock_draft(fake: &FakeProton, to: &str, keys: GetKeysAllResponse) -> ApiMessage {
+pub(crate) async fn mock_draft(fake: &FakeProton, to: &str, keys: GetKeysAllResponse) -> ApiMessage {
     fake.proton.core_test_context().mock_get_keys_all(to, keys).await;
     mock_draft_saved(fake, to).await
 }
@@ -267,7 +267,7 @@ async fn mock_draft_saved(fake: &FakeProton, to: &str) -> ApiMessage {
 
 /// Proton takes the send of `draft`, expected once, and answers it sent.
 /// Proton takes the send, delivering it at `delivery` (seconds since the epoch; 0 at once).
-async fn mock_sent(fake: &FakeProton, draft: &ApiMessage, delivery: u64) {
+pub(crate) async fn mock_sent(fake: &FakeProton, draft: &ApiMessage, delivery: u64) {
     let mut sent = draft.clone();
     sent.metadata.label_ids = vec![LabelId::sent(), LabelId::all_sent()];
     sent.metadata.flags.set(MessageFlags::SENT, true);
@@ -372,7 +372,7 @@ async fn an_undo_after_delivery_is_too_late() {
     assert!(matches!(result, Err(MailError::TooLateToUndo)), "{result:?}");
 }
 
-fn with_undo_send(seconds: u32) -> mail_api::services::proton::response_data::MailSettings {
+pub(crate) fn with_undo_send(seconds: u32) -> mail_api::services::proton::response_data::MailSettings {
     let mut settings = DEFAULT_MAIL_SETTINGS.clone();
     settings.delay_send_seconds = seconds;
     settings

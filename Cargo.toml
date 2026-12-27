@@ -84,6 +84,8 @@ url = "2.5"
 sqlite-watcher = "0.7.0"
 # The scroller's updates carry one; a test makes them. The lock already has it.
 uuid = "1"
+# The SDK takes a scheduled send's time as one; the lock already has it.
+chrono = "0.4"
 
 # Carried over from the SDK's own root, which Cargo does not read from outside its workspace.
 [patch.proton]

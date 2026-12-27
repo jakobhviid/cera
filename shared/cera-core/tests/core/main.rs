@@ -14,6 +14,7 @@ mod pickers;
 mod recipients;
 mod places;
 mod senders;
+mod sending;
 mod settings;
 mod sign_in;
 mod views;

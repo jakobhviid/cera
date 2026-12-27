@@ -176,7 +176,32 @@ pub(crate) async fn written(draft: &Draft, body: &Document) -> Result<String, Ma
 
 async fn read_body(draft: &Draft) -> Result<Document, MailError> {
     let body = draft.body().await.map_err(sdk)?;
-    Ok(if writes_plain(draft).await? { Document::from_text(&body) } else { Document::from_html(&body) })
+    Ok(if writes_plain(draft).await? { plain_document(&body) } else { Document::from_html(&body) })
+}
+
+/// A plain-text body as a document, the quoted original of a reply or a forward kept as a block that is never
+/// rewritten. The SDK quotes a plain-text message with no marks, under its line "-------- Original Message --------"
+/// (`compose::ORIGINAL_MESSAGE_BLOCK`), so read as lines the original would become paragraphs of one's own, to be
+/// edited and written back as the person's (ARCHITECTURE.md, "Using the SDK"). Kept as `<pre>`, its text comes back
+/// exactly as it was ([`Document::to_text`]).
+pub(crate) fn plain_document(body: &str) -> Document {
+    let marker = mail_common::draft::compose::ORIGINAL_MESSAGE_BLOCK;
+    let at = body.match_indices(marker).map(|(at, _)| at).find(|&at| at == 0 || body[..at].ends_with('\n'));
+    let Some(at) = at else { return Document::from_text(body) };
+    let (written, quoted) = body.split_at(at);
+    let mut document = Document::from_text(written);
+    let mut html = String::from("<pre class=\"protonmail_quote\">");
+    for character in quoted.chars() {
+        match character {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            other => html.push(other),
+        }
+    }
+    html.push_str("</pre>");
+    document.blocks.push(crate::composer::Block::Kept(crate::composer::Kept { kind: crate::composer::KeptKind::Quote, html }));
+    document
 }
 
 /// Writes `fields` into `draft`, changing only what differs.
@@ -208,6 +233,27 @@ pub struct OpenDraft {
 }
 
 impl OpenDraft {
+    /// A draft begun here (a reply, a forward), not yet saved.
+    pub(crate) fn begun(context: &Arc<MailUserContext>, draft: Draft) -> Self {
+        Self::new(context, draft, false)
+    }
+
+    pub(crate) fn context(&self) -> &Arc<MailUserContext> {
+        &self.context
+    }
+
+    pub(crate) fn draft(&self) -> &Draft {
+        &self.draft
+    }
+
+    /// Writes `fields` into it as a save does, for a send that saves it from the queue itself.
+    pub(crate) async fn write_fields(&self, fields: &DraftFields) -> Result<(), MailError> {
+        write(&self.draft, &self.memory, fields).await?;
+        self.saved.lock().expect("not poisoned").replace(fields.clone());
+        self.at_proton.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn new(context: &Arc<MailUserContext>, draft: Draft, at_proton: bool) -> Self {
         Self {
             context: Arc::clone(context),
@@ -222,7 +268,7 @@ impl OpenDraft {
 /// How a draft is held open: its recipients checked as they are added (each address's keys, then how mail to it
 /// goes), as Proton's apps hold one; saving stays Cera's, as one types ([`OpenDraft::save`]), so the SDK saves
 /// nothing of its own accord.
-fn options() -> DraftActorOptions {
+pub(crate) fn options() -> DraftActorOptions {
     DraftActorOptions { address_validation_enabled: true, auto_save_every: None }
 }
 
@@ -506,5 +552,23 @@ impl OpenDraft {
                 .await
                 .map_err(sdk)?;
         send_and_wait(self.draft, results, wait).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_document;
+    use crate::composer::{Block, KeptKind};
+
+    /// A plain-text reply's quote is a kept block, and comes back exactly as it was.
+    #[test]
+    fn a_plain_reply_keeps_its_quote_as_it_was() {
+        let body = "Thanks!\n\nSent with Proton Mail.\n\n-------- Original Message --------\nOn Monday, Anna wrote:\n  two  spaces <kept> & so\n\nthe end";
+        let document = plain_document(body);
+        assert!(matches!(document.blocks.last(), Some(Block::Kept(kept)) if kept.kind == KeptKind::Quote));
+        assert!(!document.is_blank());
+        assert_eq!(document.to_text(), body);
+        // A body with no quote reads as lines.
+        assert_eq!(plain_document("Hello\nthere").to_text(), "Hello\nthere");
     }
 }
