@@ -11,14 +11,51 @@ Mac with SwiftUI, on one core in Rust.**
 
 ## Status
 
-In development: early betas for Linux (below), not yet for daily use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
-and contacts with several accounts. The GNOME app has begun (its Mail window), and the Mac app follows.
+In development: an early GNOME beta (below), not yet for daily use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
+and contacts with several accounts. The GNOME app now has Mail, Calendar and Contacts windows, all in early form. The Mac app follows.
 [ARCHITECTURE.md](ARCHITECTURE.md) holds what is decided, and [ROADMAP.md](ROADMAP.md) what is left.
+
+## What works
+
+**Mail**
+- Browse folders, labels and conversations, newest first.
+- Search by sender, attachments, dates or mailbox.
+- Filter and sort lists, and select several messages.
+- Move, label, archive, trash and mark messages.
+- Write, reply, forward and save drafts; schedule or undo sending.
+- Attach files, protect recipients with a password, or set expiration.
+- Zoom a message's text, and get warned about lookalike senders and misleading links.
+
+**Calendar**
+- See your calendars by Day, Week, Month or Year, with week numbers if you like.
+- Make, change, move, copy and delete events.
+- Edit event details, repeating events and attendees.
+- Answer invitations and join meetings.
+- Search events already stored on this computer.
+- Drag events to make, move, resize or copy them.
+
+**Contacts**
+- Browse and search contacts from all your accounts.
+- Sort by first name or surname, and see groups by account.
+- Edit contact details, with save and undo.
+- Add contacts, or join and leave groups.
+- Delete several contacts at once.
+- Start a message or copy an address from a contact.
+
+**The app**
+- Sign in in your browser, add accounts and use several accounts.
+- Switch between Mail, Calendar and Contacts from the sidebar.
+- Use Go To for places, people, events, contacts, commands and settings.
+- Use the tray for events, invitations, unread mail and new items (on GNOME with an AppIndicator extension).
+- Keep Cera running after the last window closes, and reopen it.
+- Use Preferences for accounts, mail, calendar and privacy.
+
+Not yet: the Mac app, the Flatpak, and the parts docs/parity.md marks as designed.
 
 ## Install
 
-Betas for Linux (x86_64), early and for trying out: the Mail window reads, triages and searches mail; there is no
-composer, Calendar or Contacts window yet. With [Homebrew](https://brew.sh):
+Betas for Linux (x86_64), early and for trying out: the GNOME app now has Mail, Calendar and Contacts windows, all in early form.
+With [Homebrew](https://brew.sh):
 
 ```sh
 brew trust --tap jakobhviid/tap
