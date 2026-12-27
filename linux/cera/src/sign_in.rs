@@ -52,12 +52,11 @@ pub fn page(window: &MailWindow, model: Rc<Model>, closed: &[(Account, String)])
 }
 
 /// The page's button with the non-affiliation notice under it (DESIGN.md, principle 10).
-fn with_notice(button: &gtk::Button) -> gtk::Box {
+fn with_notice(button: &gtk::Button) -> adw::Clamp {
     let notice = gtk::Label::builder()
         .label(cera_core::NOTICE)
         .wrap(true)
         .justify(gtk::Justification::Center)
-        .max_width_chars(60)
         .margin_top(36)
         .build();
     notice.add_css_class("caption");
@@ -65,8 +64,12 @@ fn with_notice(button: &gtk::Button) -> gtk::Box {
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     column.append(button);
     column.append(&notice);
-    column
+    // The notice keeps to about the width of the page's own text, however wide the window is.
+    adw::Clamp::builder().maximum_size(NOTICE_WIDTH).tightening_threshold(NOTICE_WIDTH).child(&column).build()
 }
+
+/// How wide, at most, the notice under the button runs.
+const NOTICE_WIDTH: i32 = 420;
 
 fn begin(window: &MailWindow, model: &Rc<Model>, page: &adw::StatusPage, button: &gtk::Button, attempt: Rc<Cell<u32>>) {
     let this = attempt.get();
