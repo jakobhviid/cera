@@ -188,6 +188,8 @@ impl SearchScrollerSource {
                 page_size: page_size as u64,
                 keyword: search.keywords,
                 from: search.from,
+                to: search.to,
+                subject: search.subject,
                 attachments: search.attachments,
                 begin: search.begin,
                 end: search.end,
@@ -251,6 +253,8 @@ impl SearchScrollerSource {
                 page_size: page_size as u64 + 1_u64,
                 keyword: search.keywords,
                 from: search.from,
+                to: search.to,
+                subject: search.subject,
                 attachments: search.attachments,
                 begin: search.begin,
                 ..Default::default()

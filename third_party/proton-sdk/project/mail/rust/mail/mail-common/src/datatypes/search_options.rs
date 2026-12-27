@@ -3,6 +3,10 @@ pub struct SearchOptions {
     pub keywords: Option<String>,
     /// Only messages whose sender matches (Proton's `From`): an address, or part of one.
     pub from: Option<String>,
+    /// Only messages whose recipients in To match (Proton's `To`): an address, or part of one.
+    pub to: Option<String>,
+    /// Only messages whose subject matches (Proton's `Subject`).
+    pub subject: Option<String>,
     /// Only messages with attachments (`true`) or without (`false`).
     pub attachments: Option<bool>,
     /// Only messages at or after this time (seconds since the Unix epoch).
@@ -15,7 +19,7 @@ impl SearchOptions {
     /// Whether the options ask for nothing but keywords: only then can the on-device index, which knows nothing of
     /// the other options, answer them.
     pub fn keywords_only(&self) -> bool {
-        self.from.is_none() && self.attachments.is_none() && self.begin.is_none() && self.end.is_none()
+        self.from.is_none() && self.to.is_none() && self.subject.is_none() && self.attachments.is_none() && self.begin.is_none() && self.end.is_none()
     }
 }
 

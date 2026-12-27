@@ -214,11 +214,11 @@ async fn the_suggestions_find_mail_already_on_this_computer() {
     assert!(gathered.people.iter().any(|(name, address)| name == "Anna Berg" && address == "anna@example.org"));
     let accounts = [(account.user_id.clone(), "Jane".to_owned())];
     let scope = Scope::Place { key: "inbox".into(), title: "Inbox".into() };
-    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, scope: &scope };
+    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, places: &[], scope: &scope };
     let suggested = finding::suggestions(&Query::new("anna"), &sources, &Zoned::now());
     let titles: Vec<&str> = suggested.rows.iter().map(|(row, _)| row.title.as_str()).collect();
-    assert_eq!(titles, ["Search Mail for “anna”", "From: Anna Berg", "Budget for 2027"]);
-    assert!(matches!(&suggested.rows[2].1, Pick::Message { account: 0, row } if row.id != 0));
+    assert_eq!(titles, ["Search Mail for “anna”", "From: Anna Berg", "To: Anna Berg", "Subject: anna", "Budget for 2027"]);
+    assert!(matches!(&suggested.rows[4].1, Pick::Message { account: 0, row } if row.id != 0));
     assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), before, "from the store alone");
 }
 
@@ -238,4 +238,22 @@ async fn a_message_found_knows_its_conversation_from_the_store() {
     assert!(conversation.is_some(), "the fetched message belongs to a conversation of the store");
     assert_eq!(account.conversation_of(opened.id + 1000).await.expect("read"), None, "a message the store lacks opens alone");
     assert_eq!(fake.requests("GET", "/mail/v4/messages").await.len(), before, "a read of the store");
+}
+
+/// The list Return shows asks Proton with To and Subject as its own fields too, through the SDK's search (patch 0019),
+/// and a page of fewer than a page is the last: one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_asks_proton_with_to_and_subject() {
+    let fake = fake().await;
+    let found = message("m-found", "Budget for 2027", "anna@example.org", 1_700_000_200);
+    answer(&fake, &[("To", "bo@example.org"), ("Subject", "budget"), ("Keyword", "plan")], vec![found]).await;
+    let (_core, account) = fake.sign_in().await;
+    let query = Query {
+        words: "plan".into(),
+        tokens: vec![Token::To { name: "Bo".into(), address: "bo@example.org".into() }, Token::Subject("budget".into())],
+    };
+    let mut view = account.open_search(&query, None, 10, &Zoned::now()).await.expect("the search");
+    shows(&mut view, &["Budget for 2027"]).await;
+    let asked = fake.requests("GET", "/mail/v4/messages").await;
+    assert!(asked.iter().any(|request| request.url.query_pairs().any(|(name, value)| name == "To" && value == "bo@example.org")));
 }

@@ -574,7 +574,14 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
     year typed as its number, "Account: Work" with several accounts): Enter puts it in the field as a chip before the
     words, in place of the words that found it, and a token of the same kind replaces the one there. People are the
     contacts and the senders of the mail on this computer, each once. Backspace at the field's start takes the last
-    chip off; its × does too. To, Subject, Label and Folder are not built.
+    chip off; its × does too. **To, Subject, Folder and Label** (built on GNOME, 2026-12-28) are tokens the same way: "To:
+    Anna Berg" for the same people as From (at most three, after the From rows), "Subject: budget" for the words typed
+    (two letters at least, "In the subject" under it, Proton's `Subject`), "Folder: Receipts" and "Label: Travel" for
+    the words that name one (at most three of each, each name once across the accounts; the system folders Inbox, Drafts,
+    Sent, Archive, Spam, Trash and Starred, and the person's own, inside ones by their own name). A Folder or Label
+    token names the place searched, in each account that has one so named and no other (the SDK searches one place at a
+    time, so one such chip at a time: a second replaces the first), and takes the scope's switch away from the results,
+    the chip saying where.
   - **Then the messages already on this computer** that match (every word in the subject, the sender's name or
     address), the best match first, then the newest, at most eight: the subject, then who sent it, when, and whose
     account; Enter opens its conversation in the conversation's pane at that message (opened and scrolled to, however

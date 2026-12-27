@@ -38,7 +38,9 @@ use quickpick::{Candidate, Entry, Kind as EntryKind, Pattern};
 
 use crate::core::OpenAccount;
 use crate::goto::{Row, RowKind};
-use crate::mail::{MailError, MessageRow, row, sdk};
+use crate::mail::{MailError, MessageRow, canonical, row, sdk};
+use crate::pickers::fold_name;
+use crate::places::{Kind, Place, Places};
 use crate::problem::Problem;
 
 /// How long typing must rest before Proton is asked (Vox Nubis's message mode).
@@ -52,12 +54,22 @@ pub const GATHERED: usize = 2000;
 /// At most this many rows of each kind are suggested.
 const PEOPLE_SHOWN: usize = 5;
 const MESSAGES_SHOWN: usize = 8;
+const RECIPIENTS_SHOWN: usize = 3;
+const PLACES_SHOWN: usize = 3;
 
 /// A token in the search field, said as its chip and its row say it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Token {
     /// Mail from this address (Proton's `From`).
     From { name: String, address: String },
+    /// Mail to this address in To (Proton's `To`).
+    To { name: String, address: String },
+    /// Mail whose subject has these words (Proton's `Subject`).
+    Subject(String),
+    /// Mail in one folder, by its name, in each account that has one so named.
+    Folder { name: String },
+    /// Mail with one label, by its name, in each account that has one so named.
+    Label { name: String },
     /// Mail with attachments.
     Attachments,
     /// Mail of a period.
@@ -71,6 +83,10 @@ impl Token {
     pub fn words(&self) -> String {
         match self {
             Token::From { name, address } => format!("From: {}", if name.trim().is_empty() { address } else { name }),
+            Token::To { name, address } => format!("To: {}", if name.trim().is_empty() { address } else { name }),
+            Token::Subject(words) => format!("Subject: {words}"),
+            Token::Folder { name } => format!("Folder: {name}"),
+            Token::Label { name } => format!("Label: {name}"),
             Token::Attachments => "With Attachments".to_owned(),
             Token::Date(period) => format!("Date: {}", period.name()),
             Token::Account { name, .. } => format!("Account: {name}"),
@@ -81,15 +97,34 @@ impl Token {
     pub fn id(&self) -> String {
         match self {
             Token::From { address, .. } => format!("from:{}", address.to_lowercase()),
+            Token::To { address, .. } => format!("to:{}", address.to_lowercase()),
+            Token::Subject(words) => format!("subject:{}", Pattern::new(words).key()),
+            Token::Folder { name } => format!("folder:{}", fold_name(name)),
+            Token::Label { name } => format!("label:{}", fold_name(name)),
             Token::Attachments => "attachments".to_owned(),
             Token::Date(period) => format!("date:{}", period.id()),
             Token::Account { user_id, .. } => format!("account:{user_id}"),
         }
     }
 
-    /// Tokens of one kind replace each other: one sender, one period, one account.
+    /// Tokens of one kind replace each other: one sender, one period, one account, and one place, a folder or a
+    /// label (the SDK searches one place at a time).
     fn same_kind(&self, other: &Token) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
+        let place = |token: &Token| matches!(token, Token::Folder { .. } | Token::Label { .. });
+        (place(self) && place(other)) || std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    /// The name of the place a Folder or Label token names.
+    pub fn place_name(&self) -> Option<&str> {
+        match self {
+            Token::Folder { name } | Token::Label { name } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether the token names the place to search, a folder or a label.
+    pub fn is_place(&self) -> bool {
+        matches!(self, Token::Folder { .. } | Token::Label { .. })
     }
 }
 
@@ -230,11 +265,11 @@ impl Query {
         self.text().is_empty() && self.tokens.is_empty()
     }
 
-    /// Whether Proton is asked: two letters (or digits) at least, or a token that narrows the mail (an account alone
-    /// does not: it would list the whole account).
+    /// Whether Proton is asked: two letters (or digits) at least, or a token that narrows the mail (an account, a folder or a label
+    /// alone does not: it would list the whole of it).
     pub fn searchable(&self) -> bool {
         self.text().chars().filter(|letter| letter.is_alphanumeric()).count() >= 2
-            || self.tokens.iter().any(|token| !matches!(token, Token::Account { .. }))
+            || self.tokens.iter().any(|token| !matches!(token, Token::Account { .. }) && !token.is_place())
     }
 
     /// The same for the same question: the words folded, then the tokens' IDs in order.
@@ -272,13 +307,15 @@ impl Query {
         for token in &self.tokens {
             match token {
                 Token::From { address, .. } => options.from = Some(address.clone()),
+                Token::To { address, .. } => options.to = Some(address.clone()),
+                Token::Subject(words) => options.subject = Some(words.clone()),
                 Token::Attachments => options.attachments = Some(true),
                 Token::Date(period) => {
                     let (begin, end) = period.span(now);
                     options.begin = Some(begin);
                     options.end = end;
                 }
-                Token::Account { .. } => {}
+                Token::Account { .. } | Token::Folder { .. } | Token::Label { .. } => {}
             }
         }
         options
@@ -288,12 +325,18 @@ impl Query {
     pub fn keeps(&self, found: &Found, now: &Zoned) -> bool {
         self.tokens.iter().all(|token| match token {
             Token::From { address, .. } => found.row.from.eq_ignore_ascii_case(address),
+            Token::To { address, .. } => found.row.recipients.iter().any(|to| *to == canonical(address)),
+            Token::Subject(words) => {
+                let subject = fold_name(&found.row.subject);
+                words.split_whitespace().all(|word| subject.contains(&fold_name(word)))
+            }
             Token::Attachments => found.row.attachments,
             Token::Date(period) => {
                 let (begin, end) = period.span(now);
                 found.row.time >= begin && end.is_none_or(|end| found.row.time <= end)
             }
-            Token::Account { .. } => true,
+            // The messages gathered are those of the place already.
+            Token::Account { .. } | Token::Folder { .. } | Token::Label { .. } => true,
         })
     }
 
@@ -413,7 +456,68 @@ pub struct Sources<'a> {
     pub gathered: &'a [Gathered],
     /// Each account's Proton user ID and label, in the same order; Account tokens only with two or more.
     pub accounts: &'a [(String, String)],
+    /// Each account's places, in the same order, for the Folder and Label tokens.
+    pub places: &'a [Places],
     pub scope: &'a Scope,
+}
+
+/// Where one account searches a query: the place its scope names (none for every mailbox), or the place its Folder or
+/// Label token names, or nowhere when the account has no place of that name (it is left out of the search).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Searched {
+    In(Option<u64>),
+    Nowhere,
+}
+
+/// Where an account with `places` is searched for `query`, `scoped` being the place its scope names. A Folder or Label
+/// token's name is read as the sidebar does, without case, across the account's places of that kind.
+pub fn searched(query: &Query, places: &Places, scoped: Option<u64>) -> Searched {
+    let Some(token) = query.tokens.iter().find(|token| token.is_place()) else { return Searched::In(scoped) };
+    let found = match token {
+        Token::Folder { name } => folder_named(places, name),
+        Token::Label { name } => places.labels.iter().find(|place| fold_name(&place.name) == fold_name(name)).map(|place| place.id),
+        _ => None,
+    };
+    found.map_or(Searched::Nowhere, |id| Searched::In(Some(id)))
+}
+
+/// The system folders a Folder token offers and a search can look in.
+const SEARCHABLE: [Kind; 7] = [Kind::Inbox, Kind::Drafts, Kind::Sent, Kind::Archive, Kind::Spam, Kind::Trash, Kind::Starred];
+
+fn folder_named(places: &Places, name: &str) -> Option<u64> {
+    fn walk(folders: &[Place], name: &str) -> Option<u64> {
+        folders.iter().find_map(|folder| (fold_name(&folder.name) == name).then_some(folder.id).or_else(|| walk(&folder.children, name)))
+    }
+    let name = fold_name(name);
+    places
+        .system
+        .iter()
+        .find(|place| SEARCHABLE.contains(&place.kind) && fold_name(&place.name) == name)
+        .map(|place| place.id)
+        .or_else(|| walk(&places.folders, &name))
+}
+
+/// Each name once across the accounts, by its folded form, in the order first met: the folders (system ones that a
+/// search can look in first, then the person's, inside ones by their own name) and the labels.
+fn place_names(places: &[Places]) -> (Vec<String>, Vec<String>) {
+    fn walk(folders: &[Place], names: &mut Vec<String>) {
+        for folder in folders {
+            names.push(folder.name.clone());
+            walk(&folder.children, names);
+        }
+    }
+    let once = |names: Vec<String>| {
+        let mut seen: Vec<String> = Vec::new();
+        names.into_iter().filter(|name| !seen.contains(&fold_name(name)) && { seen.push(fold_name(name)); true }).collect::<Vec<_>>()
+    };
+    let mut folders = Vec::new();
+    let mut labels = Vec::new();
+    for account in places {
+        folders.extend(account.system.iter().filter(|place| SEARCHABLE.contains(&place.kind)).map(|place| place.name.clone()));
+        walk(&account.folders, &mut folders);
+        labels.extend(account.labels.iter().map(|place| place.name.clone()));
+    }
+    (once(folders), once(labels))
 }
 
 /// The suggestions for `query` as of `now`, in fixed sections: the search itself; then, for the words typed, the
@@ -481,18 +585,34 @@ fn tokens_for(pattern: &Pattern, query: &Query, sources: &Sources<'_>, now: &Zon
 
     let mut people: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
     let everyone = each_once(sources.gathered.iter().flat_map(|gathered| gathered.people.iter().cloned()).collect());
+    let mut recipients: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
     for (order, (name, address)) in everyone.into_iter().enumerate() {
-        let token = Token::From { name, address: address.clone() };
-        if has(&token) {
-            continue;
-        }
+        let token = Token::From { name: name.clone(), address: address.clone() };
         let entry = Entry::new(token.id(), EntryKind::Place, token.words()).aliases([address.clone()]);
-        if let Some(tier) = rank(entry) {
+        if !has(&token)
+            && let Some(tier) = rank(entry)
+        {
             people.push((tier, order, token, Some(address.clone())));
+        }
+        // The same person as who the mail went to.
+        let token = Token::To { name, address: address.clone() };
+        let entry = Entry::new(token.id(), EntryKind::Place, token.words()).aliases([address.clone()]);
+        if !has(&token)
+            && let Some(tier) = rank(entry)
+        {
+            recipients.push((tier, order, token, Some(address)));
         }
     }
     people.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     found.extend(people.into_iter().take(PEOPLE_SHOWN));
+    recipients.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    found.extend(recipients.into_iter().take(RECIPIENTS_SHOWN));
+
+    // The words as the subject's: the row says what they were read as.
+    let words = query.text();
+    if words.chars().filter(|letter| letter.is_alphanumeric()).count() >= 2 && !query.tokens.iter().any(|token| matches!(token, Token::Subject(_))) {
+        found.push((0, 0, Token::Subject(words.to_owned()), Some("In the subject".to_owned())));
+    }
 
     let base = found.len();
     let mut others: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
@@ -520,6 +640,24 @@ fn tokens_for(pattern: &Pattern, query: &Query, sources: &Sources<'_>, now: &Zon
             others.push((tier, base + 1 + order, token, Some(period.read(now))));
         }
     }
+    // The places: the folders and the labels the words name, each once across the accounts, one place at a time.
+    let (folders, labels) = place_names(sources.places);
+    let mut named = |names: Vec<String>, shown: usize, make: fn(String) -> Token, aliases: [&'static str; 1], at: usize| {
+        let mut rows: Vec<(u8, usize, Token, Option<String>)> = Vec::new();
+        for (order, name) in names.into_iter().enumerate() {
+            let token = make(name);
+            if has(&token) {
+                continue;
+            }
+            if let Some(tier) = rank(Entry::new(token.id(), EntryKind::Place, token.words()).aliases(aliases)) {
+                rows.push((tier, at + order, token, None));
+            }
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        others.extend(rows.into_iter().take(shown));
+    };
+    named(folders, PLACES_SHOWN, |name| Token::Folder { name }, ["folder"], base + 10);
+    named(labels, PLACES_SHOWN, |name| Token::Label { name }, ["label"], base + 100);
     if sources.accounts.len() > 1 {
         for (order, (user_id, name)) in sources.accounts.iter().enumerate() {
             let token = Token::Account { user_id: user_id.clone(), name: name.clone() };
@@ -763,6 +901,8 @@ impl OpenAccount {
             label_id: Some(vec![label]),
             keyword: options.keywords,
             from: options.from,
+            to: options.to,
+            subject: options.subject,
             attachments: options.attachments,
             begin: options.begin,
             end: options.end,
@@ -909,12 +1049,12 @@ mod tests {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
         let scope = Scope::Place { key: "inbox".into(), title: "Inbox".into() };
-        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &scope };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &scope };
         let suggested = suggestions(&Query::new("budget"), &sources, &now());
         let (first, pick) = &suggested.rows[0];
         assert_eq!((first.title.as_str(), first.detail.as_deref(), pick), ("Search Mail for “budget”", Some("in Inbox"), &Pick::Search));
         // Both budgets match; the better match (a word's start in the subject's first word) first, then the newest.
-        assert_eq!(titles(&suggested)[1..], ["Budget for 2027", "Re: budget"]);
+        assert_eq!(titles(&suggested)[1..], ["Subject: budget", "Budget for 2027", "Re: budget"]);
         assert!(suggestions(&Query::new("  "), &sources, &now()).rows.is_empty(), "nothing typed, nothing suggested");
     }
 
@@ -922,7 +1062,7 @@ mod tests {
     fn a_person_is_a_from_token_and_tokens_narrow_the_messages() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
         let suggested = suggestions(&Query::new("ann"), &sources, &now());
         let (row, pick) = &suggested.rows[1];
         assert_eq!((row.title.as_str(), row.kind, row.detail.as_deref()), ("From: Anna Berg", RowKind::Filter, Some("anna@example.org")));
@@ -943,12 +1083,12 @@ mod tests {
     fn dates_and_accounts_are_offered_as_typed_and_read_aloud() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
         let shown = |text: &str| {
             suggestions(&Query::new(text), &sources, &now())
                 .rows
                 .into_iter()
-                .filter(|(row, _)| row.kind == RowKind::Filter)
+                .filter(|(row, _)| row.kind == RowKind::Filter && !row.title.starts_with("Subject:"))
                 .map(|(row, _)| (row.title, row.detail))
                 .collect::<Vec<_>>()
         };
@@ -959,8 +1099,8 @@ mod tests {
         assert_eq!(shown("attach"), [("With Attachments".to_owned(), None)]);
         assert_eq!(shown("account: h"), [("Account: Home".to_owned(), None)]);
         let one = [("u1".to_owned(), "Work".to_owned())];
-        let alone = Sources { gathered: &gathered, accounts: &one, scope: &Scope::All };
-        assert!(suggestions(&Query::new("account"), &alone, &now()).rows.iter().all(|(row, _)| row.kind != RowKind::Filter));
+        let alone = Sources { gathered: &gathered, accounts: &one, places: &[], scope: &Scope::All };
+        assert!(suggestions(&Query::new("account"), &alone, &now()).rows.iter().all(|(row, _)| row.kind != RowKind::Filter || row.title.starts_with("Subject:")));
     }
 
     #[test]
@@ -995,11 +1135,93 @@ mod tests {
         assert_eq!(Query::new("Budget ").key(), Query::new("budget").key());
     }
 
+    fn place(id: u64, name: &str, kind: Kind, children: Vec<Place>) -> Place {
+        Place { id, name: name.to_owned(), kind, color: None, count: 0, children }
+    }
+
+    fn places(tag: u64) -> Places {
+        Places {
+            system: vec![place(tag + 1, "Inbox", Kind::Inbox, vec![]), place(tag + 2, "All Mail", Kind::AllMail, vec![])],
+            folders: vec![place(tag + 3, "Receipts", Kind::Folder, vec![place(tag + 4, "Taxes", Kind::Folder, vec![])])],
+            labels: vec![place(tag + 5, "Travel", Kind::Label, vec![])],
+        }
+    }
+
+    #[test]
+    fn people_are_also_to_tokens_and_the_words_are_a_subject_token() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let suggested = suggestions(&Query::new("ann"), &sources, &now());
+        assert_eq!(titles(&suggested)[..4], ["Search Mail for “ann”", "From: Anna Berg", "To: Anna Berg", "Subject: ann"]);
+        let kinds: Vec<RowKind> = suggested.rows[1..4].iter().map(|(row, _)| row.kind).collect();
+        assert_eq!(kinds, [RowKind::Filter; 3]);
+        assert_eq!(suggested.rows[3].0.detail.as_deref(), Some("In the subject"));
+        // One letter reads as nothing a subject has; a subject already asked for is not offered again.
+        assert!(titles(&suggestions(&Query::new("b"), &sources, &now())).iter().all(|title| !title.starts_with("Subject")));
+        let subject = Query::new("budget").with(Token::Subject("budget".into()));
+        assert!(titles(&suggestions(&Query { words: "re".into(), ..subject }, &sources, &now())).iter().all(|title| !title.starts_with("Subject")));
+
+        // Proton's own fields, and what this computer keeps for them.
+        let query = Query::default()
+            .with(Token::To { name: "Anna".into(), address: "anna@example.org".into() })
+            .with(Token::Subject("budget".into()));
+        let options = query.options(&now());
+        assert_eq!((options.to.as_deref(), options.subject.as_deref(), options.keywords.as_deref()), (Some("anna@example.org"), Some("budget"), None));
+        assert!(query.searchable() && !options.keywords_only());
+        let mut mine = found(1, "Budget for 2027", "Carl", "carl@example.org", 1, false);
+        mine.row.recipients = vec!["anna@example.org".into()];
+        assert!(query.keeps(&mine, &now()));
+        mine.row.recipients = vec!["bo@example.org".into()];
+        assert!(!query.keeps(&mine, &now()), "not to her");
+        mine.row.recipients = vec!["anna@example.org".into()];
+        mine.row.subject = "Lunch".into();
+        assert!(!query.keeps(&mine, &now()), "not in the subject");
+    }
+
+    #[test]
+    fn a_folder_or_a_label_is_offered_by_name_and_searched_where_each_account_has_it() {
+        let gathered = vec![Gathered::default(), Gathered::default()];
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
+        let mut second = places(100);
+        second.folders.clear();
+        let all = [places(0), second];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+        let shown = |text: &str| {
+            suggestions(&Query::new(text), &sources, &now())
+                .rows
+                .into_iter()
+                .filter(|(row, _)| row.kind == RowKind::Filter && !row.title.starts_with("Subject:"))
+                .map(|(row, _)| row.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown("rec"), ["Folder: Receipts"]);
+        assert_eq!(shown("tax"), ["Folder: Taxes"], "a folder inside a folder, by its own name");
+        assert_eq!(shown("trav"), ["Label: Travel"], "once, though both accounts have it");
+        assert_eq!(shown("inbo"), ["Folder: Inbox"]);
+        assert!(shown("all mail").is_empty(), "every mailbox is no place to name");
+        // A place token replaces the other: one place is searched at a time.
+        let folder = Token::Folder { name: "Receipts".into() };
+        let label = Token::Label { name: "travel".into() };
+        let query = Query::new("x").with(folder.clone()).with(label.clone());
+        assert_eq!(query.describe(), "Label: travel");
+        assert!(!Query::default().with(folder.clone()).searchable(), "a folder alone would list all of it");
+        assert!(Query { words: "ab".into(), tokens: vec![folder.clone()] }.searchable());
+        // Each account is searched in the place of that name, or left out.
+        let asked = Query::new("ab").with(folder);
+        assert_eq!(searched(&asked, &all[0], None), Searched::In(Some(3)));
+        assert_eq!(searched(&asked, &all[1], None), Searched::Nowhere);
+        assert_eq!(searched(&Query::new("ab").with(Token::Folder { name: " taxes ".into() }), &all[0], None), Searched::In(Some(4)));
+        assert_eq!(searched(&Query::new("ab").with(label), &all[1], Some(7)), Searched::In(Some(105)));
+        assert_eq!(searched(&Query::new("ab"), &all[1], Some(7)), Searched::In(Some(7)), "no token, the scope's place");
+        assert_eq!(searched(&Query::new("ab").with(Token::Folder { name: "All Mail".into() }), &all[0], None), Searched::Nowhere);
+    }
+
     #[test]
     fn proton_s_matches_are_appended_once() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
         let mut suggested = suggestions(&Query::new("budget"), &sources, &now());
         let before = titles(&suggested).iter().map(|title| (*title).to_owned()).collect::<Vec<_>>();
         let mut new = found(0, "Budget review", "Dan", "dan@example.org", 1, false);

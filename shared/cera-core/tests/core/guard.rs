@@ -79,6 +79,9 @@ const FILES_SAVED_ALL: Budget = Budget { first: 3, again: 0 };
 const MESSAGE_TEXT_READ: Budget = Budget { first: 0, again: 0 };
 /// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
 const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
+/// A search typed with each of the newer tokens (To, Subject, a folder by name): one question each pause, as a word's
+/// search is, with the token as Proton's own field, in the folder's place for the folder.
+const SEARCH_TOKENS_TYPED: Budget = Budget { first: 3, again: 1 };
 /// The inbox listed in conversation mode: three pages of ten conversations, each conversation and its focused body,
 /// and three inline pictures per focused body. Opened again, the first page is asked afresh.
 const INBOX_LISTED_CONVERSATIONS: Budget = Budget { first: 8, again: 2 };
@@ -931,6 +934,47 @@ async fn a_search_typed_keeps_to_its_budget() {
     account.ask_proton(&Query::new("budget review"), None, finding::PROTON_PAGE, WAIT, &Zoned::now()).await.expect("asked");
     let again = settled_count(&fake).await - typed;
     within("a search typed", &SEARCH_TYPED, typed - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_with_to_subject_and_a_folder_token_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    let empty = GetMessagesResponse { total: 0, messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword" || name == "To" || name == "Subject"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let places = account.places().await.expect("places");
+    let archive = places.system.iter().find(|place| place.kind == Kind::Archive).expect("an archive").id;
+    let queries = [
+        Query::new("budget").with(finding::Token::To { name: "Anna".into(), address: "anna@example.org".into() }),
+        Query::new("budget").with(finding::Token::Subject("budget review".into())),
+        Query { words: "budget".into(), tokens: vec![finding::Token::Folder { name: "Archive".into() }] },
+    ];
+    let before = settled_count(&fake).await;
+    for query in &queries {
+        let place = match finding::searched(query, &places, None) {
+            finding::Searched::In(place) => place,
+            finding::Searched::Nowhere => panic!("the account has an Archive"),
+        };
+        account.ask_proton(query, place, finding::PROTON_PAGE, WAIT, &Zoned::now()).await.expect("asked");
+    }
+    let typed = settled_count(&fake).await;
+    let asked: Vec<String> = fake.requests("GET", "/mail/v4/messages").await.into_iter().map(|request| request.url.query().unwrap_or_default().to_owned()).collect();
+    assert!(asked.iter().any(|query| query.contains("To=anna%40example.org")), "{asked:?}");
+    assert!(asked.iter().any(|query| query.contains("Subject=budget+review") || query.contains("Subject=budget%20review")), "{asked:?}");
+    assert!(asked.iter().any(|query| query.contains(&format!("LabelID%5B0%5D={}", LabelId::archive()))), "{asked:?} for {archive}");
+    let place = match finding::searched(&queries[2], &places, None) {
+        finding::Searched::In(place) => place,
+        finding::Searched::Nowhere => None,
+    };
+    account.ask_proton(&queries[2], place, finding::PROTON_PAGE, WAIT, &Zoned::now()).await.expect("asked");
+    let again = settled_count(&fake).await - typed;
+    within("a search with the newer tokens typed", &SEARCH_TOKENS_TYPED, typed - before, again);
 }
 
 #[tokio::test(flavor = "multi_thread")]

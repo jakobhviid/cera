@@ -21,7 +21,7 @@ use crate::goto::{Before, GoTo, Learned, Level};
 use crate::pickers;
 use crate::message_list::{MessageList, Source};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
-use cera_core::finding::{Query, Scope};
+use cera_core::finding::{Query, Scope, Token};
 use crate::model::{Model, label, shown_name};
 use crate::place_menus;
 use crate::sidebar::{Selected, Sidebar};
@@ -902,6 +902,7 @@ impl MailWindow {
                 place,
                 user_id: kept.user_id.clone(),
                 label: label(kept),
+                places: self.places_at(at),
             })
         };
         match self.selected.borrow().as_ref() {
@@ -924,20 +925,30 @@ impl MailWindow {
         self.searching.replace(Some(query.clone()));
         self.kind.set(None);
         let targets = self.search_targets();
-        let searched: Vec<&Target> =
-            targets.accounts.iter().filter(|target| query.account().is_none_or(|only| only == target.user_id)).collect();
+        // A Folder or Label token names the place searched in each account that has one so named, the others left out.
+        let named = query.tokens.iter().any(Token::is_place);
+        let searched: Vec<(&Target, Option<u64>)> = targets
+            .accounts
+            .iter()
+            .filter(|target| query.account().is_none_or(|only| only == target.user_id))
+            .filter_map(|target| target.searched(&query).map(|place| (target, place)))
+            .collect();
         let merged = self.opened.borrow().len() > 1;
-        let places: Vec<(Arc<OpenAccount>, u64)> = searched.iter().map(|target| (Arc::clone(&target.account), 0)).collect();
-        let names: Vec<Option<String>> = searched.iter().map(|target| merged.then(|| target.label.clone())).collect();
+        let places: Vec<(Arc<OpenAccount>, u64)> = searched.iter().map(|(target, _)| (Arc::clone(&target.account), 0)).collect();
+        let names: Vec<Option<String>> = searched.iter().map(|(target, _)| merged.then(|| target.label.clone())).collect();
         let accounts: Vec<(Arc<OpenAccount>, u64, Option<String>)> =
-            searched.iter().zip(&names).map(|(target, name)| (Arc::clone(&target.account), 0, name.clone())).collect();
+            searched.iter().zip(&names).map(|((target, _), name)| (Arc::clone(&target.account), 0, name.clone())).collect();
         content.title.set_title("Search");
-        content.title.set_subtitle(&format!("{} in {}", query.describe(), targets.scope.words()));
+        // The token says where; otherwise the scope does.
+        let subtitle = if named { query.describe() } else { format!("{} in {}", query.describe(), targets.scope.words()) };
+        content.title.set_subtitle(&subtitle);
         content.page.set_title("Search");
         content.filter.set_sensitive(false);
         self.show_scope(&content);
-        let narrow = matches!(targets.scope, Scope::Place { .. });
-        let source = Source::Search { query, places: searched.iter().map(|target| target.place).collect(), narrow };
+        // A place named by a token is the token's, with no switch to every mailbox over it.
+        content.scope_bar.set_visible(!named);
+        let narrow = matches!(targets.scope, Scope::Place { .. }) && !named;
+        let source = Source::Search { query, places: searched.iter().map(|(_, place)| *place).collect(), narrow };
         let window = self.clone();
         let list = MessageList::new(self, places, names, false, source, move |rows| window.chosen(rows, &accounts));
         if narrow {
@@ -976,7 +987,7 @@ impl MailWindow {
             let opened = self.opened.borrow();
             let Some(at) = opened.iter().position(|(kept, _)| kept.user_id == user_id) else { return false };
             let (kept, open) = &opened[at];
-            Target { opened: at, account: Arc::clone(open), place: None, user_id: kept.user_id.clone(), label: label(kept) }
+            Target { opened: at, account: Arc::clone(open), place: None, user_id: kept.user_id.clone(), label: label(kept), places: self.places_at(at) }
         };
         self.present();
         self.open_found(&target, row);

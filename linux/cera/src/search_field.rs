@@ -35,6 +35,19 @@ pub struct Target {
     pub place: Option<u64>,
     pub user_id: String,
     pub label: String,
+    /// The account's places as last read, for the Folder and Label tokens.
+    pub places: cera_core::places::Places,
+}
+
+impl Target {
+    /// Where this account looks for `query`: its scope's place, or the place a Folder or Label token names; none when
+    /// the account has no place of that name, so it is not asked.
+    pub fn searched(&self, query: &Query) -> Option<Option<u64>> {
+        match finding::searched(query, &self.places, self.place) {
+            finding::Searched::In(place) => Some(place),
+            finding::Searched::Nowhere => None,
+        }
+    }
 }
 
 /// Where a search looks now: the accounts and the scope.
@@ -313,7 +326,9 @@ impl SearchField {
             (inner.hooks.cleared)();
             return;
         }
-        if !inner.popover.is_visible() {
+        // A Folder or Label token put in or taken off makes what is searched on this computer another place's:
+        // gathered again as the suggestions open (rule 7), the rows meanwhile as they were.
+        if !inner.popover.is_visible() || self.gathered_for_another_place(&query) {
             self.open();
         }
         self.refill(&query);
@@ -330,6 +345,18 @@ impl SearchField {
         }
     }
 
+    /// Whether what was gathered is of other places than `query` searches.
+    fn gathered_for_another_place(&self, query: &Query) -> bool {
+        let inner = &self.inner;
+        let (Some(targets), Some((kept, _))) = (inner.targets.borrow().clone(), inner.gathered.borrow().clone()) else { return false };
+        kept != Self::gather_keys(&targets, query)
+    }
+
+    /// What identifies what is gathered: each account and the place it is searched in for `query`.
+    fn gather_keys(targets: &Targets, query: &Query) -> Vec<String> {
+        targets.accounts.iter().map(|target| format!("{}:{:?}", target.user_id, target.searched(query))).collect()
+    }
+
     /// The suggestions open: what is searched on this computer is gathered now, once (rule 7).
     fn open(&self) {
         let inner = &self.inner;
@@ -339,7 +366,8 @@ impl SearchField {
             child.set_size_request(width - 12, -1);
         }
         inner.popover.popup();
-        let keys: Vec<String> = targets.accounts.iter().map(|target| format!("{}:{:?}", target.user_id, target.place)).collect();
+        let query = self.query();
+        let keys = Self::gather_keys(&targets, &query);
         let known = inner.gathered.borrow().as_ref().is_some_and(|(gathered_for, _)| *gathered_for == keys);
         inner.targets.replace(Some(targets.clone()));
         if known {
@@ -349,13 +377,17 @@ impl SearchField {
         let generation = inner.gathering.get() + 1;
         inner.gathering.set(generation);
         let field = self.clone();
-        let work: Vec<(Arc<OpenAccount>, Option<u64>)> =
-            targets.accounts.iter().map(|target| (Arc::clone(&target.account), target.place)).collect();
+        // An account with no place of the name a Folder or Label token gives has nothing to gather.
+        let work: Vec<(Arc<OpenAccount>, Option<Option<u64>>)> =
+            targets.accounts.iter().map(|target| (Arc::clone(&target.account), target.searched(&query))).collect();
         tasks::run(
             async move {
                 let mut gathered = Vec::new();
                 for (account, place) in work {
-                    gathered.push(account.gather(place).await.unwrap_or_default());
+                    gathered.push(match place {
+                        Some(place) => account.gather(place).await.unwrap_or_default(),
+                        None => Gathered::default(),
+                    });
                 }
                 gathered
             },
@@ -384,7 +416,8 @@ impl SearchField {
         let gathered = inner.gathered.borrow().as_ref().map(|(_, gathered)| gathered.clone()).unwrap_or_default();
         let accounts: Vec<(String, String)> =
             targets.accounts.iter().map(|target| (target.user_id.clone(), target.label.clone())).collect();
-        let sources = Sources { gathered: &gathered, accounts: &accounts, scope: &targets.scope };
+        let places: Vec<cera_core::places::Places> = targets.accounts.iter().map(|target| target.places.clone()).collect();
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &places, scope: &targets.scope };
         let suggested = finding::suggestions(query, &sources, &Zoned::now());
         let (shown, picks): (Vec<Shown>, Vec<Pick>) = suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
         inner.list.set(shown);
@@ -403,7 +436,7 @@ impl SearchField {
             .iter()
             .enumerate()
             .filter(|(_, target)| query.account().is_none_or(|only| only == target.user_id))
-            .map(|(at, target)| (at, Arc::clone(&target.account), target.place))
+            .filter_map(|(at, target)| target.searched(&query).map(|place| (at, Arc::clone(&target.account), place)))
             .collect();
         let field = self.clone();
         tasks::run(
