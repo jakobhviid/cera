@@ -649,6 +649,17 @@ impl OpenAccount {
 /// of Proton's ranges per calendar) and followed from its change log after.
 pub const INVITATIONS_AHEAD_DAYS: i64 = 183;
 
+/// A calendar's settings at Proton (`account.proton.me/calendar/calendars/{id}`, the web's `getCalendarSubpagePath`),
+/// where a calendar is deleted: Proton asks for the password to do it, and the password and every kind of second
+/// factor stay with Proton, so Cera's "Delete Calendar…" opens this page (ROADMAP.md, "Calendar", 2026-12-26).
+pub fn settings_page(calendar_id: &str) -> String {
+    let mut page = url::Url::parse("https://account.proton.me/calendar/calendars").expect("a fixed address");
+    if let Ok(mut path) = page.path_segments_mut() {
+        path.push(calendar_id);
+    }
+    page.into()
+}
+
 /// Whether `occurrence` waits for the person's answer as of `now`: invited, not answered, not cancelled, not over.
 pub fn waiting(occurrence: &EventOccurrence, now: &Zoned) -> bool {
     let unanswered = occurrence.invited.is_some_and(|invited| invited.answer.is_none());
@@ -786,6 +797,12 @@ fn merge(mut into: VEvent, from: VEvent) -> VEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_calendars_settings_page_is_at_proton_with_the_id_as_one_segment() {
+        assert_eq!(super::settings_page("abc-_=="), "https://account.proton.me/calendar/calendars/abc-_==");
+        assert_eq!(super::settings_page("a/b c"), "https://account.proton.me/calendar/calendars/a%2Fb%20c", "never another path");
+    }
+
     use super::*;
 
     #[test]

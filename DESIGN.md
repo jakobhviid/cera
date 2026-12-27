@@ -693,8 +693,10 @@ dragging mail in.
 - **Sidebar:** a mini month (dots on days with events), then per account (headings with two or more accounts): My
   Calendars, Shared with Me, Subscribed, Holidays; each row a check in the calendar's colour and its name, a person
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
-  (Mac) shows only that one. A row's menu: Show Only This Calendar, Get Info or Calendar Settings…, Share…,
-  Export…, Delete Calendar… (opens Proton's page; password-scoped).
+  (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
+  Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
+  browser; password-scoped). Built on GNOME: Show Only This Calendar and Delete Calendar…; Calendar Settings…,
+  Share… and Export… join the menu with the windows they open (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
   Year in the centre; Search; New Event; Invitations with a count while any wait.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list. Year comes after

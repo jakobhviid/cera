@@ -11,7 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::view::Period;
 use cera_core::calendar::{CalendarInfo, CalendarKind};
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use jiff::ToSpan as _;
 use jiff::civil::Date;
 
@@ -348,5 +348,94 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
         });
     }
     row.add_controller(click);
+    menu(&row, user_id, calendar, toggle);
     row
+}
+
+/// A row's menu (DESIGN.md, "The Calendar window"): Show Only This Calendar, and Delete Calendar…, which opens the
+/// calendar's settings at Proton (deleting asks for the password, which stays with Proton). Calendar Settings…,
+/// Share… and Export… wait for the windows they open (ROADMAP.md, "Calendar"). A right click, the Menu key and
+/// Shift+F10 open it.
+fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &Toggle) {
+    let group = gio::SimpleActionGroup::new();
+    let only = gio::SimpleAction::new("show-only", None);
+    {
+        let (toggle, user, id) = (Rc::clone(toggle), user_id.to_owned(), calendar.id.clone());
+        only.connect_activate(move |_, _| toggle(&user, &id, true));
+    }
+    group.add_action(&only);
+    let delete = gio::SimpleAction::new("delete", None);
+    {
+        let (weak, name, id) = (row.downgrade(), calendar.name.clone(), calendar.id.clone());
+        delete.connect_activate(move |_, _| {
+            if let Some(row) = weak.upgrade() {
+                delete_at_proton(&row, &name, &id);
+            }
+        });
+    }
+    group.add_action(&delete);
+    row.insert_action_group("calendar", Some(&group));
+    let model = gio::Menu::new();
+    let only_section = gio::Menu::new();
+    only_section.append(Some("Show Only This Calendar"), Some("calendar.show-only"));
+    model.append_section(None, &only_section);
+    let delete_section = gio::Menu::new();
+    delete_section.append(Some("Delete Calendar…"), Some("calendar.delete"));
+    model.append_section(None, &delete_section);
+    let open = {
+        let (weak, model) = (row.downgrade(), model);
+        Rc::new(move |at: Option<(f64, f64)>| {
+            let Some(row) = weak.upgrade() else { return };
+            let popover = gtk::PopoverMenu::from_model(Some(&model));
+            popover.set_parent(&row);
+            popover.set_has_arrow(false);
+            popover.set_halign(gtk::Align::Start);
+            if let Some((x, y)) = at {
+                popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            }
+            popover.connect_closed(|popover| {
+                let popover = popover.clone();
+                glib::idle_add_local_once(move || popover.unparent());
+            });
+            popover.popup();
+        })
+    };
+    let secondary = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+    {
+        let open = Rc::clone(&open);
+        secondary.connect_pressed(move |gesture, _, x, y| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            open(Some((x, y)));
+        });
+    }
+    row.add_controller(secondary);
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if key == gdk::Key::Menu || (key == gdk::Key::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK)) {
+            open(None);
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    row.add_controller(keys);
+}
+
+/// Delete Calendar…: says why it goes to Proton, then opens the calendar's settings there.
+fn delete_at_proton(row: &gtk::ListBoxRow, name: &str, id: &str) {
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("Delete “{name}” at Proton?")),
+        Some("Proton asks for your password to delete a calendar, and the password stays with Proton. This opens the calendar's settings in your browser."),
+    );
+    dialog.add_responses(&[("cancel", "_Cancel"), ("open", "_Open in Browser")]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    dialog.set_close_response("cancel");
+    let (parent, page) = (row.root().and_downcast::<gtk::Window>(), cera_core::calendar::settings_page(id));
+    let launcher = parent.clone();
+    dialog.connect_response(None, move |_, response| {
+        if response == "open" {
+            gtk::UriLauncher::new(&page).launch(launcher.as_ref(), gio::Cancellable::NONE, |_| {});
+        }
+    });
+    dialog.present(parent.as_ref());
 }
