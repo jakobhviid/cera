@@ -122,7 +122,7 @@ impl OpenAccount {
         synced.first().map(|contact| contact.id().as_u64()).ok_or_else(|| MailError::Sdk("the contact was not kept".to_owned()))
     }
 
-    async fn user_keys<P: PGPProviderSync>(&self, pgp: &P) -> Result<UnlockedUserKeys<P>, MailError> {
+    pub(super) async fn user_keys<P: PGPProviderSync>(&self, pgp: &P) -> Result<UnlockedUserKeys<P>, MailError> {
         let user = self.context().user_context();
         let tether = user.mail_stash().connection();
         user.crypto_key_service()

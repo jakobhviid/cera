@@ -6,7 +6,6 @@ use mail_core_common::actions::contacts::Delete;
 use mail_core_common::datatypes::{ContactItemType, LocalContactId};
 use mail_core_common::datatypes::contact_details::{ContactField, InspectableContactDetails};
 use mail_core_common::models::{Contact, action_delete_contacts};
-use mail_crypto_inbox::proton_crypto_account::keys::UserKeySelector;
 use mail_stash::orm::Model as _;
 use mail_vcard::values::date_and_or_time::MaybeDateAndOrTime;
 
@@ -256,20 +255,46 @@ impl OpenAccount {
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let keys = user
-            .crypto_key_service()
-            .load_with_tether(user, &tether)
-            .user_keys(&pgp)
-            .await
-            .map(UserKeySelector::into_raw_keys)
-            .map_err(sdk)?;
+        let keys = self.user_keys(&pgp).await?;
         let details =
             InspectableContactDetails::get_from_contact(user.session(), &pgp, &keys, LocalContactId::from(id), &mut tether)
                 .await
                 .map_err(|error| MailError::Sdk(format!("{error:#}")))?;
-        // The name shown is the card's FN, which Proton's server keeps as the contact's name; a card need not have
-        // the parts of a name (N) at all.
-        let name = Contact::load(LocalContactId::from(id), &tether).await.map_err(sdk)?.map(|contact| contact.name);
+        self.finished(id, details, &tether).await
+    }
+
+    /// The contact `id`'s card as the store has it, never fetched: `None` when the store holds no card for it (not
+    /// opened yet, or its fetch failed). What a window reads when the store rings, since a store change never
+    /// causes a request (ARCHITECTURE.md, "Using the SDK"). A card the store holds that cannot be read is an error,
+    /// not the SDK's name-and-addresses fallback.
+    pub async fn stored_contact(&self, id: u64) -> Result<Option<ContactCard>, MailError> {
+        let user = self.context().user_context();
+        let tether = user.mail_stash().connection();
+        if !self.has_cards(id).await {
+            return Ok(None);
+        }
+        let local = LocalContactId::from(id);
+        let Some(contact) = Contact::load(local, &tether).await.map_err(sdk)? else { return Ok(None) };
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let keys = self.user_keys(&pgp).await?;
+        let vcard = contact.vcard_details(&tether, &pgp, &keys).await.map_err(|error| MailError::Sdk(format!("{error:#}")))?;
+        let details = InspectableContactDetails::from_vcard(contact, vcard);
+        self.finished(id, details, &tether).await.map(Some)
+    }
+
+    /// Whether the store holds a card of the contact `id`.
+    async fn has_cards(&self, id: u64) -> bool {
+        let tether = self.context().user_stash().connection();
+        let kept: Result<u32, _> = tether
+            .query_value("SELECT COUNT(*) FROM contact_cards WHERE local_contact_id = ?", mail_stash::params![LocalContactId::from(id)])
+            .await;
+        kept.is_ok_and(|kept| kept > 0)
+    }
+
+    /// The card of `details`, with the name the contact has in the store: the card's FN, which Proton's server keeps as
+    /// the contact's name (a card need not have the parts of a name, N, at all).
+    async fn finished(&self, id: u64, details: InspectableContactDetails, tether: &mail_stash::stash::Tether) -> Result<ContactCard, MailError> {
+        let name = Contact::load(LocalContactId::from(id), tether).await.map_err(sdk)?.map(|contact| contact.name);
         let mut card = card(id, details);
         if let Some(name) = name.filter(|name| !name.is_empty()) {
             card.name = name;
@@ -281,12 +306,7 @@ impl OpenAccount {
     /// first time it is opened, never to draw a list): a list row shows it, else initials. A picture on the web is not
     /// loaded here (it needs a request, and tells its site who looks).
     pub async fn stored_contact_picture(&self, id: u64) -> Option<Vec<u8>> {
-        let tether = self.context().user_stash().connection();
-        let kept: u32 = tether
-            .query_value("SELECT COUNT(*) FROM contact_cards WHERE local_contact_id = ?", mail_stash::params![LocalContactId::from(id)])
-            .await
-            .ok()?;
-        if kept == 0 {
+        if !self.has_cards(id).await {
             return None;
         }
         match self.contact(id).await.ok()?.picture {

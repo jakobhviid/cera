@@ -1365,6 +1365,83 @@ async fn changing_contacts_keeps_to_its_budget() {
     within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
 }
 
+/// The Contacts window with a card open, ringing as contacts change elsewhere (an event brings each change): what the
+/// window reads on every ring (the list, the groups, the plan, the card from the store, its addresses with their
+/// groups, its picture) asks Proton nothing, so a store change never causes a fetch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_with_a_card_open_asks_nothing() {
+    use crate::common::{mock_event, quiet_event};
+    use cera_core::contacts::ContactFields;
+    let fake = crate::contacts::two_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    let carol = json!({
+        "ID": "c-carol", "Name": "Carol Danvers", "UID": "proton-web-c-carol", "Size": 100, "CreateTime": 2, "ModifyTime": 2, "LabelIDs": [],
+        "Cards": [],
+        "ContactEmails": [{
+            "ID": "e-carol", "ContactID": "c-carol", "Email": "carol@example.com", "CanonicalEmail": "carol@example.com", "Name": "Carol Danvers",
+            "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+        }],
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/c-carol"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": carol })))
+        .mount(fake.server())
+        .await;
+    for product in ["core", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&ada).await.expect("made");
+    let mut watch = account.watch_contacts().await.expect("a watch");
+    // What the window reads on a ring, with the card of `id` open.
+    let read = || async {
+        account.contacts().await.expect("the contacts");
+        account.contact_groups().await.expect("the groups");
+        account.can_edit_contact_groups().await.expect("the plan");
+        assert!(account.stored_contact(id).await.expect("the card").is_some(), "the card is in the store");
+        account.contact_addresses(id).await.expect("the addresses");
+        account.stored_contact_picture(id).await;
+    };
+    let mut rings = 0;
+    for round in 0..4 {
+        let event = json!({
+            "Code": 1000, "EventID": (round + 1).to_string(), "More": false, "Refresh": false,
+            "Contacts": [{ "ID": "c-carol", "Action": if round == 0 { 1 } else { 2 } }],
+        });
+        mock_event(fake.server(), "contacts", &round.to_string(), event).await;
+        mock_event(fake.server(), "contacts", &(round + 1).to_string(), quiet_event(&(round + 1).to_string())).await;
+        account.catch_up(Duration::from_secs(10)).await.expect("caught up");
+        if tokio::time::timeout(Duration::from_millis(500), watch.next()).await.is_ok() {
+            rings += 1;
+        }
+        let before = fake.settled_count().await;
+        read().await;
+        read().await;
+        assert_eq!(fake.settled_count().await, before, "the window's read asked Proton after ring {round}");
+    }
+    assert!(rings >= 1, "the store never rang");
+}
+
+/// A card the store lacks (its fetch failed, or it was never opened) is not fetched by a ring: the store's read says
+/// there is none and asks nothing, fifty times over, where opening the card is the person's own request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_never_fetches_a_card_the_store_lacks() {
+    let fake = crate::contacts::two_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let alice = account.contacts().await.expect("the contacts").into_iter().find(|row| row.name == "alice Liddell").expect("Alice").id;
+    let before = fake.settled_count().await;
+    for _ in 0..50 {
+        assert!(account.stored_contact(alice).await.expect("the store's read").is_none());
+    }
+    assert_eq!(fake.settled_count().await, before, "a read of the store asked Proton for a card");
+    // Opening it is the person's: the card is asked for, and Proton having none to give, the SDK's basic card comes.
+    let _ = account.contact(alice).await;
+    assert_eq!(fake.requests("GET", "/contacts/v4/contacts/c-alice").await.len(), 1, "opening the card asks once");
+}
+
 /// A body with three inline pictures (sealed to the account's key as the SDK's own attachment fixtures are), in the
 /// inbox of a fake whose attachment answers are counted, not expected: the SDK prefetches inline pictures when a body
 /// is opened, so a count is of what is asked, not of what a test knows to expect.
