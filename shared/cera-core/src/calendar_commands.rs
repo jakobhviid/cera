@@ -13,7 +13,7 @@ use crate::goto::{Row, RowKind};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Context<'a> {
     pub view: View,
-    /// Agenda takes Week's and Month's place (at most 700sp on GNOME).
+    /// Agenda takes Week's, Month's and Year's place (at most 700sp on GNOME).
     pub narrow: bool,
     /// Today is in the period shown.
     pub today_shown: bool,
@@ -63,6 +63,7 @@ fn period_word(view: View) -> &'static str {
         View::Day => "Day",
         View::Week => "Week",
         View::Month | View::Agenda => "Month",
+        View::Year => "Year",
     }
 }
 
@@ -252,6 +253,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| (!context.narrow && context.view != View::Month).then(|| "Month View".to_owned()),
     },
     Definition {
+        name: "view-year",
+        aliases: &["twelve months", "whole year"],
+        linux: &["<Control>4"],
+        mac: Some("⌘4"),
+        title: |context| (!context.narrow && context.view != View::Year).then(|| "Year View".to_owned()),
+    },
+    Definition {
         name: "sidebar",
         aliases: &["calendars", "mini month"],
         linux: &["F9"],
@@ -326,12 +334,16 @@ mod tests {
             assert!(!shown.contains(&absent.to_owned()), "{absent} would do nothing");
         }
         assert!(shown.contains(&"Hide Sidebar".to_owned()));
+        assert!(shown.contains(&"Year View".to_owned()), "Year is one key from Week");
+        let year = titles(&Context { view: View::Year, ..week });
+        assert!(year.contains(&"Next Year".to_owned()) && !year.contains(&"Year View".to_owned()));
         let month = titles(&Context { view: View::Month, today_shown: false, hidden: 2, ..week });
         for present in ["Next Month", "Today", "Week View", "Day View", "Show All Calendars"] {
             assert!(month.contains(&present.to_owned()), "{present}");
         }
         let narrow = titles(&Context { view: View::Day, narrow: true, ..week });
         assert!(narrow.contains(&"Agenda View".to_owned()) && !narrow.contains(&"Month View".to_owned()));
+        assert!(!narrow.contains(&"Year View".to_owned()), "narrow, Agenda takes Year's place too");
         assert_eq!(definition("view-week").and_then(|week| week.key(Platform::Linux)).as_deref(), Some("<Control>2"));
         let invited = titles(&Context { invited: Some(("Review", Some(Answer::Maybe))), ..week });
         assert!(invited.contains(&"Accept “Review”".to_owned()) && invited.contains(&"Decline “Review”".to_owned()));

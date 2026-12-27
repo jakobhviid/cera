@@ -173,7 +173,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 |---|---|---|---|---|
 | New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app. On GNOME it opens the one-line field (also the header's "+"), whose event goes over the empty time chosen, else an hour from the next whole hour, where the line gives no time; Return makes it, Escape leaves | verified; GNOME's built (2026-12-27) |
 | Undo the last change to an event | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, after a text field's own (its text's undo) | GNOME verified (VM, 2026-12-27) |
-| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda; Ctrl+4 waits for Year | Mac verified; GNOME's Ctrl+1 to Ctrl+3 on the VM (2026-12-27) |
+| Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda and Ctrl+4 does nothing (Agenda takes Year's place) | Mac verified; GNOME's Ctrl+1 to Ctrl+4 on the VM (2026-12-27) |
 | Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar | GNOME verified (built 2026-12-27) |
 | Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app. Home is the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Go to Date… | Ctrl+Shift+T | ⇧⌘T | Calendar.app; GNOME the Mac's | Mac verified |

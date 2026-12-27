@@ -50,6 +50,10 @@ const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
 /// bootstrap and change log's start, and four kinds of event per range part (Proton answers 62 days at most).
 const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
+/// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
+/// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
+/// after it, Proton is asked nothing.
+const YEAR_LOOK: Budget = Budget { first: 26, again: 0 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -302,6 +306,30 @@ async fn the_calendars_first_look_keeps_to_its_budget() {
     look().await;
     let again = settled_count(&fake).await - looked;
     within("the calendars' first look", &CALENDAR_LOOK, looked - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_years_first_and_second_look_keep_to_their_budget() {
+    let fake = FakeProton::new().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let calendars = [info("cal1")];
+    let today = Zoned::now();
+    let first = today.start_of_day().expect("a day").with().month(1).day(1).build().expect("1 January");
+    let year = (first.clone(), first.checked_add(1.year()).expect("the next year"));
+    let look = || async { account.period(&calendars, &year.0, &year.1).await.expect("the year") };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("the year's look", &YEAR_LOOK, looked - before, again);
+    // The same year read as a month and a week (a click on a day, a month's name) is in the store already.
+    let month = (first.checked_add(2.months()).expect("March"), first.checked_add(3.months()).expect("April"));
+    account.period(&calendars, &month.0, &month.1).await.expect("the month");
+    account.period(&calendars, &month.0, &month.0.checked_add(7.days()).expect("a week")).await.expect("the week");
+    let inside = settled_count(&fake).await - looked;
+    assert_eq!(inside, 0, "a month or a week of a year looked at asks Proton nothing");
 }
 
 #[tokio::test(flavor = "multi_thread")]

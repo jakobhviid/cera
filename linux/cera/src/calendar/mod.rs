@@ -1,6 +1,6 @@
 //! The Calendar window (DESIGN.md, "The Calendar window"; `docs/design/gnome.md`, 3.3): `AdwOverlaySplitView` with
-//! the sidebar (the mini month, then each account's calendars with their checks) and the grid (Day, Week, Month,
-//! and Agenda in Week's and Month's place at most 700sp), every open account's calendars merged. What is not GTK is
+//! the sidebar (the mini month, then each account's calendars with their checks) and the grid (Day, Week, Month, Year,
+//! and Agenda in Week's, Month's and Year's place at most 700sp), every open account's calendars merged. What is not GTK is
 //! the core's: the period and its title, the layout, the month's "3 more", the agenda's days (`cera_calendar::view`),
 //! the events read from each account's store (`OpenAccount::period`), which calendars show (`calendar::shown`), and
 //! the timer that keeps them current (`calendar::Follower`). Events are made and changed in the grid (`drag`), the
@@ -18,6 +18,7 @@ mod quick;
 mod sidebar;
 mod style;
 mod views;
+mod year;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -373,6 +374,7 @@ impl CalendarWindow {
                 let view = match toggle.active_name().as_deref() {
                     Some("day") => View::Day,
                     Some("month") => View::Month,
+                    Some("year") => View::Year,
                     _ => View::Week,
                 };
                 this.set_view(view);
@@ -445,7 +447,7 @@ impl CalendarWindow {
         });
     }
 
-    /// The toggle group's views: Day, Week and Month; narrow, Day and Agenda (Year comes later).
+    /// The toggle group's views: Day, Week, Month and Year; narrow, Day and Agenda.
     fn fill_toggle(&self) {
         let inner = self.inner();
         inner.quiet.set(true);
@@ -453,7 +455,12 @@ impl CalendarWindow {
         let toggles: &[(&str, &str, &str)] = if inner.narrow.get() {
             &[("day", "Day", "Day (Ctrl+1)"), ("week", "Agenda", "Agenda (Ctrl+2)")]
         } else {
-            &[("day", "Day", "Day (Ctrl+1)"), ("week", "Week", "Week (Ctrl+2)"), ("month", "Month", "Month (Ctrl+3)")]
+            &[
+                ("day", "Day", "Day (Ctrl+1)"),
+                ("week", "Week", "Week (Ctrl+2)"),
+                ("month", "Month", "Month (Ctrl+3)"),
+                ("year", "Year", "Year (Ctrl+4)"),
+            ]
         };
         for (name, label, tip) in toggles {
             inner.toggle.add(adw::Toggle::builder().name(*name).label(*label).tooltip(*tip).build());
@@ -461,6 +468,7 @@ impl CalendarWindow {
         let active = match self.view() {
             View::Day => "day",
             View::Month => "month",
+            View::Year => "year",
             View::Week | View::Agenda => "week",
         };
         inner.toggle.set_active_name(Some(active));
@@ -491,11 +499,11 @@ impl CalendarWindow {
         }
     }
 
-    /// The view shown: the one chosen, or the agenda in Week's and Month's place when narrow.
+    /// The view shown: the one chosen, or the agenda in Week's, Month's and Year's place when narrow.
     pub fn view(&self) -> View {
         let inner = self.inner();
         match inner.chosen.get() {
-            View::Week | View::Month | View::Agenda if inner.narrow.get() => View::Agenda,
+            View::Week | View::Month | View::Year | View::Agenda if inner.narrow.get() => View::Agenda,
             chosen => chosen,
         }
     }
@@ -517,6 +525,18 @@ impl CalendarWindow {
         self.inner().anchor.set(date);
         self.inner().mini.set(date);
         self.read();
+    }
+
+    /// Shows the month holding `date` in Month: a click on a month's name in Year.
+    pub fn show_month(&self, date: Date) {
+        self.inner().chosen.set(View::Month);
+        self.fill_toggle();
+        self.go_to_date(date);
+    }
+
+    /// The day the weeks start on.
+    pub fn week_start(&self) -> Weekday {
+        self.inner().week_start.get()
     }
 
     /// Shows the day `date` in Day.
@@ -545,19 +565,22 @@ impl CalendarWindow {
         plain("view-day", |this| this.set_view(View::Day));
         plain("view-week", |this| this.set_view(View::Week));
         plain("view-month", |this| this.set_view(View::Month));
+        plain("view-year", |this| this.set_view(View::Year));
         plain("next-view", |this| {
             let next = match this.view() {
                 View::Day => View::Week,
                 View::Week => View::Month,
-                View::Month | View::Agenda => View::Day,
+                View::Month => View::Year,
+                View::Year | View::Agenda => View::Day,
             };
             this.set_view(next);
         });
         plain("previous-view", |this| {
             let previous = match this.view() {
-                View::Day => View::Month,
+                View::Day => View::Year,
                 View::Week | View::Agenda => View::Day,
                 View::Month => View::Week,
+                View::Year => View::Month,
             };
             this.set_view(previous);
         });

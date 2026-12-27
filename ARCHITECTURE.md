@@ -392,7 +392,7 @@ again ("Using the SDK").
 |---|---|---|---|
 | The same request | 30 | 100 | The event loop asks the same poll twice a minute (20 in ten) while nothing changes, and the stores keep what was asked, so nothing else of normal use repeats a request; the highest in the whole test suite is 7 (an event read back after each edit of a series), 19 before the calendar settings' refusal was kept |
 | One kind | 1200 | 5000 | Listing prefetches each listed message's body (thirty listed, thirty bodies), and the SDK moves and labels conversations one per request, so a thousand selected and moved are a thousand of one kind; at Proton's pace (100 to 200 ms a request, one at a time from the queue) that is 300 to 600 a minute |
-| The total | 1800 | 8000 | Such a move with the prefetch and the event loop beside it; an account's opening is 28 requests and a first look at two calendars 36 |
+| The total | 1800 | 8000 | Such a move with the prefetch and the event loop beside it; an account's opening is 28 requests, a first look at two calendars 36 and a year's first look at one calendar 26 |
 
 The same-request limit is the one that catches a loop: the loop of 2026-12-27 asked about 130 a minute of one kind,
 under any kind limit normal use allows, but each of its requests again and again. The kind and total limits catch only
@@ -811,7 +811,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   among the attendees of an event Proton says they do not organize), its meeting link (`cera_calendar::links`) and
   whether a change to it waits offline. `cera_calendar::view` turns them into what a view draws in the person's zone:
   the period and its title, the time grid's blocks, the all-day row's and the month's bars with their "3 more", the
-  agenda's days, the mini month's dots, each week's number. Which calendars show is kept on this computer per account
+  agenda's days, the mini month's dots, each week's number, and Year's twelve months with each day's count of events and
+  its shade (`year_months`, `day_counts`, `heat`). Year is `period` over the year's days, read from the store like any
+  other period: its first look asks Proton for the parts of 62 days the store lacks (a request-budget test,
+  `tests/core/guard.rs`), and no later look of the year, a month or a week in it asks more. Which calendars show is kept on this computer per account
   and calendar (`calendar::shown`), a calendar not yet chosen starting as Proton's `Display`, unless the person keeps
   the checks in step with Proton (Cera's own setting, Show and Hide Calendars on Every Device, off; the maintainer's
   decision, 2026-12-27): then they are Proton's `Display`, each show and hide written as the web calendar's check

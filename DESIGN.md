@@ -699,8 +699,8 @@ dragging mail in.
   Share… and Export… join the menu with the windows they open (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
   Year in the centre; Search; New Event; Invitations with a count while any wait.
-- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list. Year comes after
-  Day, Week and Month in building, on both at once.
+- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list. Year is built
+  on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; working hours tinted where Proton has them
   (**unverified**). An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
@@ -713,9 +713,9 @@ dragging mail in.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
   open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them ("Week 4,
-  January 2027", "Monday 25 January 2027"), Day, Week and Month as the toggle group in the centre; at most 1000sp the
+  January 2027", "Monday 25 January 2027"), Day, Week, Month and Year as the toggle group in the centre; at most 1000sp the
   sidebar overlays and the toggle group moves to a bottom bar with the period as the title; at most 700sp Agenda takes
-  Week's and Month's place (the month's days with events, and today), Day staying. Year waits, as above. A week has 7
+  Week's, Month's and Year's place (the month's days with events, and today), Day staying. A week has 7
   days from the person's week start (Proton's setting, else the locale's); 5 days come with Days per Week. The mini
   month's day goes to that day in the view shown, as Calendar.app's and GNOME Calendar's do, and its arrows move it
   alone; a day's head in Week, a day's number in Month and "3 more" open that day in Day. **Which calendars show
@@ -733,6 +733,20 @@ dragging mail in.
   is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
   Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
+- **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
+  month's weeks from the person's week start, week numbers beside them where Show Week Numbers is on, the days of
+  other months left blank), January first, a year with this month in it opening scrolled to it. A day is shaded by how
+  many events touch it, from every calendar shown: none unshaded, one lightly, two or three more, four or more most
+  (`cera_calendar::view::heat`, so the Mac shades the same); today is marked in the accent colour, and so is this
+  month's name. The shade is never the only word: a day's tooltip and its name for a screen reader say "Friday 5
+  March 2027, 3 events". A click on a day opens Day on it, a click on a month's name opens Month on it (a view the
+  person can come back from with Ctrl+4), ‹ › and Alt+Left, Alt+Right move a year, Today goes to this year, and Ctrl+4
+  (Ctrl+3 and Ctrl+Page Up and Down move among the others) chooses it; "Year View" is a Go To command. At most 700sp
+  Agenda takes its place, as it takes Week's and Month's. **Its events cost nothing the person did not ask:** the
+  year is read from the store like any period, so a year's first look asks Proton for the parts of its days the store
+  lacks, once (six parts of 62 days, four kinds of event each: 24 requests for a calendar, tested in
+  `tests/core/guard.rs`), and the second look, a month or a week of the same year, and the same year after a restart
+  ask nothing. There is no per-day dot: the shade carries the count, and the sidebar's mini month keeps its dots.
 
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or

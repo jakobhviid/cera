@@ -1,6 +1,6 @@
 //! The grid's views, drawn from the core's layout (`cera_calendar::view`): Day and Week (the days' heads, the all-day
 //! row, the time grid with overlapping events side by side and the now-line in the accent colour, scrolled to the
-//! working day), Month (each day's events and its "3 more") and Agenda (a list of days). Every event is a button in
+//! working day), Month (each day's events and its "3 more"), Year (`year`) and Agenda (a list of days). Every event is a button in
 //! its calendar's colour with its title and time, so it is read by a screen reader and reached by Tab in reading
 //! order; Return or a click opens its popover. The grid itself takes the focus too, an empty time chosen in it by a
 //! click or the arrows, Return making an event there; where the pointer is in a grid is [`Built::hit`]'s, for the
@@ -374,6 +374,7 @@ pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
         View::Day | View::Week => days(window, period, items, today, keep),
         View::Month => month(window, period, items, today),
         View::Agenda => agenda_view(window, period, items, today),
+        View::Year => Built { widget: super::year::build(window, period, items, today), buttons: HashMap::new(), scroll: None, ticking: Vec::new(), areas: Vec::new(), scrolled: None },
     }
 }
 

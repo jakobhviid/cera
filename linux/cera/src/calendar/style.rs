@@ -72,6 +72,15 @@ pub const STYLE: &str = "
 .cera-mini-day.selected { background-color: alpha(@accent_bg_color, 0.2); }
 .cera-mini-dot { min-width: 4px; min-height: 4px; border-radius: 999px; background-color: currentColor; opacity: 0.6; }
 .cera-mini-dot.idle { opacity: 0; }
+.cera-year-day { padding: 0; min-width: 26px; min-height: 26px; font-weight: normal; font-size: 0.85em; border-radius: 6px; }
+.cera-year-day.heat-1 { background-color: alpha(@accent_bg_color, 0.15); }
+.cera-year-day.heat-2 { background-color: alpha(@accent_bg_color, 0.32); }
+.cera-year-day.heat-3 { background-color: alpha(@accent_bg_color, 0.55); }
+.cera-year-day.today { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: bold; }
+.cera-year flowboxchild { padding: 0; background: none; }
+.cera-year flowboxchild:hover, .cera-year flowboxchild:focus { background: none; }
+.cera-year-month { padding: 2px 6px; }
+.cera-year-month.today { color: @accent_color; }
 .cera-dot { min-width: 10px; min-height: 10px; border-radius: 999px; }
 .cera-agenda-day { font-weight: bold; padding: 12px 12px 4px 12px; }
 .cera-agenda-day.today { color: @accent_color; }

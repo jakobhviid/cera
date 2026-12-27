@@ -1,7 +1,8 @@
 //! What the Calendar window shows of a period, worked out in the core so both platforms draw the same (ARCHITECTURE.md,
 //! "Calendar"; DESIGN.md, "The Calendar window"): the days a view covers and its title, moving by a period, the mini
 //! month's six weeks, and the events of a period laid out: the time grid's blocks side by side, the all-day row's and
-//! each month week's bars with their "3 more", the agenda's days, and which days have events.
+//! each month week's bars with their "3 more", the agenda's days, which days have events, and the year's twelve
+//! months with how busy each day is.
 //!
 //! The windows give the occurrences in the person's zone ([`event_of`]) and draw the rectangles they are given; the
 //! layout itself is [`crate::layout`], ported from Proton's web calendar.
@@ -13,13 +14,16 @@ use jiff::{SignedDuration, ToSpan as _};
 use crate::layout::{self, Event, MINUTES_PER_DAY, Minutes, RowItem};
 use crate::recurrence::When;
 
-/// The views of the grid. Agenda is the narrow window's list of days, in place of Week and Month (GNOME Calendar's).
+/// The views of the grid. Agenda is the narrow window's list of days, in place of Week, Month and Year (GNOME
+/// Calendar's).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum View {
     Day,
     #[default]
     Week,
     Month,
+    /// The year's twelve mini months, each day shaded by how many events it holds.
+    Year,
     Agenda,
 }
 
@@ -76,7 +80,7 @@ pub struct Period {
 
 impl Period {
     /// The period of `view` holding `anchor`, weeks starting on `week_start`, a week of `week_days` days (7, or 5 for
-    /// the working week). A month shows its whole weeks; the agenda the month's days.
+    /// the working week). A month shows its whole weeks; the agenda the month's days; a year its days from 1 January.
     pub fn new(view: View, anchor: Date, week_start_on: Weekday, week_days: i64) -> Self {
         let (first, days) = match view {
             View::Day => (anchor, 1),
@@ -88,6 +92,7 @@ impl Period {
                 (first, (shown + 6) / 7 * 7)
             }
             View::Agenda => (anchor.first_of_month(), i64::from(anchor.days_in_month())),
+            View::Year => (Date::constant(anchor.year(), 1, 1), i64::from(anchor.days_in_year())),
         };
         Self { view, anchor, first, days }
     }
@@ -111,20 +116,21 @@ impl Period {
         (self.days + 6) / 7
     }
 
-    /// The day the next or the previous period is about: a day, a week, or a month on (the day of the month kept
-    /// where the next month has it).
+    /// The day the next or the previous period is about: a day, a week, a month or a year on (the day of the month
+    /// kept where the next month has it).
     pub fn step(&self, forward: bool) -> Date {
         let sign = if forward { 1 } else { -1 };
         let moved = match self.view {
             View::Day => self.anchor.checked_add(sign.days()),
             View::Week => self.anchor.checked_add((7 * sign).days()),
             View::Month | View::Agenda => self.anchor.checked_add(sign.months()),
+            View::Year => self.anchor.checked_add(sign.years()),
         };
         moved.unwrap_or(self.anchor)
     }
 
     /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026" (or with
-    /// `week_numbers` off "December 2026"), "December 2026". A week over two months names both; its number is the
+    /// `week_numbers` off "December 2026"), "December 2026", "2026". A week over two months names both; its number is the
     /// web calendar's ([`crate::editing::week_number`]).
     pub fn title(&self, week_numbers: bool) -> String {
         match self.view {
@@ -142,6 +148,7 @@ impl Period {
                 if week_numbers { format!("Week {number}, {months}") } else { months }
             }
             View::Month | View::Agenda => self.anchor.strftime("%B %Y").to_string(),
+            View::Year => self.anchor.strftime("%Y").to_string(),
         }
     }
 }
@@ -150,6 +157,42 @@ impl Period {
 pub fn mini_month(date: Date, week_start_on: Weekday) -> Period {
     let first = week_start(date.first_of_month(), week_start_on);
     Period { view: View::Month, anchor: date, first, days: 42 }
+}
+
+/// The year's twelve months, January first, each as the Month view lays it out (its whole weeks, so a month shows
+/// four to six rows), for the year `year` holds.
+pub fn year_months(year: &Period, week_start_on: Weekday) -> Vec<Period> {
+    (1..=12)
+        .map(|month| Period::new(View::Month, Date::constant(year.anchor.year(), month, 1), week_start_on, 7))
+        .collect()
+}
+
+/// For each day of `period`, how many events touch it: the year's shading ([`heat`]).
+pub fn day_counts(events: &[Event], period: &Period) -> Vec<usize> {
+    let mut counts = vec![0; usize::try_from(period.days).unwrap_or(0)];
+    let (first, last) = (day_number(period.first), day_number(period.last()));
+    for event in events {
+        let begins = layout::day_of(event.start);
+        // An event ending at midnight is not on the day it ends (`touches`).
+        let ends = if event.all_day || event.end <= event.start { layout::day_of(event.end) } else { layout::day_of(event.end - 1) };
+        for day in begins.max(first)..=ends.min(last) {
+            if touches(event, date_of(day)) {
+                counts[(day - first) as usize] += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// How strongly a day with `count` events is shaded in the year: 0 for none, then 1 (one event), 2 (two or three) and
+/// 3 (four or more). The same on both platforms.
+pub fn heat(count: usize) -> u8 {
+    match count {
+        0 => 0,
+        1 => 1,
+        2 | 3 => 2,
+        _ => 3,
+    }
 }
 
 /// The events in the order Proton's web calendar lays them out ([`layout::sort_events`]), as their places in `events`.
@@ -335,6 +378,42 @@ mod tests {
         assert_eq!((agenda.first, agenda.days), (date(2026, 12, 1), 31));
         let mini = mini_month(sunday, Weekday::Monday);
         assert_eq!((mini.first, mini.days), (date(2026, 11, 30), 42));
+    }
+
+    #[test]
+    fn a_year_covers_its_days_and_steps_by_a_year() {
+        let year = Period::new(View::Year, date(2028, 6, 15), Weekday::Monday, 7);
+        assert_eq!((year.first, year.last(), year.days), (date(2028, 1, 1), date(2028, 12, 31), 366), "a leap year");
+        assert_eq!(year.title(true), "2028");
+        assert_eq!(year.step(true), date(2029, 6, 15));
+        assert_eq!(Period::new(View::Year, date(2028, 2, 29), Weekday::Monday, 7).step(true), date(2029, 2, 28));
+        assert_eq!(Period::new(View::Year, date(2027, 1, 1), Weekday::Monday, 7).days, 365);
+        let months = year_months(&year, Weekday::Monday);
+        assert_eq!(months.len(), 12);
+        assert_eq!(months[1].first, date(2028, 1, 31), "February 2028 starts in the week of Monday 31 January");
+        assert_eq!(months[1].anchor, date(2028, 2, 1));
+        assert!(months.iter().all(|month| (4..=6).contains(&month.weeks())));
+    }
+
+    #[test]
+    fn the_year_counts_events_by_day_and_shades_them() {
+        let year = Period::new(View::Year, date(2027, 3, 5), Weekday::Monday, 7);
+        let events = [
+            timed(date(2027, 3, 5), (9, 0), (10, 0)),
+            timed(date(2027, 3, 5), (11, 0), (12, 0)),
+            whole(date(2027, 3, 5), date(2027, 3, 6)),
+            Event { start: minutes_of(date(2027, 3, 7).at(22, 0, 0, 0)), end: start_of(date(2027, 3, 8)), all_day: false, all_part_day: false },
+            timed(date(2026, 12, 31), (23, 0), (23, 30)),
+            whole(date(2027, 12, 31), date(2028, 1, 2)),
+        ];
+        let counts = day_counts(&events, &year);
+        let on = |day: Date| counts[(day_number(day) - day_number(year.first)) as usize];
+        assert_eq!((on(date(2027, 3, 5)), on(date(2027, 3, 6))), (3, 1), "an all-day event on each of its days");
+        assert_eq!((on(date(2027, 3, 7)), on(date(2027, 3, 8))), (1, 0), "not on the day it ends at midnight");
+        assert_eq!(on(date(2027, 1, 1)), 0, "the year before is not counted");
+        assert_eq!(on(date(2027, 12, 31)), 1, "a long event is counted as far as the year goes");
+        assert_eq!(counts.iter().sum::<usize>(), 6);
+        assert_eq!([0, 1, 2, 3, 4, 40].map(heat), [0, 1, 2, 2, 3, 3]);
     }
 
     #[test]
