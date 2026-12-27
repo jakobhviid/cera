@@ -70,6 +70,9 @@ pub enum Protection {
     /// Not end to end: as plain mail, signed only, or zero-access where a Proton recipient has turned end to end
     /// off. No lock; Proton's words, where it has some, in the tooltip.
     Plain { words: Option<String> },
+    /// Outside Proton with no key of theirs, while the draft has a password: they get a link to Proton's page and
+    /// open the message there with the password. A lock.
+    PasswordProtected,
     /// A problem with the recipient's keys, saying what: a warning.
     Problem(String),
     /// Mail cannot go to it: not an address, no such Proton address, or Proton would not check it. An error.
@@ -89,6 +92,7 @@ impl Protection {
             Protection::NotChecked => "Not checked yet: Proton cannot be reached. It is checked once it can be.".to_owned(),
             Protection::EndToEnd { words, .. } => words.clone(),
             Protection::Plain { words } => words.clone().unwrap_or_else(|| "Not end-to-end encrypted".to_owned()),
+            Protection::PasswordProtected => "Password protected: opened with the password on Proton's page".to_owned(),
             Protection::Problem(words) | Protection::Invalid(words) => words.clone(),
         }
     }
@@ -102,6 +106,7 @@ impl Protection {
             Protection::Checking => 3,
             Protection::NotChecked => 2,
             Protection::Plain { .. } => 1,
+            Protection::PasswordProtected => 1,
             Protection::EndToEnd { .. } => 0,
         }
     }
@@ -148,6 +153,7 @@ impl Token {
                         words: "End-to-end encrypted to every member".to_owned(),
                     },
                     Protection::Plain { .. } => Protection::Plain { words: Some("Not end-to-end encrypted to every member".to_owned()) },
+                    Protection::PasswordProtected => Protection::PasswordProtected,
                     Protection::Problem(_) | Protection::Invalid(_) => {
                         let named: Vec<String> = members
                             .iter()
@@ -344,10 +350,22 @@ pub fn protection(state: ValidationState, lock: PrivacyLockState, known: Option<
     }
 }
 
+/// A token's protection as the draft's password makes it. The SDK works a lock out once, when the address is put on
+/// the draft (a password then gives `SendE2EEo`), and never again as the password is set or taken off, so the plain
+/// tokens of outside recipients become password protected here, and back.
+pub fn with_password(protection: Protection, password: bool) -> Protection {
+    match (protection, password) {
+        (Protection::Plain { words: None }, true) => Protection::PasswordProtected,
+        (Protection::PasswordProtected, false) => Protection::Plain { words: None },
+        (protection, _) => protection,
+    }
+}
+
 fn from_lock(lock: Option<UiLock>) -> Protection {
     let Some(lock) = lock else { return Protection::Plain { words: None } };
     let words = lock.tooltip.to_string();
     match (lock.icon, lock.tooltip) {
+        (_, LockTooltip::SendE2EEo) => Protection::PasswordProtected,
         (_, LockTooltip::SendZeroAccessEncryptionDisabled) => Protection::Plain { words: Some(words) },
         (LockIcon::ClosedLockWithTick, _) => Protection::EndToEnd { verified: true, words },
         (LockIcon::ClosedLock | LockIcon::ClosedLockWithPen, _) => Protection::EndToEnd { verified: false, words },
@@ -407,6 +425,10 @@ pub(crate) struct Memory {
     known: HashMap<String, Known>,
     /// Addresses Proton would not check (`Unknown`) and that were asked once more.
     retried: Vec<String>,
+    /// Whether the draft has a password for outside recipients (`OpenDraft::set_password`): their tokens say so.
+    pub(crate) password: bool,
+    /// Its hint, the only part of it a composer shows.
+    pub(crate) password_hint: Option<String>,
 }
 
 impl Memory {
@@ -514,7 +536,7 @@ pub(crate) fn tokens(list: &RecipientList, memory: &Memory) -> Vec<Token> {
         let email = single.email.as_clear_text_str().to_owned();
         Person {
             name: single.display_name.as_ref().map(|name| name.as_clear_text_str().to_owned()).unwrap_or_default(),
-            protection: protection(single.state, single.privacy_lock, memory.known.get(&key(&email))),
+            protection: with_password(protection(single.state, single.privacy_lock, memory.known.get(&key(&email))), memory.password),
             email,
         }
     };
@@ -727,6 +749,23 @@ mod tests {
     }
 
     const VALID: ValidationState = ValidationState::Valid { official: true, proton: true };
+
+    /// An outside recipient with no key is password protected while the draft has a password, and plain again when
+    /// it is taken off, whichever the SDK's lock was worked out under; end to end and signed stay as they are.
+    #[test]
+    fn a_password_protects_only_the_plain_outside_recipients() {
+        let outside = ValidationState::Valid { official: false, proton: false };
+        let plain = protection(outside, PrivacyLockState::Calculated(None), None);
+        assert_eq!(with_password(plain.clone(), true), Protection::PasswordProtected);
+        assert_eq!(with_password(plain.clone(), false), plain);
+        let under_password = protection(outside, lock(LockIcon::ClosedLock, LockTooltip::SendE2EEo), None);
+        assert_eq!(under_password, Protection::PasswordProtected);
+        assert_eq!(with_password(under_password, false), Protection::Plain { words: None });
+        let e2e = protection(VALID, lock(LockIcon::ClosedLock, LockTooltip::SendE2E), None);
+        assert_eq!(with_password(e2e.clone(), true), e2e);
+        let signed = protection(outside, lock(LockIcon::OpenLockWithPen, LockTooltip::SendSignOnly), None);
+        assert_eq!(with_password(signed.clone(), true), signed);
+    }
 
     #[test]
     fn a_proton_or_pinned_key_is_end_to_end() {

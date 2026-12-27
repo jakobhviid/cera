@@ -10,6 +10,7 @@ mod bodies;
 mod calendar;
 mod contacts;
 mod drafts;
+mod extras;
 mod mail;
 mod pickers;
 mod recipients;

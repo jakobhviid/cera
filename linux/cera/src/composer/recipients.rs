@@ -716,7 +716,7 @@ fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, membe
         widget.remove(&child);
     }
     let icon = match protection {
-        Protection::EndToEnd { .. } => Some(("channel-secure-symbolic", "lock")),
+        Protection::EndToEnd { .. } | Protection::PasswordProtected => Some(("channel-secure-symbolic", "lock")),
         Protection::Problem(_) => Some(("dialog-warning-symbolic", "warning")),
         Protection::Invalid(_) => Some(("dialog-error-symbolic", "error")),
         Protection::Checking | Protection::NotChecked | Protection::Plain { .. } => None,

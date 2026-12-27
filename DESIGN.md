@@ -498,6 +498,19 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   files (its pictures in the quote). A picture deleted from the text leaves the draft on closing or sending, not at
   once, so an undo can put it back. Left: the refusal as the drag enters (`docs/design/drag-and-drop.md`; it comes at
   the drop), Alt to ask Inline or Attach, a chip dragged out, Forward as Attachment.
+- **Password, built on GNOME (2026-12-27):** the lock in the bottom bar (or Password… in the "…" menu when narrow)
+  opens a popover, "Password Protection": what outside recipients get ("Recipients outside Proton get a link and open
+  the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and
+  those whose key Proton has, get it as usual."), Password and Repeat (hidden as typed, each with its eye), Hint
+  (optional), a line saying what Set would do or why it cannot yet ("At least 8 characters", "The two passwords
+  differ"), Set (Return in Repeat too) and, when there is a password, Remove. Set, the button shows the accent colour
+  and "Password"; the line above the body says "Password protected: recipients outside Proton open it on Proton's page
+  with the password (hint: “…”), for 28 days." with Change (the popover again, the password typed afresh, the hint
+  kept) and Remove; the tokens of outside recipients without a key take the lock, their tooltip "Password protected:
+  opened with the password on Proton's page". The password stays with the draft (in Cera's store, never at Proton,
+  which keeps none for a draft) and is there when it opens again; the password itself is never shown again, only that
+  there is one and its hint. The 28 days are Proton's for the message's page; Cera sets no expiration of its own with
+  a password (Proton's web app puts one of 28 days in Expiration; Proton's SDK, which Cera follows, does not).
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -523,11 +536,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach (above);
-  Password and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button
-  shows its tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a draft
-  can carry an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not left
-  empty.
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach and Password
+  (above); Expiration is shown, insensitive, with a tooltip saying it is not built yet (a disabled button shows its
+  tooltip from the box around it, as GTK shows none for it). Insensitive rather than hidden, so the window has its
+  finished shape.
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another

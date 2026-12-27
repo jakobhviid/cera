@@ -14,9 +14,9 @@ selection), Move to… and Label As… as searchable pickers (a selection across
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
 spelling, drafts saved as one types), recipients as tokens, sending (Send with Undo Send, Schedule Send), the inline reply
-and attachments.
+attachments and Password.
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, Proton's extras in the composer and packaging beyond the Linux
+Mac app, the Calendar and Contacts windows, Expiration in the composer and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -25,8 +25,8 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply
-   and attachments are built, below): Proton's extras (Password, Expiration) next (DESIGN.md, "The composer").
+1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
+   attachments and Password are built, below): Expiration next (DESIGN.md, "The composer").
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -461,7 +461,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   ARCHITECTURE.md, "Using the SDK"), Edit, Copy Address and Remove, a pasted list as tokens, Backspace, a draft
   opened with its tokens; Send's tooltip saying when no recipient can be sent to. Left: Show
   Contact and the person popover (with the Contacts window), tokens dragged between fields, picks learned (with
-  Forget in Privacy), "Password protected" on a token (with Password), the Mac.
+  Forget in Privacy), the Mac.
 - Step 5's sending built 2026-12-27 (DESIGN.md, "The composer", Sending and Schedule Send; `cera_core::sending`,
   `linux/cera/src/sending.rs`): Send and Ctrl+Return close the composer at once, the message through the action queue;
   "Sending…" with Undo (and Ctrl+Z) for Proton's undo-send delay, then "Sent"; offline it waits and says so, and goes
@@ -496,6 +496,16 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   dragged out, Forward as Attachment, an upload's share done (the SDK tells none), thumbnails for a draft's pictures
   opened again (they would be fetched from Proton); a file's size once uploaded is the one Proton answers with, the
   encrypted size (a 740-byte note shows 793 bytes), shown as given; the Mac.
+- Step 5's Password built 2026-12-27 (DESIGN.md, "The composer", Password; `cera_core::extras`): the popover with
+  Password, Repeat, Hint and Proton's 28 days, Set and Remove; the button in the accent colour, the line above the
+  body with Change and Remove, "Password protected" (the lock) on outside recipients' tokens. The core's guards tested
+  against the fake (ARCHITECTURE.md, "Using the SDK": kept across the draft's opening again, a password too short
+  refused in words, the tokens following the password; sent as Proton's password-protected package with the hint).
+  Checked on the VM with Jane: set on a draft to John with an outside address in Cc (never sent to it), the outside
+  token taking the lock and its words, the line and the button, the draft closed and opened again with its password
+  and hint, Remove.
+- Left of Password: the Mac; a password sent to an outside recipient seen only on the fake (the lab sends only between
+  its two Proton accounts).
 - Left of the inline reply: the setting "Reply in a New Window" and the oldest-first order's reply at the foot (with
   the Settings window); a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;

@@ -93,6 +93,9 @@ pub enum MailError {
     /// A file not attached, and why, said before anything was copied or uploaded.
     #[error("{0}")]
     Attach(crate::drafts::Refusal),
+    /// A password or an expiry not set, and why.
+    #[error("{0}")]
+    Extra(crate::extras::ExtraRefusal),
 }
 
 impl MailError {
@@ -102,7 +105,7 @@ impl MailError {
         match self {
             Self::Proton(problem) => problem.worth_retrying(),
             Self::Timeout(_) => true,
-            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) => false,
+            Self::Core(_) | Self::Sdk(_) | Self::Send(_) | Self::TooLateToUndo | Self::Unsupported(_) | Self::Attach(_) | Self::Extra(_) => false,
         }
     }
 }

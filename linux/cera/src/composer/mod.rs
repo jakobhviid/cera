@@ -82,16 +82,17 @@ enum Saving {
     Failed(String),
 }
 
-/// Proton's extras on the draft (DESIGN.md, "The composer"): a password, and when the message expires. The core does
-/// not hold them on a draft yet, so a draft has none.
+/// Proton's extras on the draft (DESIGN.md, "The composer"): a password, and when the message expires.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Extras {
-    password: bool,
-    /// When it expires, as "in 3 days".
-    expires: Option<String>,
+    /// The password's hint, when the draft has a password.
+    password: Option<Option<String>>,
+    /// When it expires: the button's words ("in 1 day") and the row's.
+    expiry: Option<(String, String)>,
 }
 
-/// The footer's buttons for the extras, the menu they fold into, and the row above the body saying what they mean.
+/// The footer's buttons for the extras, the menu they fold into, and the row above the body saying what they mean: a
+/// line for each extra that is on, with Change and Remove.
 struct ExtrasView {
     password: gtk::Button,
     password_label: gtk::Label,
@@ -99,7 +100,10 @@ struct ExtrasView {
     expiration_label: gtk::Label,
     menu: gtk::MenuButton,
     row: gtk::Box,
-    text: gtk::Label,
+    password_line: gtk::Box,
+    password_text: gtk::Label,
+    expiry_line: gtk::Box,
+    expiry_text: gtk::Label,
 }
 
 /// The conversation an inline reply belongs to: the account's place among the Mail window's open accounts, the row's
@@ -684,32 +688,37 @@ impl Composer {
     /// menu marked when the window is narrow.
     fn show_extras(&self, extras: &Extras) {
         let view = &self.extras;
-        view.password_label.set_visible(extras.password);
-        let expires = extras.expires.as_deref().map(|when| format!("Expires {when}"));
+        let password = extras.password.is_some();
+        view.password_label.set_visible(password);
+        let expires = extras.expiry.as_ref().map(|(when, _)| format!("Expires {when}"));
         view.expiration_label.set_label(expires.as_deref().unwrap_or_default());
         view.expiration_label.set_visible(expires.is_some());
-        for (button, on) in [(view.password.upcast_ref::<gtk::Widget>(), extras.password), (view.expiration.upcast_ref(), expires.is_some())] {
+        for (button, on) in [(view.password.upcast_ref::<gtk::Widget>(), password), (view.expiration.upcast_ref(), expires.is_some())] {
             if on {
                 button.add_css_class("cera-on");
             } else {
                 button.remove_css_class("cera-on");
             }
         }
-        let any = extras.password || expires.is_some();
+        view.password.set_tooltip_text(Some(if password { "Password Protected: Change or Remove…" } else { "Password…" }));
+        let any = password || expires.is_some();
         if any && self.narrow.get() {
             view.menu.add_css_class("cera-on");
         } else {
             view.menu.remove_css_class("cera-on");
         }
-        let said = match (extras.password, &extras.expires) {
-            // Proton keeps password-protected mail for 28 days.
-            (true, None) => Some("Password protected: the recipient opens it with the password, for 28 days.".to_owned()),
-            (true, Some(when)) => Some(format!("Password protected, and expires {when}.")),
-            (false, Some(when)) => Some(format!("Expires {when}, from the recipient's mailbox too.")),
-            (false, None) => None,
-        };
-        view.text.set_label(said.as_deref().unwrap_or_default());
-        view.row.set_visible(said.is_some());
+        // Proton's page keeps a password-protected message for 28 days (Proton's apps say so as it is set).
+        let said = extras.password.as_ref().map(|hint| match hint {
+            Some(hint) => format!(
+                "Password protected: recipients outside Proton open it on Proton's page with the password (hint: “{hint}”), for 28 days."
+            ),
+            None => "Password protected: recipients outside Proton open it on Proton's page with the password, for 28 days.".to_owned(),
+        });
+        view.password_text.set_label(said.as_deref().unwrap_or_default());
+        view.password_line.set_visible(password);
+        view.expiry_text.set_label(extras.expiry.as_ref().map(|(_, said)| said.as_str()).unwrap_or_default());
+        view.expiry_line.set_visible(extras.expiry.is_some());
+        view.row.set_visible(any);
         self.shown_extras.replace(extras.clone());
     }
 
@@ -751,12 +760,14 @@ impl Composer {
                 }
                 let times = account.schedule_times().await.ok();
                 let files = draft.files().await.unwrap_or_default();
-                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files))
+                let password = draft.password().await.map_err(|error| error.to_string())?;
+                let extras = Extras { password: password.map(|password| password.hint), expiry: None };
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, extras))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files)) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times, files, extras)) => {
                         this.show_schedule(times);
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
@@ -776,6 +787,7 @@ impl Composer {
                             this.initial_files.replace(files.iter().map(|file| file.id).collect());
                         }
                         this.show(&fields, &sender, plain, new);
+                        this.show_extras(&extras);
                         this.show_files(files);
                         this.watch_recipients();
                     }
@@ -1343,6 +1355,168 @@ impl Composer {
         files.iter().find(|file| file.state.in_flight()).map(|file| format!("wait for {} to upload", file.name))
     }
 
+    // --- Proton's extras.
+
+    /// Password: a popover over its button (or the folded menu's) with Password, Repeat and Hint, saying what outside
+    /// recipients get; Set once the two agree and are long enough, and Remove when there is one.
+    fn password_popover(self: &Rc<Self>) {
+        if self.held.borrow().is_none() || self.closing.get() {
+            return;
+        }
+        let has = self.shown_extras.borrow().password.clone();
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(340).build();
+        let title = gtk::Label::builder().label("Password Protection").xalign(0.0).build();
+        title.add_css_class("heading");
+        content.append(&title);
+        let about = gtk::Label::builder()
+            .label("Recipients outside Proton get a link and open the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users, and those whose key Proton has, get it as usual.")
+            .wrap(true)
+            .xalign(0.0)
+            .max_width_chars(44)
+            .build();
+        about.add_css_class("dimmed");
+        content.append(&about);
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        list.add_css_class("boxed-list");
+        let password = adw::PasswordEntryRow::builder().title("Password").build();
+        let repeat = adw::PasswordEntryRow::builder().title("Repeat").build();
+        let hint = adw::EntryRow::builder().title("Hint (optional)").text(has.clone().flatten().unwrap_or_default()).build();
+        list.append(&password);
+        list.append(&repeat);
+        list.append(&hint);
+        content.append(&list);
+        let said = gtk::Label::builder().xalign(0.0).wrap(true).build();
+        said.add_css_class("dimmed");
+        content.append(&said);
+        let buttons = gtk::Box::builder().spacing(6).build();
+        let remove = gtk::Button::builder().label("Remove").visible(has.is_some()).build();
+        remove.add_css_class("destructive-action");
+        let set = gtk::Button::builder().label("Set").hexpand(true).halign(gtk::Align::End).sensitive(false).build();
+        set.add_css_class("suggested-action");
+        buttons.append(&remove);
+        buttons.append(&set);
+        content.append(&buttons);
+        let anchor: gtk::Widget = if self.extras.password.is_visible() { self.extras.password.clone().upcast() } else { self.extras.menu.clone().upcast() };
+        let popover = gtk::Popover::builder().child(&content).build();
+        popover.set_parent(&anchor);
+        popover.connect_closed(|popover| {
+            // Gone once closed: the next one is made afresh.
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        // What Set would do, said before it is pressed.
+        let check = {
+            let (password, repeat, said, set) = (password.clone(), repeat.clone(), said.clone(), set.clone());
+            move || {
+                let (typed, again) = (password.text(), repeat.text());
+                let problem = if typed.chars().count() < 8 {
+                    Some(if typed.is_empty() { "At least 8 characters" } else { "At least 8 characters: Proton wants no fewer" })
+                } else if again != typed {
+                    Some(if again.is_empty() { "Type it again in Repeat" } else { "The two passwords differ" })
+                } else {
+                    None
+                };
+                said.set_label(problem.unwrap_or("Set gives the message this password"));
+                set.set_sensitive(problem.is_none());
+            }
+        };
+        check();
+        for row in [&password, &repeat] {
+            let check = check.clone();
+            row.connect_changed(move |_| check());
+        }
+        let weak = Rc::downgrade(self);
+        let apply = {
+            let (password, hint, popover) = (password.clone(), hint.clone(), popover.clone());
+            move || {
+                let Some(this) = weak.upgrade() else { return };
+                let (typed, hint) = (password.text().to_string(), hint.text().to_string());
+                popover.popdown();
+                this.set_password(typed, hint);
+            }
+        };
+        let on_set = apply.clone();
+        set.connect_clicked(move |_| on_set());
+        let (enter, ready) = (apply, set.clone());
+        repeat.connect_entry_activated(move |_| {
+            if ready.is_sensitive() {
+                enter();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let closing = popover.clone();
+        remove.connect_clicked(move |_| {
+            closing.popdown();
+            if let Some(this) = weak.upgrade() {
+                this.remove_password();
+            }
+        });
+        popover.popup();
+        password.grab_focus();
+    }
+
+    fn set_password(self: &Rc<Self>, password: String, hint: String) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(
+            async move {
+                draft.set_password(&password, Some(&hint)).await?;
+                draft.password().await
+            },
+            move |done| {
+                let Some(this) = weak.upgrade() else { return };
+                match done {
+                    Ok(password) => {
+                        let mut extras = this.shown_extras.borrow().clone();
+                        extras.password = password.map(|password| password.hint);
+                        this.show_extras(&extras);
+                        this.refresh_tokens();
+                    }
+                    Err(problem) => this.toast(&format!("Password not set: {problem}")),
+                }
+            },
+        );
+    }
+
+    fn remove_password(self: &Rc<Self>) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.remove_password().await }, move |done| {
+            let Some(this) = weak.upgrade() else { return };
+            match done {
+                Ok(()) => {
+                    let mut extras = this.shown_extras.borrow().clone();
+                    extras.password = None;
+                    this.show_extras(&extras);
+                    this.refresh_tokens();
+                }
+                Err(problem) => this.toast(&format!("Password not removed: {problem}")),
+            }
+        });
+    }
+
+    /// Every token as the draft now has it: a password set or taken off changes what outside recipients get.
+    fn refresh_tokens(self: &Rc<Self>) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let weak = Rc::downgrade(self);
+        tasks::run(
+            async move {
+                let mut all = Vec::new();
+                for field in Field::ALL {
+                    all.push((field, draft.tokens(field).await.unwrap_or_default()));
+                }
+                all
+            },
+            move |all| {
+                let Some(this) = weak.upgrade() else { return };
+                for (field, tokens) in all {
+                    this.recipient_field(field).update(&tokens);
+                }
+                this.show_send();
+            },
+        );
+    }
+
     // --- Recipients.
 
     fn recipient_fields(&self) -> [&Recipients; 3] {
@@ -1660,11 +1834,11 @@ impl Composer {
         });
         self.actions.add_action(&schedule);
         plain("attach", |this| this.choose_files());
-        for name in ["password", "remove-extras"] {
-            let action = gio::SimpleAction::new(name, None);
-            action.set_enabled(false);
-            self.actions.add_action(&action);
-        }
+        plain("password", |this| this.password_popover());
+        plain("remove-password", |this| this.remove_password());
+        let remove_expiry = gio::SimpleAction::new("remove-expiry", None);
+        remove_expiry.set_enabled(false);
+        self.actions.add_action(&remove_expiry);
         let expire = gio::SimpleAction::new("expire", Some(glib::VariantTy::STRING));
         expire.set_enabled(false);
         self.actions.add_action(&expire);
@@ -2103,7 +2277,8 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     start.append(&format_toggle);
     attach.set_tooltip_text(Some("Attach Files… (Ctrl+O)"));
     start.append(&attach);
-    start.append(&explained(&password, "Password: not built yet"));
+    password.set_tooltip_text(Some("Password…"));
+    start.append(&password);
     start.append(&explained(&expiration, "Expiration: not built yet"));
     start.append(&menu);
 
@@ -2129,17 +2304,25 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
 
     let footer = gtk::CenterBox::builder().start_widget(&start).end_widget(&end).build();
     footer.add_css_class("toolbar");
-    let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(6).margin_top(6).margin_bottom(6).visible(false).build();
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
     row.add_css_class("cera-extras");
-    let text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
-    row.append(&gtk::Image::from_icon_name("dialog-information-symbolic"));
-    row.append(&text);
-    for (words, action) in [("Change", "composer.password"), ("Remove", "composer.remove-extras")] {
-        let button = gtk::Button::builder().label(words).action_name(action).valign(gtk::Align::Center).build();
-        button.add_css_class("flat");
-        row.append(&button);
-    }
-    let extras = ExtrasView { password, password_label, expiration, expiration_label, menu, row, text };
+    let line = |icon: &str, change: &str, remove: &str, what: &str| {
+        let line = gtk::Box::builder().spacing(12).margin_start(12).margin_end(6).margin_top(4).margin_bottom(4).visible(false).build();
+        let text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
+        line.append(&gtk::Image::from_icon_name(icon));
+        line.append(&text);
+        for (words, action, tip) in [("Change", change, format!("Change the {what}")), ("Remove", remove, format!("Remove the {what}"))] {
+            let button = gtk::Button::builder().label(words).action_name(action).tooltip_text(tip).valign(gtk::Align::Center).build();
+            button.add_css_class("flat");
+            line.append(&button);
+        }
+        row.append(&line);
+        (line, text)
+    };
+    let (password_line, password_text) = line("channel-secure-symbolic", "composer.password", "composer.remove-password", "password");
+    let (expiry_line, expiry_text) = line("cera-expiration-symbolic", "composer.expire-custom", "composer.remove-expiry", "expiration");
+    let extras =
+        ExtrasView { password, password_label, expiration, expiration_label, menu, row, password_line, password_text, expiry_line, expiry_text };
     (footer, format_toggle, status, status_icon, extras, send_box, send)
 }
 

@@ -350,6 +350,10 @@ impl OpenDraft {
         &self.draft
     }
 
+    pub(crate) fn memory(&self) -> &Mutex<Memory> {
+        &self.memory
+    }
+
     /// Writes `fields` into it as a save does, for a send that saves it from the queue itself.
     pub(crate) async fn write_fields(&self, fields: &DraftFields) -> Result<(), MailError> {
         write(&self.draft, &self.memory, fields).await?;
@@ -396,8 +400,16 @@ impl OpenAccount {
 
     /// The draft `id`, open for composing.
     pub async fn open_draft(&self, id: u64) -> Result<OpenDraft, MailError> {
+        // Opened from Proton, the SDK wipes the extras it keeps beside the draft (`cera_core::extras`): read first,
+        // put back after.
+        let kept = crate::extras::kept(self.context(), id).await?;
         let (draft, synced) = Draft::open_ex(self.context(), LocalMessageId::from(id), options()).await.map_err(sdk)?;
+        crate::extras::restore(self.context(), id, &kept).await?;
         let open = OpenDraft::new(self.context(), draft, true);
+        {
+            let mut memory = open.memory.lock().expect("not poisoned");
+            (memory.password, memory.password_hint) = kept.password();
+        }
         // Opened from Proton, the SDK checks every recipient; opened from the store (offline), it checks none, and
         // the store keeps no lock (and a check under way when it was saved, never finished). Checked here.
         if synced == DraftSyncStatus::Cached {
