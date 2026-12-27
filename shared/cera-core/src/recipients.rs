@@ -877,4 +877,91 @@ mod tests {
         assert_eq!(rest, ["not one"]);
         assert_eq!(addresses(" , ;"), (Vec::new(), Vec::new()));
     }
+
+    fn named(name: &str, email: &str) -> Option<Address> {
+        Some(Address { name: name.into(), email: email.into() })
+    }
+
+    #[test]
+    fn address_reads_names_mailto_and_punctuation() {
+        assert_eq!(address("Name <a@b.dk>"), named("Name", "a@b.dk"));
+        assert_eq!(address("\"Doe, Jane\" <jane@example.com>"), named("Doe, Jane", "jane@example.com"));
+        assert_eq!(address("<a@b.dk>"), named("", "a@b.dk"));
+        assert_eq!(address("mailto:a@b.dk"), named("", "a@b.dk"));
+        for text in ["  Name <a@b.dk>  ", "Name <a@b.dk>,", "Name <a@b.dk>;"] {
+            assert_eq!(address(text), named("Name", "a@b.dk"), "{text}");
+        }
+        assert_eq!(address("Jane <JANE@EXAMPLE.COM>"), named("Jane", "JANE@EXAMPLE.COM"));
+        assert_eq!(address("ANN@EXAMPLE.COM"), named("", "ANN@EXAMPLE.COM"));
+        assert_eq!(address("a+tag@b.dk"), named("", "a+tag@b.dk"));
+        // Proton's parser accepts UTF-8 domains.
+        assert_eq!(address("a@bøf.dk"), named("", "a@bøf.dk"));
+    }
+
+    #[test]
+    fn address_rejects_clearly_invalid_input() {
+        for invalid in ["a@", "@b.dk", "a b@c.dk", ""] {
+            assert_eq!(address(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn pasted_lists_split_on_all_separators() {
+        let (found, rest) = addresses("a@b.dk, c@d.dk; e@f.dk\n g@h.dk, i@j.dk");
+        let emails: Vec<&str> = found.iter().map(|address| address.email.as_str()).collect();
+        assert_eq!(emails, ["a@b.dk", "c@d.dk", "e@f.dk", "g@h.dk", "i@j.dk"]);
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn quoted_commas_and_duplicates_are_handled() {
+        let (found, rest) = addresses("\"Doe, Jane\" <jane@example.com>, John <john@example.com>");
+        assert_eq!(found.len(), 2, "a quoted comma is not a separator");
+        assert_eq!(found[0].name, "Doe, Jane");
+        assert_eq!(found[1].name, "John");
+        assert!(rest.is_empty());
+
+        let (found, rest) = addresses("a@b.dk, A@B.DK, a@b.dk");
+        assert_eq!(found.len(), 1, "duplicates ignore email case");
+        assert_eq!(found[0].email, "a@b.dk", "the first spelling is kept");
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn unreadable_pieces_are_kept() {
+        let (found, rest) = addresses("a@b.dk, not an address, c@d.dk");
+        assert_eq!(found.len(), 2);
+        assert_eq!(rest, ["not an address"]);
+    }
+
+    #[test]
+    fn with_password_handles_every_protection() {
+        let cases = [
+            (Protection::Checking, Protection::Checking, Protection::Checking),
+            (Protection::NotChecked, Protection::NotChecked, Protection::NotChecked),
+            (
+                Protection::EndToEnd { verified: true, words: "End-to-end encrypted".into() },
+                Protection::EndToEnd { verified: true, words: "End-to-end encrypted".into() },
+                Protection::EndToEnd { verified: true, words: "End-to-end encrypted".into() },
+            ),
+            (Protection::Plain { words: None }, Protection::PasswordProtected, Protection::Plain { words: None }),
+            // A plain token with words (PGP-signed, or zero-access encryption off) is left out: whether a password
+            // reaches such a recipient is to check (ROADMAP.md, "To check").
+            (Protection::PasswordProtected, Protection::PasswordProtected, Protection::Plain { words: None }),
+            (
+                Protection::Problem("bad key".into()),
+                Protection::Problem("bad key".into()),
+                Protection::Problem("bad key".into()),
+            ),
+            (
+                Protection::Invalid("not an address".into()),
+                Protection::Invalid("not an address".into()),
+                Protection::Invalid("not an address".into()),
+            ),
+        ];
+        for (protection, on, off) in cases {
+            assert_eq!(with_password(protection.clone(), true), on, "password on: {protection:?}");
+            assert_eq!(with_password(protection.clone(), false), off, "password off: {protection:?}");
+        }
+    }
 }
