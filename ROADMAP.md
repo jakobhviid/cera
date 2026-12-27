@@ -452,6 +452,110 @@ the same tools.
 - To decide: which accounts an agent sees (recommended: chosen per account, all off at first); whether calendar and
   contacts come with mail's first tools (recommended: each with its window).
 
+## GNOME: the work in packages (planned 2026-12-27, maintainer asked for related work built together)
+
+For the coordinator to put into ROADMAP.md. Rows are `docs/parity.md` names (shortened). Order: wave 1 blocks daily
+use of Mail and Calendar, wave 2 makes it feel complete, waves 3 to 5 are the rest. Within a wave the packages touch
+different main files and can run at once. Each package ends with its docs, its parity rows, a request-budget test
+where it reads from Proton, and the gate.
+
+**Rules that hold for every package** (to keep two agents out of the same file):
+- A new preferences page, dialog or window is a **new file** (`preferences/NAME.rs`, `NAME.rs`); the shared files
+  (`preferences.rs`, `application.rs`, `mail_window.rs`, `conversation.rs`, `calendar/mod.rs`, `contacts/mod.rs`) get
+  only the few lines that register it. Rebase on develop before the last commit.
+- Commands go in the core's tables (`commands.rs`, `calendar_commands.rs`, `contacts_commands.rs`); a new Proton
+  request is guarded in `cera-core` and added to ARCHITECTURE.md, "Using the SDK".
+- Several parity rows are stale (drafts saved as one types, a new message in its own window, From over every address,
+  the format bar, the sign-in waiting page, the account's already-added notice look built): the package that owns
+  the row checks it in the code and VM and flips it, rather than rebuilding it.
+
+### Wave 1: blocks daily use (6 packages)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 1A | **Files and the message itself** | Attachments: preview, open, save, save all, drag out; Show Headers, Show Original, Save as File, Print; Drag out written only when asked, staging; Expiring messages kept from drag out | new `attachments.rs` (cards, preview dialog, portal file chooser, drag-out provider), `conversation.rs` (the card area, menu items), `body_view.rs` (print), `cera-core` `bodies.rs`, `threads.rs` | none: SDK has `get_attachment` and the attachment cache, `ParsedHeaders`, the MIME writer (`crypto-inbox-mime`, as Forward as Attachment already uses); Show Original is a raw-body read to write in core | yes (portal chooser, drag out, print) | Sonnet |
+| 1B | **The sender and the clock** | Spam, Report Phishing, Block Sender, Unsubscribe; Notices above the body (phishing verdict, Unsubscribe button); Snooze (Proton's times, Custom… on a paid plan, conversation mode); Conversation actions' menu entries; Go To's spam and snooze commands; the blocked senders list in Preferences | `triage.rs`, `conversation.rs` (menu, notices), `commands.rs`, new `preferences/blocked.rs`, core `actions.rs`, `threads.rs`, `settings.rs` | none: SDK has `actions/messages/phishing.rs`, `ham.rs`, `unsubscribe_newsletter.rs`, `action_block_sender` tests, incoming defaults in `mail-api`, `Conversation::snooze` | yes (the lab has no spam from outside: fake Proton for most) | Sonnet |
+| 1C | **Accounts and signatures** | Sign an account out; Sign Out asks, no default button; Sign-in waiting page; Account already in Cera; Account labels (naming, tint); New items in a merged view use the selected account; Password-scoped actions open Proton's page; Signatures per address from Proton (an account page: name, signatures, Sign Out…) | `sign_in.rs`, `application.rs`, `preferences.rs` (accounts page, split into `preferences/account.rs`), `model.rs`, `sidebar.rs` (account labels only), composer's signature swap (read only, `composer/body.rs`) | writing an address's signature (`PUT core/v4/addresses/{id}`) if the SDK's account-api has no call: port from WebClients `packages/mail-settings` | yes (sign-in through Proton's page, two accounts) | Sonnet |
+| 1D | **Finding in Mail** | Search: results open at the message in its conversation, To, Subject, Label and Folder tokens, triage keys on a message opened from suggestions; Go To's message mode; A search field in every window; Go To's commands act on the selection (what is left); Go To across Mail, Calendar and Contacts (Calendar's and Contacts' rows); A person's and an event's actions in Go To (the rest) | `goto.rs`, `search_field.rs`, `message_list.rs` (open at message), `mail_window.rs`, `calendar/goto.rs`, `contacts/goto.rs`, core `finding.rs`, `goto.rs`, `commands.rs` | none | yes | Sonnet, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
+| 1E | **Calendar, the rest of events** | The Calendar window (what is left); Per-event time zones (a zone per end); Full event form (Repeat's Custom…); Repeating events; Undo of a change to following events; Events waiting offline or refused, marked; An invitation in Mail is a calendar card (day strip, Update Calendar, Remove from Calendar); Drag (top edge, onto another calendar or account, out of the window); Reminders; the DST gap check in "To check" | `calendar/form.rs`, `edit.rs`, `drag.rs`, `popover.rs`, `answers.rs`, `invitation_card.rs`, core `calendar/edit/*`, `cera-calendar` `recurrence.rs`, `editing.rs` | none (events are sealed, Cera already writes them); a note with an answer stays out (SDK patch, maintainer) | yes | Opus (time zones, recurrence, concurrency of writes) |
+| 1F | **First look and scale** | Mail review step 12 (accounts and views opened at once, first paint within 1.5 s); step 14's missing budget tests; Contacts review step 10 (own list query, accounts read concurrently, 20,000 bound); the budget tests of the warm fill | core `model.rs`, `views/live.rs`, `contacts.rs`, `contacts/book.rs`, `tests/core/guard.rs`; window side only `message_list.rs` and `contacts/mod.rs`, a few lines | none | yes (measure on the VM: first paint, requests a minute) | Opus (concurrency, request rules) |
+
+Why wave 1: attachments and a way to leave a spam sender are what a person hits in the first week; accounts and
+signatures are the first things a second person asks for; search that opens the conversation is the main way back to
+old mail; Calendar's gaps are the ones people meet with real events (time zones, repeats, undo); 1F keeps a large
+inbox and contact list from making the app slow. Overlap: 1A, 1B and 1D each touch `conversation.rs` or
+`mail_window.rs` for a few lines; the new files carry the work.
+
+### Wave 2: feels complete (5 packages)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 2A | **The list and the sidebar, relaxed** | Hover actions; Row marks (expiring, snoozed or scheduled, label chips); Selection mode; "3 Messages Selected" with batch actions; Categories; Favorites in the sidebar, first nine on keys; Filter and sort (what is left); List header; the list and pane divider remembered | `message_list.rs`, `sidebar.rs`, `place_menus.rs`, core `places.rs`, `views/*`, `settings.rs` (Categories) | none (Categories read from Proton's settings, already mapped) | yes | Opus (an independent designer review of today's list comes first, as the composer's did; then build) |
+| 2B | **Calendar management** | Share a calendar (people and links); New calendar, subscribe by URL, holidays; Delete a calendar on Proton's page; Import and export `.ics`; Show one account's calendars; Calendar row's Share… and Export… | new `calendar/manage.rs`, `calendar/sidebar.rs`, `calendar/mod.rs` (menu lines), core `calendar.rs`, new `calendar/manage.rs` | yes, all four: the SDK's `calendar-api` has no share, subscribe, holidays or import; port from WebClients `packages/calendar` (`holidaysDirectory/`, `import/import.ts`, `import/encryptAndSubmit.ts`, `export/export.ts`) and `packages/shared/lib/api/calendars.ts`; record in `upstream.toml`; shape tests under `tests/contract/` | yes (a made calendar cannot be undone; use a throwaway name and delete it) | Opus (new APIs, encryption) |
+| 2C | **Contacts, pictures and files** | Photos (file chooser, crop); vCard import and export, drag out; Batch Export; Share a card (QR code); New contact from pasted text; the card's pictures from the web; the name's parts and each field's type | `contacts/form.rs`, `edit.rs`, `card.rs`, new `contacts/import.rs`, `contacts/photo.rs`, core `contacts.rs`, `shared/cera-contacts` | export of a card exists (the fill uses it); import is a create call the SDK's contacts-common has; photo is a vCard field (`vcard` crate), no new API | yes (a file chooser, crop) | Sonnet |
+| 2D | **Composer, the last parts** | The composer (what is left: Outbox among the places, the composer folding in a narrow window, spelling language kept, Alt to ask Inline or Attach, a chip dragged out); New message in its own window; From over every address; Format bar; Drafts saved as one types (the four stale rows checked and flipped); Show Contact on tokens | `composer/mod.rs`, `composer/recipients.rs`, `composer/attachments.rs`, `places.rs` (Outbox), `sidebar.rs` (Outbox row only) | none | yes | Sonnet |
+| 2E | **Desktop search and the local index** | Desktop search: contacts, events, messages by subject and sender, never bodies (GNOME Shell's search provider); Message bodies searched with the local encrypted index (opt-in); caching step 5 and its Preferences page | new `search_provider.rs` and its D-Bus and `.search-provider.ini` files in `linux/packaging/`, `application.rs` (register the service), new `preferences/index.rs`, core `finding.rs`, a new SDK patch in `third_party/patches` (`mail-search`'s `historic_indexing_provider`, bodies twenty to a request) | the SDK's `mail-search` needs the patch caching.md names; first check it reads the batch answer and measure the index at 10,000 messages | yes (search in the Shell's overview) | Opus (SDK patch, crypto, request pacing) |
+
+Why wave 2: the list is the first thing seen and the maintainer wants it less crowded; calendar and contact
+management are what Proton users already do on the web; the composer's last parts and the search provider finish
+what is already half there. 2A (`message_list.rs`, `sidebar.rs`) and 2D (`composer/`, `places.rs`) share only
+`sidebar.rs`'s Outbox row: 2D lands it first or leaves it to 2A.
+
+### Wave 3: one window, one language (5 packages)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 3A | **Window states and notices** | Empty, loading, offline and error states as DESIGN.md says; Window-level notices (offline, Proton waiting, version refused, auto-reply on); Account problem shown in the sidebar; caching step 4 (the "Updating…" indicator); Reading a message (the generic row) | new `states.rs` (one banner and one status-page helper), `mail_window.rs`, `message_list.rs`, `calendar/mod.rs`, `contacts/mod.rs`, `conversation.rs` | none | yes | Sonnet |
+| 3B | **Mail and events both ways** | New Event from Message… (the event keeps what DESIGN.md says, its people invited); New Event With… on a person and the card's New Event; Email Attendees…; Insert Free Times; the event line naming its message | `conversation.rs` (one menu item), `calendar/form.rs`, `calendar/quick.rs`, `composer/mod.rs` (Insert menu), `contacts/card.rs` (one action), core `calendar/edit/invite.rs`, `cera-calendar` `quick/`, `composer_commands.rs` | none (free and busy come from the store); Insert Booking Link waits for 4C | yes | Opus (what an event keeps of a message is design judgment) |
+| 3C | **Mail rules and aliases at Proton** | Filters, auto-reply, blocked senders edited in the app (filters and auto-reply here, the list is in 1B); Create a Hide-My-Email alias from From; folders and labels managed (rename, colour, delete) | new `preferences/rules.rs`, `preferences/aliases.rs`, `composer/mod.rs` (one menu line), `sidebar.rs` (folder colours), core `settings.rs`, new `filters.rs` | yes: filters (`mail/v4/filters`, Sieve) and the auto-responder (`AutoResponder` exists in `mail-api` as a response only) port from WebClients `packages/mail-settings`; Hide-My-Email (SimpleLogin) is not in the SDK, and "To check" asks if the SDK can; settle with a lab account first, drop it if not | yes | Opus (new APIs, Sieve) |
+| 3D | **Open from outside, and defaults** | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes; Files dropped on the app's icon; the desktop file's actions (New Message, New Event, New Contact, the windows; `DBusActivatable`) | `application.rs`, `main.rs`, `linux/packaging/dev.hviid.Cera.desktop` and `.metainfo.xml`, `calendar/manage.rs` and `contacts/import.rs` (call 2B's and 2C's import) | none (needs 2B and 2C) | yes | Sonnet |
+| 3E | **KDE Plasma** | KDE Plasma: the same GTK window; tray icons in the panel's colours; Cera's own copies of the icons Breeze lacks; notifications through Plasma's server; a KRunner runner (beside 2E's provider); Times in the desktop's clock format (Plasma's clock) | `tray.rs`, `icons.rs`, `clock.rs`, new `krunner.rs`, `linux/packaging/icons/`, new `lab/kde-vm/` adapted from `../vox-nubis/lab/kde-vm` and its skill | none | a KDE VM (to build first from Vox Nubis's; the lab has only GNOME VMs) | Sonnet (Vox Nubis's pattern is the spec); the Akonadi mirror stays in 5D |
+
+Why wave 3: 3A makes every window say the same things the same way, so it runs before polish; 3B is the maintainer's
+asked-for link between mail and calendar and needs 1E's form and 2D's composer settled; 3C needs 2D (the From menu);
+3D needs the imports; 3E needs the search provider. Overlap: 3A and 3B both touch `conversation.rs` and
+`calendar/mod.rs` lightly: 3A merges first. 3C's auto-reply notice uses 3A's banner, so it comes last in 3C.
+
+### Wave 4: polish and the rest of the basics (5 packages)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 4A | **Drag and drop, Mail** | Drop a message on a folder or label; Folders nested and reordered, Favorites by drag; Message onto another account refused; Message into a composer attached as `.eml`; Copy and move modifiers; a drop's other meaning asked in a menu; Refusal reason shown while dragging; Spring-loading in the sidebar; Drag images with a count; Drops announced to screen readers | new `drag.rs` (the shared helpers: modifiers, icon, refusal, spring, announce), `message_list.rs`, `sidebar.rs`, `composer/attachments.rs`, `docs/design/drag-and-drop.md` sections 3 to 8 | none (a copy onto another account waits for an SDK import; `.eml` and `.mbox` import by drop stays Not built until the check "an SDK import") | yes | Opus (design judgment, GTK drag semantics) |
+| 4B | **Contacts, groups and merging** | Batch: Add to Group, Merge; Duplicates within one account, merge; Groups sidebar (a contact dropped on a group, making and renaming groups); Join and leave groups (check live, paid plan); Person popover from any name (invitees, attendees, search rows); Drag a contact to a composer, the grid or New Message; Encryption section of the card, Signed card shown | `contacts/mod.rs`, `card.rs`, `person_popover.rs`, `composer/recipients.rs` (drop), `calendar/form.rs` (drop, a line), core `contacts.rs`, `groups.rs` | merge is a create and delete in Proton's API (SDK's contacts-common has both); pinning keys needs the card's key fields | yes | Opus (merge rules, key pinning, crypto) |
+| 4C | **Booking pages** | Booking pages: listed with Copy Booking Link, booked events marked, editing where the API allows; Insert Booking Link; Join Meeting (the rest) | new `calendar/booking.rs`, `calendar/sidebar.rs`, `calendar/views.rs` (a mark), `composer/mod.rs` (one line), core new `booking.rs` | yes, all of it: the SDK has nothing; port from WebClients (`packages/calendar`, find the booking API and its encryption first; record in `upstream.toml`) | yes | Opus |
+| 4D | **The Flatpak** | Keep a Flatpak possible, then build it: manifest, portals (file chooser, Background, notifications, search provider), Background leave to run, the status line in Background Apps, First close says once that Cera still runs, Open at Login through the portal, App Icon hidden | new `linux/flatpak/`, `application.rs`, `tray.rs`, `settings.rs`, `ci/release.sh`, `linux/packaging/*.metainfo.xml` | none | yes (install and run the Flatpak in a VM) | Opus (sandbox permissions, portal behaviour) |
+| 4E | **Preferences, the pages waiting** | Settings (what is left); Proton's settings read and written (what is left); App icon choice (32 looks, Preferences, Appearance, `Icon` of the launcher entry); Top bar icon colour option and colour tray icons; the Dev build's icon; AI Agents page for the MCP server (and the server: read tools first) | new `preferences/appearance.rs`, `preferences/agents.rs`, `icons.rs`, `linux/packaging/icons/`, `shared/cera-core/src/agents.rs` (gate exists), new `mcp.rs` | none | yes | Sonnet for Appearance; the MCP server is its own Opus package when started, so 4E's agent stops after Appearance and the page's switch |
+
+### Wave 5: the long tail (5 packages)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 5A | **The windows themselves** | Three windows, each restoring its place; Several Mail viewer windows; Windows fold to phone width (Calendar and Contacts); Moving between windows (what is left, one window raised when asked again); a Next event row in Mail's sidebar; separate launchers for Calendar and Contacts; windows open at quit restored | `application.rs`, `window_switcher.rs`, `mail_window.rs`, `calendar/mod.rs`, `contacts/mod.rs`, `sidebar.rs`, `linux/packaging/` | none | yes | Sonnet |
+| 5B | **Drag and drop, Calendar and Contacts** | Cards and events onto another account copied; Calendar spring-loading over the views, ‹ ›, mini month; Calendar copy-drag; Message into a composer (event as details and `.ics`); Files dropped; drops announced | `calendar/drag.rs`, `calendar/views.rs`, `contacts/mod.rs`, `drag.rs` (from 4A) | none | yes | Sonnet |
+| 5C | **Keys and accessibility** | No single-letter keys; Keys native to a Danish keyboard (find if the layout can be read first); docs/shortcuts.md against the code (the 16 "verified" keys with no binding); Grid accessible by screen reader; the shortcuts dialog's missing lines | `commands.rs`, `*_commands.rs`, `goto.rs`, `calendar/canvas.rs`, `tools/shortcuts-check.py`, `docs/shortcuts.md` | none | yes (Danish layout on both VMs) | Opus for the Danish map; Nano for the shortcuts check |
+| 5D | **The system's calendar** | Events mirrored into the system calendar (EDS on GNOME, Akonadi on Plasma, opt-in, per calendar, says it copies decrypted events out) | new `linux/cera-linux/src/eds.rs`, `preferences/system.rs`, core `calendar.rs` | none | yes (GNOME's top bar); Plasma later | Opus (concurrency, the guards of ARCHITECTURE.md "The system's calendars and contacts") |
+| 5E | **Contacts into Proton from the system's** | Syncing contacts and calendars with the system's own (contacts one way first, from the system's as the truth) with the guards (an empty source never empties Proton, large deletions ask and back up first) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs` | none | yes | Opus |
+
+### Order in one line
+
+1A, 1B, 1C, 1D, 1E, 1F first (wave 1); then 2A to 2E; then 3A to 3E (3A before 3B and 3C merge); then 4A to 4E; then 5A to 5E.
+
+### Left out, and why
+
+- Mail: Smart Mailboxes (not planned), Request Read Receipt and Sign (the maintainer's call on an SDK patch), the
+  warm set (review step 15, needs approval), caching steps 3 (running) and 6 (only once the stores are measured),
+  `.eml` and `.mbox` import by drop (waits for an SDK import check), the Mac (M3).
+- Calendar: a note with an answer (SDK patch, maintainer), Searching every week (the maintainer's word).
+- Already running: notifications, the tray and Open at Login, top bar icon choice, unread count, the shortcuts
+  dialog, Mail review 8 and 9, Contacts review 7 to 9, the wider calendar fill.
+- Contacts: joining groups on a paid plan is checked live in 4B only if a paid account exists (the lab's are free).
+
+### Where the local Nano model fits (tests and tools only)
+
+- 5C: sorting out `tools/shortcuts-check.py` and wiring `--check` into the docs' checks.
+- The contract shapes for 2B and 4C (`tests/contract/*.json` and their shape tests) once the API is known.
+- The two ignored DST tests in `cera-calendar`'s `recurrence.rs` after 1E decides which rule Cera follows.
+
 ## M2: GNOME
 
 The app, the tray, the Mail window, then the Calendar window, then Contacts; the search provider; packaging as Vox
