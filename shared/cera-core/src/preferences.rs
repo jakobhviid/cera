@@ -159,7 +159,18 @@ pub struct Preferences {
     /// Invitations the person declined show in the Calendar window, faded; off (as DESIGN.md has it), they are hidden.
     /// Cera's own: Proton's web calendar keeps no such setting.
     pub show_declined: bool,
+    /// Days a week shows in Week: 5 (the working week, Monday to Friday) or 7 (Cera's own; Proton's `WeekLength` is
+    /// the web calendar's and not followed).
+    pub days_per_week: u8,
+    /// The hours a day's grid starts and ends at, in whole hours: the grid opens scrolled to the start, and the hours
+    /// outside them are tinted. Cera's own (the web calendar keeps no working hours).
+    pub day_starts: u8,
+    pub day_ends: u8,
 }
+
+/// The hours Day starts and ends at, until the person says (a working day, 8 to 18).
+pub const DAY_STARTS: u8 = 8;
+pub const DAY_ENDS: u8 = 18;
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -173,6 +184,9 @@ impl Default for Preferences {
             ask_links: AskLinks::default(),
             calendars_on_every_device: false,
             show_declined: false,
+            days_per_week: 7,
+            day_starts: DAY_STARTS,
+            day_ends: DAY_ENDS,
         }
     }
 }
@@ -196,7 +210,25 @@ impl Preferences {
             ask_links: field(&kept, "askLinks", defaults.ask_links),
             calendars_on_every_device: field(&kept, "calendarsOnEveryDevice", defaults.calendars_on_every_device),
             show_declined: field(&kept, "showDeclined", defaults.show_declined),
+            days_per_week: field(&kept, "daysPerWeek", defaults.days_per_week),
+            day_starts: field(&kept, "dayStarts", defaults.day_starts),
+            day_ends: field(&kept, "dayEnds", defaults.day_ends),
         }
+        .sane()
+    }
+
+    /// The settings with each value Cera can use: a week of 5 or 7 days, a day that starts before it ends within 24
+    /// hours. One that is not (a file edited by hand) goes back to its default.
+    fn sane(mut self) -> Self {
+        let defaults = Preferences::default();
+        if !matches!(self.days_per_week, 5 | 7) {
+            self.days_per_week = defaults.days_per_week;
+        }
+        if self.day_starts >= self.day_ends || self.day_ends > 24 {
+            self.day_starts = defaults.day_starts;
+            self.day_ends = defaults.day_ends;
+        }
+        self
     }
 
     /// The settings kept at `path`; the defaults where there is no file yet.
@@ -232,6 +264,16 @@ mod tests {
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
         assert!(!defaults.calendars_on_every_device, "the checks are this computer's (maintainer, 2026-12-27)");
         assert!(!defaults.show_declined, "declined invitations hidden");
+        assert_eq!((defaults.days_per_week, defaults.day_starts, defaults.day_ends), (7, 8, 18));
+    }
+
+    #[test]
+    fn a_week_and_a_day_the_calendar_cannot_use_go_back_to_the_defaults() {
+        let read = Preferences::from_json(br#"{"daysPerWeek": 6, "dayStarts": 20, "dayEnds": 9}"#);
+        assert_eq!(read, Preferences::default());
+        let read = Preferences::from_json(br#"{"daysPerWeek": 5, "dayStarts": 7, "dayEnds": 24}"#);
+        assert_eq!((read.days_per_week, read.day_starts, read.day_ends), (5, 7, 24));
+        assert_eq!(Preferences::from_json(br#"{"dayStarts": 12}"#).day_starts, 12, "the end stays 18");
     }
 
     #[test]
@@ -249,6 +291,9 @@ mod tests {
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
             show_declined: true,
+            days_per_week: 5,
+            day_starts: 9,
+            day_ends: 17,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

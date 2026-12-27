@@ -80,10 +80,13 @@ pub struct Period {
 
 impl Period {
     /// The period of `view` holding `anchor`, weeks starting on `week_start`, a week of `week_days` days (7, or 5 for
-    /// the working week). A month shows its whole weeks; the agenda the month's days; a year its days from 1 January.
+    /// the working week, Monday to Friday). A month shows its whole weeks; the agenda the month's days; a year its days from 1 January.
     pub fn new(view: View, anchor: Date, week_start_on: Weekday, week_days: i64) -> Self {
         let (first, days) = match view {
             View::Day => (anchor, 1),
+            // The working week is Monday to Friday whatever day weeks start on; a Saturday or Sunday is in the week
+            // that ends with it.
+            View::Week if week_days == 5 => (week_start(anchor, Weekday::Monday), 5),
             View::Week => (week_start(anchor, week_start_on), week_days.clamp(1, 7)),
             View::Month => {
                 let first_of_month = anchor.first_of_month();
@@ -505,6 +508,21 @@ mod tests {
 
     fn zoned(day: Date, hour: i8, minute: i8) -> jiff::Zoned {
         day.at(hour, minute, 0, 0).in_tz("Europe/Copenhagen").expect("a local time")
+    }
+
+    #[test]
+    fn a_working_week_is_monday_to_friday() {
+        let week = |anchor: Date, first: Weekday| {
+            let period = Period::new(View::Week, anchor, first, 5);
+            (period.first, period.last(), period.days)
+        };
+        // Whatever day weeks start on.
+        assert_eq!(week(date(2026, 12, 31), Weekday::Sunday), (date(2026, 12, 28), date(2027, 1, 1), 5));
+        assert_eq!(week(date(2026, 12, 28), Weekday::Saturday), (date(2026, 12, 28), date(2027, 1, 1), 5));
+        // Saturday and Sunday belong to the week that ends with them.
+        assert_eq!(week(date(2026, 12, 26), Weekday::Monday).0, date(2026, 12, 21));
+        assert_eq!(week(date(2026, 12, 27), Weekday::Sunday).0, date(2026, 12, 21));
+        assert_eq!(Period::new(View::Week, date(2026, 12, 31), Weekday::Sunday, 7).days, 7);
     }
 
     #[test]

@@ -282,18 +282,6 @@ fn invitees_of(field: &crate::composer::recipients::Recipients, before: &[Invite
         .collect()
 }
 
-/// The zones a form offers: those Proton keeps (`cera_calendar::zones`), by name.
-fn zones() -> Vec<String> {
-    let mut names: Vec<String> = jiff::tz::db()
-        .available()
-        .map(|name| name.as_str().to_owned())
-        .filter(|name| name.contains('/') && !name.starts_with("Etc/") && cera_calendar::zones::proton_zone(name) == name)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
 /// A row of a reminder in the form: its choice and kind, and Remove.
 pub(super) struct ReminderRow {
     pub(super) row: adw::ActionRow,
@@ -445,7 +433,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     when.add(&starts);
     when.add(&ends);
     // The time zone, where the event's differs from this computer's or the person asks for it.
-    let names = zones();
+    let names = cera_calendar::zones::offered();
     let zone_names = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
     let zone_row = adw::ComboRow::builder().title("Time Zone").model(&zone_names).enable_search(true).build();
     zone_row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));

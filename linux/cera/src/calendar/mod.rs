@@ -97,6 +97,8 @@ pub struct Inner {
     next: gtk::Button,
     /// Proton's Show Week Numbers, on where any open account has it on.
     week_numbers: Cell<bool>,
+    /// The secondary time zone the grids add a ruler for (Proton's setting, where any open account has it on).
+    secondary_zone: RefCell<Option<(String, TimeZone)>>,
     /// Each account's calendar settings at Proton (its default calendar), by user ID.
     calendar_settings: RefCell<HashMap<String, CalendarSettings>>,
     /// What Ctrl+Z puts back, the last change last.
@@ -249,6 +251,7 @@ impl CalendarWindow {
                 .action_name("win.next")
                 .build(),
             week_numbers: Cell::new(false),
+            secondary_zone: RefCell::new(None),
             calendar_settings: RefCell::default(),
             undo: RefCell::default(),
             copied: RefCell::default(),
@@ -515,7 +518,12 @@ impl CalendarWindow {
     }
 
     pub fn period(&self) -> Period {
-        Period::new(self.view(), self.inner().anchor.get(), self.inner().week_start.get(), 7)
+        Period::new(self.view(), self.inner().anchor.get(), self.inner().week_start.get(), i64::from(crate::settings::get().days_per_week))
+    }
+
+    /// The secondary time zone's name and zone, where Proton's setting shows one.
+    pub fn secondary_zone(&self) -> Option<(String, TimeZone)> {
+        self.inner().secondary_zone.borrow().clone()
     }
 
     fn set_view(&self, view: View) {
@@ -693,6 +701,14 @@ impl CalendarWindow {
             },
             move |(found, week_start, settings)| {
                 this.inner().week_numbers.set(settings.values().any(|settings: &CalendarSettings| settings.week_numbers));
+                // The first account (by ID, so it does not change from one look to the next) that shows one.
+                let secondary = settings
+                    .iter()
+                    .filter(|(_, settings)| settings.secondary_zone_shown)
+                    .min_by_key(|(user, _)| user.as_str())
+                    .and_then(|(_, settings)| settings.secondary_zone.clone())
+                    .and_then(|name| TimeZone::get(&name).ok().map(|zone| (name, zone)));
+                this.inner().secondary_zone.replace(secondary);
                 this.inner().calendar_settings.replace(settings);
                 this.listed(found, week_start);
             },
@@ -701,9 +717,8 @@ impl CalendarWindow {
 
     fn listed(&self, found: Vec<Result<Calendars, (Account, String)>>, week_start: Option<Weekday>) {
         let inner = self.inner();
-        if let Some(day) = week_start {
-            inner.week_start.set(day);
-        }
+        // Proton's, else the system's: a person who goes back to the system's gets it back.
+        inner.week_start.set(week_start.unwrap_or_else(locale_week_start));
         let mut accounts = Vec::new();
         for result in found {
             match result {

@@ -39,8 +39,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    with Calendar, Outbox with the places.
 3. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
-   row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); next
-   the calendars' own settings (a row's menu) and the rest of Preferences' Calendar page. Contacts' first part on
+   row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); the
+   calendars' own settings (Calendar Settings…) and Preferences' Calendar page are built too (below, M2). Contacts' first part on
    GNOME, seeing the contacts (the window, the merged list, search, the read-only card, Go To's Contacts rows and a
    person's Show Contact), and its second part, editing (Edit Contact, New Contact, Add to Contacts…, Delete with several
    selected, joining and leaving groups on the card, Undo), are built on GNOME; left are the card's pictures from the
@@ -745,8 +745,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   marked). Checked on the GNOME VM with both lab accounts: each view, overlapping events of two accounts, a repeating
   and an all-day event, the mini month, hiding a calendar, Space and Ctrl+click, the narrow Agenda, the popover, Go
   To's event row and its "›" list from the Calendar and the Mail window, the keys, and an event made with `cera-dev`
-  showing within a poll and gone again when deleted. Left: the 5-day week with Calendar's Preferences page; the
-  secondary time zone and working hours; a calendar row's Share… and Export…
+  showing within a poll and gone again when deleted. Left: a calendar row's Share… and Export…
   (its menu has Show Only This Calendar, Calendar Settings… and Delete Calendar…; the two wait for their windows); one Proton refused marked; the calendars' list followed from the
   account's event loop rather than looked at again after five minutes; hearing the grid with a screen reader; the Mac.
 - **The Calendar window's second part, making and changing events,** built on 2026-12-27 (`linux/cera/src/calendar/`:
@@ -757,8 +756,11 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   edited in place and its menu (Edit…, Duplicate, Delete); the form (`AdwDialog`); Copy, Paste, Duplicate, Delete and
   Alt+Shift+arrows; the questions for a repeating event and invitees in one alert; each change through the core at
   once, one at a time, with a toast and Undo (Ctrl+Z). Week numbers (Proton's Show Week Numbers) in the mini month,
-  Month and Week's title; Preferences' Calendar page with Show Week Numbers and Show and Hide Calendars on Every
-  Device (the maintainer's decision, 2026-12-27: the checks this computer's unless it is on). What is not GTK is the
+  Month and Week's title; Preferences' Calendar page (Week Starts On, Days per Week, Day Starts and Ends, Show Week Numbers, the secondary time
+  zone with its ruler in Day and Week, Default Calendar, Add Invitations Automatically, Add Proton Meet Links
+  Automatically, Show Declined Events, and Show and Hide Calendars on Every Device, the maintainer's decision,
+  2026-12-27: the checks this computer's unless it is on). Left: Cera adding a Proton Meet link to an event it makes
+  with guests (the setting is written, Proton's other apps follow it). What is not GTK is the
   core's: what a drag, a double click and the keys mean in time, snapped to quarters, a moved, resized or nudged
   occurrence in its own zones, a typed time, Repeat's and the reminders' choices, a week's number
   (`cera_calendar::editing`); each change with its Undo, a copy, which occurrences a change offers and the alert's

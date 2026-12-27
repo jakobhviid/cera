@@ -21,7 +21,9 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
-use cera_core::settings_rows::{CALENDARS, GO_TO, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, VIEW, per_account};
+use cera_core::settings_rows::{
+    CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
+};
 use gtk::glib;
 
 use crate::mail_window::MailWindow;
@@ -33,7 +35,15 @@ use crate::{settings, tasks};
 struct Held {
     label: String,
     account: Arc<OpenAccount>,
-    settings: Cell<ProtonSettings>,
+    settings: RefCell<ProtonSettings>,
+    /// The calendars the person may write to, by ID and name: where Default Calendar chooses among.
+    calendars: Vec<(String, String)>,
+}
+
+impl Held {
+    fn now(&self) -> ProtonSettings {
+        self.settings.borrow().clone()
+    }
 }
 
 /// The open accounts whose settings at Proton were read, in the core's order.
@@ -112,16 +122,22 @@ fn show_then(mail: &MailWindow, then: impl FnOnce() + 'static) {
             let mut read = Vec::new();
             for (account, open) in opened {
                 let settings = open.proton_settings().await;
-                read.push((crate::model::label(&account), open, settings));
+                // Default Calendar chooses among the calendars (kept by the core for the Calendar window too).
+                let calendars: Vec<(String, String)> = open
+                    .calendars()
+                    .await
+                    .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
+                    .unwrap_or_default();
+                read.push((crate::model::label(&account), open, settings, calendars));
             }
             read
         },
         move |read| {
             OPENING.set(false);
             let mut accounts = Vec::new();
-            for (label, account, settings) in read {
+            for (label, account, settings, calendars) in read {
                 match settings {
-                    Ok(settings) => accounts.push(Held { label, account, settings: Cell::new(settings) }),
+                    Ok(settings) => accounts.push(Held { label, account, settings: RefCell::new(settings), calendars }),
                     Err(problem) => mail.toast(&format!("The settings of {label} could not be read: {problem}")),
                 }
             }
@@ -448,22 +464,157 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     page
 }
 
-/// Calendar: Proton's Show Week Numbers (each account's own), Cera's own Show Declined Events (off), and Cera's own
-/// Show and Hide Calendars on Every Device, off by default (the maintainer's decision, 2026-12-27).
+/// Calendar: how the grids look (Proton's Week Starts On and Show Week Numbers, each account's own; Cera's own Days per
+/// Week, Day Starts and Day Ends, Show Declined Events), the secondary time zone (Proton's), the calendar new events
+/// go to (Proton's), what Proton does with invitations (Proton's), and Cera's own Show and Hide Calendars on Every
+/// Device, off by default (the maintainer's decision, 2026-12-27).
 fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let view = adw::PreferencesGroup::builder().title(VIEW).build();
+    if !accounts.is_empty() {
+        add_proton(&view, mail, accounts, SettingId::WeekStart, Value::Choice(week_starts, week_start_of));
+    }
+    view.add(&own_choice(SettingId::DaysPerWeek, &[7, 5], |days| if days == 5 { "5 Days, Monday to Friday" } else { "7 Days" }, |kept| kept.days_per_week, |kept, days| {
+        kept.days_per_week = days;
+    }));
+    let hours = Hours::new();
+    view.add(&hours.starts);
+    view.add(&hours.ends);
     if !accounts.is_empty() {
         add_proton(&view, mail, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
     }
     view.add(&own_switch(SettingId::ShowDeclined, |kept| kept.show_declined, |kept, on| kept.show_declined = on));
     page.add(&view);
+    if !accounts.is_empty() {
+        let time = adw::PreferencesGroup::builder().title(TIME_ZONE).build();
+        add_proton(&time, mail, accounts, SettingId::SecondaryZoneShown, Value::Switch(|now| now.secondary_zone_shown.unwrap_or(false), ProtonSetting::SecondaryZoneShown));
+        add_proton(&time, mail, accounts, SettingId::SecondaryZone, Value::Choice(secondary_zones, ProtonSetting::SecondaryZone));
+        page.add(&time);
+    }
     let calendars = adw::PreferencesGroup::builder().title(CALENDARS).build();
+    if !accounts.is_empty() {
+        add_proton(&calendars, mail, accounts, SettingId::DefaultCalendar, Value::Choice(default_calendars, ProtonSetting::DefaultCalendar));
+    }
     calendars.add(&own_switch(SettingId::CalendarsOnEveryDevice, |kept| kept.calendars_on_every_device, |kept, on| {
         kept.calendars_on_every_device = on;
     }));
     page.add(&calendars);
+    if !accounts.is_empty() {
+        let invitations = adw::PreferencesGroup::builder().title(INVITATIONS).build();
+        add_proton(&invitations, mail, accounts, SettingId::InvitationsAutomatically, Value::Switch(|now| now.invitations_automatically.unwrap_or(false), ProtonSetting::InvitationsAutomatically));
+        add_proton(&invitations, mail, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
+        page.add(&invitations);
+    }
     page
+}
+
+/// An hour of the day as a row says it: "08:00" or "8:00 AM", and for the end of the day, "Midnight" for 24.
+fn hour_words(hour: u8) -> String {
+    if hour == 24 {
+        return "Midnight".to_owned();
+    }
+    let time = jiff::civil::Time::constant(hour as i8, 0, 0, 0);
+    time.strftime(if crate::clock::twelve_hour() { "%-I:%M %p" } else { "%H:%M" }).to_string()
+}
+
+/// The hours Day Starts and Day Ends choose among, kept in step: one moved past the other takes the other with it.
+struct Hours {
+    starts: adw::ComboRow,
+    ends: adw::ComboRow,
+}
+
+impl Hours {
+    fn new() -> Self {
+        let quiet = Rc::new(Cell::new(false));
+        let starts = Self::row(SettingId::DayStarts, 0..=23);
+        let ends = Self::row(SettingId::DayEnds, 1..=24);
+        let show = {
+            let (starts, ends, quiet) = (starts.clone(), ends.clone(), Rc::clone(&quiet));
+            Rc::new(move || {
+                let kept = settings::get();
+                quiet.set(true);
+                starts.set_selected(u32::from(kept.day_starts));
+                ends.set_selected(u32::from(kept.day_ends) - 1);
+                quiet.set(false);
+            })
+        };
+        show();
+        {
+            let (show, quiet) = (Rc::clone(&show), Rc::clone(&quiet));
+            starts.connect_selected_notify(move |row| {
+                if !quiet.get() {
+                    let hour = row.selected() as u8;
+                    settings::change(|kept| {
+                        kept.day_starts = hour;
+                        kept.day_ends = kept.day_ends.max(hour + 1);
+                    });
+                    show();
+                }
+            });
+        }
+        ends.connect_selected_notify(move |row| {
+            if !quiet.get() {
+                let hour = row.selected() as u8 + 1;
+                settings::change(|kept| {
+                    kept.day_ends = hour;
+                    kept.day_starts = kept.day_starts.min(hour - 1);
+                });
+                show();
+            }
+        });
+        Self { starts, ends }
+    }
+
+    fn row(id: SettingId, hours: std::ops::RangeInclusive<u8>) -> adw::ComboRow {
+        let words: Vec<String> = hours.map(hour_words).collect();
+        let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        searchable(adw::ComboRow::builder().model(&model).build(), id)
+    }
+}
+
+/// "Week starts on"'s choices: the system's own, or one of the days Proton keeps.
+fn week_starts(now: &ProtonSettings, _: &[(String, String)]) -> Choices {
+    use jiff::civil::Weekday;
+    let key = |day: Option<Weekday>| match day {
+        None => "system",
+        Some(Weekday::Monday) => "monday",
+        Some(Weekday::Saturday) => "saturday",
+        _ => "sunday",
+    };
+    Choices::of(
+        vec![
+            ("system".to_owned(), "System Default".to_owned()),
+            ("monday".to_owned(), "Monday".to_owned()),
+            ("saturday".to_owned(), "Saturday".to_owned()),
+            ("sunday".to_owned(), "Sunday".to_owned()),
+        ],
+        Some(key(now.week_start)),
+    )
+}
+
+fn week_start_of(key: String) -> ProtonSetting {
+    use jiff::civil::Weekday;
+    ProtonSetting::WeekStart(match key.as_str() {
+        "monday" => Some(Weekday::Monday),
+        "saturday" => Some(Weekday::Saturday),
+        "sunday" => Some(Weekday::Sunday),
+        _ => None,
+    })
+}
+
+/// The secondary time zone's choices: the zones Proton keeps, and the account's own where it is another.
+fn secondary_zones(now: &ProtonSettings, _: &[(String, String)]) -> Choices {
+    let options = cera_calendar::zones::offered().into_iter().map(|zone| (zone.clone(), zone)).collect();
+    // Before one is chosen, the zone this computer is in is what turning the ruler on takes.
+    let system = jiff::tz::TimeZone::system().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned());
+    Choices::of(options, now.secondary_zone.as_deref().or(system.as_deref()))
+}
+
+/// Default Calendar's choices: the calendars the person may write to; where the account has chosen none, the one new
+/// events go to now.
+fn default_calendars(now: &ProtonSettings, calendars: &[(String, String)]) -> Choices {
+    let current = now.default_calendar.as_deref().filter(|id| calendars.iter().any(|(own, _)| own == id)).or_else(|| calendars.first().map(|(id, _)| id.as_str()));
+    Choices::of(calendars.to_vec(), current)
 }
 
 /// Privacy and Security: what a message loads (Proton's), links, Proton's usage diagnostics, and forgetting what Go To
@@ -498,15 +649,44 @@ enum Value {
     Switch(fn(&ProtonSettings) -> bool, fn(bool) -> ProtonSetting),
     Seconds(fn(&ProtonSettings) -> u32, fn(u32) -> ProtonSetting),
     Pair(fn(&ProtonSettings) -> bool, fn(bool) -> ProtonSetting, [&'static str; 2]),
+    /// One of several things named, which the account offers (its calendars, the zones): the choices now, and how a
+    /// choice makes the change, by the key it was offered under.
+    Choice(fn(&ProtonSettings, &[(String, String)]) -> Choices, fn(String) -> ProtonSetting),
+}
+
+/// What a choice offers: each choice's key and words, and which holds now.
+struct Choices {
+    keys: Vec<String>,
+    words: Vec<String>,
+    current: usize,
+}
+
+impl Choices {
+    /// `options` (key, words) with the one at `current` key; a current one not among them is added first.
+    fn of(mut options: Vec<(String, String)>, current: Option<&str>) -> Self {
+        if let Some(current) = current
+            && !options.iter().any(|(key, _)| key == current)
+        {
+            options.insert(0, (current.to_owned(), current.to_owned()));
+        }
+        let at = current.and_then(|current| options.iter().position(|(key, _)| key == current)).unwrap_or(0);
+        let (keys, words) = options.into_iter().unzip();
+        Self { keys, words, current: at }
+    }
 }
 
 impl Value {
     /// The value's words in a row's second line: "On", "Off", "10 Seconds".
-    fn words(self, settings: &ProtonSettings) -> String {
+    fn words(self, held: &Held) -> String {
+        let settings = held.now();
         match self {
-            Value::Switch(get, _) => (if get(settings) { "On" } else { "Off" }).to_owned(),
-            Value::Seconds(get, _) => seconds_words(get(settings)),
-            Value::Pair(get, _, words) => words[usize::from(get(settings))].to_owned(),
+            Value::Switch(get, _) => (if get(&settings) { "On" } else { "Off" }).to_owned(),
+            Value::Seconds(get, _) => seconds_words(get(&settings)),
+            Value::Pair(get, _, words) => words[usize::from(get(&settings))].to_owned(),
+            Value::Choice(choices, _) => {
+                let choices = choices(&settings, &held.calendars);
+                choices.words.get(choices.current).cloned().unwrap_or_default()
+            }
         }
     }
 }
@@ -550,7 +730,7 @@ fn add_proton(group: &adw::PreferencesGroup, mail: &MailWindow, accounts: &Accou
                 Rc::new(move || {
                     let Some(expander) = expander.upgrade() else { return };
                     let each: Vec<(String, String)> =
-                        accounts.iter().map(|held| (held.label.clone(), value.words(&held.settings.get()))).collect();
+                        accounts.iter().map(|held| (held.label.clone(), value.words(held))).collect();
                     expander.set_subtitle(&format!("{meaning}\n{}", glib::markup_escape_text(&per_account(&each))));
                 })
             };
@@ -572,7 +752,7 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
     let quiet = Rc::new(Cell::new(false));
     match value {
         Value::Switch(get, make) => {
-            let row = adw::SwitchRow::builder().active(get(&held.settings.get())).build();
+            let row = adw::SwitchRow::builder().active(get(&held.now())).build();
             let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_active_notify(move |row| {
                 if quiet_now.get() {
@@ -591,10 +771,10 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
             row.upcast()
         }
         Value::Seconds(get, make) => {
-            let choices = seconds_choices(get(&held.settings.get()));
+            let choices = seconds_choices(get(&held.now()));
             let words: Vec<String> = choices.iter().map(|seconds| seconds_words(*seconds)).collect();
             let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
-            let current = choices.iter().position(|seconds| *seconds == get(&held.settings.get())).unwrap_or(0);
+            let current = choices.iter().position(|seconds| *seconds == get(&held.now())).unwrap_or(0);
             let row = adw::ComboRow::builder().model(&model).selected(current as u32).build();
             let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_selected_notify(move |row| {
@@ -613,9 +793,32 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
             });
             row.upcast()
         }
+        Value::Choice(offer, make) => {
+            let offered = offer(&held.now(), &held.calendars);
+            let calendars = held.calendars.clone();
+            let model = gtk::StringList::new(&offered.words.iter().map(String::as_str).collect::<Vec<_>>());
+            let row = adw::ComboRow::builder().model(&model).selected(offered.current as u32).enable_search(offered.keys.len() > 12).build();
+            row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
+            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            row.connect_selected_notify(move |row| {
+                if quiet_now.get() {
+                    return;
+                }
+                let Some(key) = offered.keys.get(row.selected() as usize).cloned() else { return };
+                let (row, quiet, calendars) = (row.downgrade(), Rc::clone(&quiet_now), calendars.clone());
+                write(&mail, &accounts, at, make(key), Rc::clone(&changed), move |now| {
+                    if let Some(row) = row.upgrade() {
+                        quiet.set(true);
+                        row.set_selected(offer(now, &calendars).current as u32);
+                        quiet.set(false);
+                    }
+                });
+            });
+            row.upcast()
+        }
         Value::Pair(get, make, words) => {
             let model = gtk::StringList::new(&words);
-            let row = adw::ComboRow::builder().model(&model).selected(u32::from(get(&held.settings.get()))).build();
+            let row = adw::ComboRow::builder().model(&model).selected(u32::from(get(&held.now()))).build();
             let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_selected_notify(move |row| {
                 if quiet_now.get() {
@@ -641,17 +844,18 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
 fn write(mail: &MailWindow, accounts: &Accounts, at: usize, setting: ProtonSetting, changed: Rc<dyn Fn()>, put_back: impl FnOnce(&ProtonSettings) + 'static) {
     let account = Arc::clone(&accounts[at].account);
     let (mail, accounts) = (mail.clone(), Rc::clone(accounts));
-    tasks::run(async move { account.set_proton(setting).await }, move |written| {
+    let sent = setting.clone();
+    tasks::run(async move { account.set_proton(sent).await }, move |written| {
         let held = &accounts[at];
         match written {
             Ok(now) => {
-                held.settings.set(now);
+                held.settings.replace(now);
                 changed();
-                follow(&mail, setting);
+                follow(&mail, &setting);
             }
             Err(problem) => {
-                put_back(&held.settings.get());
-                let title = SettingRow::of(setting_id(setting)).title;
+                put_back(&held.now());
+                let title = SettingRow::of(setting_id(&setting)).title;
                 toast(&mail, &format!("Proton did not change {title} for {}: {problem}", held.label));
             }
         }
@@ -659,7 +863,7 @@ fn write(mail: &MailWindow, accounts: &Accounts, at: usize, setting: ProtonSetti
 }
 
 /// The catalog's id of a change.
-fn setting_id(setting: ProtonSetting) -> SettingId {
+fn setting_id(setting: &ProtonSetting) -> SettingId {
     match setting {
         ProtonSetting::Conversations(_) => SettingId::Conversations,
         ProtonSetting::SenderImages(_) => SettingId::SenderImages,
@@ -672,13 +876,19 @@ fn setting_id(setting: ProtonSetting) -> SettingId {
         ProtonSetting::BlockTrackers(_) => SettingId::BlockTrackers,
         ProtonSetting::UsageDiagnostics(_) => SettingId::UsageDiagnostics,
         ProtonSetting::WeekNumbers(_) => SettingId::WeekNumbers,
+        ProtonSetting::WeekStart(_) => SettingId::WeekStart,
+        ProtonSetting::DefaultCalendar(_) => SettingId::DefaultCalendar,
+        ProtonSetting::SecondaryZoneShown(_) => SettingId::SecondaryZoneShown,
+        ProtonSetting::SecondaryZone(_) => SettingId::SecondaryZone,
+        ProtonSetting::InvitationsAutomatically(_) => SettingId::InvitationsAutomatically,
+        ProtonSetting::MeetLinksAutomatically(_) => SettingId::MeetLinksAutomatically,
     }
 }
 
 /// What the Mail window shows follows a change at Proton at once: the lists in the other mode, the pictures drawn
 /// again, the conversation shown loading what it now may. The rest (Undo Send, signing, the public key) applies the
 /// next time it is used, read by the SDK from the store.
-fn follow(mail: &MailWindow, setting: ProtonSetting) {
+fn follow(mail: &MailWindow, setting: &ProtonSetting) {
     match setting {
         ProtonSetting::Conversations(_) => mail.reload(),
         ProtonSetting::SenderImages(_) => {
@@ -686,7 +896,11 @@ fn follow(mail: &MailWindow, setting: ProtonSetting) {
             mail.relist();
         }
         ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => mail.reopen_conversation(),
-        ProtonSetting::WeekNumbers(_) => {
+        ProtonSetting::WeekNumbers(_)
+        | ProtonSetting::WeekStart(_)
+        | ProtonSetting::DefaultCalendar(_)
+        | ProtonSetting::SecondaryZoneShown(_)
+        | ProtonSetting::SecondaryZone(_) => {
             if let Some(calendar) = crate::calendar::open_window() {
                 calendar.relist();
             }

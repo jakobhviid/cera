@@ -129,6 +129,12 @@ async fn the_accounts_settings_read_as_proton_has_them() {
             block_trackers: false,
             usage_diagnostics: false,
             week_numbers: Some(true),
+            week_start: None,
+            default_calendar: None,
+            secondary_zone_shown: Some(false),
+            secondary_zone: None,
+            invitations_automatically: Some(false),
+            meet_links_automatically: Some(false),
         }
     );
     assert_eq!(asked().await, before, "nothing asked of Proton");
@@ -166,7 +172,7 @@ async fn each_change_is_the_web_apps_request_and_its_answer_is_kept() {
         ProtonSetting::EmbeddedImages(false),
         ProtonSetting::BlockTrackers(true),
     ] {
-        let changed = account.set_proton(setting).await.expect("changed");
+        let changed = account.set_proton(setting.clone()).await.expect("changed");
         assert!(setting.is_in(&changed), "{setting:?} read back");
     }
     // Each answer held only its own change (the fake's settings plus one), and the last is what the store has now.
@@ -189,7 +195,7 @@ async fn a_change_to_what_is_there_asks_nothing() {
     for setting in
         [ProtonSetting::SenderImages(true), ProtonSetting::UndoSendSeconds(10), ProtonSetting::BlockTrackers(false), ProtonSetting::Conversations(false)]
     {
-        assert!(setting.is_in(&account.set_proton(setting).await.expect("nothing to change")), "{setting:?}");
+        assert!(setting.is_in(&account.set_proton(setting.clone()).await.expect("nothing to change")), "{setting:?}");
     }
     assert!(account.set_proton(ProtonSetting::UndoSendSeconds(7)).await.is_err(), "7 seconds is no choice of Proton's");
 }

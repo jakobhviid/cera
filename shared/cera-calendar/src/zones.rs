@@ -56,6 +56,18 @@ pub fn proton_zone(name: &str) -> &str {
     }
 }
 
+/// The zones a person is offered to choose from: those Proton keeps, by name, sorted.
+pub fn offered() -> Vec<String> {
+    let mut names: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name.contains('/') && !name.starts_with("Etc/") && proton_zone(name) == name)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

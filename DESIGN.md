@@ -702,8 +702,12 @@ dragging mail in.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
-  second ruler, headed by both zones' names; a now-line; working hours tinted where Proton has them
-  (**unverified**). An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
+  second ruler, headed by both zones' names; a now-line; the hours outside the day the person keeps tinted (Day Starts
+  and Day Ends, Cera's own: Proton's web calendar keeps no working hours). **Built on GNOME (2026-12-27):** the
+  secondary ruler is a column of hours before the main one, each hour read in the secondary zone (the time at that
+  hour of the period's first day, so summer time is its first day's), with both zones' cities over the two columns;
+  it shows where any open account has Show a Secondary Time Zone on (the first account's zone, by ID). Day and Week
+  open scrolled to the day's start (an hour before now, when later, on a period holding today). An unanswered invitation hatched with an outline; declined ones hidden unless Show Declined
   Events is on; an event waiting offline with a clock; one Proton refused with an exclamation and its reason.
 - **On GNOME:** `AdwOverlaySplitView`; Day, Week, Month, Year as an `AdwToggleGroup`, moving to a bottom bar at most
   1000sp; at most 700sp **Agenda** (a list of days) replaces Week, Month and Year, as GNOME Calendar does. The
@@ -731,7 +735,7 @@ dragging mail in.
   light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
   one hidden, one waiting offline with a clock. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
   is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
-  Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
+  Calendar), "Calendar Settings for Work" (kind Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
 - **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
   month's weeks from the person's week start, week numbers beside them where Show Week Numbers is on, the days of
@@ -1146,8 +1150,18 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account open with its address, one
   that must sign in again marked so, and Add Account…; the rest of an account's page, and Sign Out…, later), **Mail**
-  (Reading and Composing), **Calendar** (View: Show Week Numbers, Proton's; Calendars: Show and Hide Calendars on
-  Every Device, Cera's own, off; the rest of the Calendar group later) and **Privacy and Security**. General waits for
+  (Reading and Composing), **Calendar** and **Privacy and Security**. **Calendar** (built 2026-12-27) holds, in View:
+  Week Starts On (Proton's: System Default, Monday, Saturday or Sunday, the days Proton's SDK knows; `core/v4/settings/
+  weekstart`), Days per Week (Cera's own: 7, or 5 for Monday to Friday whatever day weeks start on), Day Starts and Day
+  Ends (Cera's own, whole hours: the grid opens scrolled to the start and tints the hours outside; one moved past the
+  other takes it along), Show Week Numbers (Proton's) and Show Declined Events (Cera's own); in Time Zone, Show a
+  Secondary Time Zone and Secondary Time Zone (Proton's; the zone the computer is in is taken the first time the ruler
+  is turned on, as the web calendar's toggle does); in Calendars, Default Calendar (Proton's: among the calendars the
+  person may write to) and Show and Hide Calendars on Every Device (Cera's own, off); in Invitations, Add Invitations
+  Automatically (Proton's `AutoImportInvite`: Proton adds an invitation to the calendar marked pending) and Add Proton
+  Meet Links Automatically (Proton's `AutoAddConferenceLink`: written, so Proton's other apps follow it; **Cera does
+  not yet add a Meet link to an event it makes**, and the row says so). Each of Proton's is each account's own, as
+  Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General waits for
   Open at Login, Run in Background and the top bar's icon (the tray's work), Notifications for posting, Appearance for
   App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default

@@ -43,7 +43,8 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
         && let Some(calendar) = crate::calendar::open_window()
     {
         calendar.relist();
-    } else if before.show_declined != after.show_declined
+    } else if (before.show_declined, before.days_per_week, before.day_starts, before.day_ends)
+        != (after.show_declined, after.days_per_week, after.day_starts, after.day_ends)
         && let Some(calendar) = crate::calendar::open_window()
     {
         calendar.read();

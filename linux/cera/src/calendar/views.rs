@@ -28,8 +28,8 @@ const GUTTER: i32 = 60;
 const BAR: i32 = 22;
 /// A month day's number above its events.
 const DAY_HEAD: i32 = 26;
-/// The working day the time grid opens at.
-const WORKING_DAY: i32 = 8;
+/// The secondary time zone's column of hours, before the main one's.
+const SECOND_RULER: i32 = 56;
 /// Month's column of week numbers.
 const WEEK_COLUMN: i32 = 28;
 /// How near an event's bottom edge a press takes the edge, to change its end.
@@ -378,6 +378,11 @@ pub fn build(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
     }
 }
 
+/// A zone's city as the head names it: "America/New_York" as "New York".
+fn city_of(zone: &str) -> String {
+    zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
+}
+
 fn line_colour(widget: &gtk::Widget, alpha: f32) -> gdk::RGBA {
     let colour = widget.color();
     gdk::RGBA::new(colour.red(), colour.green(), colour.blue(), alpha)
@@ -404,16 +409,33 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let laid = lay_out_days(&events, period);
     let mut buttons = HashMap::new();
     let days = period.days;
+    // The secondary time zone's ruler, where Proton's setting shows one, makes the hours' column wider.
+    let secondary = window.secondary_zone();
+    let gutter = GUTTER + if secondary.is_some() { SECOND_RULER } else { 0 };
+    let hours = crate::settings::get();
+    let (day_starts, day_ends) = (i32::from(hours.day_starts), i32::from(hours.day_ends));
 
-    // The days' heads.
+    // The days' heads, and over the hours' column the zones' names where there are two.
     let head = Canvas::default();
     head.set_height(36);
-    let heads: Vec<gtk::Widget> = (0..days).map(|index| day_head(window, period.day(index), today).upcast()).collect();
+    let mut heads: Vec<gtk::Widget> = (0..days).map(|index| day_head(window, period.day(index), today).upcast()).collect();
+    if let Some((name, _)) = &secondary {
+        for zone in [name.clone(), window.zone_of().iana_name().unwrap_or("").to_owned()] {
+            let label = gtk::Label::builder().label(city_of(&zone)).css_classes(["caption", "dimmed"]).ellipsize(gtk::pango::EllipsizeMode::End).xalign(1.0).tooltip_text(&zone).build();
+            heads.push(label.upcast());
+        }
+    }
     head.set_children(
         heads,
         Box::new(move |width, height| {
-            let day = day_width(width, days);
-            (0..days).map(|index| (GUTTER + (index as f64 * day) as i32, 2, day as i32, height - 4)).collect()
+            let day = day_width(width - gutter + GUTTER, days);
+            let mut places: Vec<(i32, i32, i32, i32)> =
+                (0..days).map(|index| (gutter + (index as f64 * day) as i32, 2, day as i32, height - 4)).collect();
+            if gutter > GUTTER {
+                places.push((0, 0, SECOND_RULER - 4, height));
+                places.push((SECOND_RULER, 0, GUTTER - 8, height));
+            }
+            places
         }),
     );
 
@@ -437,14 +459,14 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     all_day.set_children(
         bars,
         Box::new(move |width, height| {
-            let day = day_width(width, days);
+            let day = day_width(width - gutter + GUTTER, days);
             places
                 .iter()
                 .map(|(first, end, row)| {
                     if *first < 0 {
-                        return (0, 0, GUTTER - 8, height);
+                        return (0, 0, gutter - 8, height);
                     }
-                    let x = GUTTER + (*first as f64 * day) as i32 + 1;
+                    let x = gutter + (*first as f64 * day) as i32 + 1;
                     let w = ((*end - *first) as f64 * day) as i32 - 3;
                     (x, 3 + row * (BAR + 2), w, BAR)
                 })
@@ -469,12 +491,12 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     grid.set_children(
         blocks,
         Box::new(move |width, _| {
-            let day = day_width(width, days);
+            let day = day_width(width - gutter + GUTTER, days);
             spots
                 .iter()
                 .map(|(at, start, end, column, columns)| {
                     let column_width = day / (*columns).max(1) as f64;
-                    let x = GUTTER as f64 + *at as f64 * day + *column as f64 * column_width;
+                    let x = gutter as f64 + *at as f64 * day + *column as f64 * column_width;
                     let y = (*start as f64 / 60.0 * f64::from(HOUR)) as i32;
                     let h = ((*end - *start) as f64 / 60.0 * f64::from(HOUR)) as i32;
                     (x as i32 + 1, y + 1, column_width as i32 - 3, (h - 2).max(14))
@@ -486,18 +508,25 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let today_index = (0..days).find(|index| period.day(*index) == today);
     let slot = window.slot();
     let first_minute = start_of(period.first);
+    let first_day = period.first;
+    let secondary_zone = secondary.map(|(_, zone)| zone);
     grid.set_draw(Box::new(move |widget, snapshot, width, height| {
         let line = line_colour(widget, 0.12);
         let text = line_colour(widget, 0.6);
-        let day = day_width(width, days);
+        let day = day_width(width - gutter + GUTTER, days);
+        // The hours outside the day the person keeps are tinted.
+        let outside = line_colour(widget, 0.05);
+        let (early, late) = ((day_starts * HOUR) as f32, (day_ends * HOUR) as f32);
+        snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, 0.0, (width - gutter) as f32, early));
+        snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, late, (width - gutter) as f32, height as f32 - late));
         if let Some(index) = today_index {
             let tint = adw::StyleManager::default().accent_color_rgba();
             let tint = gdk::RGBA::new(tint.red(), tint.green(), tint.blue(), 0.05);
-            snapshot.append_color(&tint, &graphene::Rect::new(GUTTER as f32 + (index as f64 * day) as f32, 0.0, day as f32, height as f32));
+            snapshot.append_color(&tint, &graphene::Rect::new(gutter as f32 + (index as f64 * day) as f32, 0.0, day as f32, height as f32));
         }
         for hour in 0..24 {
             let y = (hour * HOUR) as f32;
-            snapshot.append_color(&line, &graphene::Rect::new(GUTTER as f32, y, (width - GUTTER) as f32, 1.0));
+            snapshot.append_color(&line, &graphene::Rect::new(gutter as f32, y, (width - gutter) as f32, 1.0));
             if hour > 0 {
                 let label = clock(Time::constant(hour as i8, 0, 0, 0));
                 let layout = widget.create_pango_layout(Some(&label));
@@ -505,13 +534,26 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
                 layout.set_font_description(Some(&font));
                 let (w, h) = layout.pixel_size();
                 snapshot.save();
-                snapshot.translate(&graphene::Point::new((GUTTER - 8 - w) as f32, y - h as f32 / 2.0));
+                snapshot.translate(&graphene::Point::new((gutter - 8 - w) as f32, y - h as f32 / 2.0));
                 snapshot.append_layout(&layout, &text);
                 snapshot.restore();
+                // The same hour in the secondary zone, in the column before.
+                if let Some(other) = &secondary_zone
+                    && let Ok(here) = first_day.at(hour as i8, 0, 0, 0).to_zoned(zone.clone())
+                {
+                    let label = clock(here.with_time_zone(other.clone()).time());
+                    let layout = widget.create_pango_layout(Some(&label));
+                    layout.set_font_description(Some(&font));
+                    let (w, h) = layout.pixel_size();
+                    snapshot.save();
+                    snapshot.translate(&graphene::Point::new((SECOND_RULER - 8 - w) as f32, y - h as f32 / 2.0));
+                    snapshot.append_layout(&layout, &text);
+                    snapshot.restore();
+                }
             }
         }
         for index in 0..=days {
-            let x = GUTTER as f32 + (index as f64 * day) as f32;
+            let x = gutter as f32 + (index as f64 * day) as f32;
             snapshot.append_color(&line, &graphene::Rect::new(x, 0.0, 1.0, height as f32));
         }
         if let Some(index) = today_index {
@@ -519,7 +561,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             let minutes = i32::from(now.hour()) * 60 + i32::from(now.minute());
             let y = minutes as f32 / 60.0 * HOUR as f32;
             let accent = adw::StyleManager::default().accent_color_rgba();
-            let x = GUTTER as f32 + (index as f64 * day) as f32;
+            let x = gutter as f32 + (index as f64 * day) as f32;
             snapshot.append_color(&accent, &graphene::Rect::new(x, y - 1.0, day as f32, 2.0));
             let dot = gtk::gsk::RoundedRect::from_rect(graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0), 4.0);
             snapshot.push_rounded_clip(&dot);
@@ -532,7 +574,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             if (0..days).contains(&index) {
                 let top = (start - start_of(cera_calendar::editing::civil(start).date())) as f32 / 60.0 * HOUR as f32;
                 let length = (end - start).max(15) as f32 / 60.0 * HOUR as f32;
-                let x = GUTTER as f32 + (index as f64 * day) as f32;
+                let x = gutter as f32 + (index as f64 * day) as f32;
                 outline(snapshot, graphene::Rect::new(x + 2.0, top + 1.0, day as f32 - 4.0, length - 2.0));
             }
         }
@@ -557,8 +599,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         Some(value) if value >= 0.0 => value,
         _ => {
             let now = jiff::Timestamp::now().to_zoned(window.zone_of());
-            let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(WORKING_DAY) } else { WORKING_DAY };
-            f64::from(hour.min(16) * HOUR)
+            let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(day_starts) } else { day_starts };
+            f64::from(hour * HOUR)
         }
     };
     // Once the grid has its size: the first frame it is drawn in.
@@ -579,8 +621,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     page.append(&scrolled);
     let areas = vec![
-        Area { kind: AreaKind::Time, canvas: grid.clone(), period: *period, left: GUTTER },
-        Area { kind: AreaKind::AllDay, canvas: all_day, period: *period, left: GUTTER },
+        Area { kind: AreaKind::Time, canvas: grid.clone(), period: *period, left: gutter },
+        Area { kind: AreaKind::AllDay, canvas: all_day, period: *period, left: gutter },
     ];
     Built { widget: page.upcast(), buttons, scroll: Some(adjustment), ticking: vec![grid], areas, scrolled: Some(scrolled) }
 }

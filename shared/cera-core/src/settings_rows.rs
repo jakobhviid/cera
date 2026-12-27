@@ -128,6 +128,15 @@ setting_ids! {
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
     ShowDeclined = "show-declined",
+    DefaultCalendar = "default-calendar",
+    WeekStart = "week-start",
+    DaysPerWeek = "days-per-week",
+    DayStarts = "day-starts",
+    DayEnds = "day-ends",
+    SecondaryZoneShown = "secondary-zone-shown",
+    SecondaryZone = "secondary-zone",
+    InvitationsAutomatically = "invitations-automatically",
+    MeetLinksAutomatically = "meet-links-automatically",
 }
 
 /// A setting Go To finds.
@@ -157,6 +166,8 @@ pub const GO_TO: &str = "Go To";
 pub const UPDATES: &str = "Updates";
 pub const VIEW: &str = "View";
 pub const CALENDARS: &str = "Calendars";
+pub const TIME_ZONE: &str = "Time Zone";
+pub const INVITATIONS: &str = "Invitations";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
@@ -244,6 +255,51 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Off, this computer keeps its own checks; on, a calendar shown or hidden here is shown or hidden in Proton's apps too",
         keywords: "visible calendars, calendar checks, display",
         ..row(SettingId::CalendarsOnEveryDevice, Page::Calendar, CALENDARS, "Show and Hide Calendars on Every Device", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The day each week of the grids and the mini month begins with; the system's own until you choose",
+        keywords: "first day, monday, sunday",
+        ..row(SettingId::WeekStart, Page::Calendar, VIEW, "Week Starts On", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Week shows the working week, Monday to Friday, or all seven days",
+        keywords: "work week, five days, weekdays",
+        ..row(SettingId::DaysPerWeek, Page::Calendar, VIEW, "Days per Week", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Day and Week open scrolled to this hour, and the hours before it are tinted",
+        keywords: "working hours, morning, first hour",
+        ..row(SettingId::DayStarts, Page::Calendar, VIEW, "Day Starts", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The hours after it are tinted in Day and Week",
+        keywords: "evening, last hour, closing",
+        ..row(SettingId::DayEnds, Page::Calendar, VIEW, "Day Ends", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Day and Week add a second column of hours, in another time zone",
+        keywords: "second clock, second ruler, two zones",
+        ..row(SettingId::SecondaryZoneShown, Page::Calendar, TIME_ZONE, "Show a Secondary Time Zone", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "The zone of the second column of hours",
+        keywords: "other zone, abroad, travel",
+        ..row(SettingId::SecondaryZone, Page::Calendar, TIME_ZONE, "Secondary Time Zone", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Where an event made without choosing a calendar goes",
+        keywords: "new events, primary calendar, where events go",
+        ..row(SettingId::DefaultCalendar, Page::Calendar, CALENDARS, "Default Calendar", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "An invitation is added to your calendar, marked as pending, rather than waiting in your mail",
+        keywords: "auto add, pending, auto import",
+        ..row(SettingId::InvitationsAutomatically, Page::Calendar, INVITATIONS, "Add Invitations Automatically", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Proton's other apps put a Proton Meet link on an event you make with guests; Cera does not yet",
+        keywords: "video call, meet link, conference",
+        ..row(SettingId::MeetLinksAutomatically, Page::Calendar, INVITATIONS, "Add Proton Meet Links Automatically", Owner::Proton)
     },
     SettingRow {
         meaning: "Pictures and other content from the web, loaded as a message opens",

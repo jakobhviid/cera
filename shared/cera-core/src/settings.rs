@@ -44,7 +44,7 @@ const INCORPORATOR: u32 = 1;
 pub const UNDO_SEND_CHOICES: [u32; 4] = [0, 5, 10, 20];
 
 /// One account's settings at Proton that Preferences show, as the SDK's store has them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProtonSettings {
     /// "Group Messages into Conversations": Proton's conversation mode (`ViewMode`).
     pub conversations: bool,
@@ -69,10 +69,23 @@ pub struct ProtonSettings {
     /// "Show Week Numbers" (the calendar settings' `DisplayWeekNumber`); none while Proton's calendar settings
     /// could not be read.
     pub week_numbers: Option<bool>,
+    /// "Week starts on" (`UserSettings.WeekStart`, from the SDK's store): none for the system's own.
+    pub week_start: Option<jiff::civil::Weekday>,
+    /// The calendar new events go to (`DefaultCalendarID`); none while the calendar settings could not be read, or
+    /// the account has not chosen.
+    pub default_calendar: Option<String>,
+    /// "Show a Secondary Time Zone" and the zone chosen (`DisplaySecondaryTimezone`, `SecondaryTimezone`); none
+    /// while the calendar settings could not be read.
+    pub secondary_zone_shown: Option<bool>,
+    pub secondary_zone: Option<String>,
+    /// "Add Invitations Automatically" (`AutoImportInvite`) and "Add Proton Meet Links Automatically"
+    /// (`AutoAddConferenceLink`); none while the calendar settings could not be read.
+    pub invitations_automatically: Option<bool>,
+    pub meet_links_automatically: Option<bool>,
 }
 
 /// A change to one of [`ProtonSettings`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProtonSetting {
     Conversations(bool),
     SenderImages(bool),
@@ -85,12 +98,40 @@ pub enum ProtonSetting {
     BlockTrackers(bool),
     UsageDiagnostics(bool),
     WeekNumbers(bool),
+    /// The first day of the week; none for the system's own.
+    WeekStart(Option<jiff::civil::Weekday>),
+    /// The calendar new events go to (its ID).
+    DefaultCalendar(String),
+    SecondaryZoneShown(bool),
+    SecondaryZone(String),
+    InvitationsAutomatically(bool),
+    MeetLinksAutomatically(bool),
 }
 
 impl ProtonSetting {
+    /// The calendar setting this is, where it is one of `calendar/v1/user-settings`.
+    fn calendar_setting(&self) -> Option<crate::calendar::CalendarSetting> {
+        use crate::calendar::CalendarSetting;
+        Some(match self {
+            Self::WeekNumbers(on) => CalendarSetting::WeekNumbers(*on),
+            Self::DefaultCalendar(id) => CalendarSetting::DefaultCalendar(id.clone()),
+            Self::SecondaryZoneShown(on) => CalendarSetting::SecondaryZoneShown(*on),
+            Self::SecondaryZone(zone) => CalendarSetting::SecondaryZone(zone.clone()),
+            Self::InvitationsAutomatically(on) => CalendarSetting::InvitationsAutomatically(*on),
+            Self::MeetLinksAutomatically(on) => CalendarSetting::MeetLinksAutomatically(*on),
+            _ => return None,
+        })
+    }
+
     /// Whether `settings` have this value already.
-    pub fn is_in(self, settings: &ProtonSettings) -> bool {
-        match self {
+    pub fn is_in(&self, settings: &ProtonSettings) -> bool {
+        match *self {
+            Self::WeekStart(day) => settings.week_start == day,
+            Self::DefaultCalendar(ref id) => settings.default_calendar.as_deref() == Some(id.as_str()),
+            Self::SecondaryZoneShown(on) => settings.secondary_zone_shown == Some(on),
+            Self::SecondaryZone(ref zone) => settings.secondary_zone.as_deref() == Some(zone.as_str()),
+            Self::InvitationsAutomatically(on) => settings.invitations_automatically == Some(on),
+            Self::MeetLinksAutomatically(on) => settings.meet_links_automatically == Some(on),
             Self::Conversations(on) => settings.conversations == on,
             Self::SenderImages(on) => settings.sender_images == on,
             Self::UndoSendSeconds(seconds) => settings.undo_send_seconds == seconds,
@@ -108,10 +149,10 @@ impl ProtonSetting {
     /// The web app's requests for it, in their order, against the account's `image_proxy` flags now: each a path under
     /// `mail/v4/settings` and its body. Usage diagnostics are a user setting of their own
     /// ([`OpenAccount::set_usage_diagnostics`]), so none here.
-    fn requests(self, image_proxy: u32) -> Vec<(&'static str, serde_json::Value)> {
+    fn requests(&self, image_proxy: u32) -> Vec<(&'static str, serde_json::Value)> {
         use serde_json::json;
         let flag = |on: bool| u8::from(on);
-        match self {
+        match *self {
             // Proton's `VIEW_MODE`: 0 groups into conversations, 1 lists single messages.
             Self::Conversations(on) => vec![("viewmode", json!({ "ViewMode": flag(!on) }))],
             Self::SenderImages(on) => vec![("hide-sender-images", json!({ "HideSenderImages": flag(!on) }))],
@@ -130,7 +171,14 @@ impl ProtonSetting {
                 .filter(|bit| image_proxy & bit != 0)
                 .map(|bit| ("imageproxy", json!({ "ImageProxy": bit, "Action": 0 })))
                 .collect(),
-            Self::UsageDiagnostics(_) | Self::WeekNumbers(_) => Vec::new(),
+            Self::UsageDiagnostics(_)
+            | Self::WeekNumbers(_)
+            | Self::WeekStart(_)
+            | Self::DefaultCalendar(_)
+            | Self::SecondaryZoneShown(_)
+            | Self::SecondaryZone(_)
+            | Self::InvitationsAutomatically(_)
+            | Self::MeetLinksAutomatically(_) => Vec::new(),
         }
     }
 }
@@ -179,6 +227,7 @@ impl OpenAccount {
     /// (`calendar_settings`, asked of Proton once in a few minutes).
     pub async fn proton_settings(&self) -> Result<ProtonSettings, MailError> {
         let settings = MailSettings::get_or_default(&self.context().user_stash().connection()).await;
+        let calendar = self.calendar_settings().await.ok();
         Ok(ProtonSettings {
             conversations: settings.view_mode == ViewMode::Conversations,
             sender_images: !settings.hide_sender_images,
@@ -190,7 +239,13 @@ impl OpenAccount {
             embedded_images: !settings.hide_embedded_images,
             block_trackers: settings.image_proxy.0 & PROXY != 0,
             usage_diagnostics: self.usage_diagnostics().await?,
-            week_numbers: self.calendar_settings().await.ok().map(|calendar| calendar.week_numbers),
+            week_numbers: calendar.as_ref().map(|calendar| calendar.week_numbers),
+            week_start: self.week_start().await,
+            default_calendar: calendar.as_ref().and_then(|calendar| calendar.default_calendar.clone()),
+            secondary_zone_shown: calendar.as_ref().map(|calendar| calendar.secondary_zone_shown),
+            secondary_zone: calendar.as_ref().and_then(|calendar| calendar.secondary_zone.clone()),
+            invitations_automatically: calendar.as_ref().map(|calendar| calendar.invitations_automatically),
+            meet_links_automatically: calendar.as_ref().map(|calendar| calendar.meet_links_automatically),
         })
     }
 
@@ -198,8 +253,12 @@ impl OpenAccount {
     /// settings as they now stand. A value the account has already asks Proton nothing; one change at a time per
     /// account. Proton refusing it leaves the setting as it was.
     pub async fn set_proton(&self, setting: ProtonSetting) -> Result<ProtonSettings, MailError> {
-        if let ProtonSetting::WeekNumbers(on) = setting {
-            self.set_week_numbers(on).await?;
+        if let Some(change) = setting.calendar_setting() {
+            self.set_calendar_setting(change).await?;
+            return self.proton_settings().await;
+        }
+        if let ProtonSetting::WeekStart(day) = setting {
+            self.set_week_start(day).await?;
             return self.proton_settings().await;
         }
         let _one_at_a_time = self.settings_lock().lock().await;
