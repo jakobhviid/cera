@@ -939,6 +939,35 @@ impl MailWindow {
         self.opened.borrow().get(index).map(|(account, _)| label(account)).unwrap_or_default()
     }
 
+    /// Shows the Inbox (the tray's "Inbox: 12 Unread"): the sidebar's first Inbox row, which merges every account's
+    /// when there are several. Nothing while the sidebar has no places yet.
+    pub fn show_inbox(&self) {
+        let Some(sidebar) = self.sidebar.borrow().clone() else { return };
+        let Some(inbox) = sidebar.places().into_iter().find(|place| place.kind == Some(Kind::Inbox)) else { return };
+        // Not matched on the borrow: choosing a row changes `selected` while it runs.
+        let current = self.selected.borrow().clone();
+        match current {
+            Some(selected) if selected.key == inbox.key => self.open_list(&selected, true),
+            _ => sidebar.choose(&inbox.key),
+        }
+        self.with_list(MessageList::focus);
+    }
+
+    /// Shows the page that signs an account in again (the tray's "Jane Doe Must Sign In Again…"), as the banner's
+    /// button does, for the account `user_id`; every account that must when it is not found.
+    pub fn show_sign_in(&self, user_id: &str) {
+        let Some(model) = self.model.borrow().clone() else { return };
+        let mut closed = self.closed_accounts();
+        if closed.iter().any(|(account, _)| account.user_id == user_id) {
+            closed.retain(|(account, _)| account.user_id == user_id);
+        }
+        if closed.is_empty() {
+            return;
+        }
+        let page = sign_in::page(self, Rc::clone(&model), &closed);
+        self.set_page(&page, Some(model));
+    }
+
     /// The sidebar row whose list is shown (under search results, the one they replaced).
     pub fn selected(&self) -> Option<Selected> {
         self.selected.borrow().clone()
@@ -1660,6 +1689,7 @@ impl MailWindow {
         let about = gio::Menu::new();
         about.append(Some("Preferences…"), Some("win.preferences"));
         about.append(Some("About Cera"), Some("win.about"));
+        about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")

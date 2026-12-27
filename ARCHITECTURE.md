@@ -999,6 +999,24 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
   up deleted items). The accounts' timers start together, so they wake together.
 - **Open at login** is offered, off by default: the Background portal on Linux, a login item on the Mac, as Vox Nubis.
+- **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
+  lines, its icon's state and its status line are the core's, made from a `Summary`, so the Mac's menu bar item has
+  the same words; the summary is read from what the core already holds: the Inbox's unread count in the SDK's store
+  (`places`), and the events and invitations of the person's own calendars that the store has for the weeks a window
+  read (`loaded_occurrences`, over `kept_calendars`, the list as last fetched, however old, since `calendars` fetches
+  again after five minutes). A change to the places' counts (`watch_places`) reads it again a moment later, and a
+  minute's tick makes the countdown anew; neither fetches, and `the_trays_reading_asks_nothing` (`tests/core/guard.rs`)
+  holds a reading, before and after a window read a week, to no request at all. Nothing keeps the calendar's events
+  current once the Calendar window is closed (its own timer does, `calendar::Follower`), so the GNOME app uses them
+  only while the window is open and for 30 minutes after, until a background poll of the calendar is decided (a
+  poll is a request the person's own use would not make). "Offline" is the SDK's network monitor, which has been seen
+  to say so while reads worked ("Using the SDK", the open row on the network monitor). On Linux `cera_linux::tray` serves a
+  StatusNotifierItem and `com.canonical.dbusmenu` from the app's process (zbus on the runtime, as Vox Nubis's:
+  stable item ids, every property said each time, registered again whenever a tray starts, the activation token
+  kept 5 seconds for the window a click shows). Run in Background holds the `adw::Application`, so closing the last
+  window leaves it running; the first such close with no tray showing says so once. **Flatpak impact:**
+  `--talk-name=org.kde.StatusNotifierWatcher`; and the Background portal's leave, asked before the last window
+  closes (a sandboxed app with no window and no leave is stopped at once), which is not built yet.
 
 ## Linux
 

@@ -1099,7 +1099,32 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   portal with a status line in quick settings ("3 unread · Next: Design review at 14:00", at most 96 characters,
   once a minute at most); the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar,
   Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
-  Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, Appearance.
+  Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, General, beside Run in
+  Background (the table below puts both there; Appearance has only the app icon).
+  - **Built on GNOME:** the StatusNotifierItem and its menu (`cera_linux::tray`, `cera_core::tray`), Run in Background
+    (on by default: the application holds itself, so closing the last window leaves Cera running; off, closing it
+    quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
+    General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again raises the window last used; where no
+    tray shows the icon, the first close that leaves Cera running posts "Cera is still running" once, ever, with
+    Quit Cera, and the desktop's own way back is the app grid. The Background portal's status line, the desktop
+    file's actions and Open at Login are not built yet.
+  - **What the menu reads:** the store alone, never Proton (nor a fetch of its own: a change to the store reads
+    again, a minute's tick makes the countdown anew). The Inbox's unread count over every open account, an item
+    "Inbox: 12 Unread" (just "Inbox" with none); the events and the invitations come from the weeks the Calendar window
+    has read, and are shown while that window is open and for 30 minutes after it closed (nothing keeps them current
+    after, and a next event that is gone is worse than none); the next event is the first timed one of today not over,
+    with its Join item from ten minutes before it starts until it ends; all-day events follow the timed ones and are
+    never the next. "Offline" is the SDK's network monitor. A click on an event or on Tomorrow shows the Calendar
+    window; Invitations shows its list; "Must Sign In Again…" shows that account's sign-in page.
+  - **The icon's states** (`dev.hviid.Cera-{unread,sign-in,offline}-symbolic`, drawn by `draw.py` as the plain
+    one): the most pressing shows, an account to sign in again (the exclamation mark, and the item says it needs
+    attention) before unread mail (the dot) before Proton out of reach (faded); the plain icon otherwise. Their
+    colour versions wait for the tray's colour option, which Cera does not offer yet.
+  - **Flatpak impact:** `--talk-name=org.kde.StatusNotifierWatcher` for the item; its own connection needs no name; the
+    exported hicolor icons stand in for `IconThemePath`, which is empty there. A sandboxed Cera that keeps running
+    with no window needs the Background portal's leave first (xdg-desktop-portal stops an app with no window and no
+    leave at once), asked at start and at each close while Run in Background is on: not built yet, with the status
+    line.
 - **On KDE Plasma:** the same StatusNotifierItem in Plasma's system tray. Its icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
   Dark at once (Vox Nubis, verified in Plasma 6.8); an icon with a fixed fill would stay dark on a dark panel.
@@ -1196,9 +1221,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Automatically (Proton's `AutoImportInvite`: Proton adds an invitation to the calendar marked pending) and Add Proton
   Meet Links Automatically (Proton's `AutoAddConferenceLink`: written, so Proton's other apps follow it; **Cera does
   not yet add a Meet link to an event it makes**, and the row says so). Each of Proton's is each account's own, as
-  Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General waits for
-  Open at Login, Run in Background and the top bar's icon (the tray's work), Notifications for posting, Appearance for
-  App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Show Newest
+  Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
+  Top Bar (Cera's own; the Tray rows) and waits for Open at Login (the Background portal), Notifications for posting, Appearance for
+  App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in
+  Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
   To, Move to… and Label As… list their rows as on the first run). A change shows at once: the conversation shown

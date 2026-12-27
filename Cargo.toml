@@ -40,6 +40,10 @@ libc = "0.2"
 async-channel = "2"
 # Joining a calendar's reads and its four kinds of event (cera-core, "calendar.rs"); the lock already has it for the SDK.
 futures = "0.3"
+# The tray (cera-linux, "tray.rs"): StatusNotifierItem and dbusmenu on the session bus, as Vox Nubis's. oo7 already pulls
+# zbus; the lock has both.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+futures-util = { version = "0.3", default-features = false }
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 serde = { version = "1", features = ["derive"] }
 # Proton's SDK, vendored (third_party/README.md).

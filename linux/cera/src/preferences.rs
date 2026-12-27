@@ -154,6 +154,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         .map(|page| {
             let made = match page {
                 Page::Accounts => accounts_page(mail),
+                Page::General => general_page(),
                 Page::Mail => mail_page(mail, &accounts),
                 Page::Calendar => calendar_page(mail, &accounts),
                 _ => privacy_page(mail, &accounts),
@@ -420,6 +421,23 @@ fn own_message_zoom() -> adw::ComboRow {
         }
     });
     row
+}
+
+/// General: Run in Background and Show in Top Bar, Cera's own (DESIGN.md, "The tray and the menu bar item"). Open at Login
+/// waits for the Background portal (ROADMAP.md).
+fn general_page() -> adw::PreferencesPage {
+    use cera_core::settings_rows::{BACKGROUND, TOP_BAR};
+    let page = adw::PreferencesPage::new();
+    let background = adw::PreferencesGroup::builder().title(BACKGROUND).build();
+    background.add(&own_switch(SettingId::RunInBackground, |kept| kept.run_in_background, |kept, on| kept.run_in_background = on));
+    page.add(&background);
+    let top = adw::PreferencesGroup::builder()
+        .title(TOP_BAR)
+        .description("A click on the icon shows its menu. GNOME shows the icon with the AppIndicator extension; KDE Plasma in its system tray.")
+        .build();
+    top.add(&own_switch(SettingId::ShowInTopBar, |kept| kept.show_in_top_bar, |kept, on| kept.show_in_top_bar = on));
+    page.add(&top);
+    page
 }
 
 /// Accounts: each account open with its address, and Add Account…; an account that must sign in again says so. The

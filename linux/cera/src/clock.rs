@@ -6,7 +6,7 @@
 use gtk::glib;
 
 /// Whether Cera runs in a Flatpak.
-fn sandboxed() -> bool {
+pub fn sandboxed() -> bool {
     std::path::Path::new("/.flatpak-info").exists()
 }
 

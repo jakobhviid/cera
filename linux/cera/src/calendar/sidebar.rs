@@ -174,6 +174,15 @@ impl Sidebar {
         self.0.on_invitations.replace(Some(Rc::new(opened)));
     }
 
+    /// Does what choosing the Invitations row does (the tray's "Invitations (2)…"), where the row shows.
+    pub fn open_invitations(&self) {
+        let inner = &self.0;
+        let opened = inner.on_invitations.borrow().clone();
+        if let Some(opened) = opened.filter(|_| inner.invitations.is_visible()) {
+            opened(inner.invitations_row.upcast_ref());
+        }
+    }
+
     /// Shows the Invitations row with `count`, or hides it when none wait.
     pub fn set_invitations(&self, count: usize) {
         let inner = &self.0;

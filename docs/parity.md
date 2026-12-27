@@ -30,15 +30,15 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 60 | 0 |
-| Partly | 44 | 0 |
-| Designed | 94 | 174 |
+| Built | 66 | 0 |
+| Partly | 45 | 0 |
+| Designed | 90 | 177 |
 | Not built | 4 | 22 |
 | N/A | 9 | 15 |
 
-Of the 211 rows, 105 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 32 of them
-differ **on purpose** too), 1 **not planned**, 57 more **on purpose**, 5 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 43 are the same on both. No gaps.
+Of the 214 rows, 106 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 33 of them
+differ **on purpose** too), 1 **not planned**, 59 more **on purpose**, 6 for another reason (a check they wait
+on, what Proton cannot give, what is left out on both), and 42 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -50,7 +50,10 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3); on purpose: a banner on GNOME, a list row and the sidebar's key on the Mac (no banners in the Mac's look) |
 | Accounts named by Proton's display name | Built | Not built | not yet (M3) |
 | Sign an account out | Designed | Designed | |
-| Tray or menu bar item, running with no window open | Designed | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one on GNOME; `MenuBarExtra` on the Mac |
+| Tray or menu bar item, running with no window open | Partly | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one on GNOME; `MenuBarExtra` on the Mac. Not yet: the Background portal (its leave to run with no window, which a Flatpak needs, and the status line); no tray host seen with GNOME's AppIndicator itself (the lab VM has no extension), the item and its menu seen against a stand-in host. Built: the item, Run in Background (on by default), the one "Cera is still running" notice where no tray shows the icon, launching again raising the last window |
+| Run in Background (GNOME) / Stay in the Dock without a Window (Mac), in General | Built | Designed | on purpose: closing the last window keeps Cera running on GNOME (on by default); the Mac's Dock icon stays by default |
+| Show in Top Bar (GNOME) / Show in Menu Bar (Mac), in General | Built | Designed | on purpose: the tray's item is passive when off, and the desktop hides it |
+| Launching Cera again raises the window last used | Built | Designed | on purpose: GApplication's one instance on GNOME; the Mac's reopen of the running app |
 | Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Designed | Designed | |
 | An account already in Cera said so when added again | Designed | Designed | |
 | Open at Login offered once after the first sign-in, saying why | Designed | Designed | on purpose: the Background portal on GNOME, `SMAppService` on the Mac |
@@ -59,7 +62,7 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
 | Windows fold to phone width | Partly | N/A | not yet: the Mail window folds (the places over the list below 1000sp, the list and the conversation as pages below 700sp), Calendar's and Contacts' later; on purpose: libadwaita's adaptive layouts; the Mac has minimum sizes for tiling instead |
-| Moving between the windows by key, menu, tray and dock | Partly | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac. Not yet: on GNOME Mail, Calendar and Contacts by Ctrl+Alt+1, 2 and 3, each main menu's first section and Go To ("Go to Calendar", "Go to Mail", "Go to Contacts"), one window of each raised when asked for again; the tray and the desktop file's actions later; the Mac (M3) |
+| Moving between the windows by key, menu, tray and dock | Partly | Designed | on purpose: the main menu's first section and the desktop file's actions on GNOME; the Window menu and the Dock menu on the Mac. Not yet: on GNOME Mail, Calendar and Contacts by Ctrl+Alt+1, 2 and 3, each main menu's first section and Go To ("Go to Calendar", "Go to Mail", "Go to Contacts"), one window of each raised when asked for again; the tray is built (its Calendar, Contacts and Mail items); the desktop file's actions later; the Mac (M3) |
 | Every command in a fixed menu bar | N/A | Designed | on purpose: GNOME has header bars, context menus and Go To; the Mac's menu bar holds every command in eleven fixed menus |
 | Go To across Mail, Calendar and Contacts (Vox Nubis's palette: ranked, learning, kinds and keys on every row, `>` for commands, held to DESIGN.md's rules) | Partly | Designed | not yet: built in Mail on GNOME ("Go to Inbox" and the other places, people, commands, learning, a letter typed in the list opens it, a "›" on rows that open a list in place, Escape and Backspace back, Home and End, Ctrl+K closing, the last row and Ctrl+Shift+K handing the text to the search field with its key shown), on `quickpick` copied from Vox Nubis and one list (`linux/cera/src/goto.rs`) whose rows are the core's (`cera_core::goto`); settings found by name, Enter opening Preferences at the row lit (`cera_core::settings_rows`); in the Calendar window its calendars (Hide, Show and Show Only, as each stands), events by title from every window, and its commands from the core's table (`cera_core::calendar_commands`); in the Contacts window every contact (Enter opens their actions, Show Contact first) and its commands from the core's table (`cera_core::contacts_commands`); Forget in Preferences, Privacy and Security; the Mac's in M3 |
 | Go To's commands act on the selection (move, label, archive, trash, spam, snooze, read, star, reply) | Partly | Designed | not yet: archive, trash, spam, read, star, delete, Move to…, Label As…, filter and sort built on GNOME from the core's table (`cera_core::commands::rows`, only what would do something), with rows selected "Move to <folder>" before "Go to <folder>", "Label As <label>" and "Remove Label <label>", and Star and Unstar, Mark as Read and Unread each in its own direction, both on a mixed selection with how many each changes and the toggle key on the one it does; Reply, Reply All, Forward and Forward as Attachment built on GNOME (one row selected, not in Drafts or Scheduled), opening the inline reply; snooze with Snooze |
@@ -72,14 +75,14 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | Message stepping | Built | Designed | GNOME: header arrows and conversation menu; Mac: not yet (M3) |
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
-| Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Designed | Designed | |
-| Tray or menu bar icon states: unread, must sign in, offline | Designed | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac |
+| Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Built (unchecked) | Designed | unchecked: the events, Join and invitations are seen only in `cera_core::tray`'s tests (a lab event is made only a month ahead); the rest was clicked through a stand-in tray host on the VM. The events come from the store, while the Calendar window is open and 30 minutes after |
+| Tray or menu bar icon states: unread, must sign in, offline | Built (unchecked) | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac. Unchecked: the unread dot was read from the item (`IconName`); the sign-in and offline states are tested only, and their colour versions wait for the tray's colour option |
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
 | Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac |
 | Unread count on the dock icon (Inbox Only, All Unread, None) | Designed | Designed | on purpose: the Unity count for docks that read it on GNOME (GNOME's dash shows none); the Dock badge on the Mac |
 | Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (maintainer, 2026-12-26); GNOME's dash shows running apps on its own |
 | First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
-| Quit in the main menu | Designed | N/A | on purpose: without a tray GNOME has no other visible Quit; the Mac has ⌘Q and the Cera menu |
+| Quit in the main menu | Built | N/A | on purpose: without a tray GNOME has no other visible Quit; the Mac has ⌘Q and the Cera menu |
 | Desktop search: contacts, events, messages by subject and sender, never bodies | Designed | Designed | on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings; Spotlight on the Mac, opt-in, since its index lives outside Cera |
 | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Designed | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma; Mail's Default Email App setting on the Mac |
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Designed | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar), Akonadi on KDE Plasma (its clock; unverified), EventKit on the Mac |
@@ -215,7 +218,7 @@ on, what Proton cannot give, what is left out on both), and 43 are the same on b
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
 | Reminders by notification or email | Partly | Designed | not yet: an event's own reminders set in the form on GNOME (or the calendar's); the notifications themselves and the Mac later |
 | Add Proton Meet Link; automatic links as Proton's setting says | Designed | Designed | |
-| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification and the tray later; the Mac (M3) |
+| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification later; the tray's Join item is built but seen only in tests (the event must be within ten minutes); the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Partly | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac. Not yet: built on GNOME (the row with its count under the mini month, a popover of every account's invitations waiting, half a year ahead, each answered there or shown in the grid); the Mac (M3) |
 | An invitation in Mail is a calendar card; Show in Calendar; Show Invitation in Mail | Partly | Designed | not yet: built on GNOME (the card above the body with the event, the answers and Show in Calendar; an outside attendee's answer applied as it opens and said; Show Invitation in Mail from the popover, Go To and the Invitations row); the day's strip, Update Calendar and Remove from Calendar later; the Mac (M3) |
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |

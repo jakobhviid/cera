@@ -37,7 +37,7 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
-3. **The rest of the Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks. Calendar's first
+3. **The rest of the Calendar window, then Contacts, then what is left of the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
    row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); the
    calendars' own settings (Calendar Settings…) and Preferences' Calendar page are built too (below, M2). Contacts' first part on
@@ -47,6 +47,18 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    web, groups as Go To rows, the window's state kept across runs, the name's parts and each field's type, New
    Contact from pasted text, New Group, photos, import and export, merge and duplicates, and New Event With; to
    check live: joining a group on a paid plan (the lab accounts are free).
+   **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
+   menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
+   menu, the one "Cera is still running" notice, launching again raising the last window. Left, in this order: the
+   Background portal (the leave to run with no window, which a Flatpak needs, asked at start and at each close, and
+   the status line in quick settings), Open at Login, the desktop file's actions (New Message, New Event, New
+   Contact and the windows; they need `DBusActivatable` or a command line), the tray's events while no Calendar
+   window is open (a background poll of the calendar, which is a request the person's own use would not make:
+   the maintainer decides), the tray's colour option and the colour icons, and to check: the menu and the icon in
+   GNOME's AppIndicator itself (the lab VM has no extension; the item and its menu were clicked through a stand-in
+   host), the events, Join and Invitations lines with a lab event within ten minutes (a lab event is made only a
+   month ahead), the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
+   KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
@@ -84,9 +96,8 @@ thirty-two looks, and the symbolic icon (DESIGN.md, "The icon"; `linux/packaging
 default and Square Tablet the Mac's, the seal red; every look is to be offered under App Icon on both apps. Left, in
 this order:
 - **GNOME:** the other looks among the app's own icons, installed beside the program, for App Icon's choice to show
-  in the window, About and the sign-in page; the symbolic icon's states for the tray (a dot for unread mail,
-  the sign-in badge, faded while Proton cannot be reached) and their colour versions, drawn by `draw.py` as Vox
-  Nubis's are; Preferences, Appearance, App Icon (a design, by day or by night, for each style, and the wax), applied
+  in the window, About and the sign-in page; the tray's colour versions of the symbolic icon and its states (the
+  states themselves are drawn), with the colour option, as Vox Nubis's; Preferences, Appearance, App Icon (a design, by day or by night, for each style, and the wax), applied
   through the launcher entry's `Icon` as Vox Nubis's `app_icon` (ARCHITECTURE.md, "Linux"), hidden in the Flatpak.
 - **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: Square Tablet as the Icon Composer document
   and an asset catalogue for macOS 15; every look on Apple's rounded square for Settings, General, App Icon; the menu
@@ -724,7 +735,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   dark style; Reply All as the default and Reply in a New Window (no draft left on closing it empty); Back to the List
   after Archive (then Ctrl+Z); Ask Before Opening Links Always; Forget…; Go To's "sender images" opening the row. Seen
   only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
-  (General with the tray, Notifications, Calendar, Appearance with App Icon, AI Agents with the MCP server), an
+  (General with Open at Login, Notifications, Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.
 - **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,
@@ -799,8 +810,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   was done (`docs/design/review-composer.md`), before anything is built.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
-  composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
-  open with every window closed (until the tray, closing the window quits), translations as Vox Nubis's (`po/`),
+  composer, the event loop's pace from the windows (`Core::poll_interval_for`), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
   Inbox shows `mail-unread-symbolic` for now; the app icon is under "Priority: the app icon"), and the MCP server
   with Interface.

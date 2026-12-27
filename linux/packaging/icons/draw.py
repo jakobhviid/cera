@@ -14,6 +14,7 @@ writes:
                                        and -violet for its violet seal (tablet-night, tablet-violet,
                                        tablet-night-violet, tablet-square, ...)
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
+    dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
 
 The Mac's app icon is Square Tablet (DESIGNS, MAC_DEFAULT), red, its day and night drawings the light and dark
 appearances; the Mac's assets are made from these drawings when the Mac app exists (ROADMAP.md, "Priority: the app
@@ -419,10 +420,15 @@ def path_of(shape):
     return " ".join(rings)
 
 
-def symbolic_icon():
+BADGES = ("unread", "sign-in", "offline")
+
+
+def symbolic_icon(badge=None):
     """Wide rather than square, the frame 1.5 wide and the seal low, hanging over the bottom edge: a squarer frame,
-    heavier, with the seal in its middle, was read as a camera."""
-    from shapely.geometry import LineString, Polygon, box
+    heavier, with the seal in its middle, was read as a camera. `badge` is the tray's state (DESIGN.md, "The tray and
+    the menu bar item"): a dot at the top right for unread mail that notifies; the family's exclamation mark in a disc
+    at the bottom right while an account must sign in again; the whole icon faded while Proton cannot be reached."""
+    from shapely.geometry import LineString, Point, Polygon, box
 
     core = box(2.85, 4.1, 13.15, 11.9)
     outer = core.buffer(2.35, quad_segs=12)  # 0.5..15.5 by 1.75..14.25, its line centred on 1.25..14.75 by 2.5..13.5
@@ -432,9 +438,20 @@ def symbolic_icon():
     clearing = Polygon(blob_points(*centre, radius + 0.9, n=40))
     flap = LineString([(1.55, 2.9), (8, 8.8), (14.45, 2.9)]).buffer(0.7, quad_segs=8).intersection(outer)
     shape = frame.union(flap).difference(clearing).union(wax).simplify(0.01)
+    fill = "fill:currentColor"
+    if badge == "unread":
+        spot = Point(13.0, 3.1)
+        shape = shape.difference(spot.buffer(3.5, quad_segs=12)).union(spot.buffer(2.6, quad_segs=12))
+    elif badge == "sign-in":
+        spot = Point(12.5, 12.5)
+        mark = box(11.9, 10.4, 13.1, 12.9).union(box(11.9, 13.6, 13.1, 14.8))
+        shape = shape.difference(spot.buffer(4.2, quad_segs=12)).union(spot.buffer(3.2, quad_segs=12)).difference(mark)
+    elif badge == "offline":
+        fill += ";fill-opacity:0.45"
+    shape = shape.simplify(0.01)
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
   <style type="text/css" id="current-color-scheme">.ColorScheme-Text {{ color:#2e3436; }}</style>
-  <path class="ColorScheme-Text" style="fill:currentColor" fill-rule="evenodd" d="{path_of(shape)}"/>
+  <path class="ColorScheme-Text" style="{fill}" fill-rule="evenodd" d="{path_of(shape)}"/>
 </svg>
 '''
 
@@ -506,7 +523,9 @@ def main():
     for design, night, wax in LOOKS:
         (out / file_name(design, night, wax)).write_text(DESIGNS[design][1](night, wax))
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
-    print(f"wrote {len(LOOKS)} looks and the symbolic icon into {out}")
+    for badge in BADGES:
+        (out / f"dev.hviid.Cera-{badge}-symbolic.svg").write_text(symbolic_icon(badge))
+    print(f"wrote {len(LOOKS)} looks and the symbolic icon, with its {len(BADGES)} tray states, into {out}")
 
 
 if __name__ == "__main__":

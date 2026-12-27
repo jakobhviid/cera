@@ -12,7 +12,23 @@ const ICONS: &[(&str, &str)] = &[
     ("cera-insert-link-symbolic", include_str!("../icons/cera-insert-link-symbolic.svg")),
     ("cera-format-clear-symbolic", include_str!("../icons/cera-format-clear-symbolic.svg")),
     ("cera-expiration-symbolic", include_str!("../icons/cera-expiration-symbolic.svg")),
+    // The tray's icon and its three states (`cera_core::tray::Badge`), under the app's icon name in every build: the
+    // desktop's top bar looks them up by name, in the theme or in `tray_folder`.
+    ("dev.hviid.Cera-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-symbolic.svg")),
+    ("dev.hviid.Cera-unread-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-unread-symbolic.svg")),
+    ("dev.hviid.Cera-sign-in-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-sign-in-symbolic.svg")),
+    ("dev.hviid.Cera-offline-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-offline-symbolic.svg")),
 ];
+
+/// The folder the tray's icons are in for the desktop's top bar (StatusNotifierItem's `IconThemePath`), for a desktop
+/// whose icon theme lacks them (a checkout, a tarball in a folder of its own). None in a Flatpak, whose exported icons
+/// the desktop's theme has, and whose cache folder the top bar cannot see.
+pub fn tray_folder() -> Option<String> {
+    if crate::clock::sandboxed() {
+        return None;
+    }
+    cera_linux::paths::paths().map(|paths| paths.cache.join("icons").to_string_lossy().into_owned())
+}
 
 /// Writes the icons where the theme finds them, each file only where it differs.
 pub fn install() {

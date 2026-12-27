@@ -514,6 +514,7 @@ impl ContactsWindow {
         menu.append_section(None, &style);
         let about = gio::Menu::new();
         about.append(Some("About Cera"), Some("win.about"));
+        about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
         gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build()
     }

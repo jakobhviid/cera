@@ -408,6 +408,7 @@ impl CalendarWindow {
         menu.append_section(None, &calendars);
         let about = gio::Menu::new();
         about.append(Some("About Cera"), Some("win.about"));
+        about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
         let menu_button =
             gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build();
@@ -1420,6 +1421,11 @@ impl CalendarWindow {
         if let Some(view) = &*self.inner().shown_view.borrow() {
             view.tick();
         }
+    }
+
+    /// Opens the Invitations list, if any wait (the tray's Invitations item).
+    pub fn show_invitations(&self) {
+        self.inner().sidebar.open_invitations();
     }
 
     /// The invitations waiting, as last read.
