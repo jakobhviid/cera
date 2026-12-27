@@ -19,6 +19,7 @@ mod mail_window;
 mod login;
 mod message_list;
 mod message_tools;
+mod message_mode;
 mod model;
 mod pickers;
 mod person_popover;

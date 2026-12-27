@@ -10,7 +10,9 @@ use cera_core::mail::MessageRow;
 use cera_core::views::feed::FeedRow;
 
 use super::{MailWindow, Opening};
-use crate::search_field::Target;
+use crate::model::label;
+use crate::search_field::{Target, Targets};
+use cera_core::finding::{Query, Scope};
 use crate::tasks;
 
 impl MailWindow {
@@ -90,5 +92,33 @@ impl MailWindow {
     pub(super) fn found_let_go(&self) {
         self.found.replace(None);
         self.finding_turn.set(self.finding_turn.get() + 1);
+    }
+
+    /// Where Go To's message mode, opened from another window, looks: every mailbox of every open account.
+    pub fn find_targets(&self) -> Targets {
+        let opened = self.opened.borrow();
+        let accounts = opened
+            .iter()
+            .enumerate()
+            .map(|(at, (kept, open))| Target {
+                opened: at,
+                account: Arc::clone(open),
+                place: None,
+                user_id: kept.user_id.clone(),
+                label: label(kept),
+                places: self.places_at(at),
+            })
+            .collect();
+        Targets { accounts, scope: Scope::All }
+    }
+
+    /// Lists every result of `query` in this window, as the search field's Return does, with the query in the field:
+    /// Go To's message mode, from Calendar and Contacts, ends here.
+    pub fn find(&self, query: Query) {
+        if let Some(content) = &*self.content.borrow() {
+            content.field.set_quietly(&query);
+        }
+        self.search(query);
+        self.present();
     }
 }

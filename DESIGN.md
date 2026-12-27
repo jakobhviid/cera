@@ -603,7 +603,9 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   bar: All Mailboxes or the place the results replaced. The place searched is the place in each account it is of (a
   merged Inbox searches every account's Inbox); the choice holds for the window's life, All Mailboxes at first.
 - **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K focuses Mail's field when Mail is in front, and opens Go To's
-  message mode from Calendar and Contacts, as Vox Nubis's does; ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
+  message mode from Calendar and Contacts, as Vox Nubis's does (built on GNOME, 2026-12-28: Go To's window holding the
+  search field, its suggestions as Mail's; Return lists every result in the Mail window, with the query in its field, and
+  Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
   attachments, dates); bodies only with the local encrypted index on (Settings, Privacy). Without it a line over the

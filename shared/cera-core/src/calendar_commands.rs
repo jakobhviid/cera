@@ -137,6 +137,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |_| plain("Search Events"),
     },
     Definition {
+        name: "search-messages",
+        aliases: &["search mail", "find mail", "messages", "email"],
+        linux: &["<Control><Shift>k"],
+        mac: Some("⇧⌘K"),
+        title: |_| plain("Search Mail"),
+    },
+    Definition {
         name: "undo",
         aliases: &["take back", "revert"],
         linux: &["<Control>z"],

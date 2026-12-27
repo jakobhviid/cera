@@ -670,6 +670,9 @@ impl ContactsWindow {
         windows.append(Some("Mail"), Some("app.mail"));
         windows.append(Some("Calendar"), Some("app.calendar"));
         menu.append_section(None, &windows);
+        let finding = gio::Menu::new();
+        finding.append(Some("Search Mail"), Some("win.search-messages"));
+        menu.append_section(None, &finding);
         let order = gio::Menu::new();
         for (title, name) in [("Sort by First Name", "first"), ("Sort by Surname", "surname")] {
             let item = gio::MenuItem::new(Some(title), None);
@@ -704,6 +707,7 @@ impl ContactsWindow {
         plain("new-message-to", |this| this.write_to(None));
         plain("show-mail-with", |this| this.show_mail(None));
         plain("copy-address", |this| this.copy_address(None));
+        plain("search-messages", |this| crate::message_mode::open(this.window()));
         plain("find-contacts", |this| {
             this.inner().search.grab_focus();
         });

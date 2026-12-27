@@ -145,6 +145,14 @@ pub const COMMANDS: &[Definition] = &[
         places: &[HeaderBar, Key],
     },
     Definition {
+        name: "search-messages",
+        aliases: &["search mail", "find mail", "messages", "email"],
+        linux: &["<Control><Shift>k"],
+        mac: Some("⇧⌘K"),
+        title: |_| plain("Search Mail"),
+        places: &[Menu, Key],
+    },
+    Definition {
         name: "sort-first-name",
         aliases: &["order", "by first name"],
         linux: &[],

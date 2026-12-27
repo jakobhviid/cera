@@ -442,6 +442,9 @@ impl CalendarWindow {
         windows.append(Some("Mail"), Some("app.mail"));
         windows.append(Some("Contacts"), Some("app.contacts"));
         menu.append_section(None, &windows);
+        let finding = gio::Menu::new();
+        finding.append(Some("Search Mail"), Some("win.search-messages"));
+        menu.append_section(None, &finding);
         let calendars = gio::Menu::new();
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
         menu.append_section(None, &calendars);
@@ -770,6 +773,7 @@ impl CalendarWindow {
         });
         plain("new-event", quick::open);
         plain("find-events", search::open);
+        plain("search-messages", |this| crate::message_mode::open(&this.inner().window));
         plain("undo", edit::undo);
         plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
         plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
