@@ -213,6 +213,13 @@ pub struct Preferences {
     /// leaves Cera running with no tray to show it. Kept here so it is said once, ever, on this computer.
     #[serde(default)]
     pub told_running: bool,
+    /// Cera opens when the person logs in, with no window (Preferences, General: Open at Login). The truth is the
+    /// autostart entry the platform keeps; this is what was asked, to put the entry right at each start.
+    #[serde(default)]
+    pub open_at_login: bool,
+    /// Open at Login has been offered, once, after the first sign-in (`cera_core::login`), whatever the answer was.
+    #[serde(default)]
+    pub told_login: bool,
 }
 
 const fn on() -> bool {
@@ -242,6 +249,8 @@ impl Default for Preferences {
             run_in_background: true,
             show_in_top_bar: true,
             told_running: false,
+            open_at_login: false,
+            told_login: false,
         }
     }
 }
@@ -273,6 +282,8 @@ impl Preferences {
             run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
             show_in_top_bar: field(&kept, "showInTopBar", defaults.show_in_top_bar),
             told_running: field(&kept, "toldRunning", defaults.told_running),
+            open_at_login: field(&kept, "openAtLogin", defaults.open_at_login),
+            told_login: field(&kept, "toldLogin", defaults.told_login),
         }
         .sane()
     }
@@ -327,6 +338,7 @@ mod tests {
         assert_eq!((defaults.days_per_week, defaults.day_starts, defaults.day_ends), (7, 8, 18));
         assert!(defaults.run_in_background && defaults.show_in_top_bar, "the tray on, closing the window keeps Cera running");
         assert!(!defaults.told_running, "the one notice not yet given");
+        assert!(!defaults.open_at_login && !defaults.told_login, "Cera opens at login only when asked, and has not yet asked");
     }
 
     #[test]
@@ -360,6 +372,8 @@ mod tests {
             run_in_background: false,
             show_in_top_bar: false,
             told_running: true,
+            open_at_login: true,
+            told_login: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

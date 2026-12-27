@@ -30,9 +30,9 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 70 | 0 |
+| Built | 71 | 0 |
 | Partly | 45 | 0 |
-| Designed | 89 | 178 |
+| Designed | 88 | 178 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
@@ -56,7 +56,7 @@ on, what Proton cannot give, what is left out on both), and 41 are the same on b
 | Launching Cera again raises the window last used | Built | Designed | on purpose: GApplication's one instance on GNOME; the Mac's reopen of the running app |
 | Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Designed | Designed | |
 | An account already in Cera said so when added again | Designed | Designed | |
-| Open at Login offered once after the first sign-in, saying why | Designed | Designed | on purpose: the Background portal on GNOME, `SMAppService` on the Mac |
+| Open at Login offered once after the first sign-in, saying why | Built | Designed | on purpose: an XDG autostart entry running `cera --background` on GNOME, the Background portal's autostart in a Flatpak (GNOME 50's portal refuses a program outside a sandbox; the Flatpak path is unchecked until there is one), `SMAppService` on the Mac. Built and seen on the lab VM: the offer, the switch in Preferences, General (found by Go To), the entry, a start with no window |
 | Account labels in merged views (the primary address until the person names the account), optional tint per account | Partly | Designed | not yet: the primary address built on GNOME (merged lists' rows, the sidebar's sections); naming and the tint later |
 | New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |

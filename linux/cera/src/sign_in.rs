@@ -108,7 +108,11 @@ fn begin(window: &MailWindow, model: &Rc<Model>, page: &adw::StatusPage, button:
                 Ok(signed_in) => {
                     let shown = window.clone();
                     let opened = Rc::clone(&model);
-                    model.signed_in(signed_in.user_id, move || shown.show(opened));
+                    model.signed_in(signed_in.user_id, move || {
+                        shown.show(opened);
+                        // Once, after the first sign-in: Open at Login, and why.
+                        crate::login::offer(&shown);
+                    });
                 }
                 Err(SignInError::AlreadySignedIn(_)) => {
                     window.toast("That account is in Cera already");

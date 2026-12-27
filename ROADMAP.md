@@ -49,12 +49,14 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    check live: joining a group on a paid plan (the lab accounts are free).
    **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
    menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
-   menu, the one "Cera is still running" notice, launching again raising the last window. Left, in this order: the
-   Background portal in the Flatpak (the leave to run with no window, asked at start and at each close, and the
-   status line in quick settings; GNOME 50's portal refuses both to a program outside a sandbox), Open at Login, the desktop file's actions (New Message, New Event, New
+   menu, the one "Cera is still running" notice, launching again raising the last window. Open at Login (the offer after the first
+   sign-in, the switch, `--background`) is built on GNOME too (2026-12-27). Left, in this order: the
+   Background portal in the Flatpak (the leave to run with no window, asked at start and at each close, the status
+   line in quick settings, and Open at Login through the portal, none of which GNOME 50's portal gives a program
+   outside a sandbox), the desktop file's actions (New Message, New Event, New
    Contact and the windows; they need `DBusActivatable` or a command line), the tray's events while no Calendar
    window is open (a background poll of the calendar, which is a request the person's own use would not make:
-   the maintainer decides), the tray's colour option and the colour icons, and to check: the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
+   the maintainer decides), the tray's colour option and the colour icons, and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
@@ -865,7 +867,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   dark style; Reply All as the default and Reply in a New Window (no draft left on closing it empty); Back to the List
   after Archive (then Ctrl+Z); Ask Before Opening Links Always; Forget…; Go To's "sender images" opening the row. Seen
   only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
-  (General with Open at Login, Notifications, Appearance with App Icon, AI Agents with the MCP server), an
+  (Notifications, Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.
 - **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,

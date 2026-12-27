@@ -1310,8 +1310,21 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
     General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again raises the window last used; where no
     tray shows the icon, the first close that leaves Cera running posts "Cera is still running" once, ever, with
-    Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions and Open at Login are not
-    built yet.
+    Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions are not built yet.
+  - **Open at Login** (built 2026-12-27): offered once, after the first sign-in, in a dialog that says why ("New mail
+    and reminders reach this computer only while Cera is open", the one thing a person needs to decide it) with Open at
+    Login and Not Now, either answer spending the offer for good; and a switch in Preferences, General, Background, the
+    one place to change it after (found by Go To). It starts Cera at login as `cera --background`: no window, only the
+    core, the top bar icon and the notifications (the Mail window is made and kept hidden, which is what opens the
+    core; the icon's Mail shows it). With Run in Background off nothing could keep Cera running with no window, so a
+    login start opens Mail as ever. Outside a sandbox it is an XDG autostart entry
+    (`~/.config/autostart/<app id>.desktop`, `NoDisplay`, running the release's launcher `bin/cera`, which checks the
+    system's libraries first), written at each start so a program that moved (an update, Homebrew's new folder) is
+    followed; in a Flatpak it is the Background portal's autostart, since the portal refuses a program outside a sandbox
+    and a Flatpak cannot write the host's folder. A refusal puts the switch back with a toast saying why. The Flatpak
+    path is built against the portal's documented request and answered by it on GNOME 50 only as a refusal of a host
+    program: unchecked in a Flatpak until one exists. **Flatpak impact:** no `--talk-name` (the portal is reachable from
+    the sandbox); the command it runs is `cera --background`.
   - **Seen in GNOME 50's top bar with the AppIndicator extension** (the lab VMs carry it; 2026-12-27): the icon in each
     of its states (the unread dot, the sign-in exclamation mark, the faded offline icon and the plain one; the last two
     only by a stand-in item with Cera's own icon files, since an account is not signed out for a check and unread mail
@@ -1439,7 +1452,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Meet Links Automatically (Proton's `AutoAddConferenceLink`, which Cera follows as Proton's other apps do: a new
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
-  Top Bar (Cera's own; the Tray rows) and waits for Open at Login (the Background portal), Notifications for posting, Appearance for
+  Top Bar (Cera's own; the Tray rows) and Open at Login, Notifications for posting, Appearance for
   App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default

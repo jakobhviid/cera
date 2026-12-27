@@ -61,8 +61,8 @@ impl Page {
     }
 
     /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), General (Run in
-    /// Background and the top bar's icon), Mail, Calendar and Privacy and Security. The others wait for what they
-    /// hold: General for Open at Login, Notifications for posting, Appearance for App Icon, AI Agents for the MCP
+    /// Background, Open at Login and the top bar's icon), Mail, Calendar and Privacy and Security. The others wait for
+    /// what they hold: Notifications for posting, Appearance for App Icon, AI Agents for the MCP
     /// server.
     pub fn shown_on_linux(self) -> bool {
         matches!(self, Page::Accounts | Page::General | Page::Mail | Page::Calendar | Page::Privacy)
@@ -109,6 +109,7 @@ setting_ids! {
     GetBetaVersions = "get-beta-versions",
     RunInBackground = "run-in-background",
     ShowInTopBar = "show-in-top-bar",
+    OpenAtLogin = "open-at-login",
     NewestFirst = "newest-first",
     AfterMove = "after-move",
     MarkRead = "mark-read",
@@ -197,6 +198,11 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "tray, status icon, indicator",
         platforms: LINUX,
         ..row(SettingId::ShowInTopBar, Page::General, TOP_BAR, "Show in Top Bar", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Cera opens when you log in, with no window, and keeps checking your mail and calendar",
+        keywords: "autostart, startup, login items",
+        ..row(SettingId::OpenAtLogin, Page::General, BACKGROUND, "Open at Login", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",
@@ -580,6 +586,9 @@ mod tests {
         }
         let rows = goto_rows(Platform::Linux);
         assert!(rows.iter().any(|row| row.id == "set:run-in-background") && rows.iter().any(|row| row.id == "set:show-in-top-bar"));
+        let login = SettingRow::of(SettingId::OpenAtLogin);
+        assert_eq!((login.title, login.page, login.group), ("Open at Login", Page::General, BACKGROUND));
+        assert!(rows.iter().any(|found| found.id == "set:open-at-login"), "Go To finds Open at Login");
         assert!(!goto_rows(Platform::Mac).iter().any(|row| row.id == "set:show-in-top-bar"), "the Mac's is the menu bar's, its own row");
     }
 

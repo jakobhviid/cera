@@ -14,6 +14,7 @@ mod gtk_test;
 mod icons;
 mod invitation_card;
 mod mail_window;
+mod login;
 mod message_list;
 mod model;
 mod pickers;

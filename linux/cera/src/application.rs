@@ -133,10 +133,28 @@ pub fn run() -> glib::ExitCode {
     for (name, help) in OPTIONS {
         app.add_main_option(name, glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, help, None);
     }
+    // What a login starts (Open at Login): no window, only the top bar icon and the notifications.
+    app.add_main_option("background", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Start with no window, for the top bar icon and notifications", None);
+    let held = Rc::new(Held::default());
     // A second `cera --calendar` hands over to the running Cera, which does what it asks (GApplication's own forwarding;
     // the activation token goes with it, so the window comes forward).
-    app.connect_command_line(|app, line| {
+    app.connect_command_line({
+        let held = Rc::clone(&held);
+        move |app, line| {
         let options = line.options_dict();
+        if options.contains("background") {
+            // At a login: the Mail window is made and kept hidden, which opens the core and starts the icon; with Run in
+            // Background off nothing would keep Cera running with no window, so it opens as ever. Cera already
+            // running has nothing to do.
+            if app.windows().is_empty() {
+                if crate::settings::get().run_in_background {
+                    present_mail_with(app, &held, false);
+                } else {
+                    app.activate();
+                }
+            }
+            return glib::ExitCode::SUCCESS;
+        }
         let mut asked = false;
         for (name, _) in OPTIONS {
             if options.contains(name) {
@@ -148,8 +166,8 @@ pub fn run() -> glib::ExitCode {
             app.activate();
         }
         glib::ExitCode::SUCCESS
+        }
     });
-    let held = Rc::new(Held::default());
     app.connect_startup(|app| {
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
         app.add_action_entries([quit]);
@@ -177,6 +195,8 @@ pub fn run() -> glib::ExitCode {
         style();
         icons_from_checkout();
         crate::icons::install();
+        // The autostart entry follows the Open at Login setting (the program may have moved).
+        crate::login::follow_setting();
         // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
         crate::clock::follow_clock_format(|| {});
     });
@@ -335,8 +355,16 @@ fn icons_from_checkout() {
 
 /// Shows the Mail window, opening it (and the core, the first time) if it is not open.
 fn present_mail(app: &adw::Application, held: &Rc<Held>) {
+    present_mail_with(app, held, true);
+}
+
+/// The Mail window, made and opened on the core; `visible` false keeps it hidden (a start at login with no window: the
+/// window is there for the core and the icon, and the icon's Mail shows it).
+fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
     if let Some(window) = held.mail.borrow().as_ref() {
-        window.present();
+        if visible {
+            window.present();
+        }
         return;
     }
     let window = MailWindow::new(app);
@@ -352,7 +380,9 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
-    window.present();
+    if visible {
+        window.present();
+    }
     let known = held.model.borrow().clone();
     match known {
         Some(model) => window.show(model),

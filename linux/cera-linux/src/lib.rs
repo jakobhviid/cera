@@ -1,5 +1,6 @@
 //! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring, the folders, the tray, and whether WebKit may use the GPU.
 
+pub mod autostart;
 pub mod keyring;
 pub mod paths;
 pub mod tray;

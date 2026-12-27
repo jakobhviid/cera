@@ -1182,7 +1182,12 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   The SDK fixes its interval when the session is made and runs one timer per account, so Cera carries a patch that
   lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
   up deleted items). The accounts' timers start together, so they wake together.
-- **Open at login** is offered, off by default: the Background portal on Linux, a login item on the Mac, as Vox Nubis.
+- **Open at login** is offered once after the first sign-in, off by default (`cera_core::login`, the words and the rule;
+  `cera_linux::autostart`, the platform's part): an XDG autostart entry running `cera --background` outside a sandbox,
+  the Background portal's autostart in a Flatpak (GNOME 50's portal refuses a program outside a sandbox: "Autostart not
+  supported (no AppId detected)", and `SetStatus`: "Only sandboxed applications can set background status", checked
+  2026-12-27), a login item on the Mac, as Vox Nubis. `--background` makes the Mail window and keeps it hidden, which
+  opens the core and the tray with no window showing.
 - **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
   lines, its icon's state and its status line are the core's, made from a `Summary`, so the Mac's menu bar item has
   the same words; the summary is read from what the core already holds: the Inbox's unread count in the SDK's store

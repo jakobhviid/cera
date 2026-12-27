@@ -32,6 +32,7 @@ pub mod identity;
 pub mod invitations;
 pub mod keyring;
 pub mod links;
+pub mod login;
 #[cfg(test)]
 mod lookalike_corpus;
 pub mod mail;

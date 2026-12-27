@@ -722,6 +722,7 @@ dependencies = [
  "futures-util",
  "jiff",
  "oo7",
+ "tempfile",
  "tokio",
  "zbus",
 ]
