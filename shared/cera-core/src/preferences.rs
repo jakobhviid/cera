@@ -399,6 +399,7 @@ mod tests {
                 ask_links: AskLinks::Always,
                 calendars_on_every_device: true,
                 show_declined: true,
+                ..Preferences::default()
             }
         );
     }
@@ -417,6 +418,7 @@ mod tests {
             ask_links: AskLinks::Always,
             calendars_on_every_device: true,
             show_declined: true,
+            ..Preferences::default()
         };
         kept.save(&path).expect("save settings");
         assert_eq!(Preferences::load(&path), kept);
