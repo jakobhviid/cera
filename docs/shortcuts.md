@@ -136,7 +136,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Send | Ctrl+Return | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified |
+| Send | Ctrl+Return (taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27) |
+| Undo Send, a scheduled message out of Scheduled | Ctrl+Z (the Mail window's, while the toast shows) | ⌘Z | Mail's Unsend; both HIGs' Undo | GNOME verified (VM, 2026-12-27) |
 | Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | verified |
 | Show Cc | Ctrl+Alt+C | none: Cc always shown, as Mail | Mail has no Cc key; ⌥⌘C is the HIG's Copy Style | GNOME verified (VM, 2026-12-26) |
 | Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |

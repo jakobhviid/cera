@@ -47,6 +47,8 @@ pub enum Undo {
     TakeBack { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey> },
     /// Marks, taken back by the opposite mark.
     Marks { groups: Vec<Group>, act: Act },
+    /// A message on its way (`crate::sending`), while its toast offers Undo.
+    Send(u64),
 }
 
 /// The selected rows of one account and one kind (conversations or messages), and the place they are listed in.
@@ -498,6 +500,7 @@ pub fn undo(window: &MailWindow) {
             );
         }
         Undo::Marks { groups, act } => mark(window, groups, act, None),
+        Undo::Send(key) => crate::sending::undo(key),
     }
 }
 

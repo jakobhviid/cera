@@ -423,8 +423,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   token back as text), Copy Address, Remove. Show Contact waits for the Contacts window, and the person popover with
   it. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
   "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
-  first" until one is there. Not learned yet: picks in the list are not remembered, since what is learned must go
-  with Forget in Privacy (for the maintainer).
+  first" until one is there, and Send and Schedule Send are offered only then. Not learned yet: picks in the list
+  are not remembered, since what is learned must go with Forget in Privacy (for the maintainer).
 - **Send** with a menu: **Schedule Send** (Tomorrow at 08:00, Monday at 08:00, Custom…). **Attach.** A **format
   bar** hidden behind "Aa" (Apple Mail's; the keys work without it): Bold, Italic, Underline, Strikethrough; the
   lists, Indent and Outdent; the quote level; Link…; Remove Formatting.
@@ -443,6 +443,30 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
+- **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
+  window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
+  "Sending…" with Undo for as long as Proton holds the message (its undo-send delay, which Proton's answer to the send
+  gives), and Ctrl+Z does the same while the toast shows; then "Sent". Undo before the message has left (offline, or
+  still queued) cancels it in the queue, with nothing asked of Proton; while Proton holds it, Proton gives it back;
+  after the delay, "Too late to undo: the message was delivered". Undo opens the message in a composer window as it
+  was. Offline the toast says "Offline: the message is sent when Cera is back online", and the message goes, then
+  says "Sent", once Cera is. Refused, the toast says "Not Sent:" and Proton's reason in words, with Open Draft, and
+  Retry only where sending it again as it is may help (not for an address that does not exist, a message too large,
+  a time that passed: those need the draft changed first). With no Mail window open, a notification stands for each
+  toast ("Sending “…”" with Undo; "Message not sent" with the reason, Open Draft and Retry), and Cera stays running
+  until the outcome is known; a message sent says nothing then, as the person asked for it. Outbox (queued and
+  failed sends as rows) is not built.
+- **Schedule Send, built on GNOME (2026-12-27):** Send's arrow lists Proton's times with the day they mean
+  ("Tomorrow, 28 December at 08:00", "Monday, 4 January at 08:00", in the desktop's clock format), Monday left out on
+  a Sunday, when it is tomorrow's, as Proton's web app does; **Custom…** only where Proton allows a time of one's own,
+  a paid plan (the SDK's `is_custom_datetime_available`, the web app's upsell): a dialog with a calendar and the time
+  of day in the desktop's clock format, the time it means said below it before Schedule ("Sends Monday 28 December at
+  08:00"), Schedule offered only for a time at least two minutes ahead. A free plan schedules at Proton's times
+  (checked with the lab accounts, 2026-12-27). The toast says "Scheduled for Monday 28 December at 08:00" with Undo
+  (and Ctrl+Z), which takes it out of Scheduled into the composer. A scheduled message in Scheduled shows its notice
+  "Scheduled to send on 28 December at 08:00" with **Edit…**, which asks first ("Edit Scheduled Message?": it moves to
+  Drafts and is not sent until sent or scheduled again, Proton's web app's "Edit and reschedule"), then opens it in
+  the composer. Cancelling needs Proton at once, so offline it says so and nothing changes.
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close
   button. Everything about sending is in one bottom bar, so the inline reply, which has no header bar, has the same
   layout: at the start "Aa", Attach, Password, Expiration and the "…" menu; at the end the draft's state and Send, an
@@ -468,19 +492,17 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Send, Attach,
-  Password and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button
-  shows its tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a
-  draft can carry an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not
-  left empty.
+  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built so far:** Attach, Password
+  and Expiration are shown, insensitive, with a tooltip saying they are not built yet (a disabled button shows its
+  tooltip from the box around it, as GTK shows none for it); the row above the body is hidden until a draft can carry
+  an extra. Insensitive rather than hidden, so the window has its finished shape and the footer is not left empty.
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another
   account's address in From moves the draft there: a new draft with what is written, the old one thrown away.
   "Nothing written" is nothing, or only what the message began with (the signature, Proton's "Sent from Proton
   Mail"); such a message is never saved and goes on closing. A row of Drafts shows the draft with Open Draft in the
-  reading pane; Open Draft, Return or a double click opens it in the composer. Send shows, dimmed, until sending is
-  built. In the body: Shift+Return breaks a line within a paragraph; Tab and Shift+Tab (and Indent and Outdent) nest
+  reading pane; Open Draft, Return or a double click opens it in the composer. In the body: Shift+Return breaks a line within a paragraph; Tab and Shift+Tab (and Indent and Outdent) nest
   a list item and take it out; Ctrl+Shift+7 and Ctrl+Shift+8 make a numbered and a bulleted list, and Ctrl+Shift+Y
   removes formatting (`docs/shortcuts.md`); Return on an empty item ends the list; BackSpace at the start of an item
   or a quoted line takes it out a step; a link takes `http`, `https` or `mailto` (an address with "@" becomes
@@ -682,7 +704,7 @@ buttons. A click opens the right window at the message, event or account.
 | Reminder | Event; "In 10 minutes · Room 4" | Join (with a link), Snooze (5 minutes) |
 | Invitation | "Anna invited you to Design review"; the time | Accept, Maybe, Decline |
 | An answer to one's event | "Anna accepted Design review" | none; quiet |
-| Not sent, scheduled sent, undo-send with no window | "Message not sent"; the reason | Open Draft, Retry |
+| Not sent, scheduled sent, undo-send with no window | "Message not sent"; the reason. While sending: "Sending “Subject”" | Open Draft, Retry (where sending again may help); Undo while sending |
 | Sign in again | "Jane Doe must sign in again", once | Sign In… |
 
 - New mail: Inbox only by default, per account; chosen folders as an option.

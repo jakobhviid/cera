@@ -17,12 +17,39 @@ struct Held {
     mail: RefCell<Option<MailWindow>>,
 }
 
+thread_local! {
+    /// The Mail window while it is open, for what outlives a window: a message on its way (`crate::sending`).
+    static MAIL: RefCell<Option<MailWindow>> = const { RefCell::new(None) };
+}
+
+/// The Mail window, while one is open.
+pub fn mail() -> Option<MailWindow> {
+    MAIL.with(|mail| mail.borrow().clone())
+}
+
 pub fn run() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(cera_linux::APP_ID).build();
     let held = Rc::new(Held::default());
     app.connect_startup(|app| {
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
         app.add_action_entries([quit]);
+        // A message's notification's buttons (`crate::sending`), which work with no window open.
+        let undo_send = gio::SimpleAction::new("undo-send", Some(glib::VariantTy::UINT64));
+        undo_send.connect_activate(|_, key| {
+            if let Some(key) = key.and_then(|key| key.get::<u64>()) {
+                crate::sending::undo(key);
+            }
+        });
+        app.add_action(&undo_send);
+        for (name, run) in [("open-draft", crate::sending::open_draft as fn(&str)), ("retry-send", crate::sending::retry_send)] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            action.connect_activate(move |_, target| {
+                if let Some(target) = target.and_then(|target| target.get::<String>()) {
+                    run(&target);
+                }
+            });
+            app.add_action(&action);
+        }
         app.set_accels_for_action("app.quit", &["<Control>q"]);
         app.set_accels_for_action("window.close", &["<Control>w"]);
         style();
@@ -63,11 +90,13 @@ fn present_mail(app: &adw::Application, held: &Rc<Held>) {
     }
     let window = MailWindow::new(app);
     held.mail.replace(Some(window.clone()));
+    MAIL.with(|mail| mail.replace(Some(window.clone())));
     let closing = Rc::downgrade(held);
     window.window().connect_close_request(move |_| {
         if let Some(held) = closing.upgrade() {
             held.mail.replace(None);
         }
+        MAIL.with(|mail| mail.replace(None));
         glib::Propagation::Proceed
     });
     window.present();

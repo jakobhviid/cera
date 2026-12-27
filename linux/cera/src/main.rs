@@ -13,6 +13,7 @@ mod message_list;
 mod model;
 mod pickers;
 mod pictures;
+mod sending;
 mod sidebar;
 mod sign_in;
 mod tasks;

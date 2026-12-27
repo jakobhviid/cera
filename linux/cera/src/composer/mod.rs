@@ -6,9 +6,9 @@
 //!
 //! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
 //! so the view goes into another container (the inline reply) as it is. Recipients are tokens with Proton's
-//! encryption state (`recipients.rs`), each put on the draft as it is made, so the SDK checks it at once; Send,
-//! Attach, Password and Expiration are shown but not yet built: Send through the action queue with Undo Send comes
-//! next (ROADMAP.md).
+//! encryption state (`recipients.rs`), each put on the draft as it is made, so the SDK checks it at once. Send (or a
+//! time of Schedule Send's) closes the window at once and hands the message to `crate::sending`, which tells how it
+//! goes; Attach, Password and Expiration are shown but not yet built (ROADMAP.md).
 
 mod body;
 mod recipients;
@@ -27,7 +27,9 @@ use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, OpenDraft, SenderAddress};
+use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
+use cera_core::sending::{SCHEDULE_AHEAD, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
 use self::body::{Body, Formats, Mark};
@@ -114,6 +116,9 @@ pub struct Composer {
     status_icon: gtk::Image,
     /// The box around Send, which carries its tooltip.
     send_box: gtk::Box,
+    send_button: adw::SplitButton,
+    /// The times Schedule Send offers for the draft's account, once read.
+    schedule_times: Cell<Option<ScheduleTimes>>,
     /// The draft's work in order (`Job`), one at a time.
     jobs: async_channel::Sender<Job>,
     format_toggle: gtk::ToggleButton,
@@ -195,7 +200,7 @@ impl Composer {
     }
 
     /// A draft closed moments ago, open again as it was (the "Draft saved" toast's Open).
-    fn reopen(mail: &MailWindow, account: usize, open: Arc<OpenAccount>, draft: Arc<OpenDraft>, began_here: bool, id: Option<u64>) {
+    pub fn reopen(mail: &MailWindow, account: usize, open: Arc<OpenAccount>, draft: Arc<OpenDraft>, began_here: bool, id: Option<u64>) {
         let Some(this) = Self::build(mail) else { return };
         this.draft_id.set(id);
         this.take(Held { account, open, draft, began_here }, false);
@@ -290,7 +295,7 @@ impl Composer {
         fields_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         fields_box.set_sensitive(false);
 
-        let (footer, format_toggle, status, status_icon, extras, send_box) = footer();
+        let (footer, format_toggle, status, status_icon, extras, send_box, send_button) = footer();
         let (jobs, work) = async_channel::unbounded::<Job>();
         // Ends once the window and its last save are gone.
         tasks::runtime().spawn(async move {
@@ -346,6 +351,8 @@ impl Composer {
             status,
             status_icon,
             send_box,
+            send_button,
+            schedule_times: Cell::new(None),
             jobs,
             format_toggle,
             extras,
@@ -462,6 +469,7 @@ impl Composer {
     fn take(self: &Rc<Self>, held: Held, new: bool) {
         let draft = Arc::clone(&held.draft);
         let accounts: Vec<Arc<OpenAccount>> = self.accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
+        let account = Arc::clone(&held.open);
         self.held.replace(Some(held));
         let weak = Rc::downgrade(self);
         tasks::run(
@@ -488,12 +496,14 @@ impl Composer {
                         }
                     }
                 }
-                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions))
+                let times = account.schedule_times().await.ok();
+                Ok::<_, String>((fields, sender, plain, senders, pictures, tokens, suggestions, times))
             },
             move |read| {
                 let Some(this) = weak.upgrade() else { return };
                 match read {
-                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions)) => {
+                    Ok((fields, sender, plain, senders, pictures, tokens, suggestions, times)) => {
+                        this.show_schedule(times);
                         let mut textures = this.pictures.borrow_mut();
                         for (cid, data) in pictures {
                             if let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(data)) {
@@ -534,10 +544,10 @@ impl Composer {
             self.initial.replace(Some(self.fields()));
         }
         self.show_extras(&Extras::default());
-        self.show_send();
         self.fields_box.set_sensitive(true);
         self.set_state(if new { "" } else { "Saved" }, false);
         self.loading.set(false);
+        self.show_send();
         self.show_title();
         // A new message to someone (a person's New Message in Go To) starts at its subject.
         if new && !fields.to.is_empty() && fields.subject.is_empty() {
@@ -869,15 +879,182 @@ impl Composer {
         });
     }
 
-    /// Send's tooltip says why it is not offered: no recipient mail can go to, or sending not built yet.
+    /// Send, and Schedule Send's choices, once there is a recipient mail can go to; until then its tooltip says so.
     fn show_send(&self) {
-        let any = self.recipient_fields().iter().any(|field| field.can_send());
-        let tip = if any {
-            "Send (Ctrl+Return): sending is not built yet"
-        } else {
-            "Send (Ctrl+Return): add a recipient mail can go to first"
-        };
+        let any = !self.loading.get() && self.recipient_fields().iter().any(|field| field.can_send());
+        for name in ["send", "schedule"] {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(any);
+            }
+        }
+        let tip = if any { "Send (Ctrl+Return)" } else { "Send (Ctrl+Return): add a recipient mail can go to first" };
         self.send_box.set_tooltip_text(Some(tip));
+        self.send_button.set_tooltip_text(Some(tip));
+    }
+
+    /// Schedule Send's choices on Send's arrow, each saying the day and time it means (DESIGN.md, "The composer"):
+    /// tomorrow and Monday at 08:00, as Proton gives them; Custom… on a plan that allows a time of one's own.
+    fn show_schedule(&self, times: Option<ScheduleTimes>) {
+        self.schedule_times.set(times);
+        let menu = gio::Menu::new();
+        if let Some(times) = times {
+            let mut each = vec![("tomorrow", format!("Tomorrow, {}", date_and_clock(times.tomorrow)))];
+            if let Some(monday) = times.monday {
+                each.push(("monday", format!("Monday, {}", date_and_clock(monday))));
+            }
+            if times.custom {
+                each.push(("custom", "Custom…".to_owned()));
+            }
+            for (when, words) in each {
+                let item = gio::MenuItem::new(Some(&words), None);
+                item.set_action_and_target_value(Some("composer.schedule"), Some(&when.to_variant()));
+                menu.append_item(&item);
+            }
+        }
+        self.send_button.set_menu_model(Some(&menu));
+    }
+
+    /// Send: the window closes at once, and the message goes through the queue, `crate::sending` telling how it goes;
+    /// at `at` (seconds since the Unix epoch) for Schedule Send.
+    fn send(self: &Rc<Self>, at: Option<u64>) {
+        if self.loading.get() || self.closing.get() {
+            return;
+        }
+        // An address typed and not yet a token is one now, so it goes too.
+        for field in self.recipient_fields() {
+            field.finish();
+        }
+        if !self.recipient_fields().iter().any(|field| field.can_send()) {
+            return;
+        }
+        let Some((account, open, draft)) =
+            self.held.borrow().as_ref().map(|held| (held.account, Arc::clone(&held.open), Arc::clone(&held.draft)))
+        else {
+            return;
+        };
+        let fields = self.fields();
+        self.closing.set(true);
+        if let Some(timer) = self.timer.borrow_mut().take() {
+            timer.remove();
+        }
+        let (queued, take_queued) = tokio::sync::oneshot::channel();
+        let (sending, written) = (Arc::clone(&draft), fields.clone());
+        // After the draft's work before it, its recipients as they stand now.
+        self.job(self.recipients_job(&draft, async move {
+            let started = match at {
+                None => sending.send_now(&written).await,
+                Some(at) => sending.schedule(&written, at).await,
+            };
+            let _ = queued.send(started);
+        }));
+        let outgoing = crate::sending::Outgoing {
+            user_id: self.accounts[account].0.user_id.clone(),
+            open,
+            draft,
+            subject: fields.subject.clone(),
+        };
+        crate::sending::start(outgoing, at, async move {
+            take_queued.await.unwrap_or_else(|_| Err(MailError::Sdk("the composer closed before the message was queued".into())))
+        });
+        self.held.replace(None);
+        self.window.close();
+    }
+
+    /// Schedule Send's choice `when`: tomorrow, Monday, or a time of one's own from a dialog.
+    fn schedule(self: &Rc<Self>, when: &str) {
+        let Some(times) = self.schedule_times.get() else { return };
+        match when {
+            "tomorrow" => self.send(Some(times.tomorrow)),
+            "monday" => {
+                if let Some(monday) = times.monday {
+                    self.send(Some(monday));
+                }
+            }
+            "custom" if times.custom => self.custom_schedule(times.tomorrow),
+            _ => {}
+        }
+    }
+
+    /// Custom…: a day and a time of day, in the desktop's clock format, the time it means said below before it is
+    /// chosen (Go To's rule 8); Schedule only for a time far enough ahead.
+    fn custom_schedule(self: &Rc<Self>, suggested: u64) {
+        let Ok(start) = glib::DateTime::from_unix_local(suggested as i64) else { return };
+        let calendar = gtk::Calendar::new();
+        calendar.select_day(&start);
+        let twelve = crate::clock::twelve_hour();
+        let hour = gtk::SpinButton::with_range(if twelve { 1.0 } else { 0.0 }, if twelve { 12.0 } else { 23.0 }, 1.0);
+        hour.set_value(f64::from(if twelve { (start.hour() + 11) % 12 + 1 } else { start.hour() }));
+        hour.update_property(&[gtk::accessible::Property::Label("Hour")]);
+        let minute = gtk::SpinButton::with_range(0.0, 59.0, 5.0);
+        minute.set_value(f64::from(start.minute()));
+        minute.update_property(&[gtk::accessible::Property::Label("Minute")]);
+        // Two digits, as a clock shows minutes.
+        minute.connect_output(|spin| {
+            spin.set_text(&format!("{:02}", spin.value() as i32));
+            glib::Propagation::Stop
+        });
+        let half = gtk::DropDown::from_strings(&["AM", "PM"]);
+        half.set_selected(u32::from(start.hour() >= 12));
+        half.set_visible(twelve);
+        let clock = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+        clock.append(&hour);
+        clock.append(&gtk::Label::new(Some(":")));
+        clock.append(&minute);
+        clock.append(&half);
+        let said = gtk::Label::builder().wrap(true).build();
+        said.add_css_class("dimmed");
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        content.append(&calendar);
+        content.append(&clock);
+        content.append(&said);
+        let dialog = adw::AlertDialog::builder().heading("Schedule Send").build();
+        dialog.set_extra_child(Some(&content));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("schedule", "Schedule");
+        dialog.set_response_appearance("schedule", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("schedule"));
+        dialog.set_close_response("cancel");
+        let chosen: Rc<Cell<Option<u64>>> = Rc::default();
+        let read = {
+            let (calendar, hour, minute, half, said, dialog, chosen) =
+                (calendar.clone(), hour.clone(), minute.clone(), half.clone(), said.clone(), dialog.clone(), Rc::clone(&chosen));
+            move || {
+                let day = calendar.date();
+                let mut hours = hour.value() as i32;
+                if twelve {
+                    hours = hours % 12 + if half.selected() == 1 { 12 } else { 0 };
+                }
+                let at = glib::DateTime::from_local(day.year(), day.month(), day.day_of_month(), hours, minute.value() as i32, 0.0)
+                    .ok()
+                    .map(|time| time.to_unix().max(0) as u64);
+                let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
+                let fine = at.filter(|&at| at >= now + SCHEDULE_AHEAD);
+                said.set_label(&match (at, fine) {
+                    (_, Some(at)) => format!("Sends {}", schedule_words(at)),
+                    (Some(_), None) => "Choose a time at least two minutes from now".to_owned(),
+                    (None, None) => "That time does not exist here".to_owned(),
+                });
+                chosen.set(fine);
+                dialog.set_response_enabled("schedule", fine.is_some());
+            }
+        };
+        read();
+        for spin in [&hour, &minute] {
+            let read = read.clone();
+            spin.connect_value_changed(move |_| read());
+        }
+        let again = read.clone();
+        calendar.connect_day_selected(move |_| again());
+        half.connect_selected_notify(move |_| read());
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if response == "schedule"
+                && let (Some(this), Some(at)) = (weak.upgrade(), chosen.get())
+            {
+                this.send(Some(at));
+            }
+        });
+        dialog.present(Some(&self.window));
     }
 
     // --- Commands.
@@ -915,16 +1092,23 @@ impl Composer {
             this.body.indent_items(false);
         });
         // Shown where they go, and built with sending and Proton's extras (ROADMAP.md).
-        for name in ["send", "attach", "password", "remove-extras"] {
+        plain("send", |this| this.send(None));
+        let schedule = gio::SimpleAction::new("schedule", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        schedule.connect_activate(move |_, when| {
+            if let (Some(this), Some(when)) = (weak.upgrade(), when.and_then(|when| when.get::<String>())) {
+                this.schedule(&when);
+            }
+        });
+        self.actions.add_action(&schedule);
+        for name in ["attach", "password", "remove-extras"] {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
             self.actions.add_action(&action);
         }
-        for name in ["schedule", "expire"] {
-            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
-            action.set_enabled(false);
-            self.actions.add_action(&action);
-        }
+        let expire = gio::SimpleAction::new("expire", Some(glib::VariantTy::STRING));
+        expire.set_enabled(false);
+        self.actions.add_action(&expire);
         for (name, mark) in [("bold", Mark::Bold), ("italic", Mark::Italic), ("underline", Mark::Underline), ("strikethrough", Mark::Strike)] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let body = self.body.clone();
@@ -959,7 +1143,6 @@ impl Composer {
         let window = gtk::ShortcutController::new();
         window.set_scope(gtk::ShortcutScope::Local);
         for (keys, action) in [
-            ("<Control>Return", "composer.send"),
             ("<Control>s", "composer.save"),
             ("<Control><Alt>c", "composer.show-cc"),
             ("<Control><Alt>b", "composer.show-bcc"),
@@ -968,10 +1151,12 @@ impl Composer {
             window.add_shortcut(shortcut(keys, action));
         }
         self.window.add_controller(window);
-        // Before the text: GTK's text views and fields take Ctrl+Shift+Delete for deleting to the line's end.
+        // Before the text: GTK's text views and fields take Ctrl+Shift+Delete for deleting to the line's end, and the
+        // text view Ctrl+Return for a new line.
         let first = gtk::ShortcutController::new();
         first.set_propagation_phase(gtk::PropagationPhase::Capture);
         first.add_shortcut(shortcut("<Control><Shift>Delete", "composer.delete-draft"));
+        first.add_shortcut(shortcut("<Control>Return|<Control>KP_Enter", "composer.send"));
         self.window.add_controller(first);
         let body = gtk::ShortcutController::new();
         body.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1312,7 +1497,7 @@ fn expiration_menu() -> gio::Menu {
 
 /// The footer: at the start "Aa", Attach, Password, Expiration and the menu; at the end the draft's state and Send,
 /// with Schedule Send's choices on its arrow.
-fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView, gtk::Box) {
+fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView, gtk::Box, adw::SplitButton) {
     let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
     format_toggle.add_css_class("flat");
     let attach = gtk::Button::builder()
@@ -1354,19 +1539,12 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     let state = gtk::Box::builder().spacing(6).hexpand(true).halign(gtk::Align::End).build();
     state.append(&status_icon);
     state.append(&status);
-    let schedule = gio::Menu::new();
-    for (words, when) in [("Tomorrow at 08:00", "tomorrow"), ("Monday at 08:00", "monday"), ("Custom…", "custom")] {
-        let item = gio::MenuItem::new(Some(words), None);
-        item.set_action_and_target_value(Some("composer.schedule"), Some(&when.to_variant()));
-        schedule.append_item(&item);
-    }
+    // Schedule Send's choices come once the account's times are read (`Composer::show_schedule`).
     let send = adw::SplitButton::builder()
         .label("Send")
         .action_name("composer.send")
-        .menu_model(&schedule)
+        .menu_model(&gio::Menu::new())
         .dropdown_tooltip("Schedule Send")
-        // Its arrow too, until sending is built.
-        .sensitive(false)
         .build();
     send.add_css_class("suggested-action");
     let end = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -1387,7 +1565,21 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
         row.append(&button);
     }
     let extras = ExtrasView { password, password_label, expiration, expiration_label, menu, row, text };
-    (footer, format_toggle, status, status_icon, extras, send_box)
+    (footer, format_toggle, status, status_icon, extras, send_box, send)
+}
+
+/// A day and time as Schedule Send's choices say it: "28 December at 08:00", in the desktop's clock format.
+fn date_and_clock(at: u64) -> String {
+    let Ok(time) = glib::DateTime::from_unix_local(at as i64) else { return String::new() };
+    let date = time.format("%-e %B").map(|date| date.to_string()).unwrap_or_default();
+    format!("{date} at {}", crate::clock::clock_of(&time))
+}
+
+/// When a scheduled message goes, as its toast says it: "Monday 28 December at 08:00".
+pub fn schedule_words(at: u64) -> String {
+    let Ok(time) = glib::DateTime::from_unix_local(at as i64) else { return String::new() };
+    let day = time.format("%A").map(|day| day.to_string()).unwrap_or_default();
+    format!("{day} {}", date_and_clock(at))
 }
 
 /// What the recipient fields complete from: every open account's contacts and groups (the SDK's suggestions, from

@@ -303,7 +303,11 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
                     let (window, account, area, view) = (window.clone(), Arc::clone(&account), area.clone(), view.clone());
                     move |showing: Showing| load(&window, &account, id, &area, view.clone(), showing)
                 };
-                fill(&area, &view, opened, showing, reload);
+                let edit = {
+                    let (window, account) = (window.clone(), Arc::clone(&account));
+                    move || edit_scheduled(&window, &account, id)
+                };
+                fill(&area, &view, opened, showing, reload, edit);
             }
             Err(error) => {
                 let label = gtk::Label::builder()
@@ -320,13 +324,28 @@ fn load(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Bo
     });
 }
 
-fn fill(area: &gtk::Box, view: &BodyView, opened: Opened, showing: Showing, reload: impl Fn(Showing) + Clone + 'static) {
+fn fill(
+    area: &gtk::Box,
+    view: &BodyView,
+    opened: Opened,
+    showing: Showing,
+    reload: impl Fn(Showing) + Clone + 'static,
+    edit: impl Fn() + Clone + 'static,
+) {
     for notice in shown_notices(&opened.notices) {
         let (text, button) = words(notice);
         let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();
         let label = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).wrap(true).build();
         label.add_css_class("dimmed");
         row.append(&label);
+        // A scheduled message of one's own: Edit takes it out of Scheduled into the composer (DESIGN.md, "The composer").
+        if matches!(notice, Notice::ScheduledSend(_)) {
+            let button = gtk::Button::with_label("Edit…");
+            button.add_css_class("flat");
+            let edit = edit.clone();
+            button.connect_clicked(move |_| edit());
+            row.append(&button);
+        }
         if let Some((name, next)) = button.map(|(name, change)| (name, change(showing))) {
             let button = gtk::Button::with_label(name);
             button.add_css_class("flat");
@@ -359,6 +378,43 @@ fn fill(area: &gtk::Box, view: &BodyView, opened: Opened, showing: Showing, relo
     }
     // The card's foot.
     area.append(&gtk::Box::builder().height_request(12).build());
+}
+
+/// Edit… on a scheduled message: asks first, as the message leaves Scheduled for Drafts and is not sent until it is
+/// sent or scheduled again; then cancels the scheduled send at Proton (never queued, so only online) and opens the
+/// draft in the composer.
+fn edit_scheduled(window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
+    let dialog = adw::AlertDialog::builder()
+        .heading("Edit Scheduled Message?")
+        .body("It moves to Drafts so it can be changed, and is not sent until it is sent or scheduled again.")
+        .build();
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("edit", "Edit");
+    dialog.set_response_appearance("edit", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("edit"));
+    dialog.set_close_response("cancel");
+    let parent = window.window().clone();
+    let (window, account) = (window.clone(), Arc::clone(account));
+    dialog.connect_response(None, move |_, response| {
+        if response != "edit" {
+            return;
+        }
+        let (window, cancelling) = (window.clone(), Arc::clone(&account));
+        let index = window.account_index(&account);
+        tasks::run(async move { cancelling.cancel_scheduled(id).await }, move |cancelled| match cancelled {
+            Ok(_) => {
+                if let Some(index) = index {
+                    crate::composer::Composer::open_draft(&window, index, id);
+                }
+            }
+            Err(cera_core::mail::MailError::TooLateToUndo) => window.toast("Too late to edit: the message was sent"),
+            Err(cera_core::mail::MailError::Proton(cera_core::problem::Problem::Offline)) => {
+                window.toast("Offline: a scheduled message can be changed only online")
+            }
+            Err(error) => window.toast(&format!("Could not edit: {}", crate::sending::words(&error))),
+        });
+    });
+    dialog.present(Some(&parent));
 }
 
 /// At most three notices, in DESIGN.md's order: Proton's verdict first, then what expires, then hidden content.

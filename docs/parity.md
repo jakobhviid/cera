@@ -110,7 +110,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Senders by name, the address on hover | Built | Not built | not yet (M3) |
 | Each account's folders (nested) and labels, with live counts | Built | Not built | not yet (M3) |
 | A message read | Designed | Designed | |
-| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar (flat, wrapping, its choice remembered), drafts saved as one types with a failure shown as one, Delete Draft, a draft opened from Drafts; the layout from the review (`docs/design/review-composer.md`): title and close above, everything about sending in one bottom bar with Send at its end; recipients as tokens with Proton's encryption state; Send and Undo Send, the inline reply, attachments and Proton's extras not yet (Send, Attach, Password and Expiration shown, insensitive; Send's tooltip says when no recipient can be sent to). The Mac's layout differs on purpose (Mail's toolbar) |
+| The composer | Partly | Designed | not yet (M2, M3): on GNOME a new message or a draft in its own window, From over every account, the format bar (flat, wrapping, its choice remembered), drafts saved as one types with a failure shown as one, Delete Draft, a draft opened from Drafts; the layout from the review (`docs/design/review-composer.md`): title and close above, everything about sending in one bottom bar with Send at its end; recipients as tokens with Proton's encryption state; Send through the action queue with Undo Send and Schedule Send; the inline reply, attachments and Proton's extras not yet (Attach, Password and Expiration shown, insensitive; Send's tooltip says when no recipient can be sent to). The Mac's layout differs on purpose (Mail's toolbar) |
 | Merged places with a disclosure to each account, shown on hover and focus and while open | Built | Not built | not yet (M3) |
 | Account sections: a heading with the account's avatar that closes and opens, a closed one counting its folders' unread | Built | Not built | not yet (M3); remembered across runs later, on both |
 | About, with the non-affiliation notice | Built | Not built | not yet (M3) |
@@ -158,7 +158,7 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | From: every address and alias, grouped by account | Designed | Designed | |
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |
 | Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address and Remove; Show Contact and the person popover with the Contacts window |
-| Schedule Send: Tomorrow at 08:00, Monday at 08:00, Custom… | Designed | Designed | on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac |
+| Schedule Send: Tomorrow at 08:00, Monday at 08:00 (each with its date), Custom… on a paid plan; Edit… on a scheduled message | Built | Designed | not yet: the Mac (M3); on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac. Custom… seen only in code and tests (the lab accounts are free) |
 | Format bar behind "Aa", keys work without it | Designed | Designed | |
 | Password protection for outside recipients | Designed | Designed | on purpose: a footer toggle and dialog on GNOME; a toolbar item and sheet on the Mac |
 | Expiration | Designed | Designed | on purpose: as Password |
@@ -166,8 +166,8 @@ wait on a check, 1 Proton cannot give (previews), and 83 are the same on both. N
 | Insert Free Times, Insert Booking Link | Designed | Designed | |
 | Attachments by button, drop, paste; inline pictures; size refused at once | Designed | Designed | |
 | Drafts saved as one types; close never asks; draft state shown | Designed | Designed | on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac |
-| Undo send | Designed | Designed | on purpose: a toast on GNOME; the sidebar's foot and ⌘Z on the Mac |
-| Not sent: Open Draft, Retry | Designed | Designed | |
+| Undo send | Built | Designed | not yet: the Mac (M3); on purpose: a toast with Undo and Ctrl+Z on GNOME (a notification with no Mail window open); the sidebar's foot and ⌘Z on the Mac |
+| Not sent: Open Draft, Retry; offline sends wait and go | Built | Designed | not yet: the Mac (M3); Retry only where sending again may help; Outbox rows not built on either |
 | Signatures per address from Proton | Designed | Designed | |
 | Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
 | Spelling in the composer | Built | Designed | on purpose: libspelling on GNOME, where the system has it (the tarball runs without it); the system's text services on the Mac. not yet (M3) |

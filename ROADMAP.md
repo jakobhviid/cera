@@ -13,9 +13,9 @@ newest message at the top), triage (archive, trash, spam, read, star, delete, se
 selection), Move to… and Label As… as searchable pickers (a selection across accounts merged by name, New Folder
 and New Label) and finding (the search field, Go To on `quickpick`, filter and Cera's own sorting over the store);
 the composer's first part (a new message or a draft in its own window, From over every account, the format bar,
-spelling, drafts saved as one types).
+spelling, drafts saved as one types), recipients as tokens, and sending (Send with Undo Send, Schedule Send).
 Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
-Mac app, the Calendar and Contacts windows, sending and replying from the composer and packaging beyond the Linux
+Mac app, the Calendar and Contacts windows, replying from the composer and packaging beyond the Linux
 tarball are not built.
 
 **Released:** two betas of 0.1.0 for Linux, public at github.com/jakobhviid/cera (builds 202612261722, the first,
@@ -25,9 +25,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts are built, below; recipients as tokens built,
-   below): (c) Send through the action queue with Undo Send and Schedule Send,
-   and the inline reply at the top of the conversation (Reply, Reply All, Forward); then attachments (DESIGN.md,
-   "The composer"; the core has `drafts`, `composer` and `send` already).
+   below; sending built, below): (c) the inline reply at the top of the conversation (Reply, Reply All, Forward);
+   then attachments (DESIGN.md, "The composer"; the core has `drafts`, `composer`, `sending` and attaching already).
 2. **The rest of finding:** suggestions under the search field, the current mailbox as a scope, To Me.
 3. **A Settings window** for what is designed as settings: the conversation's order, links (Always ask), what is
    selected after a move, sender pictures, Get Beta Versions.
@@ -463,6 +462,19 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   opened with its tokens; Send's tooltip saying when no recipient can be sent to. Left: Show
   Contact and the person popover (with the Contacts window), tokens dragged between fields, picks learned (with
   Forget in Privacy), "Password protected" on a token (with Password), the Mac.
+- Step 5's sending built 2026-12-27 (DESIGN.md, "The composer", Sending and Schedule Send; `cera_core::sending`,
+  `linux/cera/src/sending.rs`): Send and Ctrl+Return close the composer at once, the message through the action queue;
+  "Sending…" with Undo (and Ctrl+Z) for Proton's undo-send delay, then "Sent"; offline it waits and says so, and goes
+  once back; "Not Sent" with the reason, Open Draft and Retry where it may help; a notification in place of each toast
+  with no Mail window open; Schedule Send at Proton's times with their dates, Custom… on a paid plan, Undo and Edit…
+  to take a message out of Scheduled. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK").
+  Checked on the VM with Jane and John: a send and its toasts (Proton held it 20 s, Jane's delay), Undo by Ctrl+Z
+  before Proton delivered (never reached John), an offline send that went once back, Schedule Send for tomorrow,
+  cancelled by Undo and by Edit…; every test message and draft deleted after.
+- Left of sending: Outbox in the places (queued and failed sends as rows); a send still queued when Cera quits goes
+  at the next start without a word (its outcome is heard only by the window that sent it); the notifications seen
+  only in code (the VM's session shows them, not checked); Custom… seen only in tests (the lab accounts are free);
+  Not Sent seen only in tests (Proton refused nothing the checks sent); the Mac.
 - Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
   has one address); the composer folded to a pushed page in a
   narrow Mail window; a draft's inline pictures shown, but not put in or taken out (with attachments); Plain Text and

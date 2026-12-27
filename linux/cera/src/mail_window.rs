@@ -694,6 +694,16 @@ impl MailWindow {
         undos.drain(..over);
     }
 
+    /// Takes out of Ctrl+Z's list what `which` names: a send's Undo, once its toast is gone.
+    pub fn forget_undo(&self, which: impl Fn(&Undo) -> bool) {
+        self.undos.borrow_mut().retain(|undo| !which(undo));
+    }
+
+    /// Shows `toast` over the window.
+    pub fn add_toast(&self, toast: &adw::Toast) {
+        self.toasts.add_toast(toast.clone());
+    }
+
     pub fn pop_undo(&self) -> Option<Undo> {
         if let Some(toast) = self.undo_toast.take() {
             toast.dismiss();
