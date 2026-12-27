@@ -63,6 +63,12 @@ pub struct Item {
     pub laid: layout::Event,
 }
 
+impl Inner {
+    fn zone(&self) -> TimeZone {
+        self.zone.borrow().clone()
+    }
+}
+
 impl Item {
     /// Its event, the same for every occurrence: its account, calendar and ID.
     pub fn event_key(&self) -> String {
@@ -167,7 +173,8 @@ pub struct Inner {
     open_after: RefCell<Option<(String, Date, bool)>>,
     /// The next drawing follows a read just done.
     fresh: Cell<bool>,
-    zone: TimeZone,
+    /// The person's zone, the system's, followed while the window is open.
+    zone: RefCell<TimeZone>,
     week_start: Cell<Weekday>,
     /// The toggle group is being set by the window, not the person.
     quiet: Cell<bool>,
@@ -372,7 +379,7 @@ impl CalendarWindow {
             buttons: RefCell::default(),
             open_after: RefCell::default(),
             fresh: Cell::new(false),
-            zone,
+            zone: RefCell::new(zone),
             week_start: Cell::new(locale_week_start()),
             quiet: Cell::new(false),
             scroll: Cell::new(None),
@@ -574,13 +581,21 @@ impl CalendarWindow {
                 }
             });
         }
-        // The now-line moves, and the day turns.
+        // The now-line moves, the day turns, and the system's zone is followed (jiff sees a change within its five
+        // minute cache): every time is shown again in the new zone, its days read.
         let weak = Rc::downgrade(&self.0);
-        let mut day = today(&inner.zone);
+        let mut day = today(&inner.zone());
         glib::timeout_add_seconds_local(60, move || {
             let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
             let this = CalendarWindow(inner);
-            let now = today(&this.inner().zone);
+            let system = zone();
+            if system != this.inner().zone() {
+                this.inner().zone.replace(system);
+                day = today(&this.inner().zone());
+                this.read();
+                return glib::ControlFlow::Continue;
+            }
+            let now = today(&this.inner().zone());
             if now != day {
                 day = now;
                 this.render();
@@ -712,7 +727,7 @@ impl CalendarWindow {
             action.connect_activate(move |_, _| run(&this));
             self.inner().window.add_action(&action);
         };
-        plain("today", |this| this.go_to_date(today(&this.inner().zone)));
+        plain("today", |this| this.go_to_date(today(&this.inner().zone())));
         plain("next", |this| this.go_to_date(this.period().step(true)));
         plain("previous", |this| this.go_to_date(this.period().step(false)));
         plain("view-day", |this| this.set_view(View::Day));
@@ -1221,11 +1236,11 @@ impl CalendarWindow {
         let inner = self.inner();
         let period = self.period();
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
-        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone), inner.week_numbers.get());
+        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone()), inner.week_numbers.get());
         self.render_header(&period);
         let first = period.first.min(mini.first);
         let last = period.last().max(mini.last());
-        let zone = inner.zone.clone();
+        let zone = inner.zone();
         let (Ok(from), Ok(to)) = (first.to_zoned(zone.clone()), last.tomorrow().unwrap_or(last).to_zoned(zone.clone())) else { return };
         let generation = inner.generation.get() + 1;
         inner.generation.set(generation);
@@ -1399,7 +1414,7 @@ impl CalendarWindow {
     fn render_header(&self, period: &Period) {
         let inner = self.inner();
         let numbers = inner.week_numbers.get();
-        let title = period.short_title(today(&inner.zone), numbers, date_names());
+        let title = period.short_title(today(&inner.zone()), numbers, date_names());
         let long = period.title(numbers);
         inner.period_label.set_label(&title);
         inner.period_label.set_tooltip_text(Some(&long));
@@ -1410,7 +1425,7 @@ impl CalendarWindow {
                 action.set_enabled(on);
             }
         };
-        enable("today", !period.contains(today(&inner.zone)));
+        enable("today", !period.contains(today(&inner.zone())));
         enable("show-all-calendars", self.hidden() > 0);
     }
 
@@ -1428,7 +1443,7 @@ impl CalendarWindow {
         let period = self.period();
         self.render_header(&period);
         let items = inner.items.borrow().clone();
-        let today = today(&inner.zone);
+        let today = today(&inner.zone());
         // The mini month's dots: the days with an event.
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
         let events: Vec<layout::Event> = items.iter().map(|item| item.laid).collect();
@@ -1508,7 +1523,7 @@ impl CalendarWindow {
             inner.chosen.set(View::Week);
             self.fill_toggle();
         }
-        let date = views::first_day(&item.occurrence.occurrence.when, &inner.zone);
+        let date = views::first_day(&item.occurrence.occurrence.when, &inner.zone());
         // The period the event is not in is left for its own, as Go To's Open does.
         inner.anchor.set(date);
         inner.mini.set(date);
@@ -1677,7 +1692,7 @@ impl CalendarWindow {
     }
 
     pub fn zone_of(&self) -> TimeZone {
-        self.inner().zone.clone()
+        self.inner().zone()
     }
 
     /// Go To over the window (DESIGN.md, "What Go To is for, and its rules"): the calendars, shown or hidden; the
@@ -1718,7 +1733,7 @@ impl CalendarWindow {
         let context = cera_core::calendar_commands::Context {
             view: self.view(),
             narrow: inner.narrow.get(),
-            today_shown: self.period().contains(today(&inner.zone)),
+            today_shown: self.period().contains(today(&inner.zone())),
             sidebar: inner.split.shows_sidebar(),
             hidden: self.hidden(),
             selected: selected_title.as_deref(),

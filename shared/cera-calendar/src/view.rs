@@ -746,6 +746,34 @@ mod tests {
         }
     }
 
+    /// A time written in the hour the clocks skip (02:30 on the spring-forward day) is the moment an hour later, as
+    /// jiff and the web calendar read it, and an event ending at midnight is drawn to the bottom of its own day only.
+    #[test]
+    fn a_skipped_hour_moves_on_and_an_event_to_midnight_stays_on_its_day() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let day = date(2027, 3, 28);
+        let skipped = zoned(day, 2, 30);
+        assert_eq!(skipped.datetime(), day.at(3, 30, 0, 0));
+        let event = event_of(&When::Timed { start: skipped, end: zoned(day, 4, 0) }, &zone);
+        assert_eq!(event, timed(day, (3, 30), (4, 0)));
+        let empty = event_of(&When::Timed { start: zoned(day, 2, 30), end: zoned(day, 3, 30) }, &zone);
+        assert_eq!((empty.start, empty.end), (minutes_of(day.at(3, 30, 0, 0)), minutes_of(day.at(3, 30, 0, 0))));
+        let period = Period::new(View::Day, day, Weekday::Monday, 7);
+        let laid = lay_out_days(&[empty], &period);
+        assert_eq!(laid.blocks.len(), 1, "a moment still shows");
+        assert!(laid.blocks[0].end > laid.blocks[0].start, "and has some height");
+
+        let monday = date(2026, 12, 28);
+        let to_midnight = event_of(&When::Timed { start: zoned(monday, 22, 0), end: zoned(date(2026, 12, 29), 0, 0) }, &zone);
+        assert!(!to_midnight.all_part_day);
+        let week = Period::new(View::Week, monday, Weekday::Monday, 7);
+        let laid = lay_out_days(&[to_midnight], &week);
+        assert!(laid.all_day.strips.is_empty(), "not in the all-day row");
+        let days: Vec<(usize, Minutes, Minutes)> = laid.blocks.iter().map(|block| (block.day, block.start, block.end)).collect();
+        assert_eq!(days, [(0, 22 * 60, MINUTES_PER_DAY)]);
+        assert_eq!(day_counts(&[to_midnight], &week)[..2], [1, 0]);
+    }
+
     #[test]
     fn steps_cross_month_and_year_ends() {
         let day = |anchor| Period::new(View::Day, anchor, Weekday::Monday, 7);

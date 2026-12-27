@@ -813,7 +813,8 @@ dragging mail in.
   follow Proton's Show Week Numbers (its calendar settings' `DisplayWeekNumber`, whatever Proton has; on where any
   open account has it on): a column before the mini month's days, a narrow column at the start of each week in
   Month, and "Week 5" in Week's title, each the ISO week of the row's Monday as the web calendar numbers it; off, none
-  of them. Times in the desktop's clock format and the system's zone. An event is its calendar's
+  of them. Times in the desktop's clock format and the system's zone, followed while the window is open (a change of
+  zone shows within a few minutes, every time moved into it). An event is its calendar's
   light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
   one hidden, one waiting offline with a clock. A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
   is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
