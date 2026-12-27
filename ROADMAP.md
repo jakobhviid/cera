@@ -28,12 +28,7 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
-0. **Two guards first:**
-   - **A request guard in the core** (PRINCIPLES.md, 13): on 2026-12-27 a first build of the Calendar's Invitations
-     row asked Proton for the same calendar ranges in a loop for about three minutes (several hundred requests, lab
-     account A; fixed by `store::missing`). Nothing in the core would have stopped it. A guard per account that notices
-     a runaway (the same request again and again, or far more than a person's use makes) stops it, says so in the log
-     and to the person, and is tested on the fake Proton.
+0. **A guard first:**
    - **Message bodies blank in the released beta** where WebKitGTK's DMA-BUF renderer fails (NVIDIA's driver, some
      virtual machines and remote desktops, older Mesa). Only the lab's session turns it off (`lab/gnome-vm/in-session`,
      wrongly called "a lab artefact"); the app does nothing. The app falls back by itself where it fails, the VM shows

@@ -79,8 +79,8 @@ pub struct CalendarInfo {
 #[derive(Default)]
 pub(crate) struct KeptList {
     list: tokio::sync::Mutex<Option<(Instant, Vec<CalendarInfo>)>>,
-    /// The person's calendar settings at Proton, kept as the list is (`user_settings`).
-    settings: tokio::sync::Mutex<Option<(Instant, CalendarSettings)>>,
+    /// The person's calendar settings at Proton, or Proton's refusal of them, kept as the list is (`user_settings`).
+    settings: tokio::sync::Mutex<Option<(Instant, Result<CalendarSettings, crate::problem::Problem>)>>,
 }
 
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
@@ -273,6 +273,8 @@ impl OpenAccount {
     /// Forgets the kept list of calendars, so the next look asks Proton: after the person made one.
     pub(crate) async fn forget_calendars(&self) {
         *self.calendar_list().list.lock().await = None;
+        // A first calendar made: settings refused for want of one are asked again.
+        *self.calendar_list().settings.lock().await = None;
     }
 
     /// The occurrences in one calendar from `from` to `to`, decrypted, sorted by start. `zone` is the person's: the

@@ -97,6 +97,7 @@ on, what Proton cannot give, what is left out on both), and 63 are the same on b
 | Undo of the last action | Built | Designed | not yet: the Mac; on purpose: a toast with Undo and Ctrl+Z on GNOME (moves and marks; Delete Forever asks instead); ⌘Z alone on the Mac (no toasts in the Mac's look) |
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
 | Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |
+| A kind of request the core's request guard stops (a loop in Cera), said once with the account and the counts | Built | Not built | not yet: the Mac (M3); a toast in the window in use on GNOME (ARCHITECTURE.md, "The request guard") |
 | Password-scoped actions open Proton's page | Designed | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons |
 | Sign Out asks, with no default button | Designed | Designed | |
 | AI Agents page for the MCP server | Designed | Designed | |

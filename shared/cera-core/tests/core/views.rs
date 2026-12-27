@@ -24,7 +24,7 @@ use mail_core_api::services::proton::LabelId;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn inbox_message(id: &str, subject: &str, time: u64, unread: bool) -> MessageMetadata {
+pub(crate) fn inbox_message(id: &str, subject: &str, time: u64, unread: bool) -> MessageMetadata {
     let mut message = message_body_test_message_simple().metadata;
     message.id = MessageId::from(id.to_owned());
     message.conversation_id = ConversationId::from(format!("conversation-{id}"));
@@ -38,7 +38,7 @@ fn inbox_message(id: &str, subject: &str, time: u64, unread: bool) -> MessageMet
 
 /// An account whose inbox holds `messages`, which Proton lists in that order: newest first, as it does (the SDK takes
 /// a page's last message as where the next page starts).
-async fn inbox_with(messages: Vec<MessageMetadata>) -> FakeProton {
+pub(crate) async fn inbox_with(messages: Vec<MessageMetadata>) -> FakeProton {
     let total = messages.len() as u64;
     let unread = messages.iter().filter(|message| message.unread).count() as u64;
     let params = Params {
@@ -50,7 +50,7 @@ async fn inbox_with(messages: Vec<MessageMetadata>) -> FakeProton {
     fake
 }
 
-async fn inbox_view(account: &OpenAccount) -> PlaceView {
+pub(crate) async fn inbox_view(account: &OpenAccount) -> PlaceView {
     let places = account.places().await.expect("places");
     let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
     account.open_place(inbox, 10).await.expect("the inbox open")
@@ -61,7 +61,7 @@ fn subjects(rows: &[MessageRow]) -> Vec<String> {
 }
 
 /// Takes changes until the view shows `count` rows, asking for more while it has fewer, as a list not yet full does.
-async fn settled(view: &mut PlaceView, count: usize) {
+pub(crate) async fn settled(view: &mut PlaceView, count: usize) {
     tokio::time::timeout(WAIT, async {
         while view.rows().len() < count {
             view.next_change().await.expect("a change");

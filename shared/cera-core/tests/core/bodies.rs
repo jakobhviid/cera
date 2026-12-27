@@ -29,7 +29,7 @@ impl EncryptableDraft for Html {
 
 /// The test account's simple message, its body `html` encrypted to the account's address key (as the SDK's own
 /// privacy tests make theirs).
-fn message_with(html: &str) -> ApiMessage {
+pub(crate) fn message_with(html: &str) -> ApiMessage {
     encrypted_with(&new_pgp_provider(), html)
 }
 
@@ -56,7 +56,7 @@ fn encrypted_with<P: PGPProviderSync>(provider: &P, html: &str) -> ApiMessage {
 }
 
 /// An account with `message` in its inbox, its mail settings as `settings` changes them.
-async fn inbox_holding(message: &ApiMessage, settings: impl FnOnce(&mut ApiMailSettings)) -> FakeProton {
+pub(crate) async fn inbox_holding(message: &ApiMessage, settings: impl FnOnce(&mut ApiMailSettings)) -> FakeProton {
     let mut mail_settings = message_body_test_params().mail_settings.expect("mail settings");
     settings(&mut mail_settings);
     let params = mail_common::test_utils::init::Params {

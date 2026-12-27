@@ -24,6 +24,7 @@ pub mod extras;
 pub mod finding;
 pub mod forwarding;
 pub mod goto;
+pub mod guard;
 pub mod core;
 pub mod identity;
 pub mod invitations;

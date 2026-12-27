@@ -42,7 +42,7 @@ use mail_core_api::auth::{Auth, Tokens};
 use mail_core_api::service::ApiServiceError;
 use mail_core_api::services::proton::mail_muon::client::{Fingerprint, InfoProvider};
 use mail_core_api::services::proton::{BuildError, SessionId, UserId};
-use mail_core_api::session::{Config as RealApiConfig, Session as ApiSession};
+use mail_core_api::session::{AccountGuard, Config as RealApiConfig, RequestGuard, Session as ApiSession};
 use mail_core_api::store::{MbpMode, Store, TempStore, TfaMode, UserData};
 use mail_core_api::verification::DynChallengeNotifier;
 use mail_issue_reporter_service::{IssueLevel, IssueReporter, issue_report_keys_from_error};
@@ -277,6 +277,8 @@ pub struct Context {
     user_db_initializers: Vec<Box<dyn UserDatabaseInitializer>>,
     task_service: BackgroundAwareTaskService,
     service_registry: ServiceRegistry<CoreContextError>,
+    /// The guard every account's session asks before each request (Cera, patch 0015).
+    request_guard: std::sync::OnceLock<Arc<dyn RequestGuard>>,
 }
 
 impl Drop for Context {
@@ -1030,6 +1032,14 @@ impl Context {
         }
     }
 
+    /// Sets the guard every account's session asks before each request, for the sessions made from now on; the
+    /// first set stays. A session with no account (signing in) asks none.
+    ///
+    /// (Cera, patch 0015.)
+    pub fn set_request_guard(&self, guard: Arc<dyn RequestGuard>) -> bool {
+        self.request_guard.set(guard).is_ok()
+    }
+
     async fn new_api_session_app(
         &self,
         session: Option<&CoreSession>,
@@ -1039,7 +1049,13 @@ impl Context {
         let account_stash = self.account_stash().to_owned();
         let keychain = Arc::clone(&self.key_chain);
         let store = AuthStore::new(account_stash, keychain, user_id.clone(), session_id);
-        let api_config = RealApiConfig::from(self.api_config.clone());
+        let mut api_config = RealApiConfig::from(self.api_config.clone());
+        if let (Some(guard), Some(user_id)) = (self.request_guard.get(), &user_id) {
+            api_config.guard = Some(AccountGuard {
+                guard: Arc::clone(guard),
+                account: user_id.to_string(),
+            });
+        }
         let app_settings = AppSettings::get_or_default(&self.account_stash().connection()).await;
 
         let network_monitor_service = self.get_service::<NetworkMonitorService>();

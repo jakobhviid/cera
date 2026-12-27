@@ -123,6 +123,33 @@ fn event_mock(product: &str, event_id: &str, event: serde_json::Value) -> Mock {
 pub struct FakeProton {
     pub proton: MailTestContext,
     folder: tempfile::TempDir,
+    /// The request guards of the cores opened on this fake: a test whose requests trip one fails (`Drop`), so a loop
+    /// shows in the gate before it reaches Proton (ARCHITECTURE.md, "The request guard").
+    guards: std::sync::Mutex<Vec<Arc<cera_core::guard::Guard>>>,
+    /// Set by a test that trips the guard on purpose.
+    stops_expected: std::sync::atomic::AtomicBool,
+}
+
+impl Drop for FakeProton {
+    fn drop(&mut self) {
+        let guards = self.guards.lock().map(|guards| guards.clone()).unwrap_or_default();
+        // The highest counts each core reached, for measuring the limits against (`CERA_GUARD_PEAKS=<file>`).
+        if let Ok(file) = std::env::var("CERA_GUARD_PEAKS") {
+            use std::io::Write as _;
+            if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+                for guard in &guards {
+                    let _ = writeln!(out, "{} {:?}", std::thread::current().name().unwrap_or("?"), guard.peaks(TEST_USER_ID));
+                }
+            }
+        }
+        if std::thread::panicking() || self.stops_expected.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        for guard in guards {
+            let stops = guard.stops_made();
+            assert!(stops.is_empty(), "the request guard stopped requests this test made: {stops:#?}");
+        }
+    }
 }
 
 impl FakeProton {
@@ -156,7 +183,17 @@ impl FakeProton {
             // Below wiremock's default priority, so a test's own event for the same poll comes first.
             event_mock(product, "0", quiet_event("0")).with_priority(10).mount(proton.mock_server()).await;
         }
-        Self { proton, folder: tempfile::tempdir().expect("a folder") }
+        Self {
+            proton,
+            folder: tempfile::tempdir().expect("a folder"),
+            guards: std::sync::Mutex::default(),
+            stops_expected: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Says this test trips the request guard on purpose.
+    pub fn expect_stops(&self) {
+        self.stops_expected.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn server(&self) -> &MockServer {
@@ -178,6 +215,7 @@ impl FakeProton {
         let core = Core::open(&paths, Arc::new(InMemory::default()), Server::Custom(format!("{url}/api")))
             .await
             .expect("the core opens");
+        self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
         let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
         let (_, key, _) = page_reads(&sign_in.url());
         let payload = page_encrypts(&key, &key_password(&message_body_test_user_secret()));

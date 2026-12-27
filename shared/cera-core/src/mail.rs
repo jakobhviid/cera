@@ -205,7 +205,11 @@ pub(crate) fn sdk<E: std::error::Error + 'static>(error: E) -> MailError {
 pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> MailError {
     match Problem::of(error) {
         Some(problem) => MailError::Proton(problem),
-        None => MailError::Sdk(error.to_string()),
+        // A refusal of the request guard the SDK passed on in words alone, inside an error of its own.
+        None => match crate::guard::Stopped::read(&error.to_string()) {
+            Some(stopped) => MailError::Proton(Problem::Stopped(stopped)),
+            None => MailError::Sdk(error.to_string()),
+        },
     }
 }
 

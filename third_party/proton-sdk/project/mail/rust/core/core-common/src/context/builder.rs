@@ -97,6 +97,7 @@ impl ContextBuilder {
                 user_db_initializers,
                 task_service,
                 service_registry: ServiceRegistry::new(services),
+                request_guard: std::sync::OnceLock::new(),
             }
         });
 

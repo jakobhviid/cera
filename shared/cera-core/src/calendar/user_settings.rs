@@ -59,20 +59,32 @@ struct Changed {
 
 impl OpenAccount {
     /// The account's calendar settings at Proton, kept a few minutes as the list of calendars is: a window opening and
-    /// Preferences within them ask Proton once.
+    /// Preferences within them ask Proton once. Proton refusing them is kept as long, so Preferences, which read them
+    /// at each change, do not ask again for each (ARCHITECTURE.md, "Using the SDK").
     pub async fn calendar_settings(&self) -> Result<CalendarSettings, MailError> {
         let mut kept = self.calendar_list().settings.lock().await;
-        if let Some((at, settings)) = &*kept
-            && at.elapsed() < LIST_KEPT
-        {
-            return Ok(settings.clone());
+        match &*kept {
+            Some((at, Ok(settings))) if at.elapsed() < LIST_KEPT => return Ok(settings.clone()),
+            Some((at, Err(problem))) if at.elapsed() < LIST_KEPT => return Err(MailError::Proton(problem.clone())),
+            _ => {}
         }
-        let request = crate::api::get("/calendar/v1/user-settings", &[]).map_err(sdk)?;
-        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
-        let answer: Answer = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
-        let settings = CalendarSettings::from(answer.calendar_user_settings);
-        *kept = Some((Instant::now(), settings.clone()));
-        Ok(settings)
+        let asked = async {
+            let request = crate::api::get("/calendar/v1/user-settings", &[]).map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            let answer: Answer = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+            Ok::<_, MailError>(CalendarSettings::from(answer.calendar_user_settings))
+        };
+        match asked.await {
+            Ok(settings) => {
+                *kept = Some((Instant::now(), Ok(settings.clone())));
+                Ok(settings)
+            }
+            Err(MailError::Proton(problem)) if !problem.worth_retrying() => {
+                *kept = Some((Instant::now(), Err(problem.clone())));
+                Err(MailError::Proton(problem))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Turns Show Week Numbers on or off at Proton, as the web calendar's settings do, and gives the settings as they
@@ -89,7 +101,7 @@ impl OpenAccount {
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         let changed: Changed = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
         let settings = changed.calendar_user_settings.map_or(CalendarSettings { week_numbers: on, ..now }, CalendarSettings::from);
-        *self.calendar_list().settings.lock().await = Some((Instant::now(), settings.clone()));
+        *self.calendar_list().settings.lock().await = Some((Instant::now(), Ok(settings.clone())));
         Ok(settings)
     }
 

@@ -1,0 +1,334 @@
+//! Requests to Proton, counted against a fake Proton (ARCHITECTURE.md, "The request guard"; PRINCIPLES.md, 13):
+//! - the request guard (`cera_core::guard`) stops a read that asks Proton again on every write to the store, the loop
+//!   of 2026-12-27, after a bounded number of requests, and says so once;
+//! - a window-like reader that reads again on every write to the store asks Proton nothing more while the store is
+//!   written to again and again (the design rule: a store change never causes a fetch), which catches the loop in the
+//!   gate before the guard has to;
+//! - each flow that reads from Proton has a budget, named here, so a change that adds requests shows in review: at
+//!   most so many the first time, and as many (mostly none) asked again with nothing changed.
+//!
+//! Every other test passes the guard too: the fake fails a test that trips it (`common::FakeProton`).
+
+use std::time::Duration;
+
+use cera_core::bodies::Showing;
+use cera_core::calendar::{CalendarInfo, CalendarKind, INVITATIONS_AHEAD_DAYS};
+use cera_core::finding::{self, Query};
+use cera_core::guard::{LIMITS, Why};
+use cera_core::mail::MailError;
+use cera_core::problem::Problem;
+use jiff::{ToSpan as _, Zoned};
+use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
+use mail_common::test_utils::message_body::{TEST_USER_ID, message_body_test_addresses};
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, ResponseTemplate};
+
+use crate::calendar::{CALENDAR, at, bootstrap, calendar, fields, kept, sent};
+use crate::common::FakeProton;
+use crate::views::{inbox_message, inbox_view, inbox_with, settled};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// How many requests a flow may make of Proton: the first time, and asked again with nothing changed.
+#[derive(Debug)]
+struct Budget {
+    first: usize,
+    again: usize,
+}
+
+/// An account signed in and opened: the user, its settings, keys, addresses, labels, counts, settings of mail and
+/// contacts, the feature flags, and the event loop's starting points.
+const ACCOUNT_OPENED: Budget = Budget { first: 28, again: 0 };
+/// The inbox listed, thirty messages in pages of ten: the pages, and the body of each message listed, which the SDK
+/// prefetches; opened again, the SDK asks for its first page afresh, as Proton's apps do.
+const INBOX_LISTED: Budget = Budget { first: 32, again: 2 };
+/// A message opened: its body, once, which the listing's prefetch may have fetched already.
+const MESSAGE_OPENED: Budget = Budget { first: 1, again: 0 };
+/// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
+const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
+/// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
+/// bootstrap and change log's start, and four kinds of event per range part (Proton answers 62 days at most).
+const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
+/// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
+const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
+
+/// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
+/// prefetch) counts as the flow's.
+async fn settled_count(fake: &FakeProton) -> usize {
+    let started = tokio::time::Instant::now();
+    let mut count = fake.server().received_requests().await.expect("recorded").len();
+    loop {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let now = fake.server().received_requests().await.expect("recorded").len();
+        if now == count || started.elapsed() > WAIT {
+            return now;
+        }
+        count = now;
+    }
+}
+
+/// Measures `first` and then `again` as requests to `fake`, and holds them to `budget`.
+fn within(name: &str, budget: &Budget, first: usize, again: usize) {
+    eprintln!("{name}: {first} the first time, {again} again (budget {budget:?})");
+    assert!(first <= budget.first, "{name} asked Proton {first} times, over its budget of {}", budget.first);
+    assert!(again <= budget.again, "{name} asked again Proton {again} times, over its budget of {}", budget.again);
+}
+
+fn info(id: &str) -> CalendarInfo {
+    let email = message_body_test_addresses()[0].email.clone();
+    CalendarInfo {
+        id: id.to_owned(),
+        name: format!("Calendar {id}"),
+        color: "#273EB2".to_owned(),
+        kind: CalendarKind::Mine,
+        email: email.clone(),
+        owner: email,
+        shown_at_proton: true,
+        member_id: "member1".to_owned(),
+        writable: true,
+    }
+}
+
+/// Proton with every calendar's bootstrap and change log, and every calendar empty unless a test lists more.
+async fn calendars_on(fake: &FakeProton) {
+    let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
+    answer["Code"] = json!(1000);
+    let answers = [
+        (r"^/api/calendar/v1/[^/]+/bootstrap$", answer),
+        (r"^/api/calendar/v1/[^/]+/modelevents/latest$", json!({ "Code": 1000, "CalendarModelEventID": "m1" })),
+        (r"^/api/calendar/v1/[^/]+/events$", json!({ "Code": 1000, "Events": [], "More": 0 })),
+    ];
+    for (at, body) in answers {
+        Mock::given(method("GET")).and(path_regex(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).with_priority(5).mount(fake.server()).await;
+    }
+}
+
+/// An event made in the test calendar, then listed by Proton for every range asked: each fetch writes it to the
+/// store again, and the write rings the store's watch.
+async fn an_event_always_listed(fake: &FakeProton, account: &cera_core::core::OpenAccount) {
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(fake, 0).await;
+    let event: Value = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// A read that asks Proton again each time the store rings, for a range ending a little later each time (a window's
+/// "now"): each fetch is written to the store, the write rings, and the read asks again, without end. The guard stops
+/// the kind after the same request's limit, says so once, and refuses it at once from then, asking Proton nothing;
+/// the account's other requests go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_asks_again_on_every_store_write_is_stopped() {
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    fake.expect_stops();
+    let (core, account) = fake.sign_in().await;
+    an_event_always_listed(&fake, &account).await;
+    let mut told = core.guard().stops();
+    let watch = account.watch_calendar_store().await.expect("a watch");
+    let calendars = [info(CALENDAR)];
+    let start = at(0);
+    let mut end = start.checked_add(7.days()).expect("a week");
+    let mut rounds = 0;
+    let stopped = loop {
+        end = end.checked_add(5.seconds()).expect("later");
+        match account.period(&calendars, &start, &end).await {
+            Ok(_) => {}
+            Err(MailError::Proton(Problem::Stopped(stopped))) => break stopped,
+            Err(other) => panic!("an error other than the guard's: {other}"),
+        }
+        tokio::time::timeout(WAIT, watch.next()).await.expect("the write rang").expect("a ring");
+        rounds += 1;
+        assert!(rounds < 1000, "never stopped");
+    };
+    let events = format!("/calendar/v1/{CALENDAR}/events");
+    let asked = fake.requests("GET", &events).await.len();
+    // Four kinds of event a round, each its own request: each is asked once more than the limit allows, the last
+    // of them refused.
+    assert!(asked <= 4 * (LIMITS.same[0] + 1), "Proton was asked {asked} times");
+    assert_eq!(stopped.kind, "GET /calendar/v1/{id}/events");
+    assert_eq!(stopped.asked, LIMITS.same[0] + 1);
+
+    let stop = told.try_recv().expect("told");
+    assert_eq!((stop.account.as_str(), stop.why, stop.cool_down), (TEST_USER_ID, Why::Same, LIMITS.cool_down));
+    assert!(told.try_recv().is_err(), "told once");
+
+    // Stopped for the cool-down: another read fails at once, asking nothing, and says why the same way.
+    end = end.checked_add(5.days()).expect("later");
+    let again = account.period(&calendars, &start, &end).await;
+    assert!(matches!(again, Err(MailError::Proton(Problem::Stopped(_)))), "{again:?}");
+    assert_eq!(fake.requests("GET", &events).await.len(), asked, "nothing more asked");
+    assert!(told.try_recv().is_err(), "a refusal is not told again");
+    // The account's other kinds of request go on.
+    account.calendar_latest("cal2").await.expect("another kind asked as ever");
+    assert_eq!(core.guard().stops_made().len(), 1);
+}
+
+/// A window-like reader: it reads its week, and the invitations from "now", again on every ring of the store, while
+/// the store is written to again and again (an event changed at Proton, brought in by the change log). Once its first read has fetched what it shows, it asks
+/// Proton nothing more however often the store rings: a store change never causes a fetch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_that_reads_on_every_store_write_asks_nothing_more() {
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    an_event_always_listed(&fake, &account).await;
+    let calendars = [info(CALENDAR)];
+    let week = (at(0), at(0).checked_add(7.days()).expect("a week"));
+    let read = || async {
+        let now = Zoned::now();
+        let ahead = now.checked_add(INVITATIONS_AHEAD_DAYS.days()).expect("ahead");
+        account.period(&calendars, &week.0, &week.1).await.expect("the week");
+        account.waiting_invitations(&calendars, &now, &ahead).await.expect("the invitations");
+    };
+    let watch = account.watch_calendar_store().await.expect("a watch");
+    read().await;
+    let reads = || async { fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len() };
+    let first = reads().await;
+    let created = sent(&fake, 0).await;
+    let event: Value = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    let mut rings = 0;
+    for round in 1..=5 {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m{round}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": format!("m{}", round + 1),
+                "More": 0, "Refresh": 0, "CalendarEvents": [{ "ID": "ev1", "Action": 2, "Event": event }] })))
+            .mount(fake.server())
+            .await;
+        assert!(account.poll_calendar(CALENDAR).await.expect("polled"), "the change brought in");
+        while let Ok(Ok(())) = tokio::time::timeout(Duration::from_millis(300), watch.next()).await {
+            rings += 1;
+            read().await;
+        }
+    }
+    assert!(rings >= 5, "the store rang {rings} times");
+    assert_eq!(reads().await, first, "the reader asked Proton again as the store changed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_opened_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    let (core, _account) = fake.sign_in().await;
+    let first = settled_count(&fake).await;
+    let _again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    let again = settled_count(&fake).await - first;
+    within("an account opened", &ACCOUNT_OPENED, first, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_listed_keeps_to_its_budget() {
+    let messages = (0..30).map(|n| inbox_message(&format!("m{n:02}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false)).collect();
+    let fake = inbox_with(messages).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 30).await;
+    let listed = settled_count(&fake).await;
+    drop(view);
+    // Opened again, the SDK asks the counts again too, which the SDK's own mock of them expects once.
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages/count"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Counts": [] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let _view = inbox_view(&account).await;
+    let again = settled_count(&fake).await - listed;
+    within("the inbox listed", &INBOX_LISTED, listed - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_opened_keeps_to_its_budget() {
+    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello there.</p>"), |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let before = settled_count(&fake).await;
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    let opened = settled_count(&fake).await;
+    account.open(inbox[0].id, Showing::default()).await.expect("opened again");
+    let again = settled_count(&fake).await - opened;
+    within("a message opened", &MESSAGE_OPENED, opened - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_typed_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    let empty = GetMessagesResponse { total: 0, messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    // What the search field asks as it is typed: a question after each pause, never one per keystroke.
+    for typed in ["bu", "budg", "budget", "budget re", "budget review"] {
+        account.ask_proton(&Query::new(typed), None, finding::PROTON_PAGE, WAIT, &Zoned::now()).await.expect("asked");
+    }
+    let typed = settled_count(&fake).await;
+    account.ask_proton(&Query::new("budget review"), None, finding::PROTON_PAGE, WAIT, &Zoned::now()).await.expect("asked");
+    let again = settled_count(&fake).await - typed;
+    within("a search typed", &SEARCH_TYPED, typed - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendars_first_look_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let calendars = [info("cal1"), info("cal2")];
+    let look = || async {
+        let today = Zoned::now();
+        let month = (today.checked_sub(7.days()).expect("before"), today.checked_add(35.days()).expect("after"));
+        account.period(&calendars, &month.0, &month.1).await.expect("the month");
+        let ahead = today.checked_add(INVITATIONS_AHEAD_DAYS.days()).expect("ahead");
+        account.waiting_invitations(&calendars, &today, &ahead).await.expect("the invitations");
+    };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("the calendars' first look", &CALENDAR_LOOK, looked - before, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preferences_read_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarUserSettings": {
+            "AutoAddConferenceLink": { "DisplayNotification": 1, "Provider": 1 }, "AutoDetectPrimaryTimezone": 1, "AutoImportInvite": 0,
+            "DefaultCalendarID": "first", "DisplaySecondaryTimezone": 0, "DisplayWeekNumber": 1, "InviteLocale": null,
+            "PrimaryTimezone": "Europe/Copenhagen", "SecondaryTimezone": null, "ShareBusySchedule": 1, "ShowCancelled": 1, "ShowDeclined": 1,
+            "ViewPreference": 2, "WeekLength": 7 } })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    account.proton_settings().await.expect("read");
+    let read = settled_count(&fake).await;
+    account.proton_settings().await.expect("read again");
+    let again = settled_count(&fake).await - read;
+    within("Preferences' Proton settings", &PREFERENCES_READ, read - before, again);
+}
+
+/// Proton refusing the calendar settings (an account with no calendar, here a path the fake does not know) is kept as
+/// their answer is: Preferences read again and again ask once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_calendar_setting_is_asked_once() {
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+    for _ in 0..5 {
+        let settings = account.proton_settings().await.expect("read");
+        assert_eq!(settings.week_numbers, None);
+    }
+    assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1);
+}

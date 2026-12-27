@@ -165,6 +165,8 @@ impl SignedOut {
 pub struct Core {
     mail: Arc<MailContext>,
     paths: Paths,
+    /// Asked before every request of every account (`guard`, `third_party/patches/0015`).
+    guard: Arc<crate::guard::Guard>,
 }
 
 impl Drop for Core {
@@ -274,7 +276,10 @@ impl Core {
         )
         .await
         .map_err(|error| CoreError::Sdk(error.to_string()))?;
-        Ok(Self { mail, paths: paths.clone() })
+        // Before any account opens, so every account's session asks it (ARCHITECTURE.md, "The request guard").
+        let guard = Arc::new(crate::guard::Guard::new(crate::guard::LIMITS));
+        mail.core_context().set_request_guard(Arc::clone(&guard) as Arc<dyn mail_api_session::session::RequestGuard>);
+        Ok(Self { mail, paths: paths.clone(), guard })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -311,6 +316,12 @@ impl Core {
 
     pub(crate) fn mail(&self) -> &Arc<MailContext> {
         &self.mail
+    }
+
+    /// The request guard every account's requests pass (ARCHITECTURE.md, "The request guard"): its stops, as they are
+    /// made, for a window to show once each ([`crate::guard::Guard::stops`]), and the counts each account reached.
+    pub fn guard(&self) -> &Arc<crate::guard::Guard> {
+        &self.guard
     }
 
     fn config(&self) -> &EventPollConfigService {

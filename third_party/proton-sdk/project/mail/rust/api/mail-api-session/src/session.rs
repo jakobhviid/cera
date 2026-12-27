@@ -62,6 +62,29 @@ impl EnvIdExt for EnvId {
     }
 }
 
+/// Asked before each request a session of an account sends: an error refuses the request, which is then never
+/// sent, and the error is the request's. Sign-in's and sign-out's own flows do not pass it.
+///
+/// (Cera, patch 0015.)
+pub trait RequestGuard: Send + Sync {
+    fn check(&self, account: &str, request: &ProtonRequest) -> MuonResult<()>;
+}
+
+/// A guard, and the account (its user ID) whose session asks it.
+///
+/// (Cera, patch 0015.)
+#[derive(Clone)]
+pub struct AccountGuard {
+    pub guard: Arc<dyn RequestGuard>,
+    pub account: String,
+}
+
+impl std::fmt::Debug for AccountGuard {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AccountGuard {{ account: {:?} }}", self.account)
+    }
+}
+
 /// A session configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -79,6 +102,9 @@ pub struct Config {
 
     /// A resolver to use.
     pub resolver: Option<DynResolver>,
+
+    /// The guard each request is asked of first, if any (Cera, patch 0015).
+    pub guard: Option<AccountGuard>,
 }
 
 impl Config {
@@ -124,6 +150,7 @@ impl Default for Config {
             env_id: EnvId::new_prod(),
             proxy: None,
             resolver: None,
+            guard: None,
         }
     }
 }
@@ -280,6 +307,9 @@ impl Sender<ProtonRequest, ProtonResponse> for Session {
 
 impl Session {
     async fn send_impl(&self, req: ProtonRequest) -> MuonResult<ProtonResponse> {
+        if let Some(guard) = &self.config.guard {
+            guard.guard.check(&guard.account, &req)?;
+        }
         let result = self.client.send(req).await;
         self.connection_monitor.inspect_result(&result);
         result

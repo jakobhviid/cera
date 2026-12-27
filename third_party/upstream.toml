@@ -75,6 +75,21 @@ how = "follows"
 paths = ["project/mail/rust/mail/mail-common/src/draft/compose.rs", "project/mail/rust/mail/mail-html-transformer/Cargo.toml"]
 
 [[uses]]
+cera = "shared/cera-core/src/guard.rs"
+source = "sdk"
+how = "follows"
+# The request guard: where every request of an account passes (patch 0015), how a refusal reaches Cera (muon's
+# `Other` error, which the SDK keeps as text alone), and that neither the network monitor nor the action queue takes
+# it for a network failure, so nothing waits to send it again.
+paths = [
+    "project/mail/rust/api/mail-api-session/src/session.rs",
+    "project/mail/rust/api/mail-api-shared/src/error.rs",
+    "project/mail/rust/shared/network-monitor-service/src/muon.rs",
+    "project/mail/rust/core/core-common/src/user_context/action_queue.rs",
+    "project/mail/rust/forks/muon/src/error/types.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/forwarding.rs"
 source = "sdk"
 how = "follows"

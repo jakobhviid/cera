@@ -936,6 +936,7 @@ impl From<ApiConfig> for RealApiConfig {
             env_id: config.env_id,
             proxy: config.proxy,
             resolver: config.resolver,
+            guard: None,
         }
     }
 }

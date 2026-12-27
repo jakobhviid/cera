@@ -19,11 +19,11 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-const CALENDAR: &str = "cal1";
+pub(crate) const CALENDAR: &str = "cal1";
 const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The calendar's bootstrap: a new calendar key, its passphrase for the test account's address.
-fn bootstrap() -> CalendarBootstrap {
+pub(crate) fn bootstrap() -> CalendarBootstrap {
     let pgp = new_pgp_provider();
     let user = &message_body_test_user_info().keys.0[0];
     let user_key = LocalUserKey { private_key: user.private_key.clone() }
@@ -63,7 +63,7 @@ fn bootstrap() -> CalendarBootstrap {
     }
 }
 
-async fn calendar() -> FakeProton {
+pub(crate) async fn calendar() -> FakeProton {
     calendar_on(FakeProton::new().await).await
 }
 
@@ -98,13 +98,13 @@ async fn latest(fake: &FakeProton, calendar: &str) {
 }
 
 /// The `n`th change Cera sent.
-async fn sent(fake: &FakeProton, n: usize) -> Value {
+pub(crate) async fn sent(fake: &FakeProton, n: usize) -> Value {
     let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await;
     syncs[n].body_json().expect("JSON")
 }
 
 /// The event as Proton would keep it from what Cera sent, with its key packet.
-fn kept(sent: &Value, key_packet: &Value) -> Value {
+pub(crate) fn kept(sent: &Value, key_packet: &Value) -> Value {
     kept_event(&sent["Events"][0]["Event"], key_packet)
 }
 
@@ -156,11 +156,11 @@ async fn listing(fake: &FakeProton, event: &Value, times: u64) {
         .await;
 }
 
-fn at(hour: i8) -> Zoned {
+pub(crate) fn at(hour: i8) -> Zoned {
     jiff::civil::date(2026, 12, 28).at(hour, 0, 0, 0).in_tz("Europe/Copenhagen").expect("a time")
 }
 
-fn fields(title: &str, start: i8, end: i8) -> EventFields {
+pub(crate) fn fields(title: &str, start: i8, end: i8) -> EventFields {
     EventFields {
         title: title.to_owned(),
         location: "The lab".to_owned(),

@@ -23,6 +23,15 @@ pub fn label(account: &Account) -> String {
     account.address.clone().filter(|address| !address.trim().is_empty()).unwrap_or_else(|| account.name.clone())
 }
 
+/// What the window says of a kind of request the guard stopped for `account`.
+fn stop_words(stop: &cera_core::guard::Stop, account: &str) -> String {
+    let minutes = stop.cool_down.as_secs().div_ceil(60);
+    format!(
+        "{account}: Cera stopped asking Proton for {} for {minutes} min ({} requests in {} s, a bug in Cera)",
+        stop.stopped.kind, stop.stopped.asked, stop.stopped.seconds
+    )
+}
+
 /// A kept account, opened or not.
 pub struct Kept {
     pub account: Account,
@@ -60,6 +69,7 @@ impl Model {
                 then(opened.map(|(core, kept, signed_out)| {
                     let model = Rc::new(Self { core, accounts: RefCell::new(kept), changed: RefCell::default() });
                     model.listen(signed_out);
+                    model.listen_for_stops();
                     model
                 }));
             },
@@ -83,6 +93,39 @@ impl Model {
             while let Ok(user_id) = receiver.recv().await {
                 let Some(model) = model.upgrade() else { break };
                 model.closed(&user_id);
+            }
+        });
+    }
+
+    /// Says each kind of request the core's request guard stops, once, in the window in use (ARCHITECTURE.md, "The
+    /// request guard"): a runaway in Cera, which the person may report.
+    fn listen_for_stops(self: &Rc<Self>) {
+        let mut stops = self.core.guard().stops();
+        let (sender, receiver) = async_channel::unbounded();
+        tasks::runtime().spawn(async move {
+            loop {
+                match stops.recv().await {
+                    Ok(stop) => {
+                        if sender.send(stop).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        let model = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(stop) = receiver.recv().await {
+                let Some(model) = model.upgrade() else { break };
+                let account = model
+                    .accounts
+                    .borrow()
+                    .iter()
+                    .find(|kept| kept.account.user_id == stop.account)
+                    .map_or_else(|| stop.account.clone(), |kept| label(&kept.account));
+                crate::calendar::answers::toast(&stop_words(&stop, &account));
             }
         });
     }

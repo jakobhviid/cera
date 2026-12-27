@@ -248,6 +248,13 @@ Proton's requests are fixed; how and when Cera makes them is Cera's (AGENTS.md).
 in `cera-core` and listed here, with where the guard is and whether a test shows it. *Open* means found, not guarded
 yet.
 
+**The rule for reading (the lesson of 2026-12-27):** a window reads the store only, and a store change never causes a
+fetch. Fetching is its own step per account, which asks only for what is missing or stale and makes equal asks one
+(a lock per calendar's ranges, the kept list of calendars, one fetch of a body at a time). A window that reads again
+when the store rings then asks Proton nothing more, however often it rings: `tests/core/guard.rs` holds a window-like
+reader to that while the store is written to again and again, and gives each flow that reads from Proton a named
+budget (below, "The request guard"). Should a loop slip through all the same, the request guard stops it.
+
 | Trap | Guard |
 | --- | --- |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
@@ -347,8 +354,69 @@ yet.
 | The SDK answers an invitation only from its message (its `RsvpKeys`, contacts and mail are the crate's own, and its reply needs the message to answer) | `answer_event` (`calendar/edit/answer.rs`) builds the SDK's `RsvpEventId` from the event in the store, with Cera's keys, bootstrap and a reply sent through `send_ics` from the calendar's address, so the SDK's answering (single edits, reminders, the key packet's upgrade) is Proton's own (tested) |
 | Proton refusing an answer surfaced inside the SDK's `RsvpAnswerError`, and a cancelled or uninvited event was refused only after the SDK's requests | Each part of the error is classified (`MailError::Proton(Problem::Refused { code, … })` with Proton's words, tested); a cancelled event, one the person organizes or is not invited to, and offline say why first (`MailError::Invitation`) |
 | Saving an event with invitees asked "Send Update to 3 Invitees?" for a change only to its reminders, which mails no one, and named neither the added (invited) nor the removed (cancelled) | `changes::mailing` works out what the change mails as `edit::invite` sends it (an address compared as Proton reads it), and `question` asks only what is mailed, nothing when it mails no one; an attendee taken off is always asked about and sent a cancellation (tested) |
+| Nothing in the core stopped a loop of requests: a read that asked Proton again on each write to the store ran for three minutes against lab account A (2026-12-27, the row below) | The request guard ("The request guard", below; patch 0015): every request of an account is counted, and a kind of request asked far more often than a person's use asks is refused for a while, said once in the log and the window (tested: the loop's shape stopped after the same request's limit; the fake fails any test that trips it) |
+| The SDK's own layers cannot refuse a request cleanly: `muon`'s auth layer turns an inner layer's error into a network failure (`ErrorKind::Send`), which the network monitor takes for being offline and the action queue keeps to send again | The guard asks before the session hands the request to `muon` (patch 0015) and refuses with `muon`'s `Other` error, which neither takes for a network failure; the SDK keeps it as text alone (`ApiServiceError::UnknownError`), which `Problem::of` reads back as `Problem::Stopped` (unit-tested) |
+| The calendar settings Proton refused were not kept, so Preferences, which read them at each change, asked again each time (nineteen times in one test, seen by the guard's counts) | `calendar_settings` keeps Proton's refusal as long as an answer (a few minutes), forgotten when the person makes a calendar (tested: five reads, one request) |
 | A range read reaching a few seconds past a kept one (a window's "now") was not "covered", so the whole range was asked of Proton again, and the store's write rang the window, which read again: a loop of requests (seen on the GNOME VM, 2026-12-27, while the Invitations row was built) | `kept_events` asks only the parts the store does not hold (`store::missing`), and `waiting_invitations` reads whole days, so a second look asks nothing (tested) |
 | *Open:* the SDK's network monitor said the server could not be reached while Mail and Calendar reads went on working (seen on the GNOME VM, 2026-12-27), so calendar changes waited for the next poll (`known_offline`) and showed "Waiting to be sent" for up to half a minute | Not found yet: which request failed and why the monitor did not come back at once |
+
+### The request guard
+
+PRINCIPLES.md, 13: Cera's traffic looks like the person using Proton's own web app. Each flow asks only what it must
+(the rule above), and the request guard in `cera-core` (`guard`) is the net under it: should a bug make a loop of
+requests all the same, the core stops it before it runs on a person's account.
+
+**Where it sits:** every request an account's session sends passes `Session::send_impl` in the SDK's
+`mail-api-session`, the SDK's own and Cera's (`send_with(context.session())`) alike. Patch 0015 lets Cera ask a guard
+there: `Core::open` gives one to the SDK's context (`set_request_guard`), and each session made for an account carries
+it with the account's user ID, so every account is counted alone. A request it refuses is never sent. A session with
+no account yet (signing in) asks none, and the sign-in and sign-out flows send on `muon`'s client directly; the guard
+also counts nothing under `/auth/`, so a session's refresh, signing in and signing out are never stopped. Not a
+`muon` layer: its auth layer turns an inner layer's error into a network failure, which the SDK would wait to send
+again ("Using the SDK").
+
+**What it counts,** per account, over the last minute and the last ten minutes (`guard::WINDOWS`):
+- *the same request*: its method, path, query and body, a time in the query (Unix seconds) read to the ten minutes,
+  so a range ending "now" asked again moments later counts as the same (the loop of 2026-12-27 moved its end each
+  time);
+- *one kind of request*: its method and path with each ID folded (`GET /calendar/v1/{id}/events`);
+- *the account's total*.
+
+**The limits** (`guard::LIMITS`), each far above what normal use makes:
+
+| Count | Minute | Ten minutes | Why there |
+|---|---|---|---|
+| The same request | 30 | 100 | The event loop asks the same poll twice a minute (20 in ten) while nothing changes, and the stores keep what was asked, so nothing else of normal use repeats a request; the highest in the whole test suite is 7 (an event read back after each edit of a series), 19 before the calendar settings' refusal was kept |
+| One kind | 1200 | 5000 | Listing prefetches each listed message's body (thirty listed, thirty bodies), and the SDK moves and labels conversations one per request, so a thousand selected and moved are a thousand of one kind; at Proton's pace (100 to 200 ms a request, one at a time from the queue) that is 300 to 600 a minute |
+| The total | 1800 | 8000 | Such a move with the prefetch and the event loop beside it; an account's opening is 28 requests and a first look at two calendars 36 |
+
+The same-request limit is the one that catches a loop: the loop of 2026-12-27 asked about 130 a minute of one kind,
+under any kind limit normal use allows, but each of its requests again and again. The kind and total limits catch only
+a flood. Normal use was measured on the fake Proton (`tests/core/guard.rs` and every other test, `CERA_GUARD_PEAKS`: at most
+7 of the same request, 32 of one kind and 57 in all in a minute) and with the lab accounts on the GNOME VM.
+
+**When a count passes its limit,** the guard stops the request's kind for that account (for the total, its busiest
+kind): it fails at once with `Problem::Stopped` ("Cera stopped asking Proton for GET /calendar/v1/{id}/events: it was
+asked 31 times in 12 seconds"), unsent, for five minutes, twice as long for a kind stopped again within the hour, an
+hour at most. Its counts start afresh after. The guard never retries or queues what it refuses (that would only
+delay the flood), and it is not worth retrying (`Problem::worth_retrying`). The account's other kinds go on. The stop
+is logged once as a warning, with the kind and the counts, and told once (`Guard::stops`): GNOME shows it as a toast
+in the window in use, naming the account and saying it is a bug in Cera. A count passing half its limit is logged
+once, so a limit normal use comes near shows before it stops anything.
+
+**What can be watched:** while an account asks Proton anything, the log says once a minute at most how many requests
+it sent by kind ("requests sent to Proton in the last minute or more"; no timer, nothing while it asks nothing), and
+`cera-dev --requests <command>` prints what a command sent, per account and by kind. Kinds hold no address, words or
+ID.
+
+**In the tests:** the fake Proton fails any test whose requests trip the guard (`common::FakeProton`'s `Drop`), so a
+loop shows in the gate before it reaches Proton; `tests/core/guard.rs` reproduces the loop's shape and shows it stopped
+after the same request's limit, said once, refused after with nothing asked, the account's other requests going on;
+and it gives each flow a named budget: an account opened (28 the first time, none again), the inbox listed (32, the
+first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
+calendar's first look at two calendars (36, none again) and Preferences' Proton settings (1, none again).
+
+Flatpak impact: none (in-process counts, no permission).
 
 ### What Cera adds in Rust
 

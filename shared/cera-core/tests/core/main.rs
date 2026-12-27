@@ -13,6 +13,7 @@ mod drafts;
 mod extras;
 mod finding;
 mod forwarding;
+mod guard;
 mod mail;
 mod pickers;
 mod recipients;

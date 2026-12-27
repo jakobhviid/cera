@@ -28,6 +28,10 @@ pub enum Problem {
     /// Proton refused the request, with its code and its words for why.
     #[error("Proton refused ({code}): {message}")]
     Refused { code: u32, message: String },
+    /// Cera's request guard refused it, unsent: its kind was asked far more often than a person's use asks, and it
+    /// stays stopped a while (ARCHITECTURE.md, "The request guard"). A bug in Cera, not Proton's doing.
+    #[error(transparent)]
+    Stopped(#[from] crate::guard::Stopped),
 }
 
 /// The error inside one of the SDK's errors that hide it from `source()`: those that wrap it transparently (whose
@@ -59,6 +63,9 @@ impl Problem {
     /// chain of causes.
     pub fn of(error: &(dyn Error + 'static)) -> Option<Self> {
         std::iter::successors(Some(error), |&error| inside(error).or_else(|| error.source())).find_map(|error| {
+            if let Some(stopped) = error.downcast_ref::<crate::guard::Stopped>() {
+                return Some(Self::Stopped(stopped.clone()));
+            }
             if let Some(api) = error.downcast_ref::<ApiServiceError>() {
                 return Self::from_api(api);
             }
@@ -109,6 +116,12 @@ impl Problem {
     }
 
     fn from_api(error: &ApiServiceError) -> Option<Self> {
+        // The SDK keeps only the text of an error it did not make (`From<mail_muon::Error>`), the guard's among them.
+        if let ApiServiceError::UnknownError(text) = error
+            && let Some(stopped) = crate::guard::Stopped::read(text)
+        {
+            return Some(Self::Stopped(stopped));
+        }
         if error.is_network_failure() {
             return Some(Self::Offline);
         }

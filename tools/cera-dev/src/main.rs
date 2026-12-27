@@ -159,11 +159,45 @@ usage:
                                 then every <then> for <for>; the log shows each poll with
                                 CERA_LOG=info,mail_muon::client::middleware::logging=debug
 
-<account> is an account's address, name or Proton user ID.";
+<account> is an account's address, name or Proton user ID. --requests before a command prints, when it ends, the
+requests it sent to Proton for each account, by kind (the request guard's counts; ARCHITECTURE.md, \"The request
+guard\").";
+
+/// The guard of the core a command opened, kept when `--requests` asks for its counts.
+static GUARD: std::sync::OnceLock<Arc<cera_core::guard::Guard>> = std::sync::OnceLock::new();
+static REQUESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|first| first == "--requests") {
+        args.remove(0);
+        REQUESTS.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let code = command(&args);
+    if let Some(guard) = GUARD.get() {
+        print_requests(guard);
+    }
+    code
+}
+
+/// The requests the command sent to Proton, per account and by kind, on stderr.
+fn print_requests(guard: &cera_core::guard::Guard) {
+    for account in guard.accounts() {
+        let sent = guard.sent(&account);
+        let total: usize = sent.iter().map(|(_, count)| count).sum();
+        eprintln!("requests to Proton for {account}: {total}");
+        for (kind, count) in sent {
+            eprintln!("  {count:>5} {kind}");
+        }
+    }
+    let stops = guard.stops_made();
+    if !stops.is_empty() {
+        eprintln!("the request guard stopped: {stops:?}");
+    }
+}
+
+fn command(args: &[&str]) -> ExitCode {
     match args[..] {
         ["sign-in-url", code] => match cera_core::sign_in::DeviceCode::parse(code) {
             Ok(code) => {
@@ -418,7 +452,11 @@ fn paths() -> Result<Paths, String> {
 async fn open() -> Result<Core, String> {
     let paths = paths()?;
     let keyring = keyring::LabFile::open(paths.data.join("keyring")).map_err(|error| error.to_string())?;
-    Core::open(&paths, Arc::new(keyring), Server::Proton).await.map_err(|error| error.to_string())
+    let core = Core::open(&paths, Arc::new(keyring), Server::Proton).await.map_err(|error| error.to_string())?;
+    if REQUESTS.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = GUARD.set(Arc::clone(core.guard()));
+    }
+    Ok(core)
 }
 
 async fn sign_in() -> Result<(), String> {
