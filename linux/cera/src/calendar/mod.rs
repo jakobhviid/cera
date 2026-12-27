@@ -126,6 +126,9 @@ pub struct Inner {
     /// The view shown, replaced as the period or the events change.
     shown_view: RefCell<Option<views::Built>>,
     period_label: gtk::Label,
+    /// The period's place in the header: always as wide when there is room, so the views' toggle keeps its place,
+    /// giving way to the toggle when there is not.
+    period: gtk::Overlay,
     title: adw::WindowTitle,
     header: adw::HeaderBar,
     toggle: adw::ToggleGroup,
@@ -216,8 +219,8 @@ const RING_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500)
 /// How often a ring reads the Invitations row again at most.
 const INVITATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// How many characters wide the header's period is, counted in the font's average character: "Week 53, 28 Dec to 3
-/// Jan 2027", the longest in English, and every shorter title show whole (GNOME 50's font, 2026-12-27).
+/// How many characters wide the header's period is when there is room, counted in the font's average character: "Week
+/// 53, 28 Dec to 3 Jan 2027", the longest in English, and every shorter title show whole (GNOME 50's font, 2026-12-27).
 const PERIOD_CHARS: i32 = 24;
 
 /// The locale's month and weekday names (`LC_TIME`), which the header's title is written in; English where the C
@@ -334,15 +337,9 @@ impl CalendarWindow {
             editing_for: RefCell::default(),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
-            // As wide whatever the period, so the views' toggle beside it keeps its place; a longer title ellipsizes,
-            // whole in its tooltip.
-            period_label: gtk::Label::builder()
-                .css_classes(["heading"])
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .width_chars(PERIOD_CHARS)
-                .max_width_chars(PERIOD_CHARS)
-                .xalign(0.0)
-                .build(),
+            // Ellipsized where the header is short of room, whole in its tooltip; its width is its place's (`period`).
+            period_label: gtk::Label::builder().css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).build(),
+            period: gtk::Overlay::new(),
             title: adw::WindowTitle::new("", ""),
             header: adw::HeaderBar::new(),
             toggle: adw::ToggleGroup::new(),
@@ -467,7 +464,20 @@ impl CalendarWindow {
         arrows.append(&inner.previous);
         arrows.append(&inner.next);
         inner.header.pack_start(&arrows);
-        inner.header.pack_start(&inner.period_label);
+        // The place's width comes from a sizer no one sees: as wide as PERIOD_CHARS characters when there is room, as
+        // narrow as "…" when there is not, whatever the title; the title is drawn over it.
+        let sizer = gtk::Label::builder()
+            .label("M".repeat(usize::try_from(PERIOD_CHARS).unwrap_or(24) * 2))
+            .css_classes(["heading"])
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(PERIOD_CHARS)
+            .opacity(0.0)
+            .can_target(false)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        inner.period.set_child(Some(&sizer));
+        inner.period.add_overlay(&inner.period_label);
+        inner.header.pack_start(&inner.period);
         inner.header.pack_start(&inner.loading);
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
         self.fill_toggle();
@@ -588,6 +598,10 @@ impl CalendarWindow {
         };
         inner.toggle.set_active_name(Some(active));
         inner.quiet.set(false);
+        // Never squeezed to "…": the toggle asks for its natural width, and the period's title gives way instead.
+        inner.toggle.set_size_request(-1, -1);
+        let (_, natural, _, _) = inner.toggle.measure(gtk::Orientation::Horizontal, -1);
+        inner.toggle.set_size_request(natural, -1);
     }
 
     /// Folds the window as its breakpoints say: narrow, the agenda in Week's and Month's place; folded, the sidebar
@@ -600,11 +614,11 @@ impl CalendarWindow {
             if folded {
                 inner.header.set_title_widget(Some(&inner.title));
                 inner.bottom.set_center_widget(Some(toggle));
-                inner.period_label.set_visible(false);
+                inner.period.set_visible(false);
             } else {
                 inner.bottom.set_center_widget(None::<&gtk::Widget>);
                 inner.header.set_title_widget(Some(toggle));
-                inner.period_label.set_visible(true);
+                inner.period.set_visible(true);
             }
             inner.content.set_reveal_bottom_bars(folded);
         }

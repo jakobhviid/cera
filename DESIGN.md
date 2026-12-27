@@ -746,7 +746,8 @@ dragging mail in.
   browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings… and Delete Calendar…;
   Share… and Export… join the menu with the windows they open (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
-  2026"); Day, Week, Month, Year in the centre, in the same place whatever the title; Search; New Event; Invitations
+  2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
+  header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
   with a count while any wait.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
