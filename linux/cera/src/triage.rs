@@ -352,6 +352,7 @@ async fn place_named(
 
 /// Moves the rows `to` a place, the next row selected once they leave the list.
 pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: To, threads: bool) {
+    window.departing();
     window.with_list(|list| list.select_after(&keys));
     let (window, count, first) = (window.clone(), keys.len(), keys.first().copied());
     let words = match &to {
@@ -412,6 +413,7 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
 pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option<String>, keys: Vec<RowKey>, words: String) {
     let leaving = groups.iter().any(|(group, change)| change.remove.contains(&group.place));
     if leaving {
+        window.departing();
         window.with_list(|list| list.select_after(&keys));
     }
     // Undo selects the first row again when it comes back, as after a move.
@@ -474,6 +476,7 @@ fn delete(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, threads: b
         if response != "delete" {
             return;
         }
+        target.departing();
         target.with_list(|list| list.select_after(&keys));
         let (window, groups) = (target.clone(), groups.clone());
         tasks::run(

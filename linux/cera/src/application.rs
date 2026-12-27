@@ -453,6 +453,10 @@ listview.cera-places > row:not(:hover):not(:focus-within) treeexpander > expande
 /* A section's button the same, and always while the section is closed. */
 listview.cera-places > row .cera-section-toggle { transition: opacity 150ms ease-out; min-width: 24px; min-height: 24px; padding: 0; }
 listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:not(.closed) { opacity: 0; }
+/* A message that arrived while its conversation was open is outlined in the accent for a moment, then fades
+   (DESIGN.md, \"The conversation\"). */
+.cera-message { transition: box-shadow 900ms ease-out; }
+.cera-message.cera-arrived { box-shadow: 0 0 0 2px @accent_color; }
 /* A conversation's count of messages, as a pill (DESIGN.md, \"The list\"). */
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
 /* Proton's verified mark on a sender's avatar (DESIGN.md, \"Sender pictures\"): the accent's check in a ring of the

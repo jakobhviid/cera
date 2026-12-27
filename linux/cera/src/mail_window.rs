@@ -29,6 +29,7 @@ use cera_core::commands::{self, COMMANDS, Context, Platform};
 use cera_core::goto::{Row, Window, label_rows, move_rows, person_actions, person_row, place_row};
 use cera_core::pickers::fold_name;
 use cera_core::places::{Kind, Places};
+use cera_core::threads::Stored;
 use cera_core::views::feed::FeedRow;
 use cera_core::views::shape::{Shape, Sort};
 
@@ -91,6 +92,8 @@ pub struct MailWindow {
     /// row selected again (its look changed) does not open it anew.
     conversation: Rc<RefCell<Option<ConversationView>>>,
     showing: Rc<RefCell<Option<(usize, u64, bool)>>>,
+    /// When the person's own action last took the selected rows out of the list.
+    own_departure: Rc<Cell<Option<std::time::Instant>>>,
     /// The conversation shown, as it was opened, to open it again when Preferences change how it reads.
     opening: Rc<RefCell<Option<(usize, Opening)>>>,
     /// The model last shown, for the window's actions.
@@ -219,6 +222,7 @@ impl MailWindow {
             split: Rc::default(),
             folded: Rc::default(),
             reading: Rc::default(),
+            own_departure: Rc::default(),
             conversation: Rc::default(),
             showing: Rc::default(),
             opening: Rc::default(),
@@ -1096,15 +1100,7 @@ impl MailWindow {
             self.skip_read_on_open.set(false);
         }
         match rows {
-            [] => {
-                self.clear_reading();
-                // Nothing left selected (Back to the List after a move): a narrow window shows the list.
-                if let Some(split) = &*self.split.borrow()
-                    && split.is_collapsed()
-                {
-                    split.set_show_content(false);
-                }
-            }
+            [] => self.selection_emptied(),
             [one] if self.kind() == Some(Kind::Drafts) => {
                 // The account's place now, not as the list was made: the accounts may have moved since.
                 if let Some((open, _, _)) = accounts.get(one.account)
@@ -1123,6 +1119,61 @@ impl MailWindow {
             }
             several => self.show_several(several),
         }
+    }
+
+    /// Nothing is selected now. Usually it is the person's own doing (Back to the List, a move taking the row away),
+    /// and the pane is cleared. But a conversation deleted at Proton, or from another device, takes its row out of the
+    /// list too, and then the pane says so, with the way back to the list, instead of emptying: the store says which.
+    fn selection_emptied(&self) {
+        let own = self.own_departure.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(3));
+        let shown = self.opening.borrow().as_ref().map(|(_, opening)| (Arc::clone(&opening.account), opening.row.id, opening.row.conversation));
+        let Some((account, id, conversation)) = shown else { return self.leave_pane() };
+        if own {
+            return self.leave_pane();
+        }
+        if self.conversation.borrow().as_ref().is_some_and(ConversationView::is_gone) {
+            // Already said, and what the pane says stays until the person goes back to the list.
+            return;
+        }
+        let key = *self.showing.borrow();
+        let window = self.clone();
+        tasks::run(async move { account.stored_thread(id, conversation).await }, move |stored| {
+            // Another row was opened, or this one selected again, while the store was read.
+            if *window.showing.borrow() != key || window.with_list(|list| !list.selected().is_empty()).unwrap_or(false) {
+                return;
+            }
+            match stored {
+                Ok(Stored::Gone) => {
+                    if let Some(view) = &*window.conversation.borrow() {
+                        view.say_gone();
+                    }
+                }
+                _ => window.leave_pane(),
+            }
+        });
+    }
+
+    /// Clears the pane; a narrow window shows the list.
+    fn leave_pane(&self) {
+        self.clear_reading();
+        if let Some(split) = &*self.split.borrow()
+            && split.is_collapsed()
+        {
+            split.set_show_content(false);
+        }
+    }
+
+    /// Back to the List, from a conversation that was deleted elsewhere: the pane is cleared, the list shown, and no
+    /// row stays selected.
+    pub fn back_to_list(&self) {
+        self.leave_pane();
+        self.with_list(MessageList::unselect);
+    }
+
+    /// The person's own action (a move, a deletion) is taking the selected rows out of the list: the pane clears as
+    /// the selection empties, never saying "deleted elsewhere".
+    pub fn departing(&self) {
+        self.own_departure.set(Some(std::time::Instant::now()));
     }
 
     /// The triage commands as the rows selected allow: enabled with a selection, the menu's words turned around.

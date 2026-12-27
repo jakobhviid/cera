@@ -13,24 +13,99 @@ use adw::prelude::*;
 use cera_core::actions::Act;
 use cera_core::bodies::{Notice, Opened, Showing};
 use cera_core::core::OpenAccount;
-use cera_core::mail::MessageRow;
+use cera_core::mail::{MailError, MessageRow};
+use cera_core::threads::{self, Stored, Update};
 use gtk::glib;
 
 use crate::body_view::BodyView;
 use crate::mail_window::MailWindow;
 use crate::tasks;
 
-/// The pane's content; dropping it lets its views go.
+/// The bodies made for a conversation, by message, so a text size change reaches those already shown and a message
+/// gone takes its body with it.
+type Bodies = Rc<RefCell<Vec<(u64, BodyView)>>>;
+
+/// The pane's content; dropping it lets its views go, and ends its watch of the store.
 pub struct ConversationView {
     widget: gtk::Stack,
     /// The messages' column, where an inline reply goes at the top.
     column: gtk::Box,
     /// The messages' local IDs, newest first, once read: what Reply answers.
     messages: Rc<RefCell<Vec<u64>>>,
-    /// Every body made for this conversation, so a text size change reaches bodies already shown.
-    bodies: Rc<RefCell<Vec<BodyView>>>,
+    /// Every body made for this conversation.
+    bodies: Bodies,
     /// The newest message is at the top, so an inline reply goes there; oldest first, at the foot.
     newest_first: bool,
+    /// The conversation is gone from Proton: the pane says so, and the window leaves it be.
+    gone: Rc<Cell<bool>>,
+    /// Set when the view is dropped, so a read that was under way changes nothing.
+    closed: Rc<Cell<bool>>,
+    /// The task that watches the store for this conversation.
+    watching: tokio::task::AbortHandle,
+    pane: Rc<RefCell<Pane>>,
+}
+
+impl Drop for ConversationView {
+    fn drop(&mut self) {
+        self.closed.set(true);
+        self.watching.abort();
+    }
+}
+
+/// What the pane has of the thread, kept to change it in place when the store changes.
+struct Pane {
+    window: MailWindow,
+    account: Arc<OpenAccount>,
+    account_name: Option<String>,
+    stack: gtk::Stack,
+    column: gtk::Box,
+    viewport: gtk::Viewport,
+    banner: adw::Banner,
+    bodies: Bodies,
+    messages: Rc<RefCell<Vec<u64>>>,
+    gone: Rc<Cell<bool>>,
+    showing: Showing,
+    newest_first: bool,
+    /// A conversation, or one message in single-message mode.
+    conversation: bool,
+    /// The messages' cards in the column's order, each with the row it shows.
+    cards: Vec<Card>,
+    /// The first reading is done: what follows the store may change the cards.
+    ready: bool,
+}
+
+/// One message's card, and the parts of it that change in place.
+struct Card {
+    row: MessageRow,
+    widget: gtk::Widget,
+    marks: Marks,
+}
+
+/// The marks in a message's head: a dot while it is unread, a star while it is starred.
+#[derive(Clone)]
+struct Marks {
+    unread: gtk::Image,
+    starred: gtk::Image,
+}
+
+impl Marks {
+    fn new(row: &MessageRow) -> Self {
+        let unread = gtk::Image::from_icon_name("media-record-symbolic");
+        unread.add_css_class("accent");
+        unread.set_tooltip_text(Some("Unread"));
+        unread.update_property(&[gtk::accessible::Property::Label("Unread")]);
+        let starred = gtk::Image::from_icon_name("starred-symbolic");
+        starred.set_tooltip_text(Some("Starred"));
+        starred.update_property(&[gtk::accessible::Property::Label("Starred")]);
+        let marks = Self { unread, starred };
+        marks.set(row);
+        marks
+    }
+
+    fn set(&self, row: &MessageRow) {
+        self.unread.set_visible(row.unread);
+        self.starred.set_visible(row.starred);
+    }
 }
 
 /// What the pane was opened on: a row of a place's list, and where it came from.
@@ -65,21 +140,29 @@ impl ConversationView {
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
-        widget.add_named(&scrolled, Some("messages"));
+        // A conversation deleted elsewhere keeps what was read, with this above it and the way back to the list.
+        let banner = adw::Banner::builder().button_label("Back to the List").revealed(false).build();
+        {
+            let window = window.clone();
+            banner.connect_button_clicked(move |_| window.back_to_list());
+        }
+        let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        page.append(&banner);
+        page.append(&scrolled);
+        widget.add_named(&page, Some("messages"));
         // The empty column at once; the spinner only if the messages have not come after a moment, so a conversation
         // the store answers at once never flashes it (DESIGN.md, "The conversation").
         widget.set_visible_child_name("messages");
         let answered = Rc::new(Cell::new(false));
         crate::mail_window::spinner_unless_answered(&widget, &answered);
 
-        let bodies: Rc<RefCell<Vec<BodyView>>> = Rc::default();
+        let bodies: Bodies = Rc::default();
         let messages: Rc<RefCell<Vec<u64>>> = Rc::default();
-        let (read_ids, kept_column) = (Rc::clone(&messages), column.clone());
         // A body re-wraps when the column's width changes, so it is measured again.
         {
             let bodies = Rc::clone(&bodies);
             scrolled.hadjustment().connect_page_size_notify(move |_| {
-                for body in bodies.borrow().iter() {
+                for (_, body) in bodies.borrow().iter() {
                     body.measure();
                 }
             });
@@ -90,13 +173,51 @@ impl ConversationView {
         let newest_first = preferences.newest_first;
         // The bodies keep their own light colours in the dark style where Preferences say so.
         let showing = Showing { light: !preferences.dark_backgrounds, ..Showing::default() };
-        let (shown, window) = (widget.clone(), window.clone());
-        let loading = Arc::clone(&account);
         let conversation = row.conversation;
         let id = row.id;
         let unread = row.unread;
         let alone = row.clone();
-        let kept_bodies = Rc::clone(&bodies);
+        let gone: Rc<Cell<bool>> = Rc::default();
+        let closed: Rc<Cell<bool>> = Rc::default();
+        let pane = Rc::new(RefCell::new(Pane {
+            window: window.clone(),
+            account: Arc::clone(&account),
+            account_name,
+            stack: widget.clone(),
+            column: column.clone(),
+            viewport: viewport.clone(),
+            banner,
+            bodies: Rc::clone(&bodies),
+            messages: Rc::clone(&messages),
+            gone: Rc::clone(&gone),
+            showing,
+            newest_first,
+            conversation,
+            cards: Vec::new(),
+            ready: false,
+        }));
+
+        // The store's rings, from before the first reading, so a change that comes while it is made is not missed;
+        // each is a read of the store, never a request to Proton (`OpenAccount::watch_threads`).
+        let (ring, rings) = async_channel::unbounded::<()>();
+        let watching = {
+            let (account, ring) = (Arc::clone(&account), ring.clone());
+            tasks::runtime()
+                .spawn(async move {
+                    let Ok(mut watch) = account.watch_threads().await else { return };
+                    while watch.next().await {
+                        if ring.send(()).await.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .abort_handle()
+        };
+        follow(&pane, rings, id, &closed);
+
+        let (shown, window) = (widget.clone(), window.clone());
+        let loading = Arc::clone(&account);
+        let first = Rc::clone(&pane);
         tasks::run(
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
@@ -117,27 +238,45 @@ impl ConversationView {
                     if !newest_first {
                         ids.reverse();
                     }
-                    read_ids.replace(ids);
+                    first.borrow().messages.replace(ids);
                     let mut target_card = None;
-                    for (at, message) in messages.into_iter().enumerate() {
-                        let open = at == newest || message.unread;
-                        let card = card(&window, &account, message, open, account_name.clone(), &bodies, showing);
-                        column.append(&card);
-                        if Some(at) == target {
-                            target_card = Some(card);
+                    let made: Vec<Card> = messages
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, message)| {
+                            let open = at == newest || message.unread;
+                            let card = {
+                                let pane = first.borrow();
+                                card(&pane.window, &pane.account, message, open, pane.account_name.clone(), &pane.bodies, pane.showing)
+                            };
+                            if Some(at) == target {
+                                target_card = Some(card.widget.clone());
+                            }
+                            card
+                        })
+                        .collect();
+                    {
+                        let mut pane = first.borrow_mut();
+                        for card in &made {
+                            pane.column.append(&card.widget);
                         }
+                        pane.cards = made;
+                        pane.ready = true;
                     }
                     shown.set_visible_child_name("messages");
                     if let Some(card) = target_card {
-                        scroll_to(&viewport, &card);
+                        scroll_to(&first.borrow().viewport, &card);
                     }
                     if unread && !skip_read && let Some(delay) = preferences.mark_read.delay() {
                         mark_read(&window, &shown, account, place, id, conversation, delay);
                     }
+                    // What changed in the store since it was read.
+                    let _ = ring.try_send(());
                 }
-                Ok(_) => {
+                Ok(_) | Err(MailError::Gone) => {
                     answered.set(true);
-                    shown.set_visible_child_name("loading");
+                    first.borrow_mut().ready = true;
+                    say_gone(&first);
                 }
                 Err(error) => {
                     let page = adw::StatusPage::builder()
@@ -151,7 +290,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column: kept_column, messages, bodies: kept_bodies, newest_first }
+        Self { widget, column, messages, bodies, newest_first, gone, closed, watching, pane }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -163,9 +302,19 @@ impl ConversationView {
         self.messages.borrow().clone()
     }
 
+    /// Whether the pane says its conversation was deleted elsewhere.
+    pub fn is_gone(&self) -> bool {
+        self.gone.get()
+    }
+
+    /// Says that the conversation was deleted elsewhere, for a window that found it out before the pane did.
+    pub fn say_gone(&self) {
+        say_gone(&self.pane);
+    }
+
     /// Applies a new text size to every body already made, without opening the conversation again.
     pub fn set_message_zoom(&self, percentage: i32) {
-        for body in self.bodies.borrow().iter() {
+        for (_, body) in self.bodies.borrow().iter() {
             body.set_person_zoom(percentage);
         }
     }
@@ -187,6 +336,180 @@ impl ConversationView {
         } else {
             self.column.append(reply);
         }
+    }
+}
+
+/// Follows the store for the pane: each ring reads the thread from the store (no request to Proton) and changes the
+/// pane in place, so nothing is read again that is shown already, and an inline reply, the focus and the scroll stay.
+fn follow(pane: &Rc<RefCell<Pane>>, rings: async_channel::Receiver<()>, id: u64, closed: &Rc<Cell<bool>>) {
+    let (pane, closed) = (Rc::clone(pane), Rc::clone(closed));
+    glib::spawn_future_local(async move {
+        while rings.recv().await.is_ok() {
+            // Changes in a burst make one reading.
+            while rings.try_recv().is_ok() {}
+            if closed.get() {
+                break;
+            }
+            let (account, conversation) = {
+                let pane = pane.borrow();
+                (Arc::clone(&pane.account), pane.conversation)
+            };
+            let read = tasks::runtime().spawn(async move { account.stored_thread(id, conversation).await });
+            let Ok(read) = read.await else { break };
+            if closed.get() {
+                break;
+            }
+            // A read of the store that failed is tried again at the next ring.
+            if let Ok(stored) = read {
+                apply(&pane, stored);
+            }
+        }
+    });
+}
+
+/// Changes the pane to what the store has: messages that arrived are added at the newest end, folded, a message
+/// gone from the conversation loses its card, and a changed flag changes its mark. Nothing else is touched, so an
+/// open body, an inline reply being typed, the focus and the scroll stay as they are.
+fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
+    let rows = match stored {
+        Stored::Gone => return say_gone(pane),
+        // A conversation the store has no message of yet: nothing to change.
+        Stored::Messages(rows) if rows.is_empty() => return,
+        Stored::Messages(rows) => rows,
+    };
+    let (window, shown) = {
+        let pane = pane.borrow();
+        if !pane.ready || pane.cards.is_empty() {
+            return;
+        }
+        (pane.window.clone(), pane.cards.iter().map(|card| card.row.clone()).collect::<Vec<_>>())
+    };
+    let update = threads::update(&shown, &rows, &window.reply_drafts());
+    let recovered = pane.borrow().gone.replace(false);
+    if recovered {
+        pane.borrow().banner.set_revealed(false);
+    }
+    if update.is_empty() {
+        return;
+    }
+    let mut pane = pane.borrow_mut();
+    let (window, account, name, bodies, showing) =
+        (pane.window.clone(), Arc::clone(&pane.account), pane.account_name.clone(), Rc::clone(&pane.bodies), pane.showing);
+    let removed = update.removed.clone();
+    let Pane { column, viewport, cards, newest_first, messages, .. } = &mut *pane;
+    change(column, viewport, cards, *newest_first, update, |row| card(&window, &account, row, false, name.clone(), &bodies, showing));
+    bodies.borrow_mut().retain(|(body, _)| !removed.contains(body));
+    let mut ids: Vec<u64> = cards.iter().filter(|card| !card.row.draft).map(|card| card.row.id).collect();
+    if !*newest_first {
+        ids.reverse();
+    }
+    messages.replace(ids);
+}
+
+/// Changes the cards in `column` as `update` says, and nothing else in it: a card gone is taken out, a card whose row
+/// changed gets its marks, and a message that arrived gets the card `make` builds for it, at the newest end. The cards
+/// that stay are the same widgets, so an open body, the focus and an inline reply in the column are not touched.
+fn change(
+    column: &gtk::Box,
+    viewport: &gtk::Viewport,
+    cards: &mut Vec<Card>,
+    newest_first: bool,
+    update: Update,
+    mut make: impl FnMut(MessageRow) -> Card,
+) {
+    for id in &update.removed {
+        if let Some(at) = cards.iter().position(|card| card.row.id == *id) {
+            let gone = cards.remove(at);
+            column.remove(&gone.widget);
+        }
+    }
+    for row in &update.changed {
+        if let Some(card) = cards.iter_mut().find(|card| card.row.id == row.id) {
+            card.marks.set(row);
+            card.row = row.clone();
+        }
+    }
+    for row in update.added {
+        let made = make(row);
+        arrive(column, viewport, cards, newest_first, &made.widget);
+        let at = if newest_first { 0 } else { cards.len() };
+        cards.insert(at, made);
+    }
+}
+
+/// Puts a message that arrived at the newest end, whatever else the column holds (an inline reply is at that end too),
+/// and lights it for a moment. Where the view is not at the top, it keeps what the person reads where it is as the
+/// card is put above it.
+fn arrive(column: &gtk::Box, viewport: &gtk::Viewport, cards: &[Card], newest_first: bool, widget: &gtk::Widget) {
+    let neighbour = if newest_first { cards.first() } else { cards.last() };
+    let adjustment = viewport.vadjustment();
+    match neighbour {
+        None => column.append(widget),
+        Some(first) if newest_first => {
+            column.insert_child_after(widget, first.widget.prev_sibling().as_ref());
+            if let Some(adjustment) = adjustment.filter(|adjustment| adjustment.value() > 1.0) {
+                let before = adjustment.upper();
+                let handler: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
+                let held = Rc::clone(&handler);
+                let id = adjustment.connect_upper_notify(move |adjustment| {
+                    let added = adjustment.upper() - before;
+                    if added > 0.0 {
+                        adjustment.set_value(adjustment.value() + added);
+                        if let Some(id) = held.take() {
+                            adjustment.disconnect(id);
+                        }
+                    }
+                });
+                handler.set(Some(id));
+            }
+        }
+        Some(last) => column.insert_child_after(widget, Some(&last.widget)),
+    }
+    widget.add_css_class("cera-arrived");
+    let lit = widget.downgrade();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
+        if let Some(widget) = lit.upgrade() {
+            widget.remove_css_class("cera-arrived");
+        }
+    });
+}
+
+/// The conversation was deleted elsewhere (or never was there): the words, and the way back to the list. A pane that
+/// was reading keeps its messages and an inline reply being typed, under a banner; one with none shows a page.
+fn say_gone(pane: &Rc<RefCell<Pane>>) {
+    let pane = pane.borrow();
+    if !pane.ready {
+        return;
+    }
+    pane.gone.set(true);
+    if pane.cards.is_empty() {
+        let (title, description) = if pane.conversation {
+            ("This Conversation Was Deleted", "It was deleted at Proton, or from another device.")
+        } else {
+            ("This Message Was Deleted", "It was deleted at Proton, or from another device.")
+        };
+        let button = gtk::Button::builder().label("Back to the List").halign(gtk::Align::Center).build();
+        button.add_css_class("pill");
+        let window = pane.window.clone();
+        button.connect_clicked(move |_| window.back_to_list());
+        let page = adw::StatusPage::builder()
+            .icon_name("user-trash-symbolic")
+            .title(title)
+            .description(description)
+            .child(&button)
+            .build();
+        if let Some(old) = pane.stack.child_by_name("gone") {
+            pane.stack.remove(&old);
+        }
+        pane.stack.add_named(&page, Some("gone"));
+        pane.stack.set_visible_child_name("gone");
+    } else {
+        pane.banner.set_title(if pane.conversation {
+            "This conversation was deleted at Proton, or from another device. What shows is what was here."
+        } else {
+            "This message was deleted at Proton, or from another device. What shows is what was here."
+        });
+        pane.banner.set_revealed(true);
     }
 }
 
@@ -246,11 +569,13 @@ fn card(
     message: MessageRow,
     open: bool,
     account_name: Option<String>,
-    bodies: &Rc<RefCell<Vec<BodyView>>>,
+    bodies: &Bodies,
     showing: Showing,
-) -> gtk::Widget {
+) -> Card {
+    let row = message.clone();
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     card.add_css_class("card");
+    card.add_css_class("cera-message");
     // A lookalike's warning (DESIGN.md, "Sender pictures", rule 3), under the head whether the message is open or not.
     let warning = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).margin_bottom(12).visible(false).build();
     warning.add_css_class("warning");
@@ -258,7 +583,8 @@ fn card(
     let warning_text = gtk::Label::builder().xalign(0.0).wrap(true).hexpand(true).build();
     warning.append(&warning_text);
     let told = warning.clone();
-    let head = head(window, account, &message, account_name, move |shown| {
+    let marks = Marks::new(&message);
+    let head = head(window, account, &message, account_name, &marks, move |shown| {
         if let Some(found) = &shown.lookalike {
             warning_text.set_label(&crate::pictures::lookalike_words(found));
             told.set_visible(true);
@@ -280,7 +606,7 @@ fn card(
             if opening && !loaded.get() {
                 loaded.set(true);
                 let view = BodyView::new(window.window(), Arc::clone(&account), id);
-                bodies.borrow_mut().push(view.clone());
+                bodies.borrow_mut().push((id, view.clone()));
                 load(&window, &account, id, &body, view, showing);
             }
         }
@@ -307,7 +633,7 @@ fn card(
     if open {
         toggle();
     }
-    card.upcast()
+    Card { row, widget: card.upcast(), marks }
 }
 
 /// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. The sender and
@@ -318,6 +644,7 @@ fn head(
     account: &Arc<OpenAccount>,
     message: &MessageRow,
     account_name: Option<String>,
+    marks: &Marks,
     told: impl Fn(&crate::pictures::Shown) + 'static,
 ) -> gtk::Widget {
     let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
@@ -374,6 +701,11 @@ fn head(
         account.add_css_class("caption");
         line.append(&account);
     }
+    // The marks sit before the date: a dot while unread, a star while starred, each changing in place.
+    let flags = gtk::Box::builder().spacing(6).valign(gtk::Align::Start).build();
+    flags.append(&marks.unread);
+    flags.append(&marks.starred);
+    line.append(&flags);
     let when = gtk::Label::new(Some(&when(message.time)));
     when.add_css_class("dimmed");
     when.add_css_class("numeric");
@@ -663,6 +995,104 @@ mod tests {
         ];
         let shown = shown_notices(&notices);
         assert_eq!(shown, [&Notice::Spam { auto: true }, &Notice::Expires(1), &Notice::RemoteContentHidden]);
+    }
+
+    fn row(id: u64) -> MessageRow {
+        MessageRow {
+            id,
+            conversation: false,
+            from: "anna@example.com".into(),
+            from_name: String::new(),
+            to: String::new(),
+            subject: "Hello".into(),
+            time: id * 10,
+            unread: false,
+            messages: 1,
+            starred: false,
+            attachments: false,
+            size: 0,
+            draft: false,
+            recipients: Vec::new(),
+        }
+    }
+
+    fn plain(id: u64) -> Card {
+        plain_from(row(id))
+    }
+
+    fn children(column: &gtk::Box) -> Vec<gtk::Widget> {
+        std::iter::successors(column.first_child(), |child| child.next_sibling()).collect()
+    }
+
+    /// A message that arrives goes to the newest end, whichever end the inline reply is at, and what stays is the same
+    /// widgets in the same places: the reply being typed, the cards read, their focus and bodies.
+    #[test]
+    fn a_message_that_arrives_goes_to_the_newest_end_and_the_rest_stays_as_it_is() {
+        crate::gtk_test::run("a_message_that_arrives_goes_to_the_newest_end_and_the_rest_stays_as_it_is", || {
+            for newest_first in [true, false] {
+                let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let viewport = gtk::Viewport::builder().child(&column).build();
+                // Newest first the reply is at the top, oldest first at the foot.
+                let reply: gtk::Widget = gtk::Entry::new().upcast();
+                let mut cards: Vec<Card> = if newest_first { vec![plain(3), plain(2), plain(1)] } else { vec![plain(1), plain(2), plain(3)] };
+                if newest_first {
+                    column.append(&reply);
+                }
+                for card in &cards {
+                    column.append(&card.widget);
+                }
+                if !newest_first {
+                    column.append(&reply);
+                }
+                let before: Vec<gtk::Widget> = cards.iter().map(|card| card.widget.clone()).collect();
+                let oldest = cards.iter().find(|card| card.row.id == 1).map(|card| card.widget.clone()).expect("the oldest card");
+
+                let mut starred = row(2);
+                starred.starred = true;
+                starred.unread = true;
+                let update = Update { removed: vec![1], added: vec![row(4)], changed: vec![starred] };
+                change(&column, &viewport, &mut cards, newest_first, update, plain_from);
+
+                let order: Vec<u64> = cards.iter().map(|card| card.row.id).collect();
+                let shown = children(&column);
+                if newest_first {
+                    assert_eq!(order, [4, 3, 2]);
+                    assert_eq!(shown.len(), 4);
+                    assert_eq!(shown[0], reply, "the reply stays at the top, above the newest message");
+                    assert_eq!(shown[1], cards[0].widget, "the message that arrived is below it");
+                } else {
+                    assert_eq!(order, [2, 3, 4]);
+                    assert_eq!(shown.len(), 4);
+                    assert_eq!(shown[3], reply, "the reply stays at the foot");
+                    assert_eq!(shown[2], cards[2].widget, "the message that arrived is above it");
+                }
+                let kept = cards.iter().find(|card| card.row.id == 2).expect("the card of message 2");
+                assert!(before.contains(&kept.widget), "a card that stays is the same widget");
+                assert!(kept.marks.starred.is_visible() && kept.marks.unread.is_visible(), "its marks changed in place");
+                assert!(oldest.parent().is_none(), "the card of the message that went left the column");
+                assert!(cards.iter().find(|card| card.row.id == 3).is_some_and(|card| !card.marks.unread.is_visible()), "another card's marks did not");
+            }
+        });
+    }
+
+    fn plain_from(row: MessageRow) -> Card {
+        Card { marks: Marks::new(&row), widget: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), row }
+    }
+
+    #[test]
+    fn the_marks_follow_the_flags() {
+        crate::gtk_test::run("the_marks_follow_the_flags", || {
+            let mut message = row(1);
+            let marks = Marks::new(&message);
+            assert!(!marks.unread.is_visible() && !marks.starred.is_visible());
+            message.unread = true;
+            marks.set(&message);
+            assert!(marks.unread.is_visible() && !marks.starred.is_visible());
+            message.unread = false;
+            message.starred = true;
+            marks.set(&message);
+            assert!(!marks.unread.is_visible() && marks.starred.is_visible());
+        });
     }
 
     #[test]

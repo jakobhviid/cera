@@ -375,13 +375,29 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   "5 more messages". Reading's "Show Newest Message at the Top" ("Settings and Preferences"), on by default; off
   gives Proton's order, oldest at the top, the view going to the first unread.
   Conversation or single-message mode follows Proton's setting (conversations by default).
+- **It follows the store, in place** (2026-12-27): a message that arrives while the conversation is open is added at
+  the newest end (the top, or the foot with Show Newest Message at the Top off), folded, outlined in the accent for a
+  moment and not drawn over what is being read: with the view scrolled away from the top, the cards below do not move
+  under the eye. A message read, unread, starred or unstarred elsewhere changes its marks (below) and nothing else; a
+  message deleted loses its card. Nothing is read again that is shown already, so an open body, the focus, the scroll
+  and an inline reply being typed stay. A draft the person is writing inline, or saved from another window, never
+  appears as a message. None of this asks Proton anything: the pane reads the store, which Proton's events keep
+  current.
+- **A conversation deleted elsewhere says so:** the pane keeps what was read, with a banner over it, "This
+  conversation was deleted at Proton, or from another device. What shows is what was here.", Back to the List on it,
+  and an inline reply being typed stays where it is. Opened after the deletion (a notification, Show in Mail, an old
+  search result) the pane is a page, "This Conversation Was Deleted" (a message alone, "This Message Was Deleted"),
+  with Back to the List; never an ID ("no thread 123"), never an empty pane. Its row leaving the list does not clear
+  the pane; Back to the List does, and shows the list on a narrow window. A conversation merely moved elsewhere still
+  exists, so the pane stays as it is; the row leaving the list clears the pane as before.
 - **Actions over the conversation:** Reply (with Reply All, Forward, Forward as Attachment), Archive, Trash, Move to,
   Label As, Snooze (Proton's times as the day allows: Tomorrow, Later This Week, This Weekend, Next Week; Custom… on
   a paid plan; in conversation mode only, as Proton's SDK offers it), and the rest in menus: Mark as Unread,
   Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
   File…, New Event from Message…, Open in New Window, Delete.
 - **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to
-  "to me and 3 others" (on GNOME the first three by name, each opening it, then "and N more"), date, label chips (× to remove), the account label when merged, and one line of marks:
+  "to me and 3 others" (on GNOME the first three by name, each opening it, then "and N more"), date (on GNOME with a
+  dot before it while the message is unread and a star while it is starred, changing in place), label chips (× to remove), the account label when merged, and one line of marks:
   - **the lock**, always present, its form and words from the core: "End-to-end encrypted", "End-to-end encrypted and
     signed by the sender", "Encrypted with PGP", "Stored with zero-access encryption" (sent to Proton unencrypted),
     "Signature could not be verified". Its popover shows the sender's key fingerprint and Trust This Key for PGP
