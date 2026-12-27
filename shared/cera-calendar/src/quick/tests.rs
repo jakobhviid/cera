@@ -878,3 +878,152 @@ fn lines_people_type() {
     let r = reading("Pay rent 1st");
     assert!(!r.reads_when);
 }
+
+#[test]
+fn danish_ordinal_dates_cover_the_fifth_of_december() {
+    let text = "Møde 5. december";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-12-05 all day");
+    assert_eq!(parts(text, &r, PartKind::Day), ["5. december"]);
+
+    let text = "Møde d. 5. december";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-12-05 all day");
+    assert_eq!(parts(text, &r, PartKind::Day), ["d. 5. december"]);
+}
+
+#[test]
+fn danish_numeric_date_is_day_first() {
+    let text = "Møde 5/12";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-12-05 all day");
+    assert_eq!(parts(text, &r, PartKind::Day), ["5/12"]);
+}
+
+#[test]
+#[ignore = "not yet: den 5. needs the current month inferred"]
+fn danish_day_only_date_is_read() {
+    let setup = Setup {
+        now: date(2026, 12, 1)
+            .at(10, 0, 0, 0)
+            .to_zoned(zone())
+            .expect("a time"),
+        ..Setup::default()
+    };
+    let r = setup.read("Møde den 5.");
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2026-12-05 all day");
+}
+
+#[test]
+fn danish_clock_markers_and_dot_times() {
+    for (text, expected) in [
+        ("Møde kl. 14", "2026-12-30 14:00 to 15:00"),
+        ("Møde kl 14.30", "2026-12-30 14:30 to 15:30"),
+        ("Møde 14.30", "2026-12-30 14:30 to 15:30"),
+    ] {
+        let r = reading(text);
+        assert_eq!(r.title, "Møde", "{text}");
+        assert_eq!(when(&r), expected, "{text}");
+    }
+    let text = "Møde kl 14.30";
+    let r = reading(text);
+    assert_eq!(parts(text, &r, PartKind::Time), ["kl 14.30"]);
+}
+
+#[test]
+#[ignore = "not yet: om eftermiddagen is not a time qualifier"]
+fn danish_afternoon_qualifier_is_read() {
+    let r = reading("Møde om eftermiddagen kl. 14");
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2026-12-30 14:00 to 15:00");
+}
+
+#[test]
+#[ignore = "not yet: om morgenen is not a time qualifier"]
+fn danish_morning_qualifier_is_read() {
+    let r = reading("Møde om morgenen kl. 9");
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2026-12-31 09:00 to 10:00");
+}
+
+#[test]
+fn danish_weekday_markers_keep_the_title_clean() {
+    let text = "Møde på fredag";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-01-01 all day");
+    assert_eq!(parts(text, &r, PartKind::Day), ["på fredag"]);
+
+    let text = "Møde næste fredag";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-01-08 all day");
+    assert_eq!(parts(text, &r, PartKind::Day), ["næste fredag"]);
+}
+
+#[test]
+fn danish_lengths_and_all_day_are_read() {
+    let text = "Fokus fredag 12.30 i 2 timer";
+    let r = reading(text);
+    assert_eq!(r.title, "Fokus");
+    assert_eq!(when(&r), "2027-01-01 12:30 to 14:30");
+    assert_eq!(parts(text, &r, PartKind::Duration), ["i 2 timer"]);
+
+    let text = "Fokus fredag 12.30 i en halv time";
+    let r = reading(text);
+    assert_eq!(r.title, "Fokus");
+    assert_eq!(when(&r), "2027-01-01 12:30 to 13:00");
+    assert_eq!(parts(text, &r, PartKind::Duration), ["i en halv time"]);
+
+    let text = "Konference fredag hele dagen";
+    let r = reading(text);
+    assert_eq!(r.title, "Konference");
+    assert_eq!(when(&r), "2027-01-01 all day");
+    assert_eq!(parts(text, &r, PartKind::AllDay), ["hele dagen"]);
+}
+
+#[test]
+fn danish_pa_place_stops_before_a_time() {
+    let text = "Møde fredag kl. 14 på kontoret";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-01-01 14:00 to 15:00");
+    assert_eq!(r.place.as_deref(), Some("kontoret"));
+    assert_eq!(parts(text, &r, PartKind::Place), ["på kontoret"]);
+
+    let text = "Møde på kontoret fredag kl. 14";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(when(&r), "2027-01-01 14:00 to 15:00");
+    assert_eq!(r.place.as_deref(), Some("kontoret"));
+}
+
+#[test]
+#[ignore = "not yet: i is not recognised as a place marker"]
+fn danish_i_place_is_read() {
+    let text = "Møde i kontoret fredag kl. 14";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde");
+    assert_eq!(r.place.as_deref(), Some("kontoret"));
+    assert_eq!(when(&r), "2027-01-01 14:00 to 15:00");
+    assert_eq!(parts(text, &r, PartKind::Place), ["i kontoret"]);
+}
+
+#[test]
+fn danish_med_reads_full_names() {
+    let text = "Møde med Anna Berg fredag";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde med Anna Berg");
+    assert_eq!(emails(&r), ["anna@example.com"]);
+    assert_eq!(parts(text, &r, PartKind::Invitee), ["Anna Berg"]);
+    assert_eq!(when(&r), "2027-01-01 all day");
+
+    let text = "Møde med Peter Holm og Sofie Nielsen";
+    let r = reading(text);
+    assert_eq!(r.title, "Møde med Peter Holm og Sofie Nielsen");
+    assert_eq!(emails(&r), ["peter@example.com", "sofie@example.com"]);
+}
