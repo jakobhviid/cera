@@ -103,6 +103,7 @@ fn info(id: &str) -> CalendarInfo {
         owner: email,
         shown_at_proton: true,
         member_id: "member1".to_owned(),
+        description: String::new(),
         writable: true,
     }
 }
@@ -400,6 +401,179 @@ async fn a_refused_calendar_setting_is_asked_once() {
         assert_eq!(settings.week_numbers, None);
     }
     assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1);
+}
+
+/// The calendar settings Preferences write, each the web calendar's one request: the settings read once (a second
+/// look and every write's check ask nothing), a write one request, and the value the account already has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_calendar_setting_is_read_once_and_written_once() {
+    use cera_core::calendar::CalendarSetting;
+    let fake = FakeProton::new().await;
+    // Proton's answer to a change gives the settings as they now stand, as the web calendar's own answer does.
+    let state = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "AutoAddConferenceLink": { "DisplayNotification": 1, "Provider": 0 }, "AutoDetectPrimaryTimezone": 1, "AutoImportInvite": 0,
+        "DefaultCalendarID": "first", "DisplaySecondaryTimezone": 0, "DisplayWeekNumber": 1, "InviteLocale": null,
+        "PrimaryTimezone": "Europe/Copenhagen", "SecondaryTimezone": null, "ViewPreference": 2, "WeekLength": 7 })));
+    let answer = std::sync::Arc::clone(&state);
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarUserSettings": answer.lock().expect("state").clone() }))
+        })
+        .mount(fake.server())
+        .await;
+    let answer = std::sync::Arc::clone(&state);
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/user-settings"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let mut now = answer.lock().expect("state");
+            for (key, value) in body.as_object().expect("an object") {
+                // The conference link is sent as a number and answered as an object.
+                now[key] = if key == "AutoAddConferenceLink" { json!({ "DisplayNotification": 1, "Provider": value }) } else { value.clone() };
+            }
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarUserSettings": now.clone() }))
+        })
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let puts = || async { fake.requests("PUT", "/calendar/v1/user-settings").await };
+
+    let read = account.calendar_settings().await.expect("read");
+    assert!(read.week_numbers && !read.secondary_zone_shown && !read.invitations_automatically && !read.meet_links_automatically);
+    assert_eq!(read.default_calendar.as_deref(), Some("first"));
+    account.calendar_settings().await.expect("read again");
+    assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1, "read once");
+    assert!(puts().await.is_empty());
+
+    let mut written = 0;
+    for change in [
+        CalendarSetting::DefaultCalendar("second".to_owned()),
+        CalendarSetting::SecondaryZoneShown(true),
+        CalendarSetting::SecondaryZone("America/New_York".to_owned()),
+        CalendarSetting::InvitationsAutomatically(true),
+        CalendarSetting::MeetLinksAutomatically(true),
+        CalendarSetting::WeekNumbers(false),
+    ] {
+        let settings = account.set_calendar_setting(change.clone()).await.expect("changed");
+        written += 1;
+        assert!(change.is_in(&settings), "{change:?} kept from Proton's answer");
+        assert_eq!(puts().await.len(), written, "{change:?} is one request");
+        // The same again asks Proton nothing.
+        account.set_calendar_setting(change.clone()).await.expect("so already");
+        assert_eq!(puts().await.len(), written, "{change:?} again is none");
+    }
+    let bodies: Vec<Value> = puts().await.iter().map(|request| request.body_json().expect("JSON")).collect();
+    assert_eq!(bodies[0], json!({ "DefaultCalendarID": "second" }));
+    assert_eq!(bodies[1]["DisplaySecondaryTimezone"], json!(1));
+    assert_eq!(bodies[2], json!({ "SecondaryTimezone": "America/New_York" }));
+    assert_eq!(bodies[3], json!({ "AutoImportInvite": 1 }));
+    assert_eq!(bodies[4], json!({ "AutoAddConferenceLink": 2 }), "Proton Meet is provider 2");
+    assert_eq!(bodies[5], json!({ "DisplayWeekNumber": 0 }));
+    let settings = account.calendar_settings().await.expect("kept");
+    assert!(settings.meet_links_automatically && settings.invitations_automatically && settings.secondary_zone_shown);
+    assert_eq!(fake.requests("GET", "/calendar/v1/user-settings").await.len(), 1, "never read again");
+    // Turning Proton Meet off writes the number for none.
+    account.set_calendar_setting(CalendarSetting::MeetLinksAutomatically(false)).await.expect("off");
+    let last: Value = puts().await.last().expect("a request").body_json().expect("JSON");
+    assert_eq!(last, json!({ "AutoAddConferenceLink": 0 }));
+}
+
+/// A calendar's own settings: its details read once and kept, a change to the member's name, colour or description one
+/// request, a change to the default length or reminders one, and a change that is no change none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendars_own_settings_are_read_once_and_written_once_each() {
+    use cera_core::calendar::CalendarChange;
+    let fake = FakeProton::new().await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let member = json!({ "ID": "m-first", "CalendarID": "first", "AddressID": "a1", "Email": me, "Name": "Work", "Color": "#273EB2",
+        "Description": "Where work goes", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+    let calendar = |id: &str, kind: u8, owner: &str| json!({ "ID": id, "Type": kind, "CreateTime": 1, "Owner": { "Email": owner }, "Members": [member.clone()] });
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [
+            calendar("first", 0, &me), calendar("theirs", 0, "someone@proton.me"), calendar("feed", 1, &me)] })))
+        .mount(fake.server())
+        .await;
+    let mut bootstrap_answer = serde_json::to_value(bootstrap()).expect("JSON");
+    bootstrap_answer["Code"] = json!(1000);
+    bootstrap_answer["CalendarSettings"] = json!({ "ID": "s", "CalendarID": "first", "DefaultEventDuration": 30, "MakesUserBusy": 0,
+        "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }], "DefaultFullDayNotifications": [{ "Type": 1, "Trigger": "-PT15H" }] });
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/first/bootstrap"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(bootstrap_answer))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/first/members/m-first"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/calendar/v1/first/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarSettings": {
+            "ID": "s", "CalendarID": "first", "DefaultEventDuration": 60, "MakesUserBusy": 0,
+            "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }], "DefaultFullDayNotifications": [{ "Type": 1, "Trigger": "-PT15H" }] } })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let count = |method: &'static str, at: &'static str| {
+        let fake = &fake;
+        async move { fake.requests(method, at).await.len() }
+    };
+
+    let listed = account.calendars().await.expect("listed");
+    assert_eq!(listed[0].description, "Where work goes");
+    let details = account.calendar_details("first").await.expect("details");
+    account.calendar_details("first").await.expect("again");
+    assert_eq!(count("GET", "/calendar/v1/first/bootstrap").await, 1, "the details are read once");
+    assert_eq!(details.event_minutes, 30);
+
+    // No change, or the values it has: nothing is asked.
+    let same = CalendarChange {
+        name: Some("Work".into()),
+        color: Some("#273eb2".into()),
+        description: Some("Where work goes".into()),
+        event_minutes: Some(30),
+        timed_reminders: Some(details.timed_reminders.clone()),
+        all_day_reminders: Some(details.all_day_reminders.clone()),
+    };
+    account.change_calendar("first", &CalendarChange::default()).await.expect("nothing");
+    account.change_calendar("first", &same).await.expect("the same");
+    assert_eq!(count("PUT", "/calendar/v1/first/members/m-first").await + count("PUT", "/calendar/v1/first/settings").await, 0);
+
+    // A new name, colour and description are one request, as the web calendar sends them.
+    let changed = account
+        .change_calendar("first", &CalendarChange { name: Some("  Lab  ".into()), color: Some("#0A77A6".into()), description: Some(String::new()), ..same.clone() })
+        .await
+        .expect("changed");
+    assert_eq!((changed.name.as_str(), changed.color.as_str(), changed.description.as_str()), ("Lab", "#0A77A6", ""));
+    assert_eq!(count("PUT", "/calendar/v1/first/members/m-first").await, 1);
+    let body: Value = fake.requests("PUT", "/calendar/v1/first/members/m-first").await[0].body_json().expect("JSON");
+    assert_eq!(body, json!({ "Display": 1, "Color": "#0A77A6", "Description": "", "Name": "Lab" }));
+    assert_eq!(account.calendars().await.expect("kept")[0].name, "Lab", "kept in the list");
+
+    // The default length is one request to the calendar's settings, and only what changed is sent.
+    account.change_calendar("first", &CalendarChange { event_minutes: Some(60), ..Default::default() }).await.expect("changed");
+    assert_eq!(count("PUT", "/calendar/v1/first/settings").await, 1);
+    let body: Value = fake.requests("PUT", "/calendar/v1/first/settings").await[0].body_json().expect("JSON");
+    assert_eq!(body, json!({ "DefaultEventDuration": 60 }));
+    assert_eq!(account.calendar_details("first").await.expect("kept from the answer").event_minutes, 60);
+    assert_eq!(count("GET", "/calendar/v1/first/bootstrap").await, 1, "and not read again");
+    // Reminders the calendar has are no change.
+    let reminders = vec![cera_core::calendar::Reminder { minutes_before: 15, by_email: false }];
+    account.change_calendar("first", &CalendarChange { timed_reminders: Some(reminders), ..Default::default() }).await.expect("so already");
+    assert_eq!(count("PUT", "/calendar/v1/first/settings").await, 1);
+
+    // A calendar that is not the person's own is refused unsent.
+    for other in ["theirs", "feed"] {
+        let result = account.change_calendar(other, &CalendarChange { name: Some("Mine now".into()), ..Default::default() }).await;
+        assert!(result.is_err(), "{other} is read-only");
+    }
+    // And a name or colour Proton would refuse is not sent.
+    assert!(account.change_calendar("first", &CalendarChange { name: Some("   ".into()), ..Default::default() }).await.is_err());
+    assert!(account.change_calendar("first", &CalendarChange { color: Some("red".into()), ..Default::default() }).await.is_err());
+    assert_eq!(count("PUT", "/calendar/v1/first/members/m-first").await, 1);
 }
 
 /// The Contacts window follows the store: listing, grouping, searching, the groups with their members and the pictures

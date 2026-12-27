@@ -227,6 +227,35 @@ impl OpenAccount {
         self.proton_settings().await
     }
 
+    /// Changes "Week starts on" at Proton, as the web app's selector does (`WeekStartSelector.tsx`,
+    /// `updateWeekStart`, `core/v4/settings/weekstart`), and keeps Proton's answer, so every window follows at once.
+    /// `None` is the locale's own. The SDK knows Monday, Saturday and Sunday (the days Proton's apps give people in
+    /// their own settings); another day is refused unsent. A day the account already has asks Proton nothing; one
+    /// change at a time per account.
+    pub async fn set_week_start(&self, day: Option<jiff::civil::Weekday>) -> Result<(), MailError> {
+        use jiff::civil::Weekday;
+        let value = match day {
+            None => 0,
+            Some(Weekday::Monday) => 1,
+            Some(Weekday::Saturday) => 6,
+            Some(Weekday::Sunday) => 7,
+            Some(_) => return Err(MailError::Unsupported("a first day of the week Cera's settings do not offer")),
+        };
+        let _one_at_a_time = self.settings_lock().lock().await;
+        if self.week_start().await == day {
+            return Ok(());
+        }
+        let request = HttpReq::new(Method::PUT, "/core/v4/settings/weekstart")
+            .body_json(serde_json::json!({ "WeekStart": value }))
+            .map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+        let answer: Answer = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+        let user = self.context().user_context();
+        let mut settings = UserSettings::from(answer.user_settings);
+        settings.remote_id = Some(user.user_id().to_owned());
+        user.mail_stash().connection().write_tx(async |tx| settings.save(tx).await).await.map_err(sdk)
+    }
+
     /// Whether the person lets Proton collect usage diagnostics from their apps ("Collect usage diagnostics",
     /// `UserSettings.Telemetry`). The SDK reads the same setting before it records or sends any of its reports, so
     /// it is the person's choice for Cera too (ROADMAP.md, M1).

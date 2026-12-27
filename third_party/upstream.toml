@@ -340,8 +340,11 @@ cera = "shared/cera-core/src/settings.rs"
 source = "webclients"
 how = "follows"
 # Each mail setting Preferences change, as the web app's own requests change it: the paths, the values' meanings,
-# the image proxy's two flags taken off in turn, and the answer kept whole.
+# the image proxy's two flags taken off in turn, and the answer kept whole; and Week starts on (`core/v4/settings/
+# weekstart`).
 paths = [
+    "packages/shared/lib/api/settings.ts",
+    "packages/components/containers/general/WeekStartSelector.tsx",
     "packages/mail/api/mailSettings.ts",
     "packages/shared/lib/mail/mailSettings.ts",
     "packages/mail/store/mailSettings/updateMailSetting.ts",
@@ -350,15 +353,37 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/own_settings.rs"
+source = "webclients"
+how = "follows"
+# A calendar's own settings, written as the web calendar's "Edit calendar" and "Default event settings" write them: the
+# member's name, colour and description, and the calendar's default event length and reminders, read from the
+# bootstrap's CalendarSettings (the SDK's type drops them).
+paths = [
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/interfaces/calendar/Calendar.ts",
+    "packages/calendar/calendar.ts",
+    "packages/calendar/eventDefaults.ts",
+    "packages/calendar/alarms/notificationDefaults.ts",
+    "packages/calendar-settings/calendarModal/personalCalendarModal/calendarModalState.ts",
+    "packages/calendar-settings/settings/CalendarEventDefaultsSection.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/user_settings.rs"
 source = "webclients"
 how = "follows"
-# The calendar settings Cera follows, read and changed with the web calendar's requests (Show Week Numbers), and a
-# calendar's Display written as its sidebar's check writes it; which calendars can be written.
+# The calendar settings Cera follows, read and changed with the web calendar's requests (Show Week Numbers, the
+# default calendar, the secondary time zone, the two invitation settings), and a calendar's Display written as its
+# sidebar's check writes it; which calendars can be written.
 paths = [
     "packages/shared/lib/api/calendars.ts",
     "packages/shared/lib/interfaces/calendar/Calendar.ts",
     "packages/calendar-settings/settings/CalendarLayoutSection.tsx",
+    "packages/calendar-settings/settings/CalendarInvitationsSection.tsx",
+    "packages/calendar-settings/settings/SecondaryTimezoneSection.tsx",
+    "packages/calendar-settings/settings/ShowSecondaryTimezoneToggle.tsx",
+    "packages/calendar-settings/settings/autoAddMeetLink.ts",
     "packages/calendar/calendars/actions.ts",
     "packages/calendar/calendar.ts",
     "packages/calendar/permissions.ts",

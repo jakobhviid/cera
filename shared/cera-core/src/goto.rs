@@ -426,8 +426,9 @@ pub struct CalendarPlace {
 }
 
 /// The Calendar window's rows for the calendars (rule 5: the way that applies, said): "Hide Work" for one shown,
-/// "Show Work" for one hidden, and "Show Only Work" while it is not already the only one shown. Their IDs are
-/// `calendar-show:`, `calendar-hide:` and `calendar-only:` and the calendar's key.
+/// "Show Work" for one hidden, and "Show Only Work" while it is not already the only one shown, and "Calendar Settings
+/// for Work", which opens its settings (read-only ones included: they say why). Their IDs are `calendar-show:`,
+/// `calendar-hide:`, `calendar-only:` and `calendar-settings:` and the calendar's key.
 pub fn calendar_rows(calendars: &[CalendarPlace]) -> Vec<Row> {
     let shown = calendars.iter().filter(|calendar| calendar.shown).count();
     let mut rows = Vec::new();
@@ -446,6 +447,12 @@ pub fn calendar_rows(calendars: &[CalendarPlace]) -> Vec<Row> {
                     .aliases(["only", "just"]),
             );
         }
+        rows.push(
+            Row::new(format!("calendar-settings:{}", calendar.key), RowKind::Calendar, format!("Calendar Settings for {}", calendar.name))
+                .name(calendar.name.clone())
+                .detail(calendar.whose.clone())
+                .aliases(["settings", "rename", "colour", "color", "description", "reminders", "event length", "info"]),
+        );
     }
     rows
 }
@@ -635,11 +642,16 @@ mod tests {
         let place = |key: &str, name: &str, shown: bool| CalendarPlace { key: key.into(), name: name.into(), whose: None, shown };
         let rows = calendar_rows(&[place("a/work", "Work", true), place("a/home", "Home", false)]);
         let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-        assert_eq!(titles, ["Hide Work", "Show Home", "Show Only Home"], "Work is already the only one shown");
+        assert_eq!(
+            titles,
+            ["Hide Work", "Calendar Settings for Work", "Show Home", "Show Only Home", "Calendar Settings for Home"],
+            "Work is already the only one shown"
+        );
+        assert_eq!(rows[1].id, "calendar-settings:a/work");
         assert_eq!(rows[0].id, "calendar-hide:a/work");
         assert!(rows.iter().all(|row| row.kind == RowKind::Calendar && !row.opens));
         let one = calendar_rows(&[place("a/work", "Work", true)]);
-        assert_eq!(one.len(), 1, "one calendar: no Show Only");
+        assert_eq!(one.len(), 2, "one calendar: no Show Only");
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod form;
 pub mod goto;
 mod invitations;
 mod popover;
+mod properties;
 mod quick;
 mod search;
 mod sidebar;
@@ -618,6 +619,19 @@ impl CalendarWindow {
                 }
             });
         });
+        // Calendar Settings…, from a calendar row's menu and from Go To: the account's and the calendar's ID as one text.
+        let settings = gio::SimpleAction::new("calendar-settings", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            settings.connect_activate(move |_, key| {
+                if let Some(key) = key.and_then(|key| key.get::<String>())
+                    && let Some((user, calendar)) = key.split_once('/')
+                {
+                    properties::show(&this, user, calendar);
+                }
+            });
+        }
+        self.inner().window.add_action(&settings);
         plain("go-to", |this| {
             if this.inner().goto.is_open() {
                 this.inner().goto.close();
@@ -1365,6 +1379,11 @@ impl CalendarWindow {
             "calendar-only" => {
                 if let Some((user, calendar)) = calendar() {
                     self.toggle_calendar(&user, &calendar, true);
+                }
+            }
+            "calendar-settings" => {
+                if let Some((user, calendar)) = calendar() {
+                    properties::show(self, &user, &calendar);
                 }
             }
             "event" => return goto::event_level(rest, &self.inner().learned),

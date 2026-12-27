@@ -1,0 +1,259 @@
+//! A calendar's own settings, as the web calendar's "Edit calendar" and "Default event settings" write them
+//! (WebClients `packages/calendar/calendar.ts` `updateCalendar`, `calendar-settings/calendarModal/personalCalendarModal/
+//! calendarModalState.ts`, `calendar-settings/settings/CalendarEventDefaultsSection.tsx`, `packages/shared/lib/api/
+//! calendars.ts`): the name, colour and description are the person's member of the calendar's
+//! (`PUT calendar/v1/{id}/members/{member id}`); the default event length and default reminders are the calendar's
+//! (`PUT calendar/v1/{id}/settings`), read from its bootstrap (`CalendarSettings`), which the SDK's type drops.
+//!
+//! Only the person's own calendars are written (DESIGN.md, "Get Info / Calendar Settings"). A change asks Proton for
+//! the member's data when it differs and for the settings when they differ, so one request each and none for a change
+//! that is no change. The details are read once and kept as the list of calendars is.
+
+use std::time::Instant;
+
+use mail_muon::http::{HttpReq, HttpReqExt as _, Method};
+use serde_json::{Value, json};
+
+use super::{CalendarInfo, CalendarKind, LIST_KEPT};
+use crate::calendar::Reminder;
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+use crate::problem::Problem;
+
+/// The web calendar's `MAX_LENGTHS_API.CALENDAR_NAME` and `CALENDAR_DESCRIPTION`.
+pub const NAME_LONGEST: usize = 100;
+pub const DESCRIPTION_LONGEST: usize = 255;
+
+/// The default event lengths the web calendar offers (`getCalendarEventDefaultDuration`), in minutes.
+pub const EVENT_LENGTHS: [u32; 4] = [30, 60, 90, 120];
+
+/// The web calendar's `DEFAULT_EVENT_DURATION`.
+const DEFAULT_LENGTH: u32 = 30;
+
+/// What a calendar gives the events made in it (`CalendarSettings`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarDetails {
+    /// The length of a new event, in minutes.
+    pub event_minutes: u32,
+    /// The reminders a new event with a time gets, soonest first.
+    pub timed_reminders: Vec<Reminder>,
+    /// The reminders a new all-day event gets, soonest first.
+    pub all_day_reminders: Vec<Reminder>,
+}
+
+/// What a person changes of a calendar of their own: `None` leaves it as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CalendarChange {
+    pub name: Option<String>,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    pub description: Option<String>,
+    pub event_minutes: Option<u32>,
+    pub timed_reminders: Option<Vec<Reminder>>,
+    pub all_day_reminders: Option<Vec<Reminder>>,
+}
+
+/// Reminders kept as the web calendar keeps them (`dedupeNotifications`, `sortNotificationsByAscendingTrigger`):
+/// each once, the one nearest the event first.
+fn tidy(mut reminders: Vec<Reminder>) -> Vec<Reminder> {
+    reminders.sort_by_key(|reminder| (reminder.minutes_before, reminder.by_email));
+    reminders.dedup();
+    reminders
+}
+
+fn reminders_json(reminders: &[Reminder]) -> Value {
+    reminders.iter().map(|reminder| reminder.json()).collect()
+}
+
+fn details_of(settings: &Value) -> CalendarDetails {
+    let reminders = |name: &str| -> Vec<Reminder> {
+        tidy(settings[name].as_array().map(|list| list.iter().filter_map(Reminder::from_json).collect()).unwrap_or_default())
+    };
+    CalendarDetails {
+        event_minutes: settings["DefaultEventDuration"].as_u64().and_then(|minutes| u32::try_from(minutes).ok()).unwrap_or(DEFAULT_LENGTH),
+        timed_reminders: reminders("DefaultPartDayNotifications"),
+        all_day_reminders: reminders("DefaultFullDayNotifications"),
+    }
+}
+
+/// Whether `colour` is `#rrggbb`.
+fn is_colour(colour: &str) -> bool {
+    colour.len() == 7 && colour.starts_with('#') && colour[1..].chars().all(|digit| digit.is_ascii_hexdigit())
+}
+
+fn refused(message: &str) -> MailError {
+    MailError::Proton(Problem::Refused { code: 2000, message: message.to_owned() })
+}
+
+impl CalendarInfo {
+    /// Whether the person may change this calendar's settings: only a calendar of their own (DESIGN.md, "Get Info /
+    /// Calendar Settings").
+    pub fn settings_are_writable(&self) -> bool {
+        self.kind == CalendarKind::Mine
+    }
+
+    /// Why the settings of a calendar the person may not change are read-only, in words for the person.
+    pub fn settings_are_read_only_because(&self) -> Option<String> {
+        match self.kind {
+            CalendarKind::Mine => None,
+            CalendarKind::Shared => Some(if self.owner.is_empty() {
+                "This calendar was shared with you. Its owner keeps its settings.".to_owned()
+            } else {
+                format!("This calendar was shared with you by {}. Its owner keeps its settings.", self.owner)
+            }),
+            CalendarKind::Subscribed => Some("This calendar is a subscription: Proton fetches it from its address and keeps its settings.".to_owned()),
+            CalendarKind::Holidays => Some("This is one of Proton's holiday calendars: Proton keeps its settings.".to_owned()),
+        }
+    }
+}
+
+impl OpenAccount {
+    /// What the calendar `calendar_id` gives its new events, from Proton once, then kept a few minutes as the list of
+    /// calendars is: Calendar Settings opening again within them asks Proton nothing.
+    pub async fn calendar_details(&self, calendar_id: &str) -> Result<CalendarDetails, MailError> {
+        let mut kept = self.calendar_list().details.lock().await;
+        if let Some((at, details)) = kept.get(calendar_id)
+            && at.elapsed() < LIST_KEPT
+        {
+            return Ok(details.clone());
+        }
+        let answer = self.calendar_get(&format!("/calendar/v1/{calendar_id}/bootstrap")).await?;
+        let details = details_of(&answer["CalendarSettings"]);
+        kept.insert(calendar_id.to_owned(), (Instant::now(), details.clone()));
+        Ok(details)
+    }
+
+    /// Changes the settings of the calendar `calendar_id`, one of the person's own, as the web calendar does: the
+    /// member's name, colour and description in one request when any differs, the calendar's default length and
+    /// reminders in one when any differs, and nothing for a change that is no change. Gives the calendar as it now
+    /// stands. A calendar that is not the person's own is refused unsent.
+    pub async fn change_calendar(&self, calendar_id: &str, change: &CalendarChange) -> Result<CalendarInfo, MailError> {
+        let calendars = self.calendars().await?;
+        let Some(calendar) = calendars.iter().find(|calendar| calendar.id == calendar_id) else {
+            return Err(refused("The calendar does not exist"));
+        };
+        if !calendar.settings_are_writable() {
+            return Err(MailError::Unsupported("changing the settings of a calendar that is not the person's own"));
+        }
+        if calendar.member_id.is_empty() {
+            return Err(MailError::Unsupported("changing a calendar Proton lists with no membership"));
+        }
+        let name = change.name.as_deref().map_or(calendar.name.clone(), |name| name.trim().to_owned());
+        if name.is_empty() || name.chars().count() > NAME_LONGEST {
+            return Err(refused("A calendar's name is 1 to 100 characters"));
+        }
+        let description = change.description.as_deref().map_or(calendar.description.clone(), |text| text.trim().to_owned());
+        if description.chars().count() > DESCRIPTION_LONGEST {
+            return Err(refused("A calendar's description is at most 255 characters"));
+        }
+        let color = match change.color.as_deref() {
+            Some(colour) if !is_colour(colour) => return Err(refused("A calendar's colour is #rrggbb")),
+            Some(colour) => colour.to_owned(),
+            None => calendar.color.clone(),
+        };
+        if let Some(minutes) = change.event_minutes
+            && !EVENT_LENGTHS.contains(&minutes)
+        {
+            return Err(MailError::Unsupported("an event length Proton's apps do not offer"));
+        }
+
+        let _one_at_a_time = self.settings_lock().lock().await;
+        let member_changed = name != calendar.name || description != calendar.description || !color.eq_ignore_ascii_case(&calendar.color);
+        // The calendar's own defaults are read (once) only when a change to them is asked for.
+        let mut settings = serde_json::Map::new();
+        if change.event_minutes.is_some() || change.timed_reminders.is_some() || change.all_day_reminders.is_some() {
+            let now = self.calendar_details(calendar_id).await?;
+            if let Some(minutes) = change.event_minutes.filter(|minutes| *minutes != now.event_minutes) {
+                settings.insert("DefaultEventDuration".to_owned(), json!(minutes));
+            }
+            if let Some(reminders) = change.timed_reminders.clone().map(tidy).filter(|reminders| *reminders != now.timed_reminders) {
+                settings.insert("DefaultPartDayNotifications".to_owned(), reminders_json(&reminders));
+            }
+            if let Some(reminders) = change.all_day_reminders.clone().map(tidy).filter(|reminders| *reminders != now.all_day_reminders) {
+                settings.insert("DefaultFullDayNotifications".to_owned(), reminders_json(&reminders));
+            }
+        }
+        if member_changed {
+            let request = HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/members/{}", calendar.member_id))
+                .body_json(json!({
+                    "Display": u8::from(calendar.shown_at_proton),
+                    "Color": color,
+                    "Description": description,
+                    "Name": name,
+                }))
+                .map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            response.ok().map_err(sdk)?;
+        }
+        let mut changed = calendar.clone();
+        changed.name = name;
+        changed.color = color;
+        changed.description = description;
+        if member_changed
+            && let Some((_, list)) = &mut *self.calendar_list().list.lock().await
+            && let Some(kept) = list.iter_mut().find(|kept| kept.id == calendar_id)
+        {
+            *kept = changed.clone();
+        }
+        if !settings.is_empty() {
+            let request = HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/settings"))
+                .body_json(Value::Object(settings))
+                .map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            let answer: Value = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+            // Proton answers with the settings as they now stand; without them, they are asked again next time.
+            let mut kept = self.calendar_list().details.lock().await;
+            match answer.get("CalendarSettings") {
+                Some(now) if now.is_object() => {
+                    kept.insert(calendar_id.to_owned(), (Instant::now(), details_of(now)));
+                }
+                _ => {
+                    kept.remove(calendar_id);
+                }
+            }
+        }
+        Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_settings_as_proton_gives_them() {
+        let details = details_of(&json!({
+            "DefaultEventDuration": 60,
+            "DefaultPartDayNotifications": [{ "Type": 0, "Trigger": "-PT1H" }, { "Type": 1, "Trigger": "-PT15M" }],
+            "DefaultFullDayNotifications": [{ "Type": 1, "Trigger": "-PT15H" }],
+        }));
+        assert_eq!(details.event_minutes, 60);
+        assert_eq!(
+            details.timed_reminders,
+            vec![Reminder { minutes_before: 15, by_email: false }, Reminder { minutes_before: 60, by_email: true }],
+            "soonest first, a device's by Type 1"
+        );
+        assert_eq!(details.all_day_reminders, vec![Reminder { minutes_before: 900, by_email: false }]);
+    }
+
+    #[test]
+    fn settings_proton_does_not_give_are_the_web_calendars_defaults() {
+        let details = details_of(&Value::Null);
+        assert_eq!(details, CalendarDetails { event_minutes: 30, timed_reminders: vec![], all_day_reminders: vec![] });
+    }
+
+    #[test]
+    fn reminders_are_kept_once_and_in_order() {
+        let at = |minutes_before, by_email| Reminder { minutes_before, by_email };
+        assert_eq!(tidy(vec![at(60, false), at(10, false), at(60, false), at(10, true)]), vec![at(10, false), at(10, true), at(60, false)]);
+    }
+
+    #[test]
+    fn a_colour_is_six_hex_digits() {
+        assert!(is_colour("#273EB2"));
+        assert!(is_colour("#273eb2"));
+        assert!(!is_colour("273EB2"));
+        assert!(!is_colour("#273EB"));
+        assert!(!is_colour("#27 EB2"));
+    }
+}

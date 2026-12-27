@@ -102,6 +102,7 @@ mod tests {
             owner: "jane@proton.me".into(),
             shown_at_proton,
             member_id: format!("m-{id}"),
+            description: String::new(),
             writable: true,
         }
     }

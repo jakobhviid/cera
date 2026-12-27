@@ -1405,6 +1405,7 @@ async fn a_period_says_who_is_invited_and_asks_proton_within_its_limits() {
         owner: email.to_owned(),
         shown_at_proton: true,
         member_id: "member1".to_owned(),
+        description: String::new(),
         writable: true,
     };
     let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
@@ -1654,6 +1655,7 @@ async fn an_invitation_is_answered_from_the_calendar_once() {
         owner: TEST_OTHER_USER_EMAIL.to_owned(),
         shown_at_proton: true,
         member_id: "member1".to_owned(),
+        description: String::new(),
         writable: true,
     };
     // Waiting for the answer: the Invitations row lists it.

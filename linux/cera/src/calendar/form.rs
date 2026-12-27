@@ -295,15 +295,15 @@ fn zones() -> Vec<String> {
 }
 
 /// A row of a reminder in the form: its choice and kind, and Remove.
-struct ReminderRow {
-    row: adw::ActionRow,
+pub(super) struct ReminderRow {
+    pub(super) row: adw::ActionRow,
     choice: gtk::DropDown,
     kind: gtk::DropDown,
     choices: Vec<i64>,
 }
 
 impl ReminderRow {
-    fn new(reminder: Reminder, all_day: bool) -> Self {
+    pub(super) fn new(reminder: Reminder, all_day: bool) -> Self {
         let mut choices: Vec<i64> = if all_day { ALL_DAY_REMINDERS.to_vec() } else { TIMED_REMINDERS.to_vec() };
         if !choices.contains(&reminder.minutes_before) {
             choices.push(reminder.minutes_before);
@@ -332,7 +332,7 @@ impl ReminderRow {
         Self { row, choice, kind, choices }
     }
 
-    fn reminder(&self) -> Reminder {
+    pub(super) fn reminder(&self) -> Reminder {
         Reminder {
             minutes_before: self.choices.get(self.choice.selected() as usize).copied().unwrap_or(0),
             by_email: self.kind.selected() == 1,

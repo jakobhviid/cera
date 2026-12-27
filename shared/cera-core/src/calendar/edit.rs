@@ -113,7 +113,7 @@ pub struct Reminder {
 
 impl Reminder {
     /// Proton's form (`{Type, Trigger}`), the trigger as the web calendar writes it.
-    fn json(self) -> Value {
+    pub(crate) fn json(self) -> Value {
         let minutes = self.minutes_before.unsigned_abs();
         let sign = if self.minutes_before >= 0 { "-" } else { "" };
         let trigger = if minutes == 0 {
@@ -128,7 +128,7 @@ impl Reminder {
         json!({ "Type": u8::from(!self.by_email), "Trigger": trigger })
     }
 
-    fn from_json(value: &Value) -> Option<Self> {
+    pub(crate) fn from_json(value: &Value) -> Option<Self> {
         let trigger: jiff::Span = value["Trigger"].as_str()?.parse().ok()?;
         let relative = jiff::SpanRelativeTo::days_are_24_hours();
         #[allow(clippy::cast_possible_truncation, reason = "a reminder is minutes to weeks away")]

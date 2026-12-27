@@ -25,6 +25,7 @@ use crate::mail::{MailError, sdk};
 mod changes;
 mod edit;
 mod follow;
+mod own_settings;
 mod poll;
 mod reminders;
 mod setup;
@@ -34,10 +35,11 @@ mod user_settings;
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, When};
 pub use follow::Follower;
+pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
-pub use user_settings::{CalendarSettings, default_calendar};
+pub use user_settings::{CalendarSetting, CalendarSettings, default_calendar};
 pub(crate) use user_settings::Answer as CalendarUserSettingsAnswer;
 
 /// What a calendar is to the person, as Proton's web calendar groups them in its sidebar (`calendarTaxonomy.ts`).
@@ -69,6 +71,8 @@ pub struct CalendarInfo {
     pub shown_at_proton: bool,
     /// The person's membership of it, whose `Display` Proton keeps (`calendar/v1/{id}/members/{member id}`).
     pub member_id: String,
+    /// What the person wrote about it (the member's `Description`).
+    pub description: String,
     /// Whether the person may make and change its events, as the web calendar's `getIsCalendarWritable` says: one
     /// of their own or shared with them, with the member's write permission. Subscribed and holiday calendars are
     /// read-only.
@@ -81,6 +85,8 @@ pub(crate) struct KeptList {
     list: tokio::sync::Mutex<Option<(Instant, Vec<CalendarInfo>)>>,
     /// The person's calendar settings at Proton, or Proton's refusal of them, kept as the list is (`user_settings`).
     settings: tokio::sync::Mutex<Option<(Instant, Result<CalendarSettings, crate::problem::Problem>)>>,
+    /// Each calendar's own settings (its default event length and reminders), kept as the list is (`own_settings`).
+    details: tokio::sync::Mutex<HashMap<String, (Instant, CalendarDetails)>>,
 }
 
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
@@ -210,6 +216,8 @@ struct RawMember {
     priority: i64,
     #[serde(default)]
     permissions: u32,
+    #[serde(default)]
+    description: Option<String>,
 }
 
 /// The web calendar's `CALENDAR_PERMISSIONS.WRITE`.
@@ -248,6 +256,7 @@ fn calendar_of(raw: RawCalendar) -> (CalendarInfo, i64) {
         owner,
         shown_at_proton: member.as_ref().is_none_or(|member| member.display != 0),
         member_id: member.as_ref().map(|member| member.id.clone()).unwrap_or_default(),
+        description: member.as_ref().and_then(|member| member.description.clone()).unwrap_or_default(),
         writable: matches!(kind, CalendarKind::Mine | CalendarKind::Shared) && member.as_ref().is_some_and(|member| member.permissions & WRITE != 0),
     };
     (info, priority)

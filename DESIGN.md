@@ -695,7 +695,7 @@ dragging mail in.
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
-  browser; password-scoped). Built on GNOME: Show Only This Calendar and Delete Calendar…; Calendar Settings…,
+  browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings… and Delete Calendar…;
   Share… and Export… join the menu with the windows they open (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as title ("December 2026"); Day, Week, Month,
   Year in the centre; Search; New Event; Invitations with a count while any wait.
@@ -890,7 +890,16 @@ invitation card in Mail and the notification. Answering one from outside Proton 
 
 **Calendars, Proton's extras:**
 - **Get Info / Calendar Settings:** name, colour, description, default reminders, default event length, and for a
-  shared calendar the owner and one's permission.
+  shared calendar the owner and one's permission. **Built on GNOME (2026-12-27):** Calendar Settings… in a calendar
+  row's menu and Go To's "Calendar Settings for Work" open one `AdwDialog`: Name and Description, Colour (Proton's
+  twenty, the calendar's own marked), Length of New Events (30, 60, 90 or 120 minutes, as Proton's apps offer) and
+  the notifications a new timed event and a new all-day event start with (each by notification or email, as the
+  event form's). Save (Ctrl+S, Ctrl+Return) writes only what differs, the web calendar's requests (the member's name,
+  colour and description in one, the calendar's length and notifications in another); Cancel or Escape changes
+  nothing. Writable only for the person's own calendars. For one shared with them, a subscription or one of Proton's
+  holiday calendars the same dialog opens read-only under a banner that says why (the owner keeps a shared
+  calendar's settings; Proton fetches and keeps a subscription's and a holiday calendar's), with the kind, the
+  owner and, for a shared one, what the person may do with it.
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
   and **Links** (Full view or Limited view, Copy Link, Delete Link).
 - **New Calendar…, Subscribe to Calendar…** (a URL, name, colour; read-only; says how often Proton fetches it),

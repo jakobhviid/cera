@@ -31,6 +31,34 @@ async fn usage_diagnostics_read_and_change_at_proton() {
     assert!(account.usage_diagnostics().await.expect("the setting"));
 }
 
+/// "Week starts on" is the web app's `core/v4/settings/weekstart`, one request, and the SDK's store follows Proton's
+/// answer at once; the day the account already has asks Proton nothing, and a day the SDK does not know is refused
+/// unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn week_start_changes_at_proton_once() {
+    use jiff::civil::Weekday;
+    use mail_account_api::protocol::proton::WeekStart;
+    let fake = FakeProton::new().await;
+    let mut changed = DEFAULT_USER_SETTINGS();
+    changed.week_start = WeekStart::Saturday;
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/settings/weekstart"))
+        .and(body_json(json!({ "WeekStart": 6 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "UserSettings": changed })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    assert_eq!(account.week_start().await, None, "the locale's own");
+    account.set_week_start(None).await.expect("so already");
+    account.set_week_start(Some(Weekday::Saturday)).await.expect("changed");
+    assert_eq!(account.week_start().await, Some(Weekday::Saturday));
+    account.set_week_start(Some(Weekday::Saturday)).await.expect("so already");
+    assert!(account.set_week_start(Some(Weekday::Wednesday)).await.is_err());
+    assert_eq!(fake.requests("PUT", "/core/v4/settings/weekstart").await.len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_proton_refuses_leaves_the_setting() {
     let fake = FakeProton::new().await;
