@@ -21,6 +21,7 @@ mod pickers;
 mod recipients;
 mod places;
 mod public_key;
+mod sender;
 mod senders;
 mod scale;
 mod sending;

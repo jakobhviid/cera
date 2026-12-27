@@ -44,6 +44,10 @@ pub struct Context {
     pub conversation: bool,
     /// The window is in the dark style, where a message can be shown with a light or a dark background.
     pub dark: bool,
+    /// Every row selected is a conversation (Proton's conversation mode): only conversations can be snoozed.
+    pub threads: bool,
+    /// The message shown offers Unsubscribe (its list has a link the SDK can ask), as its notice found.
+    pub unsubscribable: bool,
 }
 
 impl Context {
@@ -176,6 +180,17 @@ fn in_place(context: &Context, kinds: &[PlaceKind]) -> bool {
     context.place.is_some_and(|kind| kinds.contains(&kind))
 }
 
+/// One conversation or message selected that was received (not a draft, a scheduled message, one sent or on its way):
+/// the ones that have a sender to block or report.
+fn received(context: &Context) -> bool {
+    context.selected == 1 && !in_place(context, &[PlaceKind::Drafts, PlaceKind::Scheduled, PlaceKind::Sent, PlaceKind::Outbox])
+}
+
+/// Conversations that Proton's snooze takes: listed in the Inbox or the Snoozed place, as the SDK's `is_snooze_location`.
+fn snoozable(context: &Context) -> bool {
+    some(context) && context.threads && in_place(context, &[PlaceKind::Inbox, PlaceKind::Snoozed])
+}
+
 fn listing(context: &Context) -> bool {
     !context.searching
 }
@@ -228,6 +243,36 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⇧⌘J"),
         places: &[Menu, ContextMenu, Key],
         ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
+    },
+    Definition {
+        aliases: "later, postpone, remind me",
+        linux: &["<Control>h"],
+        mac: Some("⌃⌘H"),
+        opens: true,
+        places: &[HeaderBar, Menu, ContextMenu, Key],
+        ..command("snooze", "Snooze…", snoozable)
+    },
+    Definition {
+        aliases: "wake, back to inbox",
+        places: &[Menu, ContextMenu],
+        ..command("unsnooze", "Unsnooze", |context| snoozable(context) && in_place(context, &[PlaceKind::Snoozed]))
+    },
+    Definition {
+        aliases: "scam, fraud, report",
+        destructive: true,
+        places: &[Menu, ContextMenu],
+        ..command("report-phishing", "Report Phishing…", received)
+    },
+    Definition {
+        aliases: "block, ban, never again",
+        destructive: true,
+        places: &[Menu, ContextMenu],
+        ..command("block-sender", "Block Sender…", received)
+    },
+    Definition {
+        aliases: "leave list, newsletter, mailing list",
+        places: &[Menu],
+        ..command("unsubscribe", "Unsubscribe", |context| received(context) && context.unsubscribable)
     },
     Definition {
         aliases: "file, folder",
@@ -642,6 +687,8 @@ mod tests {
                 shaped: true,
                 shape: Shape { sort: Sort::Size, ..Shape::default() },
                 conversation: true,
+                threads: true,
+                unsubscribable: true,
                 ..inbox(3, 3, 0)
             },
             Context { can_undo: true, conversation: true, dark: true, ..inbox(3, 0, 3) },
@@ -664,6 +711,32 @@ mod tests {
         assert!(registry(Platform::Linux).check(&[]).is_empty(), "{:?}", registry(Platform::Linux).check(&[]));
         assert_eq!(definition("archive").expect("archive").key(Platform::Mac).as_deref(), Some("⌃⌘A"));
         assert!(definition("delete-forever").expect("delete").destructive);
+    }
+
+    /// Snooze is for conversations in the Inbox or the Snoozed place (the SDK's snooze locations), Unsnooze only in the
+    /// Snoozed place; Report Phishing and Block Sender for one received message; Unsubscribe where its list allows.
+    #[test]
+    fn the_sender_and_clock_commands_apply_where_proton_allows() {
+        let has = |context: &Context, title: &str| titles(context).contains(&title.to_owned());
+        let threads = |place: PlaceKind, selected: usize| Context { threads: true, place: Some(place), selected, ..Context::default() };
+        assert!(has(&threads(PlaceKind::Inbox, 2), "Snooze…") && !has(&threads(PlaceKind::Inbox, 2), "Unsnooze"));
+        assert!(has(&threads(PlaceKind::Snoozed, 1), "Snooze…") && has(&threads(PlaceKind::Snoozed, 1), "Unsnooze"));
+        assert!(!has(&threads(PlaceKind::Archive, 1), "Snooze…"), "the SDK snoozes from the Inbox and Snoozed only");
+        assert!(!has(&threads(PlaceKind::Inbox, 0), "Snooze…"), "nothing selected");
+        let messages = Context { threads: false, ..threads(PlaceKind::Inbox, 1) };
+        assert!(!has(&messages, "Snooze…"), "the SDK snoozes conversations, not messages");
+        assert!(has(&messages, "Report Phishing…") && has(&messages, "Block Sender…"));
+        assert!(!has(&messages, "Unsubscribe"), "only where the message's list has a link");
+        assert!(has(&Context { unsubscribable: true, ..messages.clone() }, "Unsubscribe"));
+        assert!(!has(&threads(PlaceKind::Inbox, 2), "Block Sender…"), "one sender at a time");
+        for place in [PlaceKind::Sent, PlaceKind::Drafts, PlaceKind::Scheduled, PlaceKind::Outbox] {
+            assert!(!has(&threads(place, 1), "Block Sender…") && !has(&threads(place, 1), "Report Phishing…"), "{place:?} has no sender to block");
+        }
+        for name in ["report-phishing", "block-sender"] {
+            assert!(definition(name).expect(name).destructive, "{name} asks first");
+        }
+        assert_eq!(definition("snooze").expect("snooze").key(Platform::Linux).as_deref(), Some("<Control>h"));
+        assert!(definition("snooze").expect("snooze").opens, "Snooze… opens its times in Go To's place");
     }
 
     /// The place's commands (the sidebar's context menus): Mark All as Read where something is unread, Empty Spam… and

@@ -501,6 +501,16 @@ impl OpenAccount {
         take_back.standing.verdict(&held)
     }
 
+    /// Whether `ids` are all still in `place`, from the store alone (no request): the check of an undo that is not a
+    /// move of the SDK's own (Unsnooze after a Snooze), by the same rule as [`Self::undoable`]. A row deleted is said
+    /// first, then one moved elsewhere.
+    pub async fn still_in(&self, conversations: bool, ids: &[u64], place: u64) -> Result<(), NotUndone> {
+        let Ok(held) = self.labels_held(conversations, ids).await else {
+            return Ok(());
+        };
+        Standing { conversations, ids: ids.to_vec(), what: Left::In(place) }.verdict(&held)
+    }
+
     /// The rows of `ids` the store still has (not deleted), of those given: for a window to say which rows an undo of
     /// a mark can still reach. One read of the store.
     pub async fn existing(&self, conversations: bool, ids: &[u64]) -> Result<Vec<u64>, MailError> {

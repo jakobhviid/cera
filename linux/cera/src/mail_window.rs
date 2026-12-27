@@ -24,7 +24,7 @@ use crate::model::{Model, label, shown_name};
 use crate::place_menus;
 use crate::sidebar::{Selected, Sidebar};
 use crate::triage::{Undo, Verb};
-use crate::{sign_in, tasks, triage};
+use crate::{sender, sign_in, snooze, tasks, triage};
 use cera_core::actions::Act;
 use cera_core::commands::{self, COMMANDS, Context, Platform};
 use cera_core::goto::{Row, Window, label_rows, move_rows, person_actions, person_row, place_row};
@@ -143,6 +143,8 @@ pub struct MailWindow {
     typing: Rc<Cell<bool>>,
     /// A row context menu click asks the next conversation opening not to mark itself read.
     skip_read_on_open: Rc<Cell<bool>>,
+    /// The message shown whose notice offers Unsubscribe: its account's place among the open accounts and its ID.
+    unsubscribable: Rc<Cell<Option<(usize, u64)>>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -150,9 +152,9 @@ type Replies = Vec<(ReplyKey, Rc<Composer>)>;
 
 /// The window's actions whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z
 /// and the rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing").
-const TEXT_KEYS: [&str; 15] = [
+const TEXT_KEYS: [&str; 16] = [
     "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
-    "reply-all", "forward", "open-draft",
+    "reply-all", "forward", "open-draft", "snooze",
 ];
 
 /// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
@@ -226,6 +228,7 @@ impl MailWindow {
             own_departure: Rc::default(),
             conversation: Rc::default(),
             showing: Rc::default(),
+            unsubscribable: Rc::default(),
             opening: Rc::default(),
             model: Rc::default(),
             opened: Rc::default(),
@@ -356,6 +359,20 @@ impl MailWindow {
             action.set_enabled(false);
             let this = self.clone();
             action.connect_activate(move |_, _| this.reply(how));
+            self.window.add_action(&action);
+        }
+        // Snooze, Unsnooze, and what is done about a sender (`crate::snooze`, `crate::sender`).
+        for (name, run) in [
+            ("snooze", snooze::open as fn(&MailWindow)),
+            ("unsnooze", snooze::unsnooze),
+            ("report-phishing", sender::report_phishing),
+            ("block-sender", sender::block_sender),
+            ("unsubscribe", sender::unsubscribe),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let this = self.clone();
+            action.connect_activate(move |_, _| run(&this));
             self.window.add_action(&action);
         }
         let action = gio::SimpleAction::new("forward-as-attachment", None);
@@ -636,13 +653,11 @@ impl MailWindow {
         });
     }
 
-    /// Go To's own list (DESIGN.md, "What Go To is for, and its rules"): the places, the people, and with rows
-    /// selected the moves and labels for them, then the commands that apply; the last row searches mail.
-    fn go_to_level(&self, selection: Option<triage::Selection>) -> Level {
-        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
-        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+    /// What the commands' "applies when" is decided over, for `rows` selected as the window stands: Go To's rows, the
+    /// menus' entries and the commands' actions all read it.
+    fn command_context(&self, rows: &[FeedRow]) -> Context {
         let saved = self.selected.borrow().as_ref().map(|selected| self.shapes.borrow().get(&selected.key)).unwrap_or_default();
-        let context = Context {
+        Context {
             selected: rows.len(),
             unread: rows.iter().filter(|row| row.row.unread).count(),
             starred: rows.iter().filter(|row| row.row.starred).count(),
@@ -654,7 +669,45 @@ impl MailWindow {
             unread_here: self.selected.borrow().as_ref().map_or(0, |selected| selected.unread as usize),
             conversation: self.conversation.borrow().is_some(),
             dark: adw::StyleManager::default().is_dark(),
-        };
+            threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
+            unsubscribable: self.unsubscribable.get().is_some(),
+        }
+    }
+
+    /// The message shown: its account and the conversation's newest message (what Reply answers), for what is done
+    /// about its sender (`crate::sender`).
+    pub fn shown_message(&self) -> Option<(Arc<OpenAccount>, u64)> {
+        let (at, _, _) = (*self.showing.borrow())?;
+        let newest = self.conversation.borrow().as_ref()?.messages().first().copied()?;
+        let account = Arc::clone(&self.opened.borrow().get(at)?.1);
+        Some((account, newest))
+    }
+
+    /// The message whose notice offers Unsubscribe, and its account.
+    pub fn unsubscribable(&self) -> Option<(Arc<OpenAccount>, u64)> {
+        let (at, id) = self.unsubscribable.get()?;
+        Some((Arc::clone(&self.opened.borrow().get(at)?.1), id))
+    }
+
+    /// Whether the message `id` shown has a notice that offers Unsubscribe: the command, its menu entry and Go To's row
+    /// appear while it does.
+    pub fn offer_unsubscribe(&self, id: u64, offered: bool) {
+        let Some((at, _, _)) = *self.showing.borrow() else { return };
+        let now = if offered { Some((at, id)) } else { self.unsubscribable.get().filter(|held| *held != (at, id)) };
+        if now == self.unsubscribable.get() {
+            return;
+        }
+        self.unsubscribable.set(now);
+        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        self.triage_follows(&rows);
+    }
+
+    /// Go To's own list (DESIGN.md, "What Go To is for, and its rules"): the places, the people, and with rows
+    /// selected the moves and labels for them, then the commands that apply; the last row searches mail.
+    fn go_to_level(&self, selection: Option<triage::Selection>) -> Level {
+        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
+        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let context = self.command_context(&rows);
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
         // Label rows only with the labels read: unread, a row could not say which way Enter goes.
@@ -736,6 +789,7 @@ impl MailWindow {
             "cmd" => match rest {
                 "move-to" => return pickers::move_level(self),
                 "label-as" => return read.and_then(|selection| pickers::label_level(self, selection.clone())),
+                "snooze" => return snooze::level(self),
                 "star" => triage::set_mark(self, Act::Star),
                 "unstar" => triage::set_mark(self, Act::Unstar),
                 "mark-read" => triage::set_mark(self, Act::Read),
@@ -1114,6 +1168,7 @@ impl MailWindow {
 
     /// The selection changed: one row opens, several say so, none leaves the pane empty; the triage commands follow.
     fn chosen(&self, rows: &[FeedRow], accounts: &[(Arc<OpenAccount>, u64, Option<String>)]) {
+        self.unsubscribable.set(None);
         self.triage_follows(rows);
         if rows.len() != 1 || self.kind() == Some(Kind::Drafts) {
             self.skip_read_on_open.set(false);
@@ -1213,6 +1268,12 @@ impl MailWindow {
         for name in crate::message_tools::ACTIONS {
             self.enable(name, rows.len() == 1);
         }
+        // What is done about a sender and the clock: where the core's table says the command applies.
+        let context = self.command_context(rows);
+        for name in ["snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe"] {
+            self.enable(name, commands::definition(name).is_some_and(|definition| (definition.applies)(&context)));
+        }
+        snooze::prepare(self);
         if let Some(reading) = &*self.reading.borrow() {
             self.fill_triage_menu(&reading.menu, rows, false);
         }
@@ -1245,6 +1306,24 @@ impl MailWindow {
         pick.append(Some("Move to…"), Some("win.move-to"));
         pick.append(Some("Label As…"), Some("win.label-as"));
         menu.append_section(None, &pick);
+        // Snooze, and what is done about the sender, where the core's table says each applies.
+        let context = self.command_context(rows);
+        let applies = |name: &str| commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
+        let sections: [&[(&str, &str)]; 2] = [
+            &[("snooze", "Snooze…"), ("unsnooze", "Unsnooze")],
+            &[("block-sender", "Block Sender…"), ("report-phishing", "Report Phishing…"), ("unsubscribe", "Unsubscribe")],
+        ];
+        for entries in sections {
+            let section = gio::Menu::new();
+            for (name, title) in entries {
+                if applies(name) {
+                    section.append(Some(title), Some(&format!("win.{name}")));
+                }
+            }
+            if section.n_items() > 0 {
+                menu.append_section(None, &section);
+            }
+        }
         if !row_context {
             let steps = gio::Menu::new();
             steps.append(Some("Next Unread Message"), Some("win.next-unread"));
@@ -2140,6 +2219,7 @@ impl MailWindow {
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
             ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
             ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as"),
+            ("alarm-symbolic", "snooze", "Snooze…", "win.snooze"),
         ] {
             let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();

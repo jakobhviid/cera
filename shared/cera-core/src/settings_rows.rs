@@ -143,6 +143,7 @@ setting_ids! {
     SecondaryZone = "secondary-zone",
     InvitationsAutomatically = "invitations-automatically",
     MeetLinksAutomatically = "meet-links-automatically",
+    BlockedSenders = "blocked-senders",
 }
 
 /// A setting Go To finds.
@@ -176,6 +177,7 @@ pub const TIME_ZONE: &str = "Time Zone";
 pub const INVITATIONS: &str = "Invitations";
 pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
+pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
@@ -342,6 +344,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "An event you make with guests gets a Proton Meet link when it is saved",
         keywords: "video call, meet link, conference",
         ..row(SettingId::MeetLinksAutomatically, Page::Calendar, INVITATIONS, "Add Proton Meet Links Automatically", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",
+        keywords: "blocklist, unblock, banned",
+        ..row(SettingId::BlockedSenders, Page::Accounts, BLOCKED_SENDERS, "Blocked Senders", Owner::Proton)
     },
     SettingRow {
         meaning: "Pictures and other content from the web, loaded as a message opens",

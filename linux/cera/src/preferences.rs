@@ -26,6 +26,8 @@ use cera_core::settings_rows::{
 };
 use gtk::glib;
 
+mod blocked;
+
 use crate::mail_window::MailWindow;
 use crate::model::{label, shown_name};
 use crate::{settings, tasks};
@@ -513,6 +515,10 @@ fn accounts_page(mail: &MailWindow) -> adw::PreferencesPage {
     });
     group.add(&add);
     page.add(&group);
+    // Each account's blocked senders (`blocked.rs`).
+    for blocked in blocked::groups(mail) {
+        page.add(&blocked);
+    }
     page
 }
 

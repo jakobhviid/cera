@@ -1,0 +1,170 @@
+//! What the person does about a sender (DESIGN.md, "The conversation"): Report Phishing…, Block Sender…, Unsubscribe,
+//! and the Not Spam of a verdict's notice, over the message shown (the conversation's newest, as Reply answers it; the
+//! one whose notice offers Unsubscribe for that). Each is the SDK's own call through the core
+//! (`cera_core::sender_actions`), one request to Proton as it makes it.
+//!
+//! - **Report Phishing…** asks first, since it sends the message to Proton and cannot be taken back: it moves the
+//!   message to Spam, and Proton's team gets its body.
+//! - **Block Sender…** asks first, then Undo (Ctrl+Z, the toast) unblocks again; Preferences, Accounts lists them.
+//! - **Unsubscribe** asks the list's own link at once and says so; it cannot be taken back.
+//! - **Not Spam** (the notice's button) moves the message to the Inbox and tells Proton, which allows the sender.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::bodies::Notice;
+use cera_core::core::OpenAccount;
+
+use crate::again::{Again, What};
+use crate::mail_window::MailWindow;
+use crate::tasks;
+use crate::triage::{self, Undo};
+
+/// A notice's button that changes something at Proton: its words, and what it does (the window, the account, the
+/// message, and what shows the notices again once it is done).
+pub type NoticeAct = fn(&MailWindow, &Arc<OpenAccount>, u64, Rc<dyn Fn()>);
+
+/// The button of a notice that has an act of this module's: Not Spam on Proton's or the person's verdict, Unsubscribe
+/// where the message offers it.
+pub fn notice_button(notice: &Notice) -> Option<(&'static str, NoticeAct)> {
+    match notice {
+        Notice::Phishing { .. } | Notice::Spam { .. } => Some(("Not Spam", not_spam)),
+        Notice::Unsubscribe { already: false } => Some(("Unsubscribe", unsubscribe_notice)),
+        _ => None,
+    }
+}
+
+/// Asks first with a dialog that has one destructive answer; `then` runs on it.
+fn ask(window: &MailWindow, title: &str, text: &str, answer: &str, then: impl Fn() + 'static) {
+    let dialog = adw::AlertDialog::new(Some(title), Some(text));
+    dialog.add_responses(&[("cancel", "_Cancel"), ("go", answer)]);
+    dialog.set_response_appearance("go", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.connect_response(None, move |_, response| {
+        if response == "go" {
+            then();
+        }
+    });
+    dialog.present(Some(window.window()));
+}
+
+/// Report Phishing…: asks, then moves the message shown to Spam and reports it.
+pub fn report_phishing(window: &MailWindow) {
+    let Some((account, id)) = window.shown_message() else { return };
+    let target = window.clone();
+    ask(
+        window,
+        "Report Phishing?",
+        "Cera sends this message, with everything in it, to Proton's phishing report and moves it to Spam. \
+         This cannot be undone.",
+        "_Report Phishing",
+        move || {
+            let (window, account) = (target.clone(), Arc::clone(&account));
+            leave_list(&window);
+            tasks::run(async move { account.report_phishing(id).await }, move |reported| match reported {
+                Ok(pending) => {
+                    window.toast("Reported as phishing and moved to Spam");
+                    triage::hear(&window, pending);
+                }
+                Err(error) => window.toast(&format!("Could not report the message: {error}")),
+            });
+        },
+    );
+}
+
+/// The rows selected leave the list with the message moved to Spam, and the next row is selected, as after any move.
+fn leave_list(window: &MailWindow) {
+    if let Some(selection) = triage::selection(window) {
+        window.departing();
+        window.with_list(|list| list.select_after(&selection.keys));
+    }
+}
+
+/// Block Sender…: asks, then blocks the address of the message shown; Undo unblocks it.
+pub fn block_sender(window: &MailWindow) {
+    let Some((account, id)) = window.shown_message() else { return };
+    let target = window.clone();
+    tasks::run(
+        {
+            let account = Arc::clone(&account);
+            async move { account.sender_of(id).await }
+        },
+        move |sender| {
+            let sender = match sender {
+                Ok(sender) => sender,
+                Err(error) => return target.toast(&format!("Could not read the sender: {error}")),
+            };
+            let (window, address) = (target.clone(), sender.address.clone());
+            let shown = if sender.name.is_empty() { sender.address.clone() } else { format!("{} ({})", sender.name, sender.address) };
+            ask(
+                &target,
+                "Block This Sender?",
+                &format!(
+                    "Proton deletes everything {shown} sends from now on, before it reaches any of your mailboxes. \
+                     Mail already here stays. Preferences, Accounts lists blocked senders, and Undo unblocks."
+                ),
+                "_Block Sender",
+                move || {
+                    let (window, account, address) = (window.clone(), Arc::clone(&account), address.clone());
+                    let taken = address.clone();
+                    tasks::run(
+                        {
+                            let account = Arc::clone(&account);
+                            async move { account.block_sender(&taken).await }
+                        },
+                        move |blocked| match blocked {
+                            Ok(pending) => {
+                                window.push_undo(Undo::Again(Again::new(account, What::Unblock { address: address.clone() })));
+                                window.toast_with_undo(&format!("Blocked {address}"));
+                                triage::hear(&window, vec![pending]);
+                            }
+                            Err(error) => window.toast(&format!("Could not block the sender: {error}")),
+                        },
+                    );
+                },
+            );
+        },
+    );
+}
+
+/// Unsubscribe: from the message whose notice offers it.
+pub fn unsubscribe(window: &MailWindow) {
+    let Some((account, id)) = window.unsubscribable() else { return };
+    let none: Rc<dyn Fn()> = Rc::new(|| {});
+    unsubscribe_notice(window, &account, id, none);
+}
+
+fn unsubscribe_notice(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, reload: Rc<dyn Fn()>) {
+    let (window, account) = (window.clone(), Arc::clone(account));
+    window.toast("Unsubscribing…");
+    tasks::run(async move { account.unsubscribe(id).await }, {
+        let window = window.clone();
+        move |started| match started {
+            Ok(pending) => {
+                tasks::run(async move { pending.done(std::time::Duration::from_secs(60)).await }, move |done| match done {
+                    Ok(()) => {
+                        window.toast("Unsubscribed from the mailing list");
+                        reload();
+                    }
+                    Err(error) => window.toast(&format!("Could not unsubscribe: {error}")),
+                });
+            }
+            Err(error) => window.toast(&format!("Could not unsubscribe: {error}")),
+        }
+    });
+}
+
+/// Not Spam, on the notice of a verdict: the message to the Inbox, and Proton told, which allows its sender.
+fn not_spam(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, reload: Rc<dyn Fn()>) {
+    let (window, account) = (window.clone(), Arc::clone(account));
+    tasks::run(async move { account.not_spam(&[id]).await }, move |moved| match moved {
+        Ok(pending) => {
+            window.toast("Moved to the Inbox. Proton allows this sender from now on");
+            triage::hear(&window, pending);
+            reload();
+        }
+        Err(error) => window.toast(&format!("Could not mark the message as not spam: {error}")),
+    });
+}

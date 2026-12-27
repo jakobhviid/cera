@@ -48,6 +48,8 @@ pub enum Undo {
     TakeBack { back: Vec<(Arc<OpenAccount>, TakeBack)>, first: Option<RowKey>, name: String, count: usize, threads: bool },
     /// Marks, taken back by the opposite mark.
     Marks { groups: Vec<Group>, act: Act },
+    /// A change of the sender's or the clock's, taken back by its opposite request (`crate::again`): Unblock, Unsnooze.
+    Again(crate::again::Again),
     /// A message on its way (`crate::sending`), while its toast offers Undo.
     Send(u64),
 }
@@ -65,6 +67,7 @@ impl Undo {
                 retain_open(groups, open, |group| &group.account);
                 !groups.is_empty()
             }
+            Self::Again(again) => again.keep_open(open),
             Self::Send(_) => true,
         }
     }
@@ -575,6 +578,7 @@ pub fn undo(window: &MailWindow) {
                 },
             );
         }
+        Undo::Again(again) => crate::again::undo(window, again),
         Undo::Send(key) => crate::sending::undo(key),
     }
 }
@@ -603,7 +607,7 @@ fn undone_words(name: &str, count: usize, threads: bool) -> String {
 }
 
 /// Why an undo did not happen, in words: "Not undone: the conversation was moved elsewhere since".
-fn not_undone_words(count: usize, threads: bool, why: NotUndone) -> String {
+pub(crate) fn not_undone_words(count: usize, threads: bool, why: NotUndone) -> String {
     format!("Not undone: {} {}", counted(count, threads, true).to_lowercase(), why.why(count > 1))
 }
 

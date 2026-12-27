@@ -301,8 +301,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
   Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
   Delete Forever… in Trash and Spam), opened by a right click, the Menu key or Shift+F10. A right click on an
-  unselected row selects it alone first. A right click never marks mail read. Open in New Window (first), Snooze
-  (with the marks) and Block Sender (with Spam) join it as each is built.
+  unselected row selects it alone first. A right click never marks mail read. Snooze… (and Unsnooze in Snoozed),
+  Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; Open in New Window
+  (first) joins it when built.
 - **On GNOME:** unread is bold, no dot (GNOME's mail and chat apps, Vox Nubis). Selection mode with check buttons
   and a bottom action bar for touch. No swipes: GTK lists have no swipe-action pattern.
 - **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:
@@ -412,6 +413,32 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   a paid plan; in conversation mode only, as Proton's SDK offers it), and the rest in menus: Mark as Unread,
   Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
   File…, New Event from Message…, Open in New Window, Delete.
+- **The sender and the clock** (built on GNOME, 2026-12-27; Proton's requests, one each):
+  - **Snooze…** (Ctrl+H, the alarm button, the menu, Go To) opens the picker on Go To's engine, "Snooze until":
+    Proton's times as the day allows, each with its date ("Snooze Until Tomorrow", "Mon 28 December, 09:00"), and
+    **Custom…** on a paid plan, which opens a dialog with a calendar and a time, Snooze insensitive until the time is
+    ahead. A time typed in the field ("friday 9") is read by Calendar's parser and shown as "Snooze Until Friday 1
+    January, 09:00" before Return; a bare day means 09:00, and a time in the past, or one that carries a title or
+    notes, is not offered. It applies to the Inbox and Snoozed only, in conversation mode, and is one request for
+    any number selected. Toast "Conversation snoozed until Mon 28 December, 09:00" with Undo; **Unsnooze** is in the
+    Snoozed place and its Undo is the snooze's.
+  - **Block Sender…** asks first ("Block This Sender?": Proton deletes what the address sends from now on, before it
+    reaches any mailbox; mail already here stays) and blocks the newest message's sender; toast with Undo, which
+    unblocks. **Report Phishing…** asks first, says the message is sent to Proton and cannot be undone, moves it to
+    Spam and reports it. **Unsubscribe** shows only where the message's list can be left by a web link (a list with
+    a mail address alone gives no button); it says "Unsubscribing…" and the notice changes when Proton has marked it. The notice reads "This message is from a mailing list" with the
+    button, then "Unsubscribed from this mailing list".
+  - **Undo** is the one Undo: Block Sender's (Unblock) and Snooze's (Unsnooze) are kept with Mail's other changes, for
+    ten minutes and by the same rule: the store is asked first, and if the conversation was moved out of Snoozed
+    elsewhere, or the address unblocked elsewhere, nothing is done and a toast says why ("Not undone: the conversation
+    was moved elsewhere since", "Not undone: ana@example.com was unblocked elsewhere since").
+  - **Not Spam**, the notice's button on a message in Spam or with Proton's spam verdict, moves it to the Inbox and
+    tells Proton it is not spam, which also allows the sender from now on (the toast says so).
+  - **Preferences, Accounts, Blocked Senders**: one group per account, the addresses it has blocked, **Unblock** on
+    each (a toast, no ask); a domain blocked at Proton's web app is listed and lifted there; "No blocked senders" when
+    empty. Go To finds it as a setting. The list is read from the store: the page asks Proton nothing.
+  - **Go To** has Snooze…, Unsnooze, Block Sender…, Report Phishing… and Unsubscribe as commands where they apply;
+    Block Sender… and Report Phishing… ask first, so Go To shows them only once something is typed.
 - **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to
   "to me and 3 others" (on GNOME the first three by name, each opening it, then "and N more"), date (on GNOME with a
   dot before it while the message is unread and a star while it is starred, changing in place), label chips (× to remove), the account label when merged, and one line of marks:
@@ -424,7 +451,7 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
     popover listing them.
 - **Notices between head and body,** one line each with its button, at most three, in this order: Proton's phishing
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
-  Proton's proxy); Unsubscribe where the message offers one. Never a yellow banner.
+  Proton's proxy); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
 - **An invitation** shows a calendar card above the body ("Moving between the windows", 2).
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
   folded. **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,

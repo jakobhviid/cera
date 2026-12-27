@@ -92,7 +92,7 @@ async fn a_change_proton_refuses_is_put_back() {
 }
 
 /// One unread thread in the inbox.
-async fn one_unread_thread() -> (FakeProton, Conversation) {
+pub(crate) async fn one_unread_thread() -> (FakeProton, Conversation) {
     let params = Params {
         conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 1 }],
         ..message_body_test_params()

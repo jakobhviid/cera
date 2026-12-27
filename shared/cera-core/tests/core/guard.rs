@@ -2890,3 +2890,91 @@ async fn a_messages_headers_and_original_ask_nothing() {
     let again = settled_count(&fake).await - before - first;
     within("a message's headers and original", &MESSAGE_TEXT_READ, first, again);
 }
+
+/// Snoozing a conversation, and taking it back: one request each (`PUT mail/v4/conversations/snooze` and `unsnooze`),
+/// however many conversations. Reading what Snooze offers (the plan and the week's first day) asks nothing.
+const SNOOZED: Budget = Budget { first: 1, again: 1 };
+/// Blocking a sender, listing the blocked, and unblocking: one request to block, none to list (the store's, which
+/// Proton's events keep), one to unblock.
+const BLOCKED: Budget = Budget { first: 1, again: 1 };
+/// The blocked list read: nothing, however often Preferences opens.
+const BLOCKED_LISTED: Budget = Budget { first: 0, again: 0 };
+/// A message reported as phishing: the move to Spam and the report (the body is the one already fetched).
+const PHISHING_REPORTED: Budget = Budget { first: 2, again: 0 };
+/// A message marked not spam: the move to the Inbox and the one mark.
+const NOT_SPAM: Budget = Budget { first: 2, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snoozing_and_unsnoozing_keep_to_their_budget() {
+    let (fake, thread) = crate::actions::one_unread_thread().await;
+    let until = jiff::Timestamp::now().as_second() as u64 + 86_400;
+    fake.proton.mock_put_conversations_snooze(vec![thread.id.clone()], until, vec![]).await;
+    fake.proton.mock_put_conversations_unsnooze(vec![thread.id.clone()], vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    let inbox = crate::sender::place_id(&account, Kind::Inbox).await;
+
+    let before = settled_count(&fake).await;
+    let plan = account.snooze_plan().await.expect("the plan");
+    assert!(plan.choices_now().is_some_and(|choices| !choices.times.is_empty()), "Proton's times are worked out from the plan");
+    let planned = settled_count(&fake).await;
+    assert_eq!(planned, before, "Snooze's times are read from the store: nothing asked");
+
+    account.snooze(inbox, &[threads[0].id], until).await.expect("snoozed").done(WAIT).await.expect("Proton has it");
+    let snoozed = settled_count(&fake).await;
+    let snoozed_place = account.snoozed_place().await.expect("the places").expect("the Snoozed place");
+    account.unsnooze(snoozed_place, &[threads[0].id]).await.expect("unsnoozed").done(WAIT).await.expect("Proton has it");
+    let unsnoozed = settled_count(&fake).await;
+    within("a conversation snoozed", &SNOOZED, snoozed - planned, unsnoozed - snoozed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn blocking_a_sender_and_its_list_keep_to_their_budget() {
+    let fake = FakeProton::new().await;
+    fake.proton.mock_post_incoming_default(crate::sender::blocked_at_proton("ana@example.com")).await;
+    fake.proton.mock_delete_incoming_default().await;
+    let (_core, account) = fake.sign_in().await;
+
+    let before = settled_count(&fake).await;
+    for _ in 0..3 {
+        let _ = account.blocked_senders().await.expect("the list");
+    }
+    let listed = settled_count(&fake).await;
+    account.block_sender("ana@example.com").await.expect("blocked").done(WAIT).await.expect("Proton has it");
+    let blocked = settled_count(&fake).await;
+    assert_eq!(account.blocked_senders().await.expect("the list").len(), 1);
+    account.unblock("ana@example.com").await.expect("unblocked").done(WAIT).await.expect("Proton has it");
+    let unblocked = settled_count(&fake).await;
+    assert!(account.blocked_senders().await.expect("the list").is_empty());
+    let again = settled_count(&fake).await;
+    within("the blocked list read three times", &BLOCKED_LISTED, listed - before, again - unblocked);
+    within("a sender blocked and unblocked", &BLOCKED, blocked - listed, unblocked - blocked);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reporting_phishing_and_not_spam_keep_to_their_budget() {
+    let message = crate::bodies::message_with("<p>Log in here</p>");
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    fake.proton.mock_label_messages(&LabelId::spam(), vec![message.metadata.id.clone()]).await;
+    fake.proton.mock_report_phishing().await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    // The message is open, so its body is the store's.
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+
+    let before = settled_count(&fake).await;
+    crate::sender::all_done(account.report_phishing(inbox[0].id).await.expect("reported")).await;
+    let reported = settled_count(&fake).await;
+    within("a message reported as phishing", &PHISHING_REPORTED, reported - before, 0);
+
+    let (fake, id) = crate::sender::one_in_spam().await;
+    fake.proton.mock_label_messages(&LabelId::inbox(), vec![id.clone()]).await;
+    fake.proton.mock_put_message_ham(&id).await;
+    let (_core, account) = fake.sign_in().await;
+    let spam = crate::sender::place_id(&account, Kind::Spam).await;
+    let listed = account.messages(spam, 10, WAIT).await.expect("Spam");
+    let before = settled_count(&fake).await;
+    crate::sender::all_done(account.not_spam(&[listed[0].id]).await.expect("not spam")).await;
+    let marked = settled_count(&fake).await;
+    within("a message marked not spam", &NOT_SPAM, marked - before, 0);
+}

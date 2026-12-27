@@ -104,7 +104,10 @@ means no key on purpose.
 | Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |
 | Move to Suggested Folder | none (Ctrl+Shift+M, Return) | ⌃⌘M | Mail's predicted mailbox; Cera's is Move to…'s first row, the place picked most lately, marked Suggested; no ⌃⌘ on GNOME | verified (GNOME on the VM, 2026-12-26) |
 | Label As… | Ctrl+B | ⌃⌘L | Geary; on the Mac Mail's Apply Rules key, as Cera has no rules; each row says what Return does ("Label As Travel", "Remove Label Travel") | GNOME verified (on the VM, 2026-12-27) |
-| Snooze… | Ctrl+H | ⌃⌘H | new; Proton's snooze; H is Superhuman's; the HIG's Ctrl+H (replace) has no use in a list | unverified |
+| Snooze… | Ctrl+H | ⌃⌘H | new; Proton's snooze; H is Superhuman's; the HIG's Ctrl+H (replace) has no use in a list | GNOME verified (on the VM, 2026-12-27) |
+| Unsnooze | none (the menu in Snoozed, Go To) | none | Proton's word; its Undo is Ctrl+Z | GNOME verified (menu, VM, 2026-12-27) |
+| Block Sender…, Report Phishing… | none (the menu, Go To) | none | each asks first, so a key would be one slip from a block or a report; Mail has no key for Block Sender | GNOME verified (VM, 2026-12-27; Report Phishing's dialog only) |
+| Unsubscribe | none (the notice's button, the menu, Go To) | none | Proton's word; only where the message's list has a web link | built; unverified on live mail |
 | Mark as Read or Unread | Ctrl+U | ⇧⌘U | Geary; Mail (⌘U is underline) | verified |
 | Mark All as Read | Ctrl+Alt+Shift+C | ⌥⇧⌘C | Mail; GNOME the Mac's; undone with Ctrl+Z | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Star or Unstar | Ctrl+D | ⇧⌘L | Geary (the HIG's Ctrl+D bookmark); Mail's Flag | GNOME verified |
@@ -235,7 +238,7 @@ rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that
 | Hand the text to the search field | Ctrl+Shift+K, or the last row | ⇧⌘K, or the last row | rule 11; in Mail the field is message mode | GNOME verified (VM, 2026-12-27) |
 | Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | GNOME verified (VM, 2026-12-27) |
 | Label As…: add or take off a label | type, Return on "Label As Travel" or "Remove Label Travel"; Escape | the same | rule 5 | GNOME verified (VM, 2026-12-27) |
-| Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | unverified |
+| Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | GNOME picker verified (VM, 2026-12-27); a typed time tested in the core |
 | The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27) |
 | The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27) |
 

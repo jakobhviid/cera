@@ -1016,6 +1016,9 @@ fn fill(
     edit: impl Fn() + Clone + 'static,
 ) {
     reading.tools.shown(id, showing, Rc::new(reload.clone()), slot);
+    // A message that offers Unsubscribe makes the command, its menu entry and Go To's row appear, whatever notices
+    // are shown; once unsubscribed they go.
+    reading.window.offer_unsubscribe(id, opened.notices.iter().any(|notice| matches!(notice, Notice::Unsubscribe { already: false })));
     for notice in shown_notices(&opened.notices) {
         let (text, button) = words(notice);
         let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();
@@ -1028,6 +1031,17 @@ fn fill(
             button.add_css_class("flat");
             let edit = edit.clone();
             button.connect_clicked(move |_| edit());
+            row.append(&button);
+        }
+        // What the notice does at Proton (Not Spam, Unsubscribe): `crate::sender`.
+        if let Some((name, act)) = crate::sender::notice_button(notice) {
+            let button = gtk::Button::with_label(name);
+            button.add_css_class("flat");
+            let (window, account, reload) = (reading.window.clone(), Arc::clone(&reading.account), reload.clone());
+            button.connect_clicked(move |_| {
+                let reload = reload.clone();
+                act(&window, &account, id, Rc::new(move || reload(showing)));
+            });
             row.append(&button);
         }
         if let Some((name, next)) = button.map(|(name, change)| (name, change(showing))) {
@@ -1219,8 +1233,6 @@ fn shown_notices(notices: &[Notice]) -> Vec<&Notice> {
     };
     let mut shown: Vec<&Notice> = notices
         .iter()
-        // Unsubscribe comes with the conversation's actions (ROADMAP.md, M2).
-        .filter(|notice| !matches!(notice, Notice::Unsubscribe { already: false }))
         .collect();
     shown.sort_by_key(|notice| rank(notice));
     shown.truncate(3);
@@ -1240,7 +1252,8 @@ fn words(notice: &Notice) -> (String, Option<(&'static str, Change)>) {
         Notice::Spam { auto: false } => ("You marked this message as spam".into(), None),
         Notice::Expires(seconds) => (format!("Expires on {}", at(seconds)), None),
         Notice::AutoDeleted(seconds) => (format!("Deleted for good on {}", at(seconds)), None),
-        Notice::Unsubscribe { .. } => ("Unsubscribed from this mailing list".into(), None),
+        Notice::Unsubscribe { already: true } => ("Unsubscribed from this mailing list".into(), None),
+        Notice::Unsubscribe { already: false } => ("This message is from a mailing list".into(), None),
         Notice::ScheduledSend(seconds) => (format!("Scheduled to send on {}", at(seconds)), None),
         Notice::Snoozed(seconds) => (format!("Snoozed until {}", at(seconds)), None),
         Notice::EmbeddedImagesHidden => (
