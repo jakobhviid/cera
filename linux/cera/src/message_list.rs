@@ -212,7 +212,12 @@ impl MessageList {
                             }
                             // A list at its top stays there as rows come in above the ones shown.
                             let at_top = view.vadjustment().is_none_or(|adjustment| adjustment.value() <= 0.0);
-                            apply(&store, taken);
+                            let focused = list_has_focus(&view);
+                            let moved = apply_keeping_selection(&store, &selection_after, taken);
+                            if let (true, Some(at)) = (focused, moved) {
+                                // The row being read moved: the keyboard's focus goes with it.
+                                view.scroll_to(at, gtk::ListScrollFlags::FOCUS, None);
+                            }
                             if at_top && store.n_items() > 0 {
                                 view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
                             }
@@ -504,10 +509,15 @@ fn selected_rows(selection: &gtk::MultiSelection) -> Vec<FeedRow> {
         .collect()
 }
 
+/// Whether the keyboard's focus is in the list.
+fn list_has_focus(view: &gtk::ListView) -> bool {
+    view.root().and_then(|root| root.focus()).is_some_and(|focused| focused.is_ancestor(view) || focused == *view)
+}
+
 /// Selects the row at `at` alone and shows it; the keyboard's focus moves to it only if it was in the list already,
 /// so keys pressed while reading keep reading.
 fn select_at(view: &gtk::ListView, at: u32) {
-    let focus = view.root().and_then(|root| root.focus()).is_some_and(|focused| focused.is_ancestor(view) || focused == *view);
+    let focus = list_has_focus(view);
     let flags = if focus { gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS } else { gtk::ListScrollFlags::SELECT };
     view.scroll_to(at, flags, None);
 }
@@ -533,6 +543,33 @@ fn follow_now(store: &gio::ListStore, view: &gtk::ListView, follow: &RefCell<Opt
             }
         }
     }
+}
+
+/// [`apply`], keeping the selection through rows that moved. The feed reports a row that moved (a new message in the
+/// conversation read, a conversation read under Unread First, a reply sent from Sent) as removed from its old place and
+/// inserted at its new one, and the selection goes with the removed row; the rows that were selected and are still
+/// listed are selected again, so the pane shows what it showed (and tells nothing: the window is told only when the
+/// keys selected differ from the ones it was told). Rows that really left stay unselected. Returns the first of the
+/// rows selected again, where the list shows it now, when the selection had to be restored.
+fn apply_keeping_selection(store: &gio::ListStore, selection: &gtk::MultiSelection, taken: Taken) -> Option<u32> {
+    let kept: Vec<RowKey> = selected_rows(selection).iter().map(key_of).collect();
+    apply(store, taken);
+    if kept.is_empty() {
+        return None;
+    }
+    let now: Vec<RowKey> = selected_rows(selection).iter().map(key_of).collect();
+    if now == kept {
+        return None;
+    }
+    let mut first = None;
+    for at in 0..store.n_items() {
+        let Some(object) = store.item(at).and_downcast::<RowObject>() else { continue };
+        if kept.contains(&key_of(&object.row())) {
+            selection.select_item(at, false);
+            first.get_or_insert(at);
+        }
+    }
+    first
 }
 
 /// Changes the list as the feed says: removals by their old place, then insertions and changes by their new one.
@@ -889,6 +926,57 @@ mod tests {
         };
         apply(&store, next);
         assert_eq!(subjects(&store), ["d", "c", "a, read"]);
+    }
+
+    fn taken(changes: Changes, rows: Vec<(usize, FeedRow)>, count: usize) -> Taken {
+        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None }
+    }
+
+    /// A row being read that moves (removed from its old place, inserted at its new one) stays selected, and the
+    /// window is told nothing; a row that really leaves is not selected again.
+    #[test]
+    fn a_selected_row_that_moves_stays_selected() {
+        // The selection model is not a widget, but GTK must be initialised, which takes a display: with none (the
+        // gate's toolbox) the test is skipped and runs where there is one (`GDK_BACKEND=broadway`, the VM's session).
+        if gtk::init().is_err() {
+            eprintln!("no display: a_selected_row_that_moves_stays_selected skipped");
+            return;
+        }
+        let store = gio::ListStore::new::<RowObject>();
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
+        let told: Rc<RefCell<Vec<Vec<RowKey>>>> = Rc::default();
+        let listening = Rc::clone(&told);
+        selection.connect_selection_changed(move |selection, _, _| {
+            listening.borrow_mut().push(selected_rows(selection).iter().map(key_of).collect());
+        });
+        let rows = |ids: &[u64]| ids.iter().enumerate().map(|(at, id)| (at, row(*id, &id.to_string()))).collect::<Vec<_>>();
+        apply(
+            &store,
+            taken(Changes { inserted: vec![0, 1, 2, 3], ..Changes::default() }, rows(&[4, 3, 2, 1]), 4),
+        );
+        selection.select_item(3, true);
+        told.borrow_mut().clear();
+        let key = |id| key_of(&row(id, ""));
+
+        // Row 1 (at 3) moves to the top: [1, 4, 3, 2].
+        let at = apply_keeping_selection(
+            &store,
+            &selection,
+            taken(Changes { removed: vec![3], inserted: vec![0], ..Changes::default() }, vec![(0, row(1, "1"))], 4),
+        );
+        assert_eq!(at, Some(0));
+        assert_eq!(subjects(&store), ["1", "4", "3", "2"]);
+        assert_eq!(selected_rows(&selection).iter().map(key_of).collect::<Vec<_>>(), [key(1)]);
+        assert!(told.borrow().iter().all(|keys| *keys == [key(1)]), "the selection was never empty to the window: {:?}", told.borrow());
+
+        // Row 1 leaves for good: nothing is selected again.
+        let at = apply_keeping_selection(
+            &store,
+            &selection,
+            taken(Changes { removed: vec![0], ..Changes::default() }, Vec::new(), 3),
+        );
+        assert_eq!(at, None);
+        assert!(selected_rows(&selection).is_empty());
     }
 
     /// Today by the clock, then Yesterday, the weekday within the week, the day this year, the date before.
