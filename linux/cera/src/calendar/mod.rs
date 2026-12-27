@@ -1251,10 +1251,11 @@ impl CalendarWindow {
         let mut rows = cera_core::goto::calendar_rows(&places);
         rows.extend(goto::event_rows());
         rows.extend(cera_core::calendar_commands::rows(cera_core::commands::Platform::Linux, &context));
+        rows.extend(cera_core::settings_rows::goto_rows(cera_core::commands::Platform::Linux));
         let this = self.clone();
         let level = Level {
             title: "Go To".to_owned(),
-            placeholder: "Go to a calendar, an event or a command".to_owned(),
+            placeholder: "Go to a calendar, an event, a command or a setting".to_owned(),
             header: None,
             rows,
             before: Before::Places(12),
@@ -1282,6 +1283,14 @@ impl CalendarWindow {
                 }
             }
             "event" => return goto::event_level(rest, &self.inner().learned),
+            "set" => {
+                if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
+                    let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
+                    if let Some(mail) = crate::application::mail() {
+                        crate::preferences::show_row(&mail, id);
+                    }
+                }
+            }
             "cmd" if rest == "mail-window" => {
                 let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
             }
