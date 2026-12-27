@@ -4,9 +4,10 @@
 //!
 //! **What it reads.** The days ("today", "tomorrow", "monday", "next friday", "i dag", "i morgen", "på fredag",
 //! "næste fredag"), dates ("3 March", "March 3rd", "3. marts", "3/3" in the locale's order, "3.3.", "2027-03-03", each
-//! with or without a year), times ("12:30", "12.30", "5pm", "noon", "kl. 12", "at 3", "friday 9"), ranges ("12-13",
+//! with or without a year; "den 5." for this month's fifth, or next month's once it has passed), times ("12:30",
+//! "12.30", "5pm", "noon", "kl. 12", "at 3", "friday 9", "om eftermiddagen kl. 3", "om aftenen kl. 7"), ranges ("12-13",
 //! "from 12 to 13", "fra 12 til 13", "9-5"), durations ("for 2 hours", "i 2 timer", "for 90 min", "for a day"), "all
-//! day", a place ("at Café Noir", "på kontoret") and people ("with Anna", "med Anna og Peter").
+//! day", a place ("at Café Noir", "på kontoret", "i kantinen", a lower-case "i" only) and people ("with Anna", "med Anna og Peter").
 //!
 //! **What it never does.** It never reads what it cannot show: text it cannot read stays in the title, a date that does
 //! not exist ("31 February") is left in the title and noted, a weekday that is not the date beside it ("Friday 3
@@ -275,6 +276,27 @@ impl Clock {
             None => self.hour,
         };
         Time::constant(hour, self.minute, 0, 0)
+    }
+}
+
+/// A Danish day part that only changes a bare hour when a time follows it.
+#[derive(Clone, Copy)]
+enum DayPart {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+impl DayPart {
+    fn clock(self, clock: Clock) -> Clock {
+        if !clock.bare || clock.pm.is_some() {
+            return clock;
+        }
+        match (self, clock.hour) {
+            (DayPart::Afternoon, 1..=6) | (DayPart::Evening, 1..=11) => Clock { pm: Some(true), ..clock },
+            (DayPart::Morning, 1..=11) => Clock { pm: Some(false), ..clock },
+            _ => clock,
+        }
     }
 }
 
@@ -696,6 +718,20 @@ impl Scan<'_> {
             let year = self.words.get(at + 2).and_then(|word| year_word(&word.low));
             return Some((at + 2 + usize::from(year.is_some()), date_of(day, month, year)));
         }
+        // Danish only: "den 5." and "d. 5." mean the fifth of this month, or of next month once it has passed.
+        if matches!(low, "den" | "d.")
+            && let Some(day) = ordinal(self.low(at + 1))
+        {
+            let today = self.settings.now.date();
+            let (month, year) = if today.day() <= day {
+                (today.month(), today.year())
+            } else if today.month() == 12 {
+                (1, today.year() + 1)
+            } else {
+                (today.month() + 1, today.year())
+            };
+            return Some((at + 2, date_of(day, month, Some(year))));
+        }
         None
     }
 
@@ -768,7 +804,27 @@ impl Scan<'_> {
         Some((next, (start, None)))
     }
 
+    fn day_part_at(&self, at: usize) -> Option<(usize, DayPart)> {
+        match (self.low(at), self.low(at + 1)) {
+            ("om", "eftermiddagen") | ("i", "eftermiddag") => Some((at + 2, DayPart::Afternoon)),
+            ("om", "aftenen") | ("i", "aften") => Some((at + 2, DayPart::Evening)),
+            ("om", "morgenen") => Some((at + 2, DayPart::Morning)),
+            _ => None,
+        }
+    }
+
     fn time_at(&self, at: usize, after_day: bool) -> Hit<(Clock, Option<Clock>)> {
+        if let Some((next, part)) = self.day_part_at(at) {
+            let mut start_at = next;
+            if matches!(self.low(start_at), "at" | "kl" | "kl." | "klokken" | "from" | "fra") {
+                start_at += 1;
+            }
+            let (next, (start, end)) = self.time_run(start_at, true, true)?;
+            return Some((
+                next,
+                (part.clock(start), end.map(|clock| part.clock(clock))),
+            ));
+        }
         if matches!(self.low(at), "at" | "kl" | "kl." | "klokken" | "@" | "from" | "fra") {
             let (next, (start, end)) = self.time_run(at + 1, true, true)?;
             return Some((next, (start, end)));
@@ -826,12 +882,28 @@ impl Scan<'_> {
 
     // ---- places and people
 
-    /// A place beginning with "at", "på" or "@": its words up to the next part.
+    /// A place beginning with "at", "på", "i" or "@": its words up to the next part.
     fn place_at(&self, at: usize) -> Hit<String> {
-        if !matches!(self.low(at), "at" | "pa" | "paa" | "@") {
+        if !matches!(self.low(at), "at" | "pa" | "paa" | "i" | "@") {
+            return None;
+        }
+        // Danish "i" as written, in lower case: "I" is English's "I" and Danish's "you", never a place's start.
+        if self.low(at) == "i" && self.words.get(at).is_some_and(|word| word.core != "i") {
             return None;
         }
         let first = at + 1;
+        if self.low(at) == "i" {
+            let first_word = self.low(first);
+            let numeric = !first_word.is_empty()
+                && first_word.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b','));
+            if numeric
+                || self.day_at(at, false).is_some()
+                || self.length_at(at).is_some()
+                || self.day_part_at(at).is_some()
+            {
+                return None;
+            }
+        }
         if first >= self.words.len() || self.part_at(first, false).is_some() {
             return None;
         }
