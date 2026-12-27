@@ -4,7 +4,11 @@
 //! whose metadata the SDK keeps whole by its backward sync, so the order is the whole place's, not the pages loaded.
 
 use std::cmp::Ordering;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use mail_common::MailUserContext;
 use mail_common::datatypes::ContextualConversation;
@@ -123,33 +127,205 @@ impl crate::core::OpenAccount {
     }
 }
 
-/// The rows of `place` in the account's store, all of them: its conversations in conversation mode, its messages
-/// otherwise; and how many Proton says the place holds, so a window can say how far the store has come.
-pub(crate) async fn stored_rows(
+/// What a stored list has read from the store so far (no request to Proton): the rows built as models, each from
+/// every column and its labels, and the rows' signatures read, each from plain columns. A place of many rows costs
+/// by the first; the second is what lets a list leave most writes alone.
+#[derive(Debug, Default)]
+pub struct StoredCost {
+    pub models: AtomicU64,
+    pub signatures: AtomicU64,
+}
+
+impl StoredCost {
+    /// The rows built as models, and the signatures read, so far.
+    pub fn read(&self) -> (u64, u64) {
+        (self.models.load(AtomicOrdering::Relaxed), self.signatures.load(AtomicOrdering::Relaxed))
+    }
+}
+
+/// How many the place holds as Proton counts it (`held` when the store has no counter for it yet).
+pub(crate) async fn place_total(
     context: &Arc<MailUserContext>,
     place: u64,
     conversations: bool,
-) -> Result<(Vec<MessageRow>, u64), MailError> {
+    held: u64,
+) -> Result<u64, MailError> {
+    let tether = context.user_stash().connection();
+    let counters = LabelWithCounters::load(LocalLabelId::from(place), &tether).await.map_err(sdk)?;
+    Ok(counters.map_or(held, |counters| if conversations { counters.total_conv } else { counters.total_msg }))
+}
+
+/// The rows of `place` as models built from the store: all of them, or only those of the IDs `only` names.
+async fn place_models(
+    context: &Arc<MailUserContext>,
+    place: u64,
+    conversations: bool,
+    only: Option<&[u64]>,
+    cost: &StoredCost,
+) -> Result<Vec<MessageRow>, MailError> {
     let tether = context.user_stash().connection();
     let label = LocalLabelId::from(place);
+    let listed = only.map(|ids| ids.iter().map(u64::to_string).collect::<Vec<_>>().join(","));
     let rows: Vec<MessageRow> = if conversations {
-        Conversation::in_label(label, &tether)
-            .await
-            .map_err(sdk)?
+        let found = match &listed {
+            None => Conversation::in_label(label, &tether).await.map_err(sdk)?,
+            Some(listed) => {
+                let query = format!(
+                    "JOIN conversation_labels ON conversations.local_id = conversation_labels.local_conversation_id \
+                     WHERE conversation_labels.local_label_id = ? AND conversation_labels.deleted = 0 \
+                     AND conversations.local_id IN ({listed})"
+                );
+                let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(label)];
+                Conversation::find(query, params, &tether).await.map_err(sdk)?
+            }
+        };
+        found
             .into_iter()
             .filter_map(|conversation| ContextualConversation::new(conversation, label))
             .filter(|conversation| !conversation.deleted)
             .map(conversation_row)
             .collect()
     } else {
-        let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
-                     WHERE message_labels.local_label_id = ? AND messages.deleted = 0";
+        let extra = listed.map(|listed| format!(" AND messages.local_id IN ({listed})")).unwrap_or_default();
+        let query = format!(
+            "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+             WHERE message_labels.local_label_id = ? AND messages.deleted = 0{extra}"
+        );
         let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(label)];
         Message::find(query, params, &tether).await.map_err(sdk)?.into_iter().map(row).collect()
     };
-    let counters = LabelWithCounters::load(label, &tether).await.map_err(sdk)?;
-    let total = counters.map_or(rows.len() as u64, |counters| if conversations { counters.total_conv } else { counters.total_msg });
-    Ok((rows, total))
+    cost.models.fetch_add(rows.len() as u64, AtomicOrdering::Relaxed);
+    Ok(rows)
+}
+
+/// What every row of `place` shows, as one number each, read by one query of plain columns with no model built:
+/// the row's ID, and a hash of every column a row is made from (and the labels it has). Two reads of a row that
+/// gave the same number gave the same row, so a list kept from the one need read only the rows whose number moved.
+pub(crate) async fn place_signatures(
+    context: &Arc<MailUserContext>,
+    place: u64,
+    conversations: bool,
+    cost: &StoredCost,
+) -> Result<HashMap<u64, u64>, MailError> {
+    const SEP: &str = " || char(31) || ";
+    let tether = context.user_stash().connection();
+    let query = if conversations {
+        let columns = [
+            "conversations.local_id",
+            "conversations.subject",
+            "ifnull(conversations.senders, '')",
+            "ifnull(conversations.recipients, '')",
+            "conversations.num_messages",
+            "conversations.num_unread",
+            "conversations.num_attachments",
+            "conversations.size",
+            "conversation_labels.context_time",
+            "conversation_labels.context_size",
+            "conversation_labels.context_num_messages",
+            "conversation_labels.context_num_unread",
+            "conversation_labels.context_num_attachments",
+            "ifnull((SELECT group_concat(local_label_id) FROM conversation_labels AS each \
+              WHERE each.local_conversation_id = conversations.local_id AND each.deleted = 0), '')",
+        ];
+        format!(
+            "SELECT {} FROM conversations JOIN conversation_labels \
+             ON conversations.local_id = conversation_labels.local_conversation_id \
+             WHERE conversation_labels.local_label_id = ? AND conversation_labels.deleted = 0 \
+             AND conversations.deleted = 0",
+            columns.join(SEP)
+        )
+    } else {
+        let columns = [
+            "messages.local_id",
+            "messages.subject",
+            "messages.unread",
+            "ifnull(messages.sender, '')",
+            "ifnull(messages.to_list, '')",
+            "ifnull(messages.cc_list, '')",
+            "ifnull(messages.bcc_list, '')",
+            "messages.time",
+            "messages.size",
+            "messages.num_attachments",
+            "messages.flags",
+            "ifnull((SELECT group_concat(local_label_id) FROM message_labels AS each \
+              WHERE each.local_message_id = messages.local_id), '')",
+        ];
+        format!(
+            "SELECT {} FROM messages JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+             WHERE message_labels.local_label_id = ? AND messages.deleted = 0",
+            columns.join(SEP)
+        )
+    };
+    let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(place))];
+    let lines: Vec<String> = tether.query_values(query, params).await.map_err(sdk)?;
+    cost.signatures.fetch_add(lines.len() as u64, AtomicOrdering::Relaxed);
+    Ok(lines
+        .iter()
+        .filter_map(|line| {
+            let (id, rest) = line.split_once('\u{1f}')?;
+            let mut hasher = DefaultHasher::new();
+            rest.hash(&mut hasher);
+            Some((id.parse().ok()?, hasher.finish()))
+        })
+        .collect())
+}
+
+/// A stored place kept between reads, shaped and sorted: the signatures of its rows as last read, and the rows.
+pub(crate) struct Kept {
+    place: u64,
+    conversations: bool,
+    shape: Shape,
+    mine: Vec<String>,
+    signatures: HashMap<u64, u64>,
+    shaped: Vec<MessageRow>,
+    /// What was last given: how many rows the store holds of the place, and how many Proton counts.
+    last: Option<(u64, u64)>,
+    cost: Arc<StoredCost>,
+}
+
+/// More rows than this changed at once (a whole place marked read, a sync's page): read the place whole again, as the
+/// patching of that many is no cheaper.
+const PATCHED_AT_MOST: usize = 500;
+
+impl Kept {
+    pub(crate) fn new(place: u64, conversations: bool, shape: Shape, mine: Vec<String>, cost: Arc<StoredCost>) -> Self {
+        Self { place, conversations, shape, mine, signatures: HashMap::new(), shaped: Vec::new(), last: None, cost }
+    }
+
+    /// Looks at the store again: the rows shaped and how many the store has of how many Proton counts, when
+    /// anything a list shows moved (always the first time); none when it did not, as for a write to another place.
+    /// Only rows whose signature moved are read as models, and put in their place in the order.
+    pub(crate) async fn reread(
+        &mut self,
+        context: &Arc<MailUserContext>,
+    ) -> Result<Option<(Vec<MessageRow>, u64, u64)>, MailError> {
+        let now = place_signatures(context, self.place, self.conversations, &self.cost).await?;
+        let first = self.last.is_none();
+        let moved: Vec<u64> =
+            now.iter().filter(|(id, signature)| self.signatures.get(id) != Some(signature)).map(|(id, _)| *id).collect();
+        let left: Vec<u64> = self.signatures.keys().filter(|id| !now.contains_key(id)).copied().collect();
+        let changed = moved.len() + left.len();
+        if first || changed > PATCHED_AT_MOST {
+            let rows = place_models(context, self.place, self.conversations, None, &self.cost).await?;
+            self.shaped = self.shape.apply(rows, &self.mine);
+        } else if changed > 0 {
+            let fresh = place_models(context, self.place, self.conversations, Some(&moved), &self.cost).await?;
+            let gone: HashSet<u64> = moved.iter().chain(&left).copied().collect();
+            self.shaped.retain(|row| !gone.contains(&row.id));
+            for row in fresh.into_iter().filter(|row| self.shape.keeps(row, &self.mine)) {
+                let at = self.shaped.partition_point(|kept| self.shape.compare(kept, &row) == Ordering::Less);
+                self.shaped.insert(at, row);
+            }
+        }
+        self.signatures = now;
+        let have = self.signatures.len() as u64;
+        let total = place_total(context, self.place, self.conversations, have).await?;
+        if changed == 0 && self.last == Some((have, total)) {
+            return Ok(None);
+        }
+        self.last = Some((have, total));
+        Ok(Some((self.shaped.clone(), have, total)))
+    }
 }
 
 #[cfg(test)]

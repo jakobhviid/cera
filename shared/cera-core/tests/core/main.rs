@@ -21,6 +21,7 @@ mod recipients;
 mod places;
 mod public_key;
 mod senders;
+mod scale;
 mod sending;
 mod settings;
 mod sign_in;

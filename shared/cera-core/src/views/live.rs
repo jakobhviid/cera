@@ -19,7 +19,7 @@ use tokio::task::AbortHandle;
 
 use super::diff::{Changes, changes};
 use super::merged::{Loaded, merge};
-use super::shape::{Shape, stored_rows};
+use super::shape::{Kept, Shape, StoredCost};
 use crate::core::OpenAccount;
 use crate::finding::Query;
 use crate::mail::{MailError, MessageRow, conversation_row, row, sdk};
@@ -160,6 +160,8 @@ pub struct PlaceView {
     /// to the ask after the one that fetched it, so one more ask (of the store, no request) follows.
     after_hold: bool,
     again: bool,
+    /// What a stored place has read from the store so far.
+    cost: Option<Arc<StoredCost>>,
     /// For knowing whether the account is offline, without keeping it open.
     context: Weak<mail_common::MailUserContext>,
 }
@@ -177,8 +179,12 @@ impl OpenAccount {
         let context = Arc::downgrade(self.context());
         let conversations = self.reading().await?.conversations;
         if !shape.paged() {
-            let (updates, forwarder) = read_stored(Arc::clone(self.context()), place, conversations, shape);
-            return Ok(PlaceView::new(Scroller::Stored, updates, forwarder, Arc::downgrade(self.context())));
+            let cost = Arc::new(StoredCost::default());
+            let (updates, forwarder) =
+                read_stored(Arc::clone(self.context()), place, conversations, shape, Arc::clone(&cost));
+            let mut view = PlaceView::new(Scroller::Stored, updates, forwarder, Arc::downgrade(self.context()));
+            view.cost = Some(cost);
+            return Ok(view);
         }
         let filter = if shape.unread { ReadFilter::Unread } else { ReadFilter::All };
         let (scroller, (updates, forwarder)) = if conversations {
@@ -217,6 +223,7 @@ fn read_stored(
     place: u64,
     conversations: bool,
     shape: Shape,
+    cost: Arc<StoredCost>,
 ) -> (mpsc::UnboundedReceiver<Change>, AbortHandle) {
     let (sender, receiver) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
@@ -234,15 +241,16 @@ fn read_stored(
         };
         // Whom To Me means: read once, as the account's addresses seldom change while a list shows.
         let mine = if shape.to_me { super::shape::own_addresses(&context).await.unwrap_or_default() } else { Vec::new() };
+        let mut kept = Kept::new(place, conversations, shape, mine, cost);
         loop {
-            let change = match stored_rows(&context, place, conversations).await {
-                Ok((rows, total)) => {
-                    let have = rows.len() as u64;
-                    Change::Stored { rows: shape.apply(rows, &mine), have, total }
-                }
-                Err(error) => Change::Failed(error),
+            // Only what moved is read and given: a write to another place, which wakes the watch all the same, gives
+            // nothing (P5, review-mail-robustness.md).
+            let change = match kept.reread(&context).await {
+                Ok(Some((rows, have, total))) => Some(Change::Stored { rows, have, total }),
+                Ok(None) => None,
+                Err(error) => Some(Change::Failed(error)),
             };
-            if sender.send(change).is_err() || watch.receiver.recv_async().await.is_err() {
+            if change.is_some_and(|change| sender.send(change).is_err()) || watch.receiver.recv_async().await.is_err() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -278,8 +286,15 @@ impl PlaceView {
             held: None,
             after_hold: false,
             again: false,
+            cost: None,
             context,
         }
+    }
+
+    /// What a stored place has read from the store so far: the rows built as models and the signatures read (none for
+    /// a place Proton's pages give). A test of what a write costs reads it before and after.
+    pub fn stored_cost(&self) -> Option<(u64, u64)> {
+        self.cost.as_ref().map(|cost| cost.read())
     }
 
     /// Why the list asks for no more, if it does not.

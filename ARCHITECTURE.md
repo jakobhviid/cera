@@ -744,6 +744,23 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
   as every filter Proton's pages lack (`views::shape`). Addresses are compared as Proton compares mailboxes
   (`mail::canonical`).
+- **A list Cera sorts or filters is kept, not read again** (the review `docs/design/review-mail-robustness.md`, P5,
+  R8). Any shape that is not Proton's pages (`Shape::paged`) is read from the store, and the store's watcher says only
+  that the account's messages or conversations changed (it carries no row IDs, and a write to any place wakes it).
+  `views::shape::Kept` holds the place's rows shaped and sorted, and a signature for each row of the place: one query
+  of plain columns (`place_signatures`, no model built; the row's columns and its labels, hashed). The first read
+  builds every row; a later wake reads the signatures (a tenth of the models' cost), finds the rows whose signature
+  moved or that left, builds only those from the store, and puts them in their place in the order. A wake that moved
+  nothing the list shows (a write to another place, the common case) gives the window no change at all, so nothing is
+  diffed twice; more than 500 rows moved at once reads the place whole, as patching so many is no cheaper. A request
+  to Proton is never made. Measured with 20 000 fake messages in the inbox (`a_large_mailbox_is_measured`, run with
+  `CERA_SCALE=20000 cargo test --test core measured -- --ignored --nocapture`): the first read 1.05 s (it was 1.04 s);
+  each wake after it 0.11 to 0.14 s at most where it was 1.0 s of models, and a write to another place now gives no
+  change (before: a re-read and a 20 000-row diff, 1.25 s). Tested: `a_write_in_another_place_leaves_a_stored_list_alone`
+  and `a_row_that_changed_is_read_alone_and_put_in_its_place` (`tests/core/scale.rs`, counting rows built through
+  `PlaceView::stored_cost`). Not done: the window's list store still holds every row (paging it, the review's second
+  half, is a window change), and a change gives the rows whole, which the window diffs (15 ms at 20 000). Flatpak
+  impact: none.
 
 ## Calendar
 
