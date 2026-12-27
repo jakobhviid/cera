@@ -159,19 +159,16 @@ async fn a_send_is_refused_while_a_file_is_on_its_way() {
     assert!(fake.requests("POST", &format!("/mail/v4/messages/{}", saved.metadata.id)).await.is_empty());
 }
 
-/// The SDK keeps a picture deleted from the text among the draft's files, and sends it as a file. What the body no
-/// longer shows leaves the draft (on closing, and before a send), by its content ID.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_picture_gone_from_the_text_leaves_the_draft() {
+/// A draft saved at Proton with a picture in its text, whose removal Proton expects once: the draft, the picture's
+/// content ID, and what keeps the account open.
+async fn a_draft_with_a_picture(fake: &FakeProton) -> (cera_core::core::Core, cera_core::core::OpenAccount, cera_core::drafts::OpenDraft, String) {
     const PNG: [u8; 67] = [
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
         0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
         0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D,
         0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
-    use cera_core::composer::{Block, Document, Inline, Paragraph, Picture};
-    let fake = FakeProton::new().await;
-    mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_draft(fake, OUTSIDE, no_keys()).await;
     let mut picture = uploaded("dot.png", 67);
     picture.attachment.disposition = ApiDisposition::Inline;
     picture.attachment.id = AttachmentId::from("picture-1".to_owned());
@@ -186,7 +183,7 @@ async fn a_picture_gone_from_the_text_leaves_the_draft() {
         .expect(1)
         .mount(fake.server())
         .await;
-    let (_core, account) = fake.sign_in().await;
+    let (core, account) = fake.sign_in().await;
     let folder = tempfile::tempdir().expect("a folder");
     let file = folder.path().join("dot.png");
     std::fs::write(&file, PNG).expect("the file");
@@ -196,10 +193,11 @@ async fn a_picture_gone_from_the_text_leaves_the_draft() {
     let (cid, pending) = draft.attach_picture(&file).await.expect("put in");
     pending.done(WAIT).await.expect("Proton has it");
     assert_eq!(draft.files().await.expect("the files")[0].cid.as_deref(), Some(cid.as_str()), "its content ID known");
-    let mut shown = Document::from_text("A body.");
-    shown.blocks.push(Block::Paragraph(Paragraph { content: vec![Inline::Picture(Picture { cid, alt: None })], ..Paragraph::default() }));
-    assert_eq!(draft.detach_pictures_not_in(&shown).await.expect("looked at"), 0, "still in the text");
-    assert_eq!(draft.detach_pictures_not_in(&Document::from_text("A body.")).await.expect("taken out"), 1);
+    (core, account, draft, cid)
+}
+
+/// Waits until the picture has left the draft, here and at Proton.
+async fn picture_gone(fake: &FakeProton, draft: &cera_core::drafts::OpenDraft) {
     let started = tokio::time::Instant::now();
     while !draft.files().await.expect("the files").is_empty()
         || fake.requests("DELETE", "/mail/v4/attachments/picture-1").await.is_empty()
@@ -207,4 +205,33 @@ async fn a_picture_gone_from_the_text_leaves_the_draft() {
         assert!(started.elapsed() < Duration::from_secs(30), "the picture stayed");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// The SDK keeps a picture deleted from the text among the draft's files, and sends it as a file. What the body no
+/// longer shows leaves the draft (on closing, and before a send), by its content ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_gone_from_the_text_leaves_the_draft() {
+    use cera_core::composer::{Block, Document, Inline, Paragraph, Picture};
+    let fake = FakeProton::new().await;
+    let (_core, _account, draft, cid) = a_draft_with_a_picture(&fake).await;
+    let mut shown = Document::from_text("A body.");
+    shown.blocks.push(Block::Paragraph(Paragraph { content: vec![Inline::Picture(Picture { cid, alt: None })], ..Paragraph::default() }));
+    assert_eq!(draft.detach_pictures_not_in(&shown).await.expect("looked at"), 0, "still in the text");
+    assert_eq!(draft.detach_pictures_not_in(&Document::from_text("A body.")).await.expect("taken out"), 1);
+    picture_gone(&fake, &draft).await;
+}
+
+/// Plain text has no pictures, and the SDK would send a picture of the text as a file no one sees in it: switched to
+/// plain text, the draft's pictures leave it at once, as Proton's web app takes them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_switched_to_plain_text_loses_its_pictures() {
+    use cera_core::composer::{Block, Inline, Paragraph, Picture};
+    let fake = FakeProton::new().await;
+    let (_core, _account, draft, cid) = a_draft_with_a_picture(&fake).await;
+    let mut with_picture = fields();
+    with_picture.body.blocks.push(Block::Paragraph(Paragraph { content: vec![Inline::Picture(Picture { cid, alt: Some("a dot".into()) })], ..Paragraph::default() }));
+    assert_eq!(with_picture.body.plain_loss().pictures, 1, "the question says so");
+    let body = draft.set_plain(true, &with_picture).await.expect("plain");
+    assert!(!body.to_text().is_empty());
+    picture_gone(&fake, &draft).await;
 }

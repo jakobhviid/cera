@@ -189,6 +189,8 @@ pub struct Composer {
     /// The draft's work in order (`Job`), one at a time.
     jobs: async_channel::Sender<Job>,
     format_toggle: gtk::ToggleButton,
+    /// The draft is written as plain text: no format bar, no formatting.
+    plain: Cell<bool>,
     extras: ExtrasView,
     shown_extras: RefCell<Extras>,
     /// When the draft expires, and who that reaches, as last read.
@@ -528,6 +530,7 @@ impl Composer {
             schedule_times: Cell::new(None),
             jobs,
             format_toggle,
+            plain: Cell::new(false),
             extras,
             shown_extras: RefCell::default(),
             expiry: Cell::new(Expiry::Never),
@@ -870,11 +873,7 @@ impl Composer {
         self.bcc_row.set_visible(!fields.bcc.is_empty() || self.bcc_row.is_visible());
         self.subject.set_text(&fields.subject);
         self.body.load(&fields.body, &self.pictures.borrow());
-        // A plain-text account's mail has no formatting to offer.
-        self.format_toggle.set_visible(!plain);
-        if plain {
-            self.format_toggle.set_active(false);
-        }
+        self.show_format(plain);
         self.show_from(sender);
         if new {
             // As read back from the view, so the two compare alike.
@@ -1264,7 +1263,7 @@ impl Composer {
 
     /// A mark in the text at `x`, `y` of the composer, when that is over the text and the draft takes pictures in it.
     fn text_mark_at(&self, x: f64, y: f64) -> Option<gtk::TextMark> {
-        if !self.format_toggle.is_visible() {
+        if self.plain.get() {
             // Plain text has no pictures in it: dropped there, they are files.
             return None;
         }
@@ -1380,8 +1379,9 @@ impl Composer {
             return;
         }
         let buffer = self.body.view().buffer();
-        let caret = buffer.create_mark(None, &buffer.iter_at_mark(&buffer.get_insert()), true);
-        self.attach(vec![path.clone()], Some(caret));
+        // Plain text has no pictures in it: pasted there, a picture is a file.
+        let caret = (!self.plain.get()).then(|| buffer.create_mark(None, &buffer.iter_at_mark(&buffer.get_insert()), true));
+        self.attach(vec![path.clone()], caret);
         // The SDK has its own copy once attached.
         glib::timeout_add_local_once(Duration::from_secs(30), move || {
             let _ = std::fs::remove_file(path);
@@ -1471,6 +1471,102 @@ impl Composer {
     // --- Proton's extras.
 
     /// Attach Public Key's check mark: whether the draft carries the sender's key.
+    /// The draft's format as the window shows it: the radio pair's mark, and in plain text no "Aa", no format bar and
+    /// no format keys (DESIGN.md, "The composer"). Back in rich text, the bar is as "Aa" was last left.
+    fn show_format(&self, plain: bool) {
+        self.plain.set(plain);
+        self.body.set_plain(plain);
+        if let Some(action) = self.actions.lookup_action("format").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&(if plain { "plain" } else { "rich" }).to_variant());
+        }
+        self.format_toggle.set_visible(!plain);
+        self.format_toggle.set_active(!plain && format_bar_shown());
+        for name in [
+            "bold",
+            "italic",
+            "underline",
+            "strikethrough",
+            "bulleted-list",
+            "numbered-list",
+            "link",
+            "remove-formatting",
+            "quote-more",
+            "quote-less",
+            "indent",
+            "outdent",
+        ] {
+            if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(!plain);
+            }
+        }
+        if !plain {
+            self.show_formats(&self.body.formats());
+        }
+    }
+
+    /// Rich Text or Plain Text, chosen: to plain text it asks first when something would be lost, saying what
+    /// (formatting, pictures in the text, a quoted message written as HTML); to rich text the text is kept as it is.
+    fn choose_format(self: &Rc<Self>, plain: bool) {
+        if plain == self.plain.get() || self.closing.get() || self.loading.get() || self.held.borrow().is_none() {
+            // The radio pair keeps the mark of the format in force.
+            self.show_format(self.plain.get());
+            return;
+        }
+        let loss = self.body.document().plain_loss();
+        if !plain || loss.is_none() {
+            self.switch_format(plain);
+            return;
+        }
+        // Keep the mark where it is until the person agrees.
+        self.show_format(false);
+        let dialog = adw::AlertDialog::builder().heading("Switch to Plain Text?").body(loss.words()).build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("plain", "Switch to Plain Text");
+        dialog.set_response_appearance("plain", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if response == "plain"
+                && let Some(this) = weak.upgrade()
+            {
+                this.switch_format(true);
+            }
+        });
+        dialog.present(Some(&self.root));
+    }
+
+    /// Writes the draft in the other format (`OpenDraft::set_plain`) and shows the body as it now stands; saved as
+    /// any change is. A new message with nothing written before the switch has nothing written after it.
+    fn switch_format(self: &Rc<Self>, plain: bool) {
+        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
+        let fields = self.fields();
+        let untouched = self.nothing_written(&fields);
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { draft.set_plain(plain, &fields).await.map_err(|error| error.to_string()) }, move |body| {
+            let Some(this) = weak.upgrade() else { return };
+            match body {
+                Ok(body) => {
+                    this.loading.set(true);
+                    this.body.load(&body, &this.pictures.borrow());
+                    this.loading.set(false);
+                    this.show_format(plain);
+                    if untouched {
+                        this.initial.replace(Some(this.fields()));
+                    }
+                    // Pictures in the text leave a plain draft.
+                    this.refresh_files();
+                    this.changed();
+                    this.body.view().grab_focus();
+                }
+                Err(problem) => {
+                    this.show_format(!plain);
+                    this.toast(&format!("Not switched: {problem}"));
+                }
+            }
+        });
+    }
+
     fn show_public_key(&self, on: bool) {
         if let Some(action) = self.actions.lookup_action("public-key").and_downcast::<gio::SimpleAction>() {
             action.set_state(&on.to_variant());
@@ -2175,6 +2271,16 @@ impl Composer {
             }
         });
         self.actions.add_action(&expire);
+        // Rich Text and Plain Text, a radio pair: the state is the draft's format (`show_format`).
+        let format = gio::SimpleAction::new_stateful("format", Some(glib::VariantTy::STRING), &"rich".to_variant());
+        let weak = Rc::downgrade(self);
+        format.connect_activate(move |_, chosen| {
+            if let (Some(this), Some(chosen)) = (weak.upgrade(), chosen.and_then(|chosen| chosen.get::<String>())) {
+                this.choose_format(chosen == "plain");
+            }
+        });
+        self.actions.add_action(&format);
+        plain("toggle-format", |this| this.choose_format(!this.plain.get()));
         // Attach Public Key, its check mark the draft's state (`show_public_key`).
         let public_key = gio::SimpleAction::new_stateful("public-key", None, &false.to_variant());
         let weak = Rc::downgrade(self);
@@ -2222,6 +2328,7 @@ impl Composer {
             ("<Control><Alt>c", "composer.show-cc"),
             ("<Control><Alt>b", "composer.show-bcc"),
             ("<Control>o|<Control>t", "composer.attach"),
+            ("<Control><Shift>t", "composer.toggle-format"),
             ("Escape", "composer.escape"),
         ] {
             window.add_shortcut(shortcut(keys, action));
@@ -2271,9 +2378,10 @@ impl Composer {
                 action.set_enabled(on);
             }
         };
-        enable("quote-less", formats.quote > 0);
-        enable("indent", formats.list.is_some());
-        enable("outdent", formats.list.is_some());
+        let rich = !self.plain.get();
+        enable("quote-less", rich && formats.quote > 0);
+        enable("indent", rich && formats.list.is_some());
+        enable("outdent", rich && formats.list.is_some());
     }
 
     /// Escape: the format bar closes first, and only then the window (a popover, the spelling menu or a dialog takes
@@ -2436,9 +2544,11 @@ impl Composer {
         let chosen = email.clone();
         // The key goes as it was chosen here, not as the other account's setting would begin a draft.
         let keyed = self.actions.lookup_action("public-key").and_then(|action| action.state()).and_then(|state| state.get::<bool>()).unwrap_or(false);
+        // And in the format chosen here.
+        let plain = self.plain.get();
         tasks::run(
             async move {
-                let (moved, body) = open.new_draft_with(&chosen, &fields).await.map_err(|error| error.to_string())?;
+                let (moved, body) = open.new_draft_with(&chosen, &fields, plain).await.map_err(|error| error.to_string())?;
                 if moved.attaches_public_key().await.unwrap_or(keyed) != keyed {
                     moved.set_public_key(keyed).await.map_err(|error| error.to_string())?;
                 }
@@ -2575,6 +2685,16 @@ fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
         extras.append_submenu(Some("Expiration"), &expiration_menu(expiry));
         menu.append_section(None, &extras);
     }
+    // Rich Text and Plain Text, a radio pair (GNOME's radio items in a menu: the mark is the draft's format); the key
+    // switches to the other.
+    let format = gio::Menu::new();
+    for (words, target) in [("Rich Text", "rich"), ("Plain Text", "plain")] {
+        let item = gio::MenuItem::new(Some(words), None);
+        item.set_action_and_target_value(Some("composer.format"), Some(&target.to_variant()));
+        item.set_attribute_value("accel", Some(&"<Control><Shift>t".to_variant()));
+        format.append_item(&item);
+    }
+    menu.append_section(None, &format);
     let message = gio::Menu::new();
     message.append(Some("Attach Public Key"), Some("composer.public-key"));
     menu.append_section(None, &message);

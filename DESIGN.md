@@ -580,6 +580,23 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   the item unchecked. Turning it on in a new message asks Proton nothing until the draft is saved, and the key alone is
   not something written: a new message with only the key still goes on closing. Checked with the lab accounts: the
   key sent from Jane arrived on John's side as `application/pgp-keys`, the same key.
+- **Plain Text and Rich Text, built on GNOME (2026-12-27):** a radio pair in the "…" menu, Rich Text and Plain Text
+  (GNOME's radio items: the mark is the draft's format; a menu, not a list on Go To's engine), and Ctrl+Shift+T
+  switches to the other. A new message begins as the account's Proton setting says (Format for New Messages, in
+  Preferences, Mail, Composing), a reply as the message it answers is written (the SDK's), a draft as it was saved.
+  To plain text, Cera asks first when something would be lost, saying what: "Switch to Plain Text?", "The formatting
+  is lost, and the 2 pictures in the text are removed." (or "the quoted message becomes plain text" for a quote
+  written as HTML), with Cancel and Switch to Plain Text (destructive); with nothing to lose (plain words, the
+  signature) it switches at once. The text becomes what a plain message says: a line per paragraph, a list item
+  after "- " or its number, a quote after "> ", a link's address after its text, the quoted original by its lines
+  under Proton's "Original Message" line, still kept as it was; the pictures in the text leave the draft at once, as
+  Proton's web app takes them (else Proton would send them as files no one sees). To rich text nothing is asked: the
+  text is kept as it is, a paragraph per line, the quote still kept. In plain text "Aa" and the format bar hide and the
+  format keys do nothing; a picture dropped or pasted is a file; back in rich text the bar is as "Aa" was last left.
+  The format is saved with the draft (its MIME type at Proton), so a draft opens again as it was left, and the send
+  writes it. Changing From keeps the format, to another account's address too. Paste without formatting
+  needs nothing of its own on GNOME: GTK's text view pastes text alone, never another app's formatting, and what is
+  pasted takes the marks of the text where it goes, as typing does, so Ctrl+V is already without it.
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
   none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
   need a patch to the SDK, a decision for the maintainer). Signing mail to outside recipients follows the account's
@@ -868,7 +885,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
-| Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients and Attach Public Key (Proton's) |
+| Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Week numbers · Secondary time zone (Proton's) · Time zones per event · Show Declined Events · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
@@ -895,8 +912,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   opens again in its new order or colours, the Reply button takes its new default, and the rest applies the next
   time it is used. **Proton's settings** follow in the same groups, each read from the account's store as the window
   opens and written to Proton as it changes, Proton's answer kept: Group Messages into Conversations and Show Sender
-  Images (Reading), Undo Send (Off, 5, 10 or 20 seconds), Sign Messages to Outside Recipients and Attach Public Key
-  (Composing), Load Remote Content, Load Embedded Images and Block Email Trackers (Privacy and Security, Messages),
+  Images (Reading), Undo Send (Off, 5, 10 or 20 seconds), Sign Messages to Outside Recipients, Attach Public Key
+  and Format for New Messages (Rich Text, Plain Text; Proton's draft type) (Composing), Load Remote Content, Load Embedded Images and Block Email Trackers (Privacy and Security, Messages),
   and Collect Usage Diagnostics (Privacy and Security, Proton). With one account a row says "Saved in your Proton
   account, the same on every device"; with two or more it opens to one row per account, named by the account's
   label, its second line saying each account's value ("On for every account", "On for Work, off for Private"), so

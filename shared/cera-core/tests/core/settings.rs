@@ -2,7 +2,7 @@
 
 use crate::common::FakeProton;
 use cera_core::settings::{ProtonSetting, ProtonSettings};
-use mail_api::services::proton::response_data::{MailSettings as ApiMailSettings, ViewMode as ApiViewMode};
+use mail_api::services::proton::response_data::{MailSettings as ApiMailSettings, MimeType as ApiMimeType, ViewMode as ApiViewMode};
 use mail_common::test_utils::init::Params;
 use mail_common::test_utils::message_body::{message_body_test_mail_settings, message_body_test_params};
 use mail_core_common::test_utils::users::DEFAULT_USER_SETTINGS;
@@ -85,6 +85,7 @@ async fn the_accounts_settings_read_as_proton_has_them() {
             undo_send_seconds: 10,
             sign_external: false,
             attach_public_key: false,
+            plain_text: false,
             remote_content: true,
             embedded_images: true,
             block_trackers: false,
@@ -104,6 +105,8 @@ async fn each_change_is_the_web_apps_request_and_its_answer_is_kept() {
     mock_put(&fake, "delaysend", json!({ "DelaySendSeconds": 20 }), mail_answer(|s| s.delay_send_seconds = 20), 1).await;
     mock_put(&fake, "sign", json!({ "Sign": 1 }), mail_answer(|s| s.sign = true), 1).await;
     mock_put(&fake, "attachpublic", json!({ "AttachPublicKey": 1 }), mail_answer(|s| s.attach_public_key = true), 1).await;
+    mock_put(&fake, "drafttype", json!({ "MIMEType": "text/plain" }), mail_answer(|s| s.draft_mime_type = ApiMimeType::TextPlain), 1)
+        .await;
     mock_put(&fake, "hide-remote-images", json!({ "HideRemoteImages": 1 }), mail_answer(|s| s.hide_remote_images = true), 1).await;
     mock_put(&fake, "hide-embedded-images", json!({ "HideEmbeddedImages": 1 }), mail_answer(|s| s.hide_embedded_images = true), 1)
         .await;
@@ -118,6 +121,7 @@ async fn each_change_is_the_web_apps_request_and_its_answer_is_kept() {
         ProtonSetting::UndoSendSeconds(20),
         ProtonSetting::SignExternal(true),
         ProtonSetting::AttachPublicKey(true),
+        ProtonSetting::PlainText(true),
         ProtonSetting::RemoteContent(false),
         ProtonSetting::EmbeddedImages(false),
         ProtonSetting::BlockTrackers(true),

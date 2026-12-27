@@ -151,8 +151,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
 | Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts | GNOME verified (VM, 2026-12-26) |
 | Remove Formatting | Ctrl+Shift+Y | ⇧⌘Y | Thunderbird's Remove All Text Styles (`accel, shift` and Y, on both); Gmail's Ctrl+\ needs AltGr on Danish and German layouts, Geary's Ctrl+Space switches input methods | GNOME verified (VM, 2026-12-26) |
-| Paste as quotation; without formatting | none; Ctrl+Shift+V | ⇧⌘V; ⌥⇧⌘V | Mail; GNOME HIG | verified |
-| Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's | Mac verified |
+| Paste as quotation; without formatting | none; none (Ctrl+V pastes text alone) | ⇧⌘V; ⌥⇧⌘V | Mail; on GNOME GTK's text view never pastes another app's formatting, so every paste is without it | Mac verified |
+| Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | Mac verified; GNOME built, unverified |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
 | Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |

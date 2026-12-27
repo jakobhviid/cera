@@ -28,8 +28,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
-   attachments, Password, Expiration and Attach Public Key are built, below): what is left of each part below that
-   needs no other window (Plain Text and Rich Text, tokens dragged between fields, Forward as Attachment), and the
+   attachments, Password, Expiration, Attach Public Key and Plain Text and Rich Text are built, below): what is left
+   of each part below that needs no other window (tokens dragged between fields, Forward as Attachment), and the
    maintainer's answer on Request Read Receipt (an SDK patch; "To decide"). Insert ▸ Free Times… and Booking Link come
    with Calendar, Outbox with the places.
 2. **The Calendar window, then Contacts, then the tray** (M2), then KDE Plasma's checks; with them Go To's Calendar
@@ -530,6 +530,16 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   while hovering and nothing attached on the drop, a small file's "Drop to Attach", Attach through the portal's chooser
   (Nautilus now in the VM); one message sent from Jane with the key and a note, arriving in John's Spam with the key as
   `application/pgp-keys`, the same 864 bytes (`cera-dev files`); both copies deleted after.
+- Step 5's Plain Text and Rich Text built 2026-12-27 (DESIGN.md, "The composer"; `OpenDraft::set_plain`,
+  `Document::plain_loss`): the radio pair in the "…" menu and Ctrl+Shift+T, a new message from the account's Proton
+  setting (Format for New Messages in Preferences, Mail, Composing, the web app's `drafttype`), the question naming
+  what plain text loses, the pictures in the text taken off, the format saved with the draft and kept across a From
+  change. The core's guards tested against the fake (ARCHITECTURE.md, "Using the SDK"). Paste without formatting
+  needs nothing on GNOME (GTK's text view pastes text alone).
+- Left of Plain Text and Rich Text: a signature turned to text by a switch is the person's text after it, so From
+  swaps it only while it reads as the SDK wrote it (the SDK finds a plain signature by its text, and a rich one by its
+  block, which plain text has not); a plain text's own markdown (`*bold*`) is not made formatting going to rich text,
+  as Proton's web app makes it; the Mac.
 - Left of the "…" menu: Request Read Receipt and Sign, left out because the SDK cannot do them for one message (the
   first needs an SDK patch, for the maintainer; the second no Proton app offers); the account's setting turned on,
   seen only on the fake (both lab accounts have it off, and changing it is a change at Proton); Insert ▸ Free Times…
@@ -543,8 +553,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   Not Sent seen only in tests (Proton refused nothing the checks sent); the Mac.
 - Left of step 5's first part: the From change within one account's addresses seen only on the fake (each lab account
   has one address); the composer folded to a pushed page in a
-  narrow Mail window; Plain Text and
-  Rich Text (Ctrl+Shift+T) and Paste without formatting; the spelling language kept (with the Settings window);
+  narrow Mail window; the spelling language kept (with the Settings window);
   the list markers read by the screen reader (they are drawn, not text); Undo of a formatting change (GTK's undo
   keeps text only; text deleted and put back by Undo takes its marks again); a draft whose conversation holds sent mail, opened from Drafts, seen on
   the lab.

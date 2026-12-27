@@ -271,3 +271,11 @@ paths = [
     "packages/mail-settings/emailPrivacy/PreventTrackingToggle.tsx",
     "packages/mail-settings/emailPrivacy/RemoteToggle.tsx",
 ]
+
+[[uses]]
+cera = "shared/cera-core/src/drafts.rs"
+source = "webclients"
+how = "follows"
+# A draft switched to plain text or back as the web composer switches one: the text as it reads, the pictures in the
+# text taken off the draft.
+paths = ["packages/mail-composer/src/helpers/composer/mimeTypeSwitch.ts", "packages/mail-composer/src/hooks/composer/useSwitchToPlainText.ts"]

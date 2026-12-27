@@ -11,7 +11,7 @@
 //! web app takes them.
 
 use mail_api::services::proton::response_data::MailSettings as ApiMailSettings;
-use mail_common::datatypes::ViewMode;
+use mail_common::datatypes::{MimeType, ViewMode};
 use mail_common::models::MailSettings;
 use mail_core_api::services::proton::UserSettings as ApiUserSettings;
 use mail_core_common::models::UserSettings;
@@ -56,6 +56,8 @@ pub struct ProtonSettings {
     pub sign_external: bool,
     /// "Attach Public Key" (`AttachPublicKey`).
     pub attach_public_key: bool,
+    /// "Format for New Messages" is plain text (`DraftMIMEType`): new messages begin as plain text, not rich.
+    pub plain_text: bool,
     /// "Load Remote Content": not `HideRemoteImages`.
     pub remote_content: bool,
     /// "Load Embedded Images": not `HideEmbeddedImages`.
@@ -74,6 +76,7 @@ pub enum ProtonSetting {
     UndoSendSeconds(u32),
     SignExternal(bool),
     AttachPublicKey(bool),
+    PlainText(bool),
     RemoteContent(bool),
     EmbeddedImages(bool),
     BlockTrackers(bool),
@@ -89,6 +92,7 @@ impl ProtonSetting {
             Self::UndoSendSeconds(seconds) => settings.undo_send_seconds == seconds,
             Self::SignExternal(on) => settings.sign_external == on,
             Self::AttachPublicKey(on) => settings.attach_public_key == on,
+            Self::PlainText(on) => settings.plain_text == on,
             Self::RemoteContent(on) => settings.remote_content == on,
             Self::EmbeddedImages(on) => settings.embedded_images == on,
             Self::BlockTrackers(on) => settings.block_trackers == on,
@@ -109,6 +113,8 @@ impl ProtonSetting {
             Self::UndoSendSeconds(seconds) => vec![("delaysend", json!({ "DelaySendSeconds": seconds }))],
             Self::SignExternal(on) => vec![("sign", json!({ "Sign": flag(on) }))],
             Self::AttachPublicKey(on) => vec![("attachpublic", json!({ "AttachPublicKey": flag(on) }))],
+            // The web app's `updateDraftType`.
+            Self::PlainText(on) => vec![("drafttype", json!({ "MIMEType": if on { "text/plain" } else { "text/html" } }))],
             Self::RemoteContent(on) => vec![("hide-remote-images", json!({ "HideRemoteImages": flag(!on) }))],
             Self::EmbeddedImages(on) => vec![("hide-embedded-images", json!({ "HideEmbeddedImages": flag(!on) }))],
             Self::BlockTrackers(true) => vec![("imageproxy", json!({ "ImageProxy": PROXY, "Action": 1 }))],
@@ -173,6 +179,7 @@ impl OpenAccount {
             undo_send_seconds: settings.delay_send_seconds,
             sign_external: settings.sign,
             attach_public_key: settings.attach_public_key,
+            plain_text: settings.draft_mime_type == MimeType::TextPlain,
             remote_content: !settings.hide_remote_images,
             embedded_images: !settings.hide_embedded_images,
             block_trackers: settings.image_proxy.0 & PROXY != 0,

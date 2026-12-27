@@ -211,6 +211,99 @@ impl Document {
     }
 }
 
+/// What a document loses written as plain text ([`Document::plain_loss`]): what a composer says before it switches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlainLoss {
+    /// Marks, links, lists or quotes in what the person wrote.
+    pub formatting: bool,
+    /// Pictures in the text: plain text has none, so they leave the draft.
+    pub pictures: usize,
+    /// A block the composer keeps as it was (a quoted original, another client's HTML), which becomes its text.
+    pub kept: bool,
+}
+
+impl PlainLoss {
+    /// Whether nothing is lost: the switch needs no question.
+    pub fn is_none(&self) -> bool {
+        !self.formatting && self.pictures == 0 && !self.kept
+    }
+
+    /// What is lost, in words for the question: "The formatting is lost, and the 2 pictures in the text are
+    /// removed."
+    pub fn words(&self) -> String {
+        let mut parts = Vec::new();
+        if self.formatting {
+            parts.push("the formatting is lost".to_owned());
+        }
+        match self.pictures {
+            0 => {}
+            1 => parts.push("the picture in the text is removed".to_owned()),
+            count => parts.push(format!("the {count} pictures in the text are removed")),
+        }
+        if self.kept {
+            parts.push("the quoted message becomes plain text".to_owned());
+        }
+        let mut words = match parts.as_slice() {
+            [] => return String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        };
+        if let Some(first) = words.get(..1) {
+            words.replace_range(..1, &first.to_uppercase());
+        }
+        words.push('.');
+        words
+    }
+}
+
+impl Document {
+    /// What it loses written as plain text: the person's formatting and pictures, and kept blocks but the
+    /// signature (which is text with at most a link, and is the account's own).
+    pub fn plain_loss(&self) -> PlainLoss {
+        let mut loss = PlainLoss::default();
+        loss_in(&self.blocks, &mut loss);
+        loss
+    }
+}
+
+fn loss_in(blocks: &[Block], loss: &mut PlainLoss) {
+    let content = |content: &[Inline], loss: &mut PlainLoss| {
+        for inline in content {
+            match inline {
+                Inline::Text(text) => {
+                    if !text.text.trim().is_empty() && (text.marks != Marks::default() || text.link.is_some()) {
+                        loss.formatting = true;
+                    }
+                }
+                Inline::Break => {}
+                Inline::Picture(_) => loss.pictures += 1,
+            }
+        }
+    };
+    for block in blocks {
+        match block {
+            Block::Paragraph(paragraph) => content(&paragraph.content, loss),
+            Block::List(list) => {
+                if list.items.iter().any(|item| !item.content.is_empty()) {
+                    loss.formatting = true;
+                }
+                list.items.iter().for_each(|item| content(&item.content, loss));
+            }
+            Block::Quote(quote) => {
+                if !blocks_blank(&quote.blocks) {
+                    loss.formatting = true;
+                }
+                loss_in(&quote.blocks, loss);
+            }
+            Block::Kept(kept) => {
+                if kept.kind != KeptKind::Signature && !kept.html.starts_with("<pre") {
+                    loss.kept = true;
+                }
+            }
+        }
+    }
+}
+
 impl Kept {
     /// Its text, as a composer shows a block it cannot edit: the lines a browser would show, roughly.
     pub fn text(&self) -> String {
@@ -338,9 +431,17 @@ fn text_lines(blocks: &[Block], lines: &mut Vec<String>) {
                     lines.push(if line.is_empty() { ">".to_owned() } else { format!("> {line}") });
                 }
             }
-            Block::Kept(kept) => {
+            // A plain draft's kept quote is `<pre>`, its text exactly as it was; any other kept block (an HTML
+            // quote, the signature) the lines a browser shows, so a quote's `<br>`s stay line breaks.
+            Block::Kept(kept) if kept.html.starts_with("<pre") => {
                 let text = kuchikiki::parse_html().one(kept.html.as_str()).text_contents();
                 lines.extend(text.trim_matches('\n').lines().map(str::to_owned));
+            }
+            Block::Kept(kept) => {
+                let text = kept.text();
+                if !text.is_empty() {
+                    lines.extend(text.split('\n').map(str::to_owned));
+                }
             }
         }
     }
@@ -850,6 +951,36 @@ mod tests {
         assert_eq!(text, "See Proton <https://proton.me> and this.\n1. One\n2. Two\n  1. Deeper\nEarlier words.");
     }
     use crate::testing::Random;
+
+    /// Switching to plain text asks first only when something would be lost, and says what.
+    #[test]
+    fn what_plain_text_loses() {
+        assert!(Document::from_text("Hello,\n\nplain words").plain_loss().is_none());
+        let html = "<div>See <b>this</b>.</div><div><img src=\"cid:a\"></div><div><img src=\"cid:b\"></div>\
+                    <div class=\"protonmail_signature_block\">Jane</div>";
+        let loss = Document::from_html(html).plain_loss();
+        assert_eq!(loss, PlainLoss { formatting: true, pictures: 2, kept: false });
+        assert_eq!(loss.words(), "The formatting is lost, and the 2 pictures in the text are removed.");
+        // The signature alone loses nothing worth asking about.
+        assert!(Document::from_html("<div>Hi</div><div class=\"protonmail_signature_block\"><a href=\"https://proton.me\">Proton</a></div>").plain_loss().is_none());
+        let reply = Document::from_html("<div>Yes.</div><div class=\"protonmail_quote\">On Monday:<blockquote>Hello</blockquote></div>");
+        assert_eq!(reply.plain_loss().words(), "The quoted message becomes plain text.");
+        // A plain draft's own quote stays as it was.
+        assert!(crate::drafts::plain_document("Yes.\n\n-------- Original Message --------\nHello").plain_loss().is_none());
+    }
+
+    /// An HTML reply's quote written as plain text keeps its lines, with the SDK's line first, so it reads back as a
+    /// quote and not as the person's own paragraphs.
+    #[test]
+    fn an_html_quote_as_plain_text_keeps_its_lines() {
+        let html = "<div>Yes.</div><div class=\"protonmail_quote\"><br><br>-------- Original Message --------<br>\
+                    On Monday, Anna wrote:<br><blockquote class=\"protonmail_quote\">Hello<br>there</blockquote></div>";
+        let text = Document::from_html(html).to_text();
+        assert_eq!(text, "Yes.\n-------- Original Message --------\nOn Monday, Anna wrote:\nHello\nthere");
+        let back = crate::drafts::plain_document(&text);
+        assert!(matches!(back.blocks.last(), Some(Block::Kept(kept)) if kept.kind == KeptKind::Quote));
+        assert_eq!(back.to_text(), text);
+    }
 
     const FONT: &str = "font-family: Arial, sans-serif; font-size: 14px;";
 

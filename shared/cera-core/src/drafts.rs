@@ -310,7 +310,8 @@ async fn set_addresses(draft: &Draft, memory: &Mutex<Memory>, field: Field, want
     recipients::set(draft, memory, field, &kept).await
 }
 
-/// Whether `draft` is written as plain text (the account's setting), not HTML.
+/// Whether `draft` is written as plain text, not HTML: the account's setting begins a draft so, a reply begins as
+/// the message it answers is written, and the composer may switch it ([`OpenDraft::set_plain`]).
 pub(crate) async fn writes_plain(draft: &Draft) -> Result<bool, MailError> {
     Ok(draft.mime_type().await.map_err(sdk)? == MessageMimeType::TextPlain)
 }
@@ -431,10 +432,17 @@ impl OpenAccount {
 
     /// A new draft from `email`, one of [`OpenAccount::sending_addresses`], saying `fields` with this address's signature in
     /// place of the one it had: a draft moved here from another account's address, as the composer's From does.
-    /// Gives the body as it now stands. Nothing goes to Proton until it is saved.
-    pub async fn new_draft_with(&self, email: &str, fields: &DraftFields) -> Result<(OpenDraft, Document), MailError> {
+    /// Written as plain text when `plain`, as the draft it comes from was, whatever this account's setting begins a
+    /// draft as: the SDK would write the body in the account's format, and a rich draft moved to an account that
+    /// writes plain text would lose its formatting unasked. Gives the body as it now stands. Nothing goes to Proton
+    /// until it is saved.
+    pub async fn new_draft_with(&self, email: &str, fields: &DraftFields, plain: bool) -> Result<(OpenDraft, Document), MailError> {
         let draft = self.new_draft().await?;
         let start = draft.fields().await?;
+        if writes_plain(&draft.draft).await? != plain {
+            let mime = if plain { MessageMimeType::TextPlain } else { MessageMimeType::TextHtml };
+            draft.draft.set_mime_type(mime).await.map_err(sdk)?;
+        }
         let moved = DraftFields { body: fields.body.with_signature_of(&start.body), ..fields.clone() };
         let body = draft.change_sender(email, &moved).await?;
         Ok((draft, body))
@@ -593,9 +601,33 @@ impl OpenDraft {
         self.context.connection_status().is_online()
     }
 
-    /// Whether it is written as plain text (the account's setting), so a composer offers no formatting.
+    /// Whether it is written as plain text, so a composer offers no formatting.
     pub async fn writes_plain(&self) -> Result<bool, MailError> {
         writes_plain(&self.draft).await
+    }
+
+    /// Writes it as plain text, or as rich text (HTML), after writing `fields` into it, and gives the body as it now
+    /// stands for the window to take up. Plain, the body is [`Document::to_text`] (an HTML quote by its lines, under
+    /// the SDK's "Original Message" line, so it reads back as a quote) and the pictures in the text leave the draft at
+    /// once, as Proton's web app takes them: the SDK would otherwise send them as files no one sees in the text. Rich,
+    /// the text is kept as it was, a paragraph per line and the quote a kept block. The format is not among the
+    /// fields, so the next [`OpenDraft::save`] goes even if they read the same: the SDK saves the format with the
+    /// draft, and the send writes it. Nothing goes to Proton until it is saved (but pictures taken off a draft
+    /// Proton has).
+    pub async fn set_plain(&self, plain: bool, fields: &DraftFields) -> Result<Document, MailError> {
+        if writes_plain(&self.draft).await? == plain {
+            write(&self.draft, &self.memory, fields).await?;
+            return read_body(&self.draft).await;
+        }
+        let mime = if plain { MessageMimeType::TextPlain } else { MessageMimeType::TextHtml };
+        self.draft.set_mime_type(mime).await.map_err(sdk)?;
+        write(&self.draft, &self.memory, fields).await?;
+        let body = read_body(&self.draft).await?;
+        if plain {
+            self.detach_pictures_not_in(&body).await?;
+        }
+        self.forget_saved();
+        Ok(body)
     }
 
     /// Throws it away: here and at Proton when Proton has it; one never saved leaves the store with no request.

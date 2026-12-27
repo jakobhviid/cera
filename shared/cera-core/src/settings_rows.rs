@@ -118,6 +118,7 @@ setting_ids! {
     UndoSend = "undo-send",
     SignExternal = "sign-external",
     AttachPublicKey = "attach-public-key",
+    NewMessageFormat = "new-message-format",
     RemoteContent = "remote-content",
     EmbeddedImages = "embedded-images",
     BlockTrackers = "block-trackers",
@@ -218,6 +219,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "A new message begins with your public key attached",
         keywords: "pgp key, openpgp",
         ..row(SettingId::AttachPublicKey, Page::Mail, COMPOSING, "Attach Public Key", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "What a new message begins as; the composer's menu switches one message",
+        keywords: "plain text, rich text, html",
+        ..row(SettingId::NewMessageFormat, Page::Mail, COMPOSING, "Format for New Messages", Owner::Proton)
     },
     SettingRow {
         meaning: "Pictures and other content from the web, loaded as a message opens",
@@ -395,6 +401,7 @@ mod tests {
             ("forget", "forget-go-to"),
             ("conversation mode", "conversations"),
             ("reply in", "reply-in-window"),
+            ("plain text", "new-message-format"),
         ] {
             let hits = ranker.rank(&Query::parse(typed), &candidates);
             assert_eq!(hits.first().map(|hit| hit.id()), Some(format!("set:{wanted}").as_str()), "{typed}");

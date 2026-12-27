@@ -436,6 +436,13 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     add_proton(&composing, mail, accounts, SettingId::UndoSend, Value::Seconds(|now| now.undo_send_seconds, ProtonSetting::UndoSendSeconds));
     add_proton(&composing, mail, accounts, SettingId::SignExternal, Value::Switch(|now| now.sign_external, ProtonSetting::SignExternal));
     add_proton(&composing, mail, accounts, SettingId::AttachPublicKey, Value::Switch(|now| now.attach_public_key, ProtonSetting::AttachPublicKey));
+    add_proton(
+        &composing,
+        mail,
+        accounts,
+        SettingId::NewMessageFormat,
+        Value::Pair(|now| now.plain_text, ProtonSetting::PlainText, ["Rich Text", "Plain Text"]),
+    );
     page.add(&composing);
     page
 }
@@ -465,11 +472,13 @@ fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage 
     page
 }
 
-/// What one of Proton's settings holds: a switch, or Undo Send's seconds.
+/// What one of Proton's settings holds: a switch, Undo Send's seconds, or one of two choices named (the words for
+/// off, then on).
 #[derive(Clone, Copy)]
 enum Value {
     Switch(fn(&ProtonSettings) -> bool, fn(bool) -> ProtonSetting),
     Seconds(fn(&ProtonSettings) -> u32, fn(u32) -> ProtonSetting),
+    Pair(fn(&ProtonSettings) -> bool, fn(bool) -> ProtonSetting, [&'static str; 2]),
 }
 
 impl Value {
@@ -478,6 +487,7 @@ impl Value {
         match self {
             Value::Switch(get, _) => (if get(settings) { "On" } else { "Off" }).to_owned(),
             Value::Seconds(get, _) => seconds_words(get(settings)),
+            Value::Pair(get, _, words) => words[usize::from(get(settings))].to_owned(),
         }
     }
 }
@@ -584,6 +594,26 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
             });
             row.upcast()
         }
+        Value::Pair(get, make, words) => {
+            let model = gtk::StringList::new(&words);
+            let row = adw::ComboRow::builder().model(&model).selected(u32::from(get(&held.settings.get()))).build();
+            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            row.connect_selected_notify(move |row| {
+                if quiet_now.get() {
+                    return;
+                }
+                let on = row.selected() == 1;
+                let (row, quiet) = (row.downgrade(), Rc::clone(&quiet_now));
+                write(&mail, &accounts, at, make(on), Rc::clone(&changed), move |now| {
+                    if let Some(row) = row.upgrade() {
+                        quiet.set(true);
+                        row.set_selected(u32::from(get(now)));
+                        quiet.set(false);
+                    }
+                });
+            });
+            row.upcast()
+        }
     }
 }
 
@@ -617,6 +647,7 @@ fn setting_id(setting: ProtonSetting) -> SettingId {
         ProtonSetting::UndoSendSeconds(_) => SettingId::UndoSend,
         ProtonSetting::SignExternal(_) => SettingId::SignExternal,
         ProtonSetting::AttachPublicKey(_) => SettingId::AttachPublicKey,
+        ProtonSetting::PlainText(_) => SettingId::NewMessageFormat,
         ProtonSetting::RemoteContent(_) => SettingId::RemoteContent,
         ProtonSetting::EmbeddedImages(_) => SettingId::EmbeddedImages,
         ProtonSetting::BlockTrackers(_) => SettingId::BlockTrackers,

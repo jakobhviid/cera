@@ -115,6 +115,8 @@ struct Inner {
     typing: Cell<Option<Marks>>,
     typing_at: Cell<i32>,
     refresh_queued: Cell<bool>,
+    /// The draft is written as plain text: the format keys do nothing.
+    plain: Cell<bool>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
     formats: RefCell<Option<Told>>,
     _spelling: Option<spelling::Spelling>,
@@ -172,6 +174,7 @@ impl Body {
             typing: Cell::new(None),
             typing_at: Cell::new(-1),
             refresh_queued: Cell::new(false),
+            plain: Cell::new(false),
             changed: RefCell::default(),
             formats: RefCell::default(),
             _spelling: spelling,
@@ -199,6 +202,12 @@ impl Body {
     /// Calls `formats` when what the format bar shows may have changed: the caret moved, a mark turned.
     pub fn connect_formats(&self, formats: impl Fn(&Formats) + 'static) {
         self.0.formats.replace(Some(Rc::new(formats)));
+    }
+
+    /// Whether the draft is written as plain text, so the body's own format keys (the lists) do nothing; the
+    /// composer turns its format actions off.
+    pub fn set_plain(&self, plain: bool) {
+        self.0.plain.set(plain);
     }
 
     fn weak(&self) -> Weak<Inner> {
@@ -1054,7 +1063,7 @@ impl Body {
         keys.connect_key_pressed(move |_, key, code, modifiers| {
             let Some(body) = Body::from(&weak) else { return glib::Propagation::Proceed };
             let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
-            let list = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+            let list = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK && !body.0.plain.get();
             let stop = match key {
                 // Numbered List and Bulleted List on Ctrl+Shift+7 and Ctrl+Shift+8 (`docs/shortcuts.md`): known by the
                 // key that types the digit, since with Shift held it types another character on every layout.

@@ -180,9 +180,71 @@ async fn a_draft_moved_to_another_address_takes_its_signature() {
     let mut fields = first.fields().await.expect("its fields");
     fields.subject = "Engines".to_owned();
     fields.body.blocks.splice(0..1, Document::from_text("Dear Charles,").blocks);
-    let (moved, body) = account.new_draft_with("jane@work.example", &fields).await.expect("moved");
+    let (moved, body) = account.new_draft_with("jane@work.example", &fields, false).await.expect("moved");
     assert_eq!(body.to_text(), "Dear Charles,\n\n\nJane, Head of Engines");
     assert_eq!(moved.sender().await.expect("its sender"), "jane@work.example");
     assert_eq!(moved.fields().await.expect("its fields").subject, "Engines");
     first.discard().await.expect("discarded").done(WAIT).await.expect("done");
+}
+
+/// The body Proton got in the draft's last save, and its format.
+async fn last_saved(fake: &FakeProton, draft: &ApiMessage) -> (String, serde_json::Value) {
+    let mut sent = fake.requests("POST", "/mail/v4/messages").await;
+    sent.extend(fake.requests("PUT", &format!("/mail/v4/messages/{}", draft.metadata.id)).await);
+    let last = sent.last().expect("a save").body_json::<serde_json::Value>().expect("JSON");
+    (last["Message"]["MIMEType"].as_str().unwrap_or_default().to_owned(), last["Message"]["Body"].clone())
+}
+
+/// A draft switched to plain text writes its text, and switched back keeps it; the format is not among the fields, so
+/// a switch with nothing else changed is still saved (a save that compared the fields alone would keep the old one).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_switched_to_plain_text_and_back_is_saved_so() {
+    let fake = FakeProton::new().await;
+    let draft = proton_saves(&fake, "Formats").await;
+    let (_core, account) = fake.sign_in().await;
+
+    let open = account.new_draft().await.expect("a draft");
+    assert!(!open.writes_plain().await.expect("its format"), "the account writes rich text");
+    let mut fields = written("Formats");
+    fields.body = Document::from_html("<div>Dear <b>Anna</b>,</div><ul><li>one</li></ul>");
+    open.save(&fields).await.expect("saved").done(WAIT).await.expect("Proton has it");
+    assert_eq!(last_saved(&fake, &draft).await.0, "text/html");
+
+    let body = open.set_plain(true, &fields).await.expect("plain");
+    assert!(open.writes_plain().await.expect("its format"));
+    assert_eq!(body.to_text(), "Dear Anna,\n- one");
+    fields.body = body;
+    open.save(&fields).await.expect("saved").done(WAIT).await.expect("Proton has the switch");
+    assert_eq!(saves(&fake, &draft).await, (1, 1), "the switch was saved");
+    assert_eq!(last_saved(&fake, &draft).await.0, "text/plain");
+
+    // Back to rich text, the text as it was, a paragraph per line; saved though the fields read the same.
+    let body = open.set_plain(false, &fields).await.expect("rich");
+    assert!(!open.writes_plain().await.expect("its format"));
+    assert_eq!(body.to_text(), "Dear Anna,\n- one");
+    assert_eq!(body.to_html(), "<div>Dear Anna,</div><div>- one</div>");
+    fields.body = body;
+    open.save(&fields).await.expect("saved").done(WAIT).await.expect("Proton has the switch");
+    assert_eq!(saves(&fake, &draft).await, (1, 2));
+    assert_eq!(last_saved(&fake, &draft).await.0, "text/html");
+}
+
+/// Proton's "Format for New Messages" (its draft type) is what a new draft begins as, once changed in Preferences.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_draft_follows_the_accounts_format() {
+    let fake = FakeProton::new().await;
+    let mut settings = mail_common::test_utils::message_body::message_body_test_mail_settings();
+    settings.draft_mime_type = mail_api::services::proton::response_data::MimeType::TextPlain;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/drafttype"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": settings })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    assert!(!account.new_draft().await.expect("a draft").writes_plain().await.expect("its format"));
+    let now = account.set_proton(cera_core::settings::ProtonSetting::PlainText(true)).await.expect("changed");
+    assert!(now.plain_text);
+    assert!(account.new_draft().await.expect("a draft").writes_plain().await.expect("its format"), "begins as plain text");
 }
