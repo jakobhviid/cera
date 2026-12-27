@@ -11,8 +11,9 @@
 //! time of Schedule Send's) closes the window at once and hands the message to `crate::sending`, which tells how it
 //! goes. Files come by Attach (the file chooser, through the portal in a Flatpak), a drop anywhere on the composer or a
 //! paste, a picture dropped or pasted into the text going inline; they show as chips (`attachments.rs`), refused at
-//! once over Proton's limits, and Send waits until every one is up. Password and Expiration are shown but not yet
-//! built (ROADMAP.md).
+//! once over Proton's limits, and Send waits until every one is up. Password (a popover) and Expiration (a menu, and
+//! the time dialog Schedule Send's Custom… shares) show their state on their buttons and in a line each above the
+//! body; Send asks first when an expiry would miss someone.
 
 mod attachments;
 mod body;
