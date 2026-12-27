@@ -88,6 +88,8 @@ pub struct OpenAccount {
     /// are fetched, so two windows reading the same weeks at once ask Proton once.
     calendar_list: crate::calendar::KeptList,
     range_locks: crate::calendar::RangeLocks,
+    /// Each calendar's keys once unlocked, and each event once decrypted, for the account's life (`calendar`).
+    calendar_unlocked: crate::calendar::Unlocked,
 }
 
 impl OpenAccount {
@@ -113,6 +115,10 @@ impl OpenAccount {
 
     pub(crate) fn range_locks(&self) -> &crate::calendar::RangeLocks {
         &self.range_locks
+    }
+
+    pub(crate) fn calendar_unlocked(&self) -> &crate::calendar::Unlocked {
+        &self.calendar_unlocked
     }
 
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
@@ -376,6 +382,7 @@ impl Core {
             settings_lock: tokio::sync::Mutex::new(()),
             calendar_list: Default::default(),
             range_locks: Default::default(),
+            calendar_unlocked: Default::default(),
         })
     }
 }

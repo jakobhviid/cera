@@ -102,6 +102,79 @@ impl RangeLocks {
     }
 }
 
+/// What the account keeps in memory for reading its calendars (ARCHITECTURE.md, "Using the SDK"): each calendar's keys
+/// once unlocked, by the bootstrap they were unlocked from, and each event's decrypted parts, by the event as Proton
+/// gave it. Unlocking a calendar's keys takes the SDK tens of milliseconds every time, and every read decrypted every
+/// event of its range again; Proton's web calendar keeps both in its memory the same way. Gone with the account.
+#[derive(Default)]
+pub(crate) struct Unlocked {
+    /// By calendar.
+    keys: std::sync::Mutex<HashMap<String, KeptKeys>>,
+    /// By calendar and event.
+    events: std::sync::Mutex<HashMap<(String, String), KeptEvent>>,
+}
+
+/// A calendar's keys as kept: its bootstrap's print, and the keys (a `Keys<P>`, for the one provider the core uses).
+type KeptKeys = (u64, Arc<dyn std::any::Any + Send + Sync>);
+
+/// An event as kept: its print as Proton gave it, and its parts decrypted.
+type KeptEvent = (u64, Arc<Decrypted>);
+
+/// An event's parts decrypted and joined, with each part's iCalendar text (`Keys::decrypt_parts`).
+type Decrypted = (VEvent, Vec<String>);
+
+/// How many decrypted events an account keeps at most: when more come, it starts afresh. A few years of a busy
+/// calendar; each is a few kilobytes.
+const DECRYPTED_KEPT: usize = 5000;
+
+/// A print of what was read, to know it again: a bootstrap, an event as Proton gave it.
+fn print(text: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Unlocked {
+    fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The calendar's keys, if they were unlocked from the bootstrap printed `bootstrap`.
+    fn keys<P: PGPProviderSync>(&self, calendar_id: &str, bootstrap: u64) -> Option<Arc<Keys<P>>> {
+        let kept = Self::lock(&self.keys);
+        let (printed, keys) = kept.get(calendar_id)?;
+        (*printed == bootstrap).then(|| Arc::clone(keys).downcast::<Keys<P>>().ok()).flatten()
+    }
+
+    fn keep_keys<P: PGPProviderSync>(&self, calendar_id: &str, bootstrap: u64, keys: Arc<Keys<P>>) {
+        Self::lock(&self.keys).insert(calendar_id.to_owned(), (bootstrap, keys));
+    }
+
+    /// Forgets the calendar's keys: an event would not open with them (an address's keys changed).
+    fn forget_keys(&self, calendar_id: &str) {
+        Self::lock(&self.keys).remove(calendar_id);
+    }
+
+    fn event(&self, calendar_id: &str, event_id: &str, printed: u64) -> Option<Arc<Decrypted>> {
+        let kept = Self::lock(&self.events);
+        let (print, decrypted) = kept.get(&(calendar_id.to_owned(), event_id.to_owned()))?;
+        (*print == printed).then(|| Arc::clone(decrypted))
+    }
+
+    fn keep_event(&self, calendar_id: &str, event_id: &str, printed: u64, decrypted: Arc<Decrypted>) {
+        let mut kept = Self::lock(&self.events);
+        if kept.len() >= DECRYPTED_KEPT {
+            kept.clear();
+        }
+        kept.insert((calendar_id.to_owned(), event_id.to_owned()), (printed, decrypted));
+    }
+}
+
+/// How many calendars of an account a period reads at once, each asking its four kinds of event at once: the web
+/// calendar asks every calendar's at once (`useCalendarsEvents`), Cera at most this many calendars at a time.
+const CALENDARS_AT_ONCE: usize = 4;
+
 /// One occurrence of an event in a range.
 #[derive(Clone, Debug)]
 pub struct EventOccurrence {
@@ -322,8 +395,18 @@ impl OpenAccount {
         let mut found = Vec::new();
         let mut failed = None;
         let mut read = 0;
-        for calendar in calendars {
-            match self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, true).await {
+        // Each calendar has a lock of its own (`RangeLocks`), so several are read at once; in their order. A plain
+        // loop, not a stream's closure: the future must stay `Send` for a window's task.
+        let mut reads = Vec::with_capacity(calendars.len());
+        for group in calendars.chunks(CALENDARS_AT_ONCE) {
+            let mut asked = Vec::with_capacity(group.len());
+            for calendar in group {
+                asked.push(self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, true));
+            }
+            reads.extend(group.iter().zip(futures::future::join_all(asked).await));
+        }
+        for (calendar, result) in reads {
+            match result {
                 Ok(occurrences) => {
                     read += 1;
                     found.extend(occurrences);
@@ -411,12 +494,28 @@ impl OpenAccount {
         let zone = from.time_zone().clone();
         let waiting = self.waiting_events(calendar_id).await?;
 
+        // Each event decrypted once: read again unchanged, it is taken from memory (`Unlocked`).
+        let kept = self.calendar_unlocked();
         let mut decrypted = Vec::new();
         for (event, raw) in &events {
+            let (id, printed) = (event.id.to_string(), print(&raw.to_string()));
+            if let Some(parts) = kept.event(calendar_id, &id, printed) {
+                let (vevent, texts) = (*parts).clone();
+                decrypted.push((event, raw, vevent, texts));
+                continue;
+            }
             match keys.decrypt_parts(self, &pgp, &bootstrap, event).await {
-                Ok((vevent, texts)) => decrypted.push((event, raw, vevent, texts)),
-                // One event that cannot be read does not hide the others; the log says which.
-                Err(error) => tracing::warn!(event = %event.id, %error, "a calendar event could not be read"),
+                Ok(parts) => {
+                    kept.keep_event(calendar_id, &id, printed, Arc::new(parts.clone()));
+                    let (vevent, texts) = parts;
+                    decrypted.push((event, raw, vevent, texts));
+                }
+                // One event that cannot be read does not hide the others; the log says which. The keys are
+                // unlocked afresh for the next read, in case an address's keys changed since they were kept.
+                Err(error) => {
+                    tracing::warn!(event = %event.id, %error, "a calendar event could not be read");
+                    kept.forget_keys(calendar_id);
+                }
             }
         }
 
@@ -537,34 +636,41 @@ impl OpenAccount {
         let end = to.timestamp().as_second().max(0).to_string();
         // As a zone Proton keeps: it refuses `Etc/UTC` and a few others (`cera_calendar::zones`).
         let zone = cera_calendar::zones::proton_zone(from.time_zone().iana_name().unwrap_or("UTC")).to_owned();
-        let mut events = Vec::new();
-        for kind in EVENT_KINDS {
-            let kind = kind.to_string();
-            let mut page = 0u32;
-            loop {
-                let page_number = page.to_string();
-                let query = [
-                    ("Start", start.as_str()),
-                    ("End", end.as_str()),
-                    ("Timezone", zone.as_str()),
-                    ("Type", kind.as_str()),
-                    ("PageSize", PAGE_SIZE),
-                    ("Page", page_number.as_str()),
-                ];
-                let request = crate::api::get(&path, &query).map_err(sdk)?;
-                let response = request.send_with(self.context().session()).await.map_err(sdk)?;
-                let answer: EventsPage = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
-                events.extend(answer.events);
-                if answer.more != 1 {
-                    break;
-                }
-                page += 1;
-            }
-        }
+        // Proton lists one kind at a time; the four are asked at once, as the web calendar asks them
+        // (`getPaginatedEvents.ts`), each kind's pages one after another. The same requests, in the time of one.
+        let kinds = EVENT_KINDS.map(|kind| self.events_of_kind(&path, [start.as_str(), end.as_str(), zone.as_str()], kind));
+        let mut events: Vec<serde_json::Value> = futures::future::try_join_all(kinds).await?.into_iter().flatten().collect();
         // An event can come under two kinds; keep each once.
         let mut seen = std::collections::HashSet::new();
         events.retain(|event| seen.insert(event["ID"].as_str().unwrap_or_default().to_owned()));
         Ok(events)
+    }
+
+    /// Every event of one kind Proton has touching a range (`[start, end, zone]` as the query writes them), page
+    /// by page.
+    async fn events_of_kind(&self, path: &str, [start, end, zone]: [&str; 3], kind: u8) -> Result<Vec<serde_json::Value>, MailError> {
+        let kind = kind.to_string();
+        let mut events = Vec::new();
+        let mut page = 0u32;
+        loop {
+            let page_number = page.to_string();
+            let query = [
+                ("Start", start),
+                ("End", end),
+                ("Timezone", zone),
+                ("Type", kind.as_str()),
+                ("PageSize", PAGE_SIZE),
+                ("Page", page_number.as_str()),
+            ];
+            let request = crate::api::get(path, &query).map_err(sdk)?;
+            let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+            let answer: EventsPage = response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?;
+            events.extend(answer.events);
+            if answer.more != 1 {
+                return Ok(events);
+            }
+            page += 1;
+        }
     }
 }
 
@@ -687,14 +793,24 @@ impl OpenAccount {
     }
 
     /// The calendar's bootstrap and its keys unlocked; a kept bootstrap whose keys no longer open is fetched again.
-    async fn unlocked<P: PGPProviderSync>(&self, pgp: &P, calendar_id: &str) -> Result<(CalendarBootstrap, Keys<P>), MailError> {
+    async fn unlocked<P: PGPProviderSync>(&self, pgp: &P, calendar_id: &str) -> Result<(CalendarBootstrap, Arc<Keys<P>>), MailError> {
         let bootstrap = self.calendar_bootstrap(calendar_id).await?;
-        if let Ok(keys) = Keys::unlock(self, pgp, &bootstrap).await {
+        let printed = bootstrap_print(&bootstrap)?;
+        // Unlocked once per bootstrap: a new bootstrap (its keys changed) unlocks again.
+        if let Some(keys) = self.calendar_unlocked().keys::<P>(calendar_id, printed) {
             return Ok((bootstrap, keys));
         }
-        store::forget_bootstrap(&mut self.context().user_stash().connection(), calendar_id).await?;
-        let bootstrap = self.calendar_bootstrap(calendar_id).await?;
-        let keys = Keys::unlock(self, pgp, &bootstrap).await?;
+        let (bootstrap, keys) = match Keys::unlock(self, pgp, &bootstrap).await {
+            Ok(keys) => (bootstrap, keys),
+            Err(_) => {
+                store::forget_bootstrap(&mut self.context().user_stash().connection(), calendar_id).await?;
+                let bootstrap = self.calendar_bootstrap(calendar_id).await?;
+                let keys = Keys::unlock(self, pgp, &bootstrap).await?;
+                (bootstrap, keys)
+            }
+        };
+        let keys = Arc::new(keys);
+        self.calendar_unlocked().keep_keys(calendar_id, bootstrap_print(&bootstrap)?, Arc::clone(&keys));
         Ok((bootstrap, keys))
     }
 
@@ -703,6 +819,11 @@ impl OpenAccount {
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         response.ok().map_err(sdk)?.into_body_json().map_err(sdk)
     }
+}
+
+/// A print of a calendar's bootstrap, by which its unlocked keys are known again.
+fn bootstrap_print(bootstrap: &CalendarBootstrap) -> Result<u64, MailError> {
+    Ok(print(&serde_json::to_string(bootstrap).map_err(sdk)?))
 }
 
 /// How far ahead the Invitations row looks for invitations waiting: half a year, read once into the store (three
@@ -857,6 +978,26 @@ fn merge(mut into: VEvent, from: VEvent) -> VEvent {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    /// An event decrypted is known again only as Proton gave it: changed, it is decrypted afresh. Past the limit the
+    /// memory starts afresh.
+    #[test]
+    fn a_decrypted_event_is_kept_as_proton_gave_it() {
+        let kept = super::Unlocked::default();
+        let (raw, changed) = (super::print(r#"{"ID":"ev1","ModifyTime":1}"#), super::print(r#"{"ID":"ev1","ModifyTime":2}"#));
+        assert_ne!(raw, changed);
+        kept.keep_event("cal1", "ev1", raw, Arc::new((mail_ical::VEvent::default(), vec!["BEGIN:VEVENT".to_owned()])));
+        assert!(kept.event("cal1", "ev1", raw).is_some(), "read again unchanged");
+        assert!(kept.event("cal1", "ev1", changed).is_none(), "changed at Proton");
+        assert!(kept.event("cal2", "ev1", raw).is_none(), "another calendar's");
+        for n in 0..super::DECRYPTED_KEPT {
+            kept.keep_event("cal1", &format!("other{n}"), raw, Arc::new((mail_ical::VEvent::default(), Vec::new())));
+        }
+        assert!(kept.event("cal1", "ev1", raw).is_none(), "started afresh past the limit");
+        assert!(super::Unlocked::lock(&kept.events).len() <= super::DECRYPTED_KEPT);
+    }
+
     #[test]
     fn a_calendars_settings_page_is_at_proton_with_the_id_as_one_segment() {
         assert_eq!(super::settings_page("abc-_=="), "https://account.proton.me/calendar/calendars/abc-_==");

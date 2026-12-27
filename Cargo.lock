@@ -653,6 +653,7 @@ dependencies = [
  "cera-calendar",
  "chrono",
  "core-event-loop",
+ "futures",
  "hex",
  "idna",
  "jiff",

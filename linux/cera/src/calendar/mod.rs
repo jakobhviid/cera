@@ -214,6 +214,9 @@ pub fn locale_week_start() -> Weekday {
     Weekday::Monday
 }
 
+/// What follows a window's read once its answer is back (`CalendarWindow::read_then`).
+type AfterRead = Box<dyn FnOnce(&CalendarWindow)>;
+
 impl CalendarWindow {
     /// The window's widget name, by which a test finds it.
     pub const NAME: &str = "cera-calendar";
@@ -733,14 +736,17 @@ impl CalendarWindow {
             self.watch(Arc::clone(&calendars.open));
         }
         inner.accounts.replace(accounts);
-        // Go To's events, read in the background, so its first opening here finds them.
-        if let Some(model) = inner.model.borrow().clone() {
-            goto::refresh(&model);
-        }
         self.show_sidebar();
         self.tell_followers();
-        self.read();
-        invitations::read(self);
+        // The period shown first; the Invitations row's half year and Go To's weeks after it, so the window's own
+        // read never waits for their fetches of the same calendars.
+        self.read_then(Some(Box::new(|this: &CalendarWindow| {
+            invitations::read(this);
+            // Go To's events, read in the background, so its first opening here finds them.
+            if let Some(model) = this.inner().model.borrow().clone() {
+                goto::refresh(&model);
+            }
+        })));
         // The names a line can invite, from the store.
         quick::load_contacts(self);
     }
@@ -960,6 +966,11 @@ impl CalendarWindow {
     /// Reads the period shown and the mini month's weeks from each account's store (Proton asked only for weeks not
     /// kept), then draws them. An older read's answer is dropped.
     pub fn read(&self) {
+        self.read_then(None);
+    }
+
+    /// [`Self::read`], then `then` once this read has come back, drawn or dropped.
+    fn read_then(&self, then: Option<AfterRead>) {
         let inner = self.inner();
         let period = self.period();
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
@@ -1001,11 +1012,19 @@ impl CalendarWindow {
                         renamed = Some((key.clone(), format!("{user}/{calendar}/{now}/{start}")));
                     }
                 }
-                for (calendars, visible) in reading {
-                    if visible.is_empty() {
-                        continue;
-                    }
-                    match calendars.open.period(&visible, &from, &to).await {
+                // Every account's read at once, each on its own (the core reads an account's calendars at once too).
+                let reads: Vec<_> = reading
+                    .into_iter()
+                    .filter(|(_, visible)| !visible.is_empty())
+                    .map(|(calendars, visible)| {
+                        let (from, to) = (from.clone(), to.clone());
+                        let open = Arc::clone(&calendars.open);
+                        (calendars, visible.clone(), tokio::spawn(async move { open.period(&visible, &from, &to).await }))
+                    })
+                    .collect();
+                for (calendars, visible, read) in reads {
+                    let read = read.await.unwrap_or_else(|error| Err(cera_core::mail::MailError::Sdk(error.to_string())));
+                    match read {
                         Ok(found) => {
                             for occurrence in found {
                                 let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
@@ -1025,6 +1044,11 @@ impl CalendarWindow {
                 (items, problems, renamed)
             },
             move |(items, problems, renamed): (Vec<Item>, Vec<String>, Option<(String, String)>)| {
+                if let Some(then) = then {
+                    // Once this answer is drawn.
+                    let this = this.clone();
+                    glib::idle_add_local_once(move || then(&this));
+                }
                 if let Some((before, now)) = renamed {
                     let mut waiting = this.inner().open_after.borrow_mut();
                     if let Some(open) = waiting.as_mut().filter(|(key, _, _)| *key == before) {

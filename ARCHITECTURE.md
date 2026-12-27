@@ -348,6 +348,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Proton's logo for a sender is kept for the process (`Senders::logos`), so a logo fetched before Show Sender Images was turned off still showed | `sender_picture` reads the setting before the logo, contacts' photos still first; GNOME's own kept pictures are forgotten as the setting changes (tested on the fake: off shows initials with nothing asked, on again shows the kept logo) |
 | Proton refuses a range of events longer than about two months ("Time window is too big", code 2000: 62 days answered, 120 refused) | `kept_events` asks a longer range in parts no longer than `calendar::LONGEST_FETCH` (62 days), each kept as it comes (tested: four months asked in two parts, each within the limit) |
 | Two reads of the same weeks at once (a window and Go To, two windows) each found them missing from the store and asked Proton for them | One lock per calendar while its ranges are read (`RangeLocks`): the second waits for the first's fetch and finds the weeks kept, as the web calendar reuses a fetch on its way (tested: two reads at once, one fetch) |
+| Proton lists one kind of event per request (four kinds: `Type` 0 to 3), and Cera asked them, and the calendars shown, one after another: a cold week took 0.7 to 0.8 s a calendar (measured on the GNOME VM, 2026-12-27) | `events_between` asks a range's four kinds at once, as the web calendar's `getPaginatedEvents.ts` does, and `period` reads the calendars shown at once, four at a time; the same requests, never more (tested: the window's first read, `tests/core/guard.rs`) |
+| `muon` keeps one connection to a server: over HTTP/1.1 it sends one request at a time on it (a lock on the sender), over HTTP/2 they go at once. Proton's API offers HTTP/2, the fake Proton of the tests only HTTP/1.1 | Nothing to guard at Proton; a test on the fake cannot show requests going at once, so the window's first read is tested for its count, not its time |
+| The SDK unlocks an address's keys and a calendar's key anew at each call (19 to 86 ms a calendar a read, measured on the GNOME VM, 2026-12-27), and each read decrypted every event of its range again | `calendar::Unlocked`, per account: a calendar's keys kept while its bootstrap is the same, forgotten when an event fails to open with them; each event decrypted kept while Proton's form of it is the same, 5000 at most (unit-tested: an event kept as Proton gave it; the bootstrap fetched again after `CalendarKeys` tested on the fake) |
 | Proton refuses a zone it does not keep ("The time zone is not supported", code 2011), among them `Etc/UTC`, which a Linux system with no zone chosen has: every calendar read failed on such a system (seen on the GNOME VM, 2026-12-27) | What is asked of Proton names the zone it keeps (`cera_calendar::zones::proton_zone`, the web calendar's `unsupportedTimezoneLinks`), for a range and a first calendar's zone; the times shown stay in the system's zone (unit-tested) |
 | The SDK's iCal parser drops the properties it does not know, among them `X-PM-CONFERENCE-URL`, where Proton Meet links made in the web calendar are kept | The meeting link is read from each decrypted part's text (`cera_calendar::links::conference_url`), then from the place and the notes as the web calendar finds them (unit-tested; the notes' link tested against the fake) |
 | The list of calendars was asked of Proton at each look (every window opening, each Go To) | Kept five minutes per account (`OpenAccount::calendars`), forgotten when the person makes one (tested: a second look asks nothing) |
@@ -423,7 +426,8 @@ loop shows in the gate before it reaches Proton; `tests/core/guard.rs` reproduce
 after the same request's limit, said once, refused after with nothing asked, the account's other requests going on;
 and it gives each flow a named budget: an account opened (28 the first time, none again), the inbox listed (32, the
 first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
-calendar's first look at two calendars (36, none again) and Preferences' Proton settings (1, none again).
+calendar's first look at two calendars (36, none again), the Calendar window's first read at two calendars (12,
+none again, a step inside its six weeks included) and Preferences' Proton settings (1, none again).
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -846,6 +850,16 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   `calendar::Follower`, one per account, is the window's timer: the calendars shown asked at the mail loop's pace
   while the window is on screen, the rest every five minutes; each poll that brings a change rings the store's watch,
   and the window reads its period again from the store.
+- **The window's read first, and at once:** the GNOME window's first read of its period goes before its other reads
+  (the Invitations row and Go To's list follow once it is shown). `OpenAccount::period` reads the calendars shown at
+  once, four at a time, each account apart, and a range's four kinds of event are asked of Proton at once, as the web
+  calendar asks them: the same requests as before, sooner (a request-budget test, `tests/core/guard.rs`: 12 for two
+  calendars' six weeks, none again). Proton answers over HTTP/2, so they share one connection.
+- **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
+  bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
+  forgotten when an event does not open with them; an event once decrypted is kept while Proton's form of it is the
+  same, 5000 at most, then all forgotten at once. Both are in memory only, gone with the account or the process, as
+  the web calendar keeps them for its tab; nothing more is written to disk. Flatpak impact: none.
 
 ## Contacts
 

@@ -50,6 +50,11 @@ const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
 /// bootstrap and change log's start, and four kinds of event per range part (Proton answers 62 days at most).
 const CALENDAR_LOOK: Budget = Budget { first: 40, again: 0 };
+/// The Calendar window's first read, two calendars: the period shown and the mini month's six weeks, one range part
+/// each, so each calendar's bootstrap and change log's start and its four kinds of event. Asked at once (each
+/// calendar's four kinds together, the calendars together), never more than asked one after another. Read again (a
+/// step inside the six weeks, the store ringing), Proton is asked nothing.
+const WINDOW_FIRST_READ: Budget = Budget { first: 12, again: 0 };
 /// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
 /// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
 /// after it, Proton is asked nothing.
@@ -315,6 +320,41 @@ async fn the_calendars_first_look_keeps_to_its_budget() {
     look().await;
     let again = settled_count(&fake).await - looked;
     within("the calendars' first look", &CALENDAR_LOOK, looked - before, again);
+}
+
+/// The window's first read keeps to its budget, cold and warm: each calendar's four kinds of event asked once for the
+/// six weeks around today, and nothing again for a step inside them or the same read once more. Its requests go at
+/// once (`calendar::period`), which this fake cannot show: it speaks HTTP/1.1, over which the SDK sends one request at
+/// a time on its one connection (ARCHITECTURE.md, "Using the SDK").
+#[tokio::test(flavor = "multi_thread")]
+async fn the_windows_first_read_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    calendars_on(&fake).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/calendar/v1/[^/]+/events$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let calendars = [info("cal1"), info("cal2")];
+    // The mini month around today, which holds the week shown: six weeks from a Monday.
+    let today = Zoned::now().start_of_day().expect("today");
+    let first = today.checked_sub(i64::from(today.weekday().to_monday_zero_offset()).days()).expect("Monday");
+    let first = first.checked_sub(7.days()).expect("a week before");
+    let last = first.checked_add(42.days()).expect("six weeks");
+    let before = settled_count(&fake).await;
+    account.period(&calendars, &first, &last).await.expect("the first read");
+    let looked = settled_count(&fake).await;
+    // A step to the next week, inside the six weeks, and the same read again as a ring makes it.
+    let week = (first.checked_add(14.days()).expect("a week on"), first.checked_add(21.days()).expect("its end"));
+    account.period(&calendars, &week.0, &week.1).await.expect("a step");
+    account.period(&calendars, &first, &last).await.expect("read again");
+    let again = settled_count(&fake).await - looked;
+    within("the window's first read", &WINDOW_FIRST_READ, looked - before, again);
+    for calendar in ["cal1", "cal2"] {
+        assert_eq!(fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await.len(), 4, "{calendar}: four kinds, once each");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

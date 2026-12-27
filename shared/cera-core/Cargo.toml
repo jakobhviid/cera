@@ -34,6 +34,7 @@ mail-issue-reporter-service = { workspace = true }
 mail-log-service = { workspace = true }
 mail-event-service = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
+futures = { workspace = true }
 regex = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
