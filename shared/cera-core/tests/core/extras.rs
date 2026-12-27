@@ -22,7 +22,7 @@ fn now() -> u64 {
 }
 
 /// Proton takes the draft saved again (the send saves it first).
-async fn mock_saved_again(fake: &FakeProton, saved: &mail_api::services::proton::response_data::Message) {
+pub(crate) async fn mock_saved_again(fake: &FakeProton, saved: &mail_api::services::proton::response_data::Message) {
     use wiremock::matchers::{method, path};
     wiremock::Mock::given(method("PUT"))
         .and(path(format!("/api/mail/v4/messages/{}", saved.metadata.id)))

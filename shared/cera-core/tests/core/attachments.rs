@@ -18,7 +18,7 @@ use crate::common::FakeProton;
 use crate::mail::{OUTSIDE, WAIT, mock_draft, no_keys};
 
 /// Proton's answer to an upload of `name`.
-fn uploaded(name: &str, size: u64) -> PostAttachmentResponse {
+pub(crate) fn uploaded(name: &str, size: u64) -> PostAttachmentResponse {
     PostAttachmentResponse {
         attachment: NewAttachmentResponse {
             id: AttachmentId::from(format!("attachment-{name}")),

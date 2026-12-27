@@ -15,6 +15,7 @@ mod mail;
 mod pickers;
 mod recipients;
 mod places;
+mod public_key;
 mod senders;
 mod sending;
 mod settings;

@@ -9,21 +9,29 @@
 //! An expiry reaches only those whose mail Proton keeps: Proton's own addresses, and outside recipients while the
 //! message has a password. To the rest the message goes all the same and stays; [`OpenDraft::expiry_reach`] names
 //! them, and a send is refused until the person has seen them ([`OpenDraft::accept_unexpiring`]).
+//!
+//! The sender's public key goes as a file ("publickey - jane@example.com - 0x1A2B3C4D.asc"), as the SDK attaches it
+//! to a new draft, a reply and a forward when the account's setting says so (`MailSettings::attach_public_key`): the
+//! account's setting is the default, and [`OpenDraft::set_public_key`] makes one draft differ, with the SDK's own
+//! steps. Being a file of the draft, the choice is kept with it at Proton, and the send carries it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{Local, TimeZone as _};
+use mail_common::actions::draft::AttachmentRemove;
 use mail_common::datatypes::LocalMessageId;
 use mail_common::draft::{
     DraftExpirationTime, Error as DraftError, ExpirationError, MIN_EXPIRATION_TIME_SECONDS, MIN_PASSWORD_LEN, PasswordError,
 };
-use mail_common::models::DraftMetadata;
+use mail_common::models::{Attachment, DraftAttachmentMetadata, DraftMetadata};
 use mail_common::{MailContextError, MailUserContext};
 use mail_core_api::services::proton::PrivateEmail;
 use mail_core_common::db::account::EncryptedPassword;
+use mail_core_common::models::{Address, ModelIdExtension as _};
 use mail_stash::orm::Model as _;
 
-use crate::drafts::OpenDraft;
+use crate::actions::{Pending, failed};
+use crate::drafts::{DraftFile, OpenDraft};
 use crate::mail::{MailError, SendFailure, sdk};
 
 /// The longest Proton keeps an expiring message: 28 days.
@@ -280,5 +288,85 @@ impl OpenDraft {
             },
             _ => Ok(()),
         }
+    }
+}
+
+/// How long taking a key off is waited for (`OpenDraft::public_key_as`).
+const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+impl OpenDraft {
+    /// Whether the message carries the sender's public key: as the account's setting attached it, or as it was
+    /// chosen for this draft. A key forwarded with a message is not the sender's, and does not count.
+    pub async fn attaches_public_key(&self) -> Result<bool, MailError> {
+        let sender = self.sender().await?;
+        Ok(self.files().await?.iter().any(|file| file.is_public_key_of(&sender)))
+    }
+
+    /// Attaches the sender's public key, or takes it off. The SDK offers this only through the account's setting, as
+    /// a draft begins; here it is the SDK's own steps for one draft: the key made from the address's keys and kept
+    /// as a file waiting for the draft's save, as the SDK keeps it, uploaded at once when Proton has the draft.
+    pub async fn set_public_key(&self, on: bool) -> Result<(), MailError> {
+        let sender = self.sender().await?;
+        self.public_key_as(on, &sender, None).await
+    }
+
+    /// Makes the draft carry `sender`'s key or none, and never `old`'s (the address it went from before).
+    pub(crate) async fn public_key_as(&self, on: bool, sender: &str, old: Option<&str>) -> Result<(), MailError> {
+        let files = self.files().await?;
+        let mut removing = Vec::new();
+        for file in &files {
+            if !(old.is_some_and(|old| file.is_public_key_of(old)) || (!on && file.is_public_key_of(sender))) {
+                continue;
+            }
+            let finished = crate::actions::Finished::new(self.context());
+            match self.draft().remove_attachment(file.id.into()).await {
+                Ok(queued) => removing.push(Pending::new(finished, queued, failed::<AttachmentRemove>)),
+                // The SDK reads a draft's files in two steps, not at once: a file whose removal ends between them
+                // reads as there, its record gone. One no longer there is gone already.
+                Err(error) => {
+                    if self.files().await?.iter().any(|now| now.id == file.id) {
+                        return Err(sdk(error));
+                    }
+                }
+            }
+        }
+        // Until a removal has ended, the SDK still finds the key among the draft's keys (its list of them keeps those
+        // being removed), and a From change then removes it a second time, which fails. Waited for, briefly: offline
+        // it ends once Cera is back online.
+        for mut pending in removing {
+            let _ = pending.settled(REMOVAL_WAIT).await;
+        }
+        if on && !files.iter().any(|file| file.is_public_key_of(sender)) {
+            self.attach_public_key(&files).await?;
+        }
+        Ok(())
+    }
+
+    async fn attach_public_key(&self, files: &[DraftFile]) -> Result<(), MailError> {
+        let context = self.context();
+        let mut tether = context.user_stash().connection();
+        let address_id = self.draft().address_id().await.map_err(sdk)?;
+        let address = Address::find_by_remote_id(address_id, &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk("the draft's address is not in the store".to_owned()))?;
+        let key = Attachment::gen_public_key(context, &address, &tether).await.map_err(sdk)?;
+        crate::drafts::room_for(files, &[(key.attachment.filename.clone(), key.attachment.size)]).map_err(MailError::Attach)?;
+        let metadata_id = self.draft().metadata_id;
+        let attachment = tether
+            .write_tx::<_, _, MailContextError>(async |tx| {
+                let attachment = key.store(context, tx).await?;
+                let order = DraftAttachmentMetadata::next_display_order(metadata_id, tx).await? + 1;
+                DraftAttachmentMetadata::pending(metadata_id, attachment.id(), order, true).save(tx).await?;
+                Ok(attachment)
+            })
+            .await
+            .map_err(sdk)?;
+        // A draft Proton has, or will, uploads it now; a new one with nothing saved yet takes it with its first save,
+        // so turning it on asks Proton nothing.
+        if self.at_proton() {
+            self.draft().add_attachment(&attachment).await.map_err(sdk)?;
+        }
+        Ok(())
     }
 }

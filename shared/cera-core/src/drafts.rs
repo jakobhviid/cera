@@ -88,6 +88,29 @@ pub struct DraftFile {
     pub inline: bool,
     /// A picture's content ID, by which the body shows it.
     pub cid: Option<String>,
+    /// Whether it is a public key as Proton attaches one ("publickey - jane@example.com - 0x1A2B3C4D.asc"): the
+    /// sender's own when it names the draft's address (`OpenDraft::attaches_public_key`), else a key forwarded.
+    pub public_key: bool,
+}
+
+impl DraftFile {
+    /// Whether it is the public key of `address` as Proton names one ("publickey - jane@example.com - 0x1A2B3C4D.asc"):
+    /// the sender's own when `address` is the draft's.
+    pub fn is_public_key_of(&self, address: &str) -> bool {
+        self.public_key
+            && self
+                .name
+                .strip_prefix("publickey - ")
+                .and_then(|rest| Some((rest.get(..address.len())?, rest.get(address.len()..)?)))
+                .is_some_and(|(named, rest)| named.eq_ignore_ascii_case(address) && rest.starts_with(" - "))
+    }
+
+    /// Whether a send must wait for it: waiting its turn or being uploaded. Not the sender's key waiting for the
+    /// draft's first save (the SDK attaches it so, and Cera too): the send saves the draft first, which uploads it,
+    /// and the send waits for that upload.
+    pub fn on_its_way(&self) -> bool {
+        self.state.in_flight() && !(self.public_key && self.state == FileState::Waiting)
+    }
 }
 
 /// Where a draft's file is on its way to Proton.
@@ -114,6 +137,9 @@ impl FileState {
 pub const FILES_SIZE_LIMIT: u64 = Attachment::MAX_ATTACHMENT_SIZE;
 /// The most files Proton sends in one message (`Attachment::MAX_ATTACHMENTS_PER_MESSAGE`).
 pub const FILES_COUNT_LIMIT: usize = Attachment::MAX_ATTACHMENTS_PER_MESSAGE;
+
+/// The type Proton gives a public key attached (`MimeType::application_pgp_keys`).
+pub(crate) const PUBLIC_KEY_TYPE: &str = "application/pgp-keys";
 
 /// Why a file is not attached, said before anything is copied or uploaded.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -168,6 +194,22 @@ pub fn room_for(present: &[DraftFile], adding: &[(String, u64)]) -> Result<(), R
         return Err(Refusal::TooLarge { names, size });
     }
     Ok(())
+}
+
+/// Whether the files at `paths` may be attached beside the draft's files `present`: refused, with why, for a folder,
+/// a file that cannot be read, or more than Proton sends. Reads only the files' sizes, so a composer can ask as a drag
+/// of them comes over it, before anything is dropped.
+pub fn room_for_paths(present: &[DraftFile], paths: &[&Path]) -> Result<(), Refusal> {
+    let mut adding = Vec::new();
+    for path in paths {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let found = std::fs::metadata(path).map_err(|_| Refusal::Unreadable(name.clone()))?;
+        if found.is_dir() {
+            return Err(Refusal::Folder(name));
+        }
+        adding.push((name, found.len()));
+    }
+    room_for(present, &adding)
 }
 
 /// Why a file did not reach Proton, in words.
@@ -576,13 +618,18 @@ impl OpenDraft {
     }
 
     /// Makes it go from `email`, one of [`OpenDraft::senders`], after writing `fields` into it: the SDK swaps the
-    /// old address's signature for the new one's where the signature is still as written, and its public key if
-    /// the account attaches one. Gives the body as it now stands, for the window to take up. Nothing goes to Proton
+    /// old address's signature for the new one's where the signature is still as written, and the public key for
+    /// the new address's when the draft carries one. Gives the body as it now stands, for the window to take up. Nothing goes to Proton
     /// until it is saved.
     pub async fn change_sender(&self, email: &str, fields: &DraftFields) -> Result<Document, MailError> {
         write(&self.draft, &self.memory, fields).await?;
-        if self.sender().await? != email {
+        let old = self.sender().await?;
+        if old != email {
+            // The SDK swaps the key for the new address's only when the account's setting attaches one, and then
+            // whether or not this draft carried it: the choice made for this draft stays, for the new address.
+            let keyed = self.attaches_public_key().await?;
             self.draft.change_sender_address(email.to_owned()).await.map_err(sdk)?;
+            self.public_key_as(keyed, email, Some(&old)).await?;
             // The sender is not among the fields: the next save must go even if they read the same.
             self.forget_saved();
         }
@@ -592,16 +639,7 @@ impl OpenDraft {
     /// Whether the files at `paths` may be attached beside what the draft has, as Proton's limits allow: refused at
     /// once, before anything is copied, with why (a folder, a file that cannot be read, more than Proton sends).
     pub async fn room_for(&self, paths: &[&Path]) -> Result<(), MailError> {
-        let mut adding = Vec::new();
-        for path in paths {
-            let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-            let found = tokio::fs::metadata(path).await.map_err(|_| MailError::Attach(Refusal::Unreadable(name.clone())))?;
-            if found.is_dir() {
-                return Err(MailError::Attach(Refusal::Folder(name)));
-            }
-            adding.push((name, found.len()));
-        }
-        room_for(&self.files().await?, &adding).map_err(MailError::Attach)
+        room_for_paths(&self.files().await?, paths).map_err(MailError::Attach)
     }
 
     /// Attaches the file at `path`: the SDK keeps a copy and uploads it from its queue, saving the draft first when
@@ -674,20 +712,25 @@ impl OpenDraft {
         };
         Ok(files
             .into_iter()
-            .map(|file| DraftFile {
-                cid: file.metadata.local_id.and_then(|id| cids.get(&id.as_u64()).cloned()),
-                id: file.metadata.local_id.map(|id| id.as_u64()).unwrap_or_default(),
-                name: file.metadata.filename,
-                size: file.metadata.size,
-                mime: file.metadata.mime_type.to_string(),
-                state: match &file.state {
-                    DraftAttachmentState::Pending => FileState::Waiting,
-                    DraftAttachmentState::Uploading => FileState::Uploading,
-                    DraftAttachmentState::Uploaded => FileState::Uploaded,
-                    DraftAttachmentState::Offline => FileState::Offline,
-                    DraftAttachmentState::Error(error) => FileState::Failed(upload_failure(error)),
-                },
-                inline: file.metadata.disposition == Disposition::Inline,
+            .map(|file| {
+                let public_key = Attachment::is_public_key_attachment_filename(&file.metadata.filename)
+                    && file.metadata.mime_type.to_string() == PUBLIC_KEY_TYPE;
+                DraftFile {
+                    cid: file.metadata.local_id.and_then(|id| cids.get(&id.as_u64()).cloned()),
+                    id: file.metadata.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+                    name: file.metadata.filename,
+                    size: file.metadata.size,
+                    mime: file.metadata.mime_type.to_string(),
+                    state: match &file.state {
+                        DraftAttachmentState::Pending => FileState::Waiting,
+                        DraftAttachmentState::Uploading => FileState::Uploading,
+                        DraftAttachmentState::Uploaded => FileState::Uploaded,
+                        DraftAttachmentState::Offline => FileState::Offline,
+                        DraftAttachmentState::Error(error) => FileState::Failed(upload_failure(error)),
+                    },
+                    inline: file.metadata.disposition == Disposition::Inline,
+                    public_key,
+                }
             })
             .collect())
     }
@@ -737,10 +780,11 @@ impl OpenDraft {
     /// send waits for the network too.
     pub async fn files_ready(&self) -> Result<(), MailError> {
         for file in self.files().await? {
-            match file.state {
-                FileState::Failed(why) => return Err(MailError::Send(SendFailure::FileFailed { name: file.name, why })),
-                state if state.in_flight() => return Err(MailError::Send(SendFailure::FileUploading(file.name))),
-                _ => {}
+            if file.on_its_way() {
+                return Err(MailError::Send(SendFailure::FileUploading(file.name)));
+            }
+            if let FileState::Failed(why) = file.state {
+                return Err(MailError::Send(SendFailure::FileFailed { name: file.name, why }));
             }
         }
         Ok(())
@@ -773,7 +817,7 @@ mod tests {
     /// Proton's limits: 25 MB in all, the files there counted, and 100 files.
     #[test]
     fn files_fit_within_protons_limits() {
-        let file = |size| DraftFile { id: 1, name: "a".into(), size, mime: String::new(), state: FileState::Uploaded, inline: false, cid: None };
+        let file = |size| DraftFile { id: 1, name: "a".into(), size, mime: String::new(), state: FileState::Uploaded, inline: false, cid: None, public_key: false };
         let mb = 1024 * 1024;
         assert_eq!(room_for(&[file(20 * mb)], &[("b.pdf".into(), 5 * mb)]), Ok(()));
         assert_eq!(
@@ -785,6 +829,26 @@ mod tests {
         let many: Vec<DraftFile> = (0..100).map(|_| file(1)).collect();
         assert_eq!(room_for(&many, &[("one more".into(), 1)]), Err(Refusal::TooMany));
     }
+    /// The sender's own key is told from another address's, and from a file that only looks like one.
+    #[test]
+    fn a_key_is_the_senders_by_its_name() {
+        let file = |name: &str, public_key| DraftFile {
+            id: 1,
+            name: name.to_owned(),
+            size: 1,
+            mime: String::new(),
+            state: FileState::Uploaded,
+            inline: false,
+            cid: None,
+            public_key,
+        };
+        assert!(file("publickey - jane@example.com - 0x1A2B3C4D.asc", true).is_public_key_of("Jane@Example.com"));
+        assert!(!file("publickey - jane@example.com - 0x1A2B3C4D.asc", true).is_public_key_of("jan@example.com"));
+        assert!(!file("publickey - jane@example.com.evil - 0x1A2B3C4D.asc", true).is_public_key_of("jane@example.com"));
+        assert!(!file("publickey - jane@example.com - 0x1A2B3C4D.asc", false).is_public_key_of("jane@example.com"));
+        assert!(!file("publickey - é", true).is_public_key_of("jane@example.com"), "no panic on a short name");
+    }
+
     use crate::composer::{Block, KeptKind};
 
     /// A plain-text reply's quote is a kept block, and comes back exactly as it was.
