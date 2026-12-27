@@ -467,4 +467,128 @@ mod tests {
         assert!(born(Some(2024), 13, 1).is_err());
         assert!(born(Some(1915), 12, 10).is_ok());
     }
+
+    #[test]
+    fn merged_fields_keep_protons_changes_and_the_persons_wins() {
+        let shown = fields(&["a@example.com"]);
+        let mine = shown.clone();
+        let theirs = ContactFields { name: "Proton Ada".to_owned(), ..fields(&["a@example.com"]) };
+        assert_eq!(merged(&shown, &mine, theirs).name, "Proton Ada");
+
+        let mine = ContactFields { name: "My Ada".to_owned(), ..shown.clone() };
+        let theirs = ContactFields { name: "Proton Ada".to_owned(), ..fields(&["a@example.com"]) };
+        assert_eq!(merged(&shown, &mine, theirs).name, "My Ada");
+
+        let mine = ContactFields { name: String::new(), ..shown.clone() };
+        let theirs = ContactFields { name: "Proton Ada".to_owned(), ..fields(&["a@example.com"]) };
+        let result = merged(&shown, &mine, theirs);
+        assert_eq!(result.name, "");
+        assert!(check(&result).is_err());
+
+        let mine = ContactFields { emails: Vec::new(), ..shown.clone() };
+        let theirs = fields(&["a@example.com", "b@example.com"]);
+        let result = merged(&shown, &mine, theirs);
+        assert!(result.emails.is_empty());
+        assert!(check(&result).is_ok());
+    }
+
+    #[test]
+    fn merged_lists_follow_the_changed_field() {
+        let merge = |shown: &[&str], mine: &[&str], theirs: &[&str]| {
+            merged(&fields(shown), &fields(mine), fields(theirs)).emails
+        };
+        assert_eq!(merge(&["a", "b"], &["a", "b", "c"], &["a", "b", "d"]), ["a", "b", "c"]);
+        assert_eq!(merge(&["a", "b"], &["a"], &["a", "b", "c"]), ["a"]);
+        assert_eq!(merge(&["a", "b"], &["b", "a"], &["a", "b", "c"]), ["b", "a"]);
+        assert_eq!(merge(&["a", "b"], &["a", "b"], &["a", "c"]), ["a", "c"]);
+
+        let shown = ContactFields { phones: vec!["1".to_owned(), "2".to_owned()], ..fields(&[]) };
+        let theirs = ContactFields { phones: vec!["1".to_owned(), "3".to_owned()], ..fields(&[]) };
+        assert_eq!(merged(&shown, &shown, theirs).phones, ["1", "3"]);
+    }
+
+    #[test]
+    fn written_keeps_unshown_properties_and_type_parameters() {
+        let kept = vcard::parse(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Old\r\nUID:u\r\n\
+             ITEM1.EMAIL;TYPE=\"home\":a@example.com\r\nITEM1.KEY:key-a\r\n\
+             ITEM2.EMAIL;TYPE=\"work\":b@example.com\r\nITEM2.KEY:key-b\r\n\
+             ITEM2.X-CUSTOM:keep\r\nTEL;TYPE=work:123\r\nX-UNGROUPED:keep\r\nEND:VCARD",
+        );
+        let with = ContactFields {
+            emails: vec!["a@example.com".to_owned(), "b@example.com".to_owned()],
+            phones: vec!["123".to_owned()],
+            ..fields(&[])
+        };
+        let properties = written(kept.clone(), &with);
+        for (name, value) in [("KEY", "key-a"), ("KEY", "key-b"), ("X-CUSTOM", "keep"), ("X-UNGROUPED", "keep")] {
+            assert!(
+                properties.iter().any(|property| property.name == name && property.value == value),
+                "{name}: {value}"
+            );
+        }
+        let email = properties.iter().find(|property| property.value == "a@example.com").expect("email");
+        assert_eq!(email.params, ["TYPE=\"home\"", "PREF=1"]);
+        let phone = properties.iter().find(|property| property.name == "TEL").expect("phone");
+        assert_eq!(phone.params, ["TYPE=work", "PREF=1"]);
+
+        let with = ContactFields { emails: vec!["b@example.com".to_owned()], ..fields(&[]) };
+        let properties = written(kept, &with);
+        assert!(!properties.iter().any(|property| property.group.as_deref() == Some("ITEM1")));
+        assert!(properties.iter().any(|property| property.name == "KEY" && property.value == "key-b"));
+        assert!(properties.iter().any(|property| property.name == "X-UNGROUPED"));
+    }
+
+    #[test]
+    fn empty_fields_write_no_shown_properties() {
+        let kept = vcard::parse(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Old\r\nUID:u\r\nEMAIL:a@example.com\r\nTEL:123\r\n\
+             ADR:;;Main St;Odense;;5000;Denmark\r\nBDAY:19151210\r\nORG:Example\r\nNOTE:Note\r\nKEY:key\r\nEND:VCARD",
+        );
+        let properties = written(kept, &fields(&[]));
+        assert!(properties.iter().any(|property| property.name == "FN"));
+        assert!(properties.iter().all(|property| {
+            !["EMAIL", "TEL", "ADR", "BDAY", "ORG", "NOTE"].contains(&property.name.as_str())
+        }));
+        assert!(properties.iter().any(|property| property.name == "KEY"));
+    }
+
+    #[test]
+    fn postal_and_birthday_properties_have_their_vcard_forms() {
+        let property = Property::parts(
+            None,
+            "ADR",
+            &["PO 7", "Extended", "Main St", "Odense", "Region", "5000", "Denmark"],
+        );
+        assert_eq!(
+            postal(&property),
+            PostalAddress {
+                street: "Main St".to_owned(),
+                postal_code: "5000".to_owned(),
+                city: "Odense".to_owned(),
+                region: "Region".to_owned(),
+                country: "Denmark".to_owned(),
+            }
+        );
+        assert_eq!(birthday_property(&Birthday::Date { year: Some(1915), month: 12, day: 10 }).value, "19151210");
+        assert_eq!(birthday_property(&Birthday::Date { year: None, month: 12, day: 10 }).value, "--1210");
+        let text = birthday_property(&Birthday::Text("circa 1900, spring".to_owned()));
+        assert_eq!(text.params, ["VALUE=text"]);
+        assert_eq!(text.value, "circa 1900\\, spring");
+    }
+
+    #[test]
+    fn name_length_and_address_whitespace_are_checked() {
+        let max = ContactFields { name: "a".repeat(MAX_NAME), ..fields(&[]) };
+        assert!(check(&max).is_ok());
+        let too_long = ContactFields { name: "a".repeat(MAX_NAME + 1), ..fields(&[]) };
+        assert!(check(&too_long).is_err());
+        assert_eq!(too_long.problem().as_deref(), Some("a contact needs a name of 1 to 190 characters"));
+
+        let spaces = ContactFields { name: "   ".to_owned(), ..fields(&[]) };
+        assert!(check(&spaces).is_err());
+        let spaced = fields(&["  ada@example.com  "]);
+        assert!(check(&spaced).is_ok());
+        assert_eq!(lines(&written(Vec::new(), &spaced)), ["FN:Ada", "ITEM1.EMAIL;PREF=1:ada@example.com"]);
+    }
 }
