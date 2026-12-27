@@ -202,7 +202,8 @@ pub struct Preferences {
     pub after_move: AfterMove,
     pub mark_read: MarkRead,
     /// Bodies take the dark style's colours when the system is dark (Mail's "Use Dark Backgrounds for Messages");
-    /// off, every body keeps its own light colours.
+    /// off (the default), every body keeps its own light colours, and a message's own switch shows just that one dark
+    /// (and, with this on, light).
     pub dark_backgrounds: bool,
     pub default_reply: DefaultReply,
     /// Reply, Reply All and Forward open in a window of their own, Mail's habit, rather than inline.
@@ -396,7 +397,7 @@ mod tests {
             newest_first: false,
             after_move: AfterMove::List,
             mark_read: MarkRead::Manually,
-            dark_backgrounds: false,
+            dark_backgrounds: true,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
             ask_links: AskLinks::Always,
@@ -499,7 +500,7 @@ mod tests {
                 "newestFirst": "yes",
                 "afterMove": "previous",
                 "markRead": "manually",
-                "darkBackgrounds": false,
+                "darkBackgrounds": true,
                 "defaultReply": "reply-all",
                 "replyInWindow": true,
                 "askLinks": "always",
@@ -513,7 +514,7 @@ mod tests {
                 newest_first: true,
                 after_move: AfterMove::Previous,
                 mark_read: MarkRead::Manually,
-                dark_backgrounds: false,
+                dark_backgrounds: true,
                 default_reply: DefaultReply::ReplyAll,
                 reply_in_window: true,
                 ask_links: AskLinks::Always,
@@ -533,7 +534,7 @@ mod tests {
             newest_first: false,
             after_move: AfterMove::List,
             mark_read: MarkRead::AfterTwoSeconds,
-            dark_backgrounds: false,
+            dark_backgrounds: true,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
             ask_links: AskLinks::Always,

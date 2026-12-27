@@ -1,0 +1,170 @@
+//! A message's files and its own text (`cera_core::files`) against a fake Proton: saved and staged from memory, never
+//! written anywhere unasked, each file fetched once, and the headers and original read from the body already held.
+
+use cera_core::bodies::Showing;
+use mail_api::services::proton::prelude::{
+    AttachmentId, AttachmentMetadata, ContentDisposition, Disposition, MessageAttachment, MessageAttachmentHeaders,
+};
+use mail_common::test_utils::attachment::{testdata_attachment_data, testdata_attachment_metadata_complete};
+use wiremock::matchers::{method, path_regex};
+use wiremock::{Mock, ResponseTemplate};
+
+use mail_common::test_utils::message_body::TEST_USER_ID;
+
+use crate::common::FakeProton;
+use crate::mail::WAIT;
+
+/// The names of the files [`inbox_with_files`] holds, and their IDs at Proton.
+pub(crate) const FILES: [(&str, &str); 3] = [("file-one", "report.pdf"), ("file-two", "report.pdf"), ("file-three", "photo.jpg")];
+
+/// A message with three files as cards (two with the same name) and a picture in its body, in the inbox of a fake whose
+/// attachment answers are counted, not expected. `expires` is when it expires, if it does.
+pub(crate) async fn inbox_with_files(expires: Option<u64>) -> FakeProton {
+    let mut message = crate::bodies::message_with("<p>See attached.</p>");
+    let complete = testdata_attachment_metadata_complete(message.metadata.id.clone(), message.metadata.conversation_id.clone());
+    let mut all: Vec<(&str, &str, Disposition)> = FILES.iter().map(|(id, name)| (*id, *name, Disposition::Attachment)).collect();
+    all.push(("file-inline", "logo.png", Disposition::Inline));
+    message.metadata.num_attachments = all.len() as u32;
+    message.metadata.expiration_time = expires.unwrap_or(0);
+    message.metadata.attachments_metadata = all
+        .iter()
+        .map(|(id, name, disposition)| AttachmentMetadata {
+            id: AttachmentId::from(*id),
+            size: 61,
+            name: (*name).to_owned(),
+            mime_type: if name.ends_with(".pdf") { "application/pdf" } else { "image/png" }.into(),
+            disposition: *disposition,
+        })
+        .collect();
+    message.body.attachments = all
+        .iter()
+        .map(|(id, name, disposition)| MessageAttachment {
+            id: AttachmentId::from(*id),
+            disposition: *disposition,
+            enc_signature: None,
+            headers: MessageAttachmentHeaders {
+                content_disposition: ContentDisposition::One("attachment".into()),
+                content_id: (*disposition == Disposition::Inline).then(|| "<logo>".to_owned()),
+                content_transfer_encoding: None,
+                image_height: None,
+                image_width: None,
+            },
+            key_packets: complete.key_packets.clone(),
+            mime_type: if name.ends_with(".pdf") { "application/pdf" } else { "image/png" }.into(),
+            name: (*name).to_owned(),
+            signature: None,
+            size: 61,
+        })
+        .collect();
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/mail/v4/attachments/file-[a-z]+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(testdata_attachment_data()))
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// How many times Proton was asked for a file's bytes, over every file of the fixture.
+pub(crate) async fn file_requests(fake: &FakeProton) -> usize {
+    let mut asked = 0;
+    for id in ["file-one", "file-two", "file-three", "file-inline"] {
+        asked += fake.requests("GET", &format!("/mail/v4/attachments/{id}")).await.len();
+    }
+    asked
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cards_are_the_files_that_are_not_the_bodys_pictures() {
+    let fake = inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let files = account.message_files(id).await.expect("the files");
+    assert_eq!(files.len(), 4);
+    let cards = cera_core::files::cards(&files);
+    assert_eq!(cards.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), vec!["report.pdf", "report.pdf", "photo.jpg"]);
+}
+
+/// Saving writes where the person said and nowhere else: the decrypted file is not left in the account's private
+/// folder, and Save All gives two files of one name two names.
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_writes_only_where_asked() {
+    let fake = inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let files = account.message_files(id).await.expect("the files");
+    let target = tempfile::tempdir().expect("a folder");
+    let one = target.path().join("chosen.pdf");
+    account.save_message_file(files[0].id, &one).await.expect("saved");
+    assert_eq!(std::fs::read(&one).expect("the saved file"), b"attachment");
+
+    let all = target.path().join("all");
+    std::fs::create_dir(&all).expect("a folder");
+    let done = account.save_message_files(id, &all).await.expect("saved all");
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    let mut names: Vec<String> =
+        std::fs::read_dir(&all).expect("the folder").flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, vec!["photo.jpg", "report 2.pdf", "report.pdf"], "the picture of the body is not saved");
+    assert_eq!(done.saved.len(), 3);
+
+    // Nothing was decrypted to a file for it: the account's private folder was not even made.
+    let opened = fake.folder().join("cache").join("mail").join(TEST_USER_ID).join("attachments");
+    assert!(!opened.exists(), "saving decrypts into memory only");
+}
+
+/// A file staged for a drag out is written when asked, in the folder given, which is the person's alone, and is
+/// cleared with [`cera_core::files::clear_staging`].
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_file_is_private_and_cleared() {
+    let fake = inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let files = account.message_files(id).await.expect("the files");
+    let outer = tempfile::tempdir().expect("a folder");
+    let staging = outer.path().join("drag");
+    assert!(!staging.exists(), "nothing is written before a drag asks");
+    let staged = account.stage_message_file(files[2].id, "../photo.jpg", &staging).await.expect("staged");
+    assert!(staged.starts_with(&staging), "{}", staged.display());
+    assert_eq!(staged.file_name().and_then(|name| name.to_str()), Some("_photo.jpg"), "a name cannot leave its folder");
+    assert_eq!(std::fs::read(&staged).expect("the staged file"), b"attachment");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&staging), 0o700);
+        assert_eq!(mode(staged.parent().expect("its folder")), 0o700);
+        assert_eq!(mode(&staged), 0o600);
+    }
+    cera_core::files::clear_staging(&staging);
+    assert!(!staging.exists(), "cleared");
+    cera_core::files::clear_staging(&staging);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_says_when_it_expires() {
+    let fake = inbox_with_files(Some(1_900_000_000)).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    assert_eq!(account.message_expires(id).await.expect("read"), Some(1_900_000_000));
+    let fake = inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    assert_eq!(account.message_expires(id).await.expect("read"), None);
+}
+
+/// Show Headers and Show Original read the body the SDK holds: the headers (made from the record when the message has
+/// none), the body as it was sent, and none of the files.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_headers_and_the_original_are_read_from_the_body() {
+    let fake = inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    let headers = account.message_headers(id).await.expect("headers");
+    assert!(headers.contains("From:") && headers.contains("Subject:"), "{headers}");
+    let original = account.message_original(id).await.expect("the original");
+    assert!(original.starts_with(headers.replace("\r\n", "\n").trim_end()), "{original}");
+    assert!(original.contains("See attached."), "{original}");
+    assert_eq!(file_requests(&fake).await, 0, "the original fetches no file");
+}

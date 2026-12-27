@@ -59,7 +59,7 @@ fn mailbox(name: &str, email: &str) -> String {
 
 /// A header block made from what Proton says of the message, for one that came with none (a message of one's own
 /// not sent yet has none).
-fn made_headers(message: &Message) -> String {
+pub(crate) fn made_headers(message: &Message) -> String {
     let mut headers = String::new();
     let sender = &message.sender;
     headers.push_str(&format!("From: {}\r\n", mailbox(sender.name.as_clear_text_str(), sender.address.as_clear_text_str())));

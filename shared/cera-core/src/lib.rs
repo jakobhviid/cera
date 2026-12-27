@@ -23,6 +23,7 @@ pub mod contract;
 pub mod contacts;
 pub mod drafts;
 pub mod extras;
+pub mod files;
 pub mod finding;
 pub mod forwarding;
 pub mod goto;

@@ -68,6 +68,15 @@ const PICTURES_SHOWN: Budget = Budget { first: 3, again: 0 };
 /// it, still encrypted, and decrypted into memory on each read (`third_party/patches/0017`); Cera keeps no decrypted
 /// file beyond a run (ARCHITECTURE.md, "Signing in").
 const PICTURES_SHOWN_AFTER_A_RESTART: Budget = Budget { first: 0, again: 0 };
+/// A file of a message opened, previewed, saved or dragged out: its bytes, once, and nothing else (the message's body
+/// was read when the message was opened). Done again by any of the four, and after a restart: nothing, it is kept
+/// encrypted as Proton sent it (`third_party/patches/0017`).
+const FILE_FETCHED: Budget = Budget { first: 1, again: 0 };
+/// Save All of a message with three files as cards (and a picture in its body, which is not a card): one request each,
+/// the pictures of a body never.
+const FILES_SAVED_ALL: Budget = Budget { first: 3, again: 0 };
+/// A message's headers, its original, and whether it expires: read from the body and the record the SDK holds, nothing.
+const MESSAGE_TEXT_READ: Budget = Budget { first: 0, again: 0 };
 /// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
 const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// The inbox listed in conversation mode: three pages of ten conversations, each conversation and its focused body,
@@ -2806,4 +2815,78 @@ async fn following_changes_made_elsewhere_keeps_to_its_budget() {
         }
     }
     within("following changes made elsewhere", &FOLLOWING_CHANGES_ELSEWHERE, first, again);
+}
+
+/// Opening, previewing, saving and dragging out a file each ask Proton for its bytes once, the first of them; the next
+/// ask nothing, and neither does a restart. The file is asked for when the person does one of these, never when the
+/// message is opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_fetched_once_when_the_person_asks() {
+    let fake = crate::files::inbox_with_files(None).await;
+    let (core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    let files = account.message_files(id).await.expect("the files");
+    let opened = settled_count(&fake).await;
+    assert_eq!(crate::files::file_requests(&fake).await, 0, "no file is fetched for showing its card");
+
+    let folder = tempfile::tempdir().expect("a folder");
+    // Opened first (the SDK's decrypted file), then previewed, saved and dragged out.
+    account.message_file(files[0].id).await.expect("opened");
+    let first = settled_count(&fake).await - opened;
+    let kept = settled_count(&fake).await;
+    account.message_file_data(files[0].id).await.expect("previewed");
+    account.save_message_file(files[0].id, &folder.path().join("saved.pdf")).await.expect("saved");
+    account.stage_message_file(files[0].id, "report.pdf", &folder.path().join("drag")).await.expect("staged");
+    account.message_file(files[0].id).await.expect("opened again");
+    let again = settled_count(&fake).await - kept;
+    within("a file opened, previewed, saved and dragged out", &FILE_FETCHED, first, again);
+    assert_eq!(crate::files::file_requests(&fake).await, 1, "the file's bytes, once");
+
+    // After a restart on the same store: the kept copy, so nothing.
+    let (_core, account) = fake.restart(core).await;
+    let before = settled_count(&fake).await;
+    account.save_message_file(files[0].id, &folder.path().join("again.pdf")).await.expect("saved after a restart");
+    let after = settled_count(&fake).await - before;
+    within("a kept file saved after a restart", &Budget { first: 0, again: 0 }, after, 0);
+}
+
+/// Save All fetches each file that is a card once, and not the picture of the body; done again, nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_all_a_messages_files_keeps_to_its_budget() {
+    let fake = crate::files::inbox_with_files(None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    let before = settled_count(&fake).await;
+    let folder = tempfile::tempdir().expect("a folder");
+    let one = folder.path().join("one");
+    let two = folder.path().join("two");
+    std::fs::create_dir(&one).expect("a folder");
+    std::fs::create_dir(&two).expect("a folder");
+    let done = account.save_message_files(id, &one).await.expect("saved all");
+    assert_eq!(done.saved.len(), 3, "{:?}", done.failed);
+    let first = settled_count(&fake).await - before;
+    let between = settled_count(&fake).await;
+    account.save_message_files(id, &two).await.expect("saved all again");
+    let again = settled_count(&fake).await - between;
+    within("every file of a message saved", &FILES_SAVED_ALL, first, again);
+    assert_eq!(crate::files::file_requests(&fake).await, 3, "each card once, the picture of the body never");
+}
+
+/// Show Headers, Show Original and the expiry ask Proton nothing beyond the body an opened message holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_headers_and_original_ask_nothing() {
+    let fake = crate::files::inbox_with_files(Some(1_900_000_000)).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+    let before = settled_count(&fake).await;
+    account.message_headers(id).await.expect("headers");
+    account.message_original(id).await.expect("the original");
+    account.message_expires(id).await.expect("the expiry");
+    let first = settled_count(&fake).await - before;
+    account.message_original(id).await.expect("the original again");
+    let again = settled_count(&fake).await - before - first;
+    within("a message's headers and original", &MESSAGE_TEXT_READ, first, again);
 }

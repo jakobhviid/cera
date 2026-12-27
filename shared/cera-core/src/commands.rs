@@ -42,6 +42,8 @@ pub struct Context {
     pub unread_here: usize,
     /// A conversation is shown in the reading pane, including one opened from search results.
     pub conversation: bool,
+    /// The window is in the dark style, where a message can be shown with a light or a dark background.
+    pub dark: bool,
 }
 
 impl Context {
@@ -360,6 +362,41 @@ pub const COMMANDS: &[Definition] = &[
         ..command("zoom-reset", "Actual Size", conversation)
     },
     Definition {
+        aliases: "all headers, raw headers",
+        linux: &["<Control><Shift>h"],
+        mac: Some("⇧⌘H"),
+        places: &[Menu, Key],
+        ..command("show-headers", "Show Headers", conversation)
+    },
+    Definition {
+        aliases: "source, raw, raw source",
+        linux: &["<Control><Alt>u"],
+        mac: Some("⌥⌘U"),
+        places: &[Menu, Key],
+        ..command("show-original", "Show Original", conversation)
+    },
+    Definition {
+        aliases: "export, download",
+        linux: &["<Control><Shift>s"],
+        mac: Some("⇧⌘S"),
+        places: &[Menu, Key],
+        ..command("save-as-file", "Save as File…", conversation)
+    },
+    Definition {
+        aliases: "printer, paper",
+        linux: &["<Control>p"],
+        mac: Some("⌘P"),
+        places: &[Menu, Key],
+        ..command("print", "Print…", conversation)
+    },
+    Definition {
+        aliases: "sun, moon, invert",
+        linux: &["<Control><Alt>l"],
+        mac: Some("⌥⌘L"),
+        places: &[HeaderBar, Menu, Key],
+        ..command("light-or-dark", "Light or Dark Message", |context| context.conversation && context.dark)
+    },
+    Definition {
         aliases: "find",
         linux: &["<Control><Shift>k"],
         mac: Some("⇧⌘K"),
@@ -607,7 +644,7 @@ mod tests {
                 conversation: true,
                 ..inbox(3, 3, 0)
             },
-            Context { can_undo: true, conversation: true, ..inbox(3, 0, 3) },
+            Context { can_undo: true, conversation: true, dark: true, ..inbox(3, 0, 3) },
             Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, ..inbox(3, 3, 3) },
             Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
         ];

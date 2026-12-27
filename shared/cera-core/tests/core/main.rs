@@ -11,6 +11,7 @@ mod calendar;
 mod contacts;
 mod drafts;
 mod extras;
+mod files;
 mod finding;
 mod forwarding;
 mod guard;
