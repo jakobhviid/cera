@@ -44,8 +44,7 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    GNOME, seeing the contacts (the window, the merged list, search, the read-only card, Go To's Contacts rows and a
    person's Show Contact), is built; left are the card's pictures from the web, groups as Go To rows, the window's
    state kept across runs, editing (Edit Contact, New Contact, groups, import, merge) and New Event With.
-4. **The Flatpak** (beside the tarball; its first check on the VM confirms the GPU probe for message bodies answers in
-   the sandbox, ARCHITECTURE.md, "Linux"), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
+4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
