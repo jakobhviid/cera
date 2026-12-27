@@ -28,6 +28,16 @@ The next beta is `ci/release.sh build`, the VM check, then `publish BUILD beta` 
 come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Next, in order** (each through the gate, on the VM, its docs and `docs/parity.md` in the same commit):
+0. **Two guards first:**
+   - **A request guard in the core** (PRINCIPLES.md, 13): on 2026-12-27 a first build of the Calendar's Invitations
+     row asked Proton for the same calendar ranges in a loop for about three minutes (several hundred requests, lab
+     account A; fixed by `store::missing`). Nothing in the core would have stopped it. A guard per account that notices
+     a runaway (the same request again and again, or far more than a person's use makes) stops it, says so in the log
+     and to the person, and is tested on the fake Proton.
+   - **Message bodies blank in the released beta** where WebKitGTK's DMA-BUF renderer fails (NVIDIA's driver, some
+     virtual machines and remote desktops, older Mesa). Only the lab's session turns it off (`lab/gnome-vm/in-session`,
+     wrongly called "a lab artefact"); the app does nothing. The app falls back by itself where it fails, the VM shows
+     the failure without the lab's workaround, and the next beta carries the fix.
 1. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
    attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
@@ -781,6 +791,12 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   steps). Left: a note with an answer (Proton keeps one; an SDK patch would send it); an invitation from outside
   Proton answered with a choice of calendar; Email Attendees…; the card's day strip, Update Calendar and Remove from
   Calendar; the invitation notification; the Mac.
+- **When Mail is taken up again** (maintainer, 2026-12-27; not before Calendar, Contacts and the tray): a more relaxed
+  list, as today's can feel overwhelming, with room for quick actions on hover (Move, Archive, Trash, Star and the
+  like) and larger sender pictures; and the list and the reading pane resized by a divider, the list keeping its width
+  once set so only the reading pane follows the window (remembered across runs, as column widths are Cera's to keep).
+  An independent modern UX designer reviews today's list first and recommends the layout, as the composer's review
+  was done (`docs/design/review-composer.md`), before anything is built.
 - Left for the Mail window: the accounts in the main menu (and signing
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), the tray and staying
