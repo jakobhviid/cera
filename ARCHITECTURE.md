@@ -532,9 +532,27 @@ opened, a week never fetched) pretends to work.
   account that the results list holds; Enter on a match the store lacks fetches that one message
   (`OpenAccount::found_message`). Return lists the results through the SDK's search (`OpenAccount::open_search`).
   Flatpak impact: none (no new permission; nothing new is kept).
-- **Typed times in English and Danish** ("friday 9", "fredag 9", "Lunch Friday 12:30 at Café Noir"), parsed in the
-  core for Snooze's and Schedule Send's Custom… and for the Calendar's quick entry; built with Snooze and the
-  Calendar window.
+- **The Calendar's one line is read in the core** (`cera_calendar::quick`, DESIGN.md, "Making and changing events"):
+  "Lunch with Anna Friday 12:30 at Café Noir" becomes a title, a time, a place and the people invited, in English and
+  Danish, each part with the bytes of the text it came from, so a window shows what was read before Return. It
+  takes the text, now in the person's zone, the week's first day, whether the clock is 12-hour, whether numeric dates
+  are day first, what the grid has chosen (an empty time, or a Month day) and the account's contacts
+  (`Directory`, from the SDK's store with no request); a window knows the locale, the core does not ask. What it
+  reads: days ("friday", "next friday", "i morgen", "på fredag"), dates ("3 March", "3. marts", "3/3" in the
+  locale's order, "3.3.", ISO), times ("12:30", "12.30", "5pm", "noon", "kl. 12", "at 3", "friday 9"), ranges
+  ("12-13", "from 12 to 13", "fra 12 til 13", "9-5"), lengths ("for 2 hours", "i 2 timer", "for 90 min", "for 3
+  days"), "all day", a place after "at" or "på", and people after "with" or "med". **Never a guess the person cannot
+  see:** text it cannot read stays in the title; a date that does not exist, a weekday that is not the date beside
+  it, a name that is no contact and a first name two contacts share are noted and read as nothing; a name read stays
+  in the title too ("Lunch with Anna") and is also invited. The rules where it could go either way are in the
+  module's header and each is a test: a bare weekday is the next from today (a week on where its time has passed
+  today), "next friday" is in the week after this one by the person's first day of the week, a time with no day is
+  today while ahead else tomorrow, a date with no year the next one not passed, a day with no time all day, a bare
+  hour read as written on a 24-hour clock and on a 12-hour clock 1 to 6 as the afternoon, a bare number a time only
+  after "at", "kl.", "from", "fra" or a day or date, a range whose end is not after its start the afternoon's or the
+  next day's. The parser is the one place these rules live, so GNOME and the Mac cannot read a line differently.
+  Typed times for Snooze's and Schedule Send's Custom… ("friday 9", "fredag 9") are the same reading with no title.
+  Flatpak impact: none.
 
 ### Settings
 

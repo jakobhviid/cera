@@ -4,6 +4,7 @@ pub mod alarms;
 pub mod editing;
 pub mod layout;
 pub mod links;
+pub mod quick;
 pub mod recurrence;
 pub mod rules;
 pub mod view;
