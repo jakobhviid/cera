@@ -83,7 +83,7 @@ impl Ink {
     }
 }
 
-/// The plate a picture needs on `ground`: none when it stands out (3:1 or better) or brings its own ground, else the
+/// The plate a picture needs on `ground` (the row's or card's at rest; a hover or selection is not asked): none when it stands out (3:1 or better) or brings its own ground, else the
 /// plate it stands out on better, white behind a dark picture and dark behind a light one.
 pub fn plate_for(ink: Ink, ground: Colour) -> Option<Plate> {
     if ink.coverage >= OWN_GROUND || contrast(ink.luminance, luminance(ground)) >= FLOOR {
@@ -91,12 +91,6 @@ pub fn plate_for(ink: Ink, ground: Colour) -> Option<Plate> {
     }
     let on = |plate: Plate| contrast(ink.luminance, luminance(plate.colour()));
     Some(if on(Plate::Light) >= on(Plate::Dark) { Plate::Light } else { Plate::Dark })
-}
-
-/// The plate a picture needs on any of `grounds` (a row at rest, hovered and selected are each a ground): the first
-/// that asks for one. One plate for all of them, so a row does not change as the pointer crosses it.
-pub fn plate_over(ink: Ink, grounds: &[Colour]) -> Option<Plate> {
-    grounds.iter().find_map(|ground| plate_for(ink, *ground))
 }
 
 /// `pixels` (four bytes each, not premultiplied) drawn over `plate`, solid.
@@ -192,17 +186,6 @@ mod tests {
     fn nothing_drawn_has_no_ink() {
         assert_eq!(Ink::of_rgba(&[]), None);
         assert_eq!(Ink::of_rgba(&[9, 9, 9, 0, 1, 1, 1, 0]), None);
-    }
-
-    #[test]
-    fn a_logo_that_fails_on_any_ground_gets_one_plate_for_all() {
-        // Mid grey: fine on the row at rest, lost on the selected row's lighter ground.
-        let grey = Ink::of_rgba(&mark([0x80, 0x80, 0x80], 0.4)).expect("ink");
-        let rest = [0.12, 0.12, 0.12];
-        let selected = [0.3, 0.3, 0.3];
-        assert_eq!(plate_for(grey, rest), None);
-        assert_eq!(plate_over(grey, &[rest, selected]), plate_for(grey, selected));
-        assert!(plate_over(grey, &[rest, selected]).is_some());
     }
 
     #[test]

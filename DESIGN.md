@@ -522,15 +522,16 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
    `amazon.co.uk` is one).
 8. **A picture that would vanish gets a plate** (maintainer, 2026-12-28, after GitHub's black octocat on a transparent
    ground was lost on the dark list). Any picture with a transparent ground (less than 85 per cent opaque on average)
-   is measured against the ground it sits on, a list row or a message card: the mean luminance of its opaque pixels,
-   each weighted by its opacity, against the ground's, at rest and lifted toward the text's colour as a hovered or
-   selected row is. Under 3:1 (WCAG's floor for what is not text), the picture is drawn on a plate filling the
-   avatar: white behind a dark logo, a dark grey behind a light one, whichever the logo stands out on better. A picture
-   with enough contrast, or a solid one (a photo, an icon on its own square), is drawn as it is. The plate is one
-   for a picture whatever the row's state, so a row does not change as the pointer crosses it, and is chosen again
-   when the style turns light or dark. It is drawn from the picture already kept, asking nothing of Proton, and
-   everywhere a sender's picture shows (the list and the conversation's headers; Go To and notifications show none).
-   The maths is the core's (`cera_core::picture_contrast`).
+   is measured against the ground it sits on at rest, a list row's or a message card's: the mean luminance of its
+   opaque pixels, each weighted by its opacity, against the ground's. Under 3:1 (WCAG's floor for what is not text),
+   the picture is drawn on a plate filling the avatar: white behind a dark logo, a dark grey behind a light one,
+   whichever the logo stands out on better. A picture with enough contrast at rest, or a solid one (a photo, an icon
+   on its own square), is drawn as it is, in every state: a hovered or selected row is not asked, so a mid-tone brand
+   colour such as a blue keeps no plate, its contrast a little lower while hovered. One plate decision for a picture
+   and a style, so a row does not change as the pointer crosses it; chosen again when the style turns light or dark.
+   It is drawn from the picture already kept, asking nothing of Proton, and everywhere a sender's picture shows (the
+   list and the conversation's headers; Go To and notifications show none). The maths is the core's
+   (`cera_core::picture_contrast`).
 
 Fetching: through Proton's image proxy, never from the person's computer, so no sender learns who read its mail or
 from where; when a row first shows, kept for a month, and its absence kept as well, so a domain is asked about at
