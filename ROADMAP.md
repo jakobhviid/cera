@@ -485,9 +485,10 @@ DESIGN.md the page. Left:
 - **The Mac:** Settings' AI Agents tab with the same rows; the core's server started through the bridge, its socket in
   the App Group container (0600, `getpeereid`); the Interface group's windows (`AgentTools`, as Verso's) and
   ScreenCaptureKit's picture of the app's own windows.
-- **To check on the VM:** a real MCP client over `cera --mcp` against the running app with a lab account seen,
-  reading the inbox's subjects; `cera --mcp` starting Cera with no window; the picture of the Mail window; the
-  Flatpak's socket shared between its sandboxes.
+- **To check on the VM:** `cera --mcp` starting Cera with no window; the page's rows and Copy clicked through; the
+  Flatpak's socket shared between its sandboxes. (Seen on the GNOME VM, 2026-12-28: an MCP client over `cera --mcp`
+  against the running app with both lab accounts seen read every account's inbox subjects, a message from the store,
+  left unread, the state and a picture of the Mail window; Proton was asked nothing beyond the event loop's polls.)
 
 ## GNOME: the work in packages (planned 2026-12-27, maintainer asked for related work built together)
 
