@@ -55,7 +55,7 @@
         <a class="button" href="#get">Get Cera for Linux</a>
         <a class="button quiet" href="#windows">See what it does</a>
       </p>
-      <p class="version">Free and open source. Beta 1.0.0 (build 202612282001), released 28 December 2026: <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0-build.202612282001">what is new</a>. For Linux now; the Mac app is
+      <p class="version">Free and open source. Stable 1.0.0, released 28 December 2026: <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0">what is new</a>. For Linux now; the Mac app is
         coming.</p>
     </div>
     <figure class="hero-art" aria-label="Cera's three launchers: Mail, Calendar and Contacts">
@@ -263,14 +263,14 @@
       <div class="gets">
         <article class="tablet get" id="get-linux">
           <h3><span>Linux<small>x86_64, made for GNOME, runs on KDE Plasma</small></span></h3>
-          <div class="channel beta"><p class="when"><span class="dot beta" aria-hidden="true"></span>Beta 1.0.0 (build 202612282001), 28 December 2026 · <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0-build.202612282001">notes and files</a></p><p>With <a href="https://brew.sh">Homebrew</a>, which keeps it up to date:</p><pre class="command"><code>brew trust --tap jakobhviid/tap
-brew install --cask jakobhviid/tap/cera@beta</code></pre><p>Or <a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0-build.202612282001/cera-1.0.0-202612282001-x86_64.flatpak">the Flatpak</a>, with GNOME’s runtime from Flathub; GNOME’s search shows Cera once it is turned on in Settings, Search:</p><pre class="command"><code>flatpak install --user ./cera-1.0.0-202612282001-x86_64.flatpak</code></pre><details><summary>Or the tarball</summary><p><a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0-build.202612282001/cera-1.0.0-202612282001-x86_64.tar.gz">The tarball</a> unpacks anywhere, here into <code>~/.local/opt</code>, with the app grid’s entries for Mail, Calendar and Contacts and their icons, which its notifications need:</p><pre class="command"><code>mkdir -p ~/.local/opt ~/.local/share/applications
+          <div class="channel stable"><p class="when"><span class="dot stable" aria-hidden="true"></span>Stable 1.0.0, 28 December 2026 · <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0">notes and files</a></p><p>With <a href="https://brew.sh">Homebrew</a>, which keeps it up to date:</p><pre class="command"><code>brew trust --tap jakobhviid/tap
+brew install --cask jakobhviid/tap/cera</code></pre><p>Or <a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0/cera-1.0.0-202612282001-x86_64.flatpak">the Flatpak</a>, with GNOME’s runtime from Flathub; GNOME’s search shows Cera once it is turned on in Settings, Search:</p><pre class="command"><code>flatpak install --user ./cera-1.0.0-202612282001-x86_64.flatpak</code></pre><details><summary>Or the tarball</summary><p><a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0/cera-1.0.0-202612282001-x86_64.tar.gz">The tarball</a> unpacks anywhere, here into <code>~/.local/opt</code>, with the app grid’s entries for Mail, Calendar and Contacts and their icons, which its notifications need:</p><pre class="command"><code>mkdir -p ~/.local/opt ~/.local/share/applications
 tar -xzf cera-*-x86_64.tar.gz -C ~/.local/opt
 cp -r ~/.local/opt/cera/share/icons ~/.local/share/
 for entry in ~/.local/opt/cera/share/applications/*.desktop; do
   sed &quot;s|^Exec=cera|Exec=$HOME/.local/opt/cera/bin/cera|&quot; &quot;$entry&quot; \
     &gt; ~/.local/share/applications/&quot;$(basename &quot;$entry&quot;)&quot;
-done</code></pre></details></div><div class="channel stable"><p class="when"><span class="dot soon" aria-hidden="true"></span>Stable</p><p>No stable release yet: Cera is in early betas, for trying out. The first stable release comes when they are ready for daily use.</p></div>
+done</code></pre></details></div><div class="channel beta"><p class="when"><span class="dot beta" aria-hidden="true"></span>Beta</p><p>No beta is ahead of the stable release: the beta channel follows stable until the next beta.</p><pre class="command"><code>brew install --cask jakobhviid/tap/cera@beta</code></pre></div>
         </article>
         <article class="tablet get" id="get-mac">
           <h3><span>Mac<small>made with SwiftUI</small></span></h3>
