@@ -201,6 +201,25 @@ mod tests {
         choices.times.iter().map(|(until, _)| until.title()).collect()
     }
 
+    fn timestamp(text: &str) -> u64 {
+        u64::try_from(at(text).timestamp()).expect("a positive Unix time")
+    }
+
+    fn assert_choices(now: &str, week_start: Option<Weekday>, expected: &[(Until, &str)]) {
+        let actual = choices(at(now), week_start, false).expect("choices");
+        let expected = expected.iter().map(|(until, at)| (*until, timestamp(at))).collect::<Vec<_>>();
+        assert_eq!(actual.times, expected, "at {now}");
+        assert!(!actual.custom);
+    }
+
+    fn assert_week(week_start: Option<Weekday>, cases: &[(&str, &[(Until, &str)])]) {
+        for &(day, expected) in cases {
+            for clock in ["08:00", "14:00", "22:30"] {
+                assert_choices(&format!("{day}T{clock}:00+01:00"), week_start, expected);
+            }
+        }
+    }
+
     #[test]
     fn proton_offers_its_times_as_the_day_allows_and_custom_on_a_paid_plan() {
         // A Monday: all four; Custom… only when paid.
@@ -215,6 +234,162 @@ mod tests {
         // A week that starts on Sunday has its own Next Week.
         let sunday_weeks = choices(at("2025-01-13T12:00:00Z"), Some(Weekday::Sunday), false).expect("choices");
         assert_eq!(sunday_weeks.times[3], (Until::NextWeek, 1737277200), "Sunday 19 January 09:00");
+    }
+
+    #[test]
+    fn named_times_cover_every_day_and_clock_with_a_monday_week() {
+        let cases: &[(&str, &[(Until, &str)])] = &[
+            ("2025-01-06", &[
+                (Until::Tomorrow, "2025-01-07T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-08T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-11T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-07", &[
+                (Until::Tomorrow, "2025-01-08T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-09T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-11T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-08", &[
+                (Until::Tomorrow, "2025-01-09T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-10T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-11T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-09", &[
+                (Until::Tomorrow, "2025-01-10T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-11T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-10", &[
+                (Until::Tomorrow, "2025-01-11T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-12T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-11", &[
+                (Until::Tomorrow, "2025-01-12T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-13T09:00:00+01:00"),
+            ]),
+            ("2025-01-12", &[(Until::Tomorrow, "2025-01-13T09:00:00+01:00")]),
+        ];
+        assert_week(None, cases);
+        assert_week(Some(Weekday::Monday), cases);
+    }
+
+    #[test]
+    fn named_times_follow_a_sunday_week_start() {
+        let cases: &[(&str, &[(Until, &str)])] = &[
+            ("2025-01-13", &[
+                (Until::Tomorrow, "2025-01-14T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-15T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-18T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-19T09:00:00+01:00"),
+            ]),
+            ("2025-01-14", &[
+                (Until::Tomorrow, "2025-01-15T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-16T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-18T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-19T09:00:00+01:00"),
+            ]),
+            ("2025-01-15", &[
+                (Until::Tomorrow, "2025-01-16T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2025-01-17T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-18T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-19T09:00:00+01:00"),
+            ]),
+            ("2025-01-16", &[
+                (Until::Tomorrow, "2025-01-17T09:00:00+01:00"),
+                (Until::ThisWeekend, "2025-01-18T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-19T09:00:00+01:00"),
+            ]),
+            ("2025-01-17", &[
+                (Until::Tomorrow, "2025-01-18T09:00:00+01:00"),
+                (Until::NextWeek, "2025-01-19T09:00:00+01:00"),
+            ]),
+            ("2025-01-18", &[(Until::Tomorrow, "2025-01-19T09:00:00+01:00")]),
+            ("2025-01-19", &[(Until::Tomorrow, "2025-01-20T09:00:00+01:00")]),
+        ];
+        assert_week(Some(Weekday::Sunday), cases);
+    }
+
+    #[test]
+    fn named_times_roll_over_a_new_year() {
+        assert_choices(
+            "2025-12-31T22:30:00+01:00",
+            None,
+            &[
+                (Until::Tomorrow, "2026-01-01T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2026-01-02T09:00:00+01:00"),
+                (Until::ThisWeekend, "2026-01-03T09:00:00+01:00"),
+                (Until::NextWeek, "2026-01-05T09:00:00+01:00"),
+            ],
+        );
+        assert_choices(
+            "2025-12-31T22:30:00+01:00",
+            Some(Weekday::Sunday),
+            &[
+                (Until::Tomorrow, "2026-01-01T09:00:00+01:00"),
+                (Until::LaterThisWeek, "2026-01-02T09:00:00+01:00"),
+                (Until::ThisWeekend, "2026-01-03T09:00:00+01:00"),
+                (Until::NextWeek, "2026-01-04T09:00:00+01:00"),
+            ],
+        );
+    }
+
+    #[test]
+    fn typed_times_keep_the_clock_across_copenhagen_clock_changes() {
+        let spring: Zoned = "2025-03-29T22:30:00+01:00[Europe/Copenhagen]".parse().expect("spring now");
+        let spring_at = read_time("tomorrow 9", &spring, Weekday::Monday, false, true).expect("spring time");
+        assert_eq!(spring_at.to_string(), "2025-03-30T09:00:00+02:00[Europe/Copenhagen]");
+        assert_eq!(
+            spring_at.timestamp().duration_since(spring.timestamp()),
+            jiff::SignedDuration::from_mins(570),
+            "one hour is lost"
+        );
+
+        let autumn: Zoned = "2025-10-25T22:30:00+02:00[Europe/Copenhagen]".parse().expect("autumn now");
+        let autumn_at = read_time("tomorrow 9", &autumn, Weekday::Monday, false, true).expect("autumn time");
+        assert_eq!(autumn_at.to_string(), "2025-10-26T09:00:00+01:00[Europe/Copenhagen]");
+        assert_eq!(
+            autumn_at.timestamp().duration_since(autumn.timestamp()),
+            jiff::SignedDuration::from_mins(690),
+            "one hour is gained"
+        );
+    }
+
+    #[test]
+    fn typed_times_roll_over_a_new_year() {
+        let now: Zoned = "2025-12-31T22:30:00+01:00[Europe/Copenhagen]".parse().expect("now");
+        let read = |text: &str| read_time(text, &now, Weekday::Monday, false, true);
+        assert_eq!(
+            read("tomorrow 14:00").expect("tomorrow").to_string(),
+            "2026-01-01T14:00:00+01:00[Europe/Copenhagen]"
+        );
+        assert_eq!(
+            read("friday 9").expect("Friday").to_string(),
+            "2026-01-02T09:00:00+01:00[Europe/Copenhagen]"
+        );
+    }
+
+    #[test]
+    fn typed_times_reject_past_invalid_and_other_input() {
+        let now: Zoned = "2025-01-06T12:00:00+00:00[UTC]".parse().expect("now");
+        let read = |text: &str| read_time(text, &now, Weekday::Monday, false, true);
+        assert_eq!(
+            read("tomorrow 14:00").expect("a time").to_string(),
+            "2025-01-07T14:00:00+00:00[UTC]"
+        );
+        assert!(read("today 8").is_none(), "8 o'clock today has passed");
+        assert!(read("today 12").is_none(), "now is not in the future");
+        assert!(read("yesterday 14:00").is_none(), "yesterday has passed");
+        assert!(read("2025-01-06 8").is_none(), "an explicit past date stays past");
+        for text in ["friday 25:00", "friday 10:75", "friday 13pm"] {
+            assert!(read(text).is_none(), "{text} is not a time");
+        }
+        assert!(read("").is_none());
+        assert!(read("   ").is_none());
+        assert!(read("friday 9 for 2 hours").is_none(), "a duration is not a snooze time");
     }
 
     #[test]
