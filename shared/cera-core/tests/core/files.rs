@@ -169,6 +169,9 @@ async fn the_headers_and_the_original_are_read_from_the_body() {
     let fake = inbox_with_files(None).await;
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    // The listing's prefetch of the body comes first, as when a person opens a message they have seen listed: a body read
+    // before it is fetched by the opening, with its inline pictures, which this test counts as files.
+    fake.waits_for("the body's prefetch", body_fetched).await;
     account.open(id, Showing::default()).await.expect("opened");
     let headers = account.message_headers(id).await.expect("headers");
     assert!(headers.contains("From:") && headers.contains("Subject:"), "{headers}");
@@ -196,6 +199,9 @@ async fn the_stored_headers_and_original_keep_their_order_folds_and_repeats() {
     let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    // The listing's prefetch of the body comes first, as when a person opens a message they have seen listed: a body read
+    // before it is fetched by the opening, with its inline pictures, which this test counts as files.
+    fake.waits_for("the body's prefetch", body_fetched).await;
     account.open(id, Showing::default()).await.expect("opened");
 
     assert_eq!(account.message_headers(id).await.expect("headers"), headers);
