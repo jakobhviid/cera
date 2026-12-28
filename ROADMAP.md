@@ -1098,6 +1098,19 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   - in the SDK and Proton's API: whether booking pages can be listed and edited through the API; whether Proton
     keeps working hours and a default event length per calendar; where Proton's apps show mail waiting to be sent.
 
+## Tests unsteady under load
+
+Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
+`orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
+
+- `files::the_headers_and_the_original_are_read_from_the_body`: an attachment request counted where none is expected.
+- `public_key::a_from_change_keeps_the_drafts_choice`.
+- `guard::a_list_held_offline_asks_nothing_and_asks_once_when_back`: 42 requests counted where 33 are allowed.
+- `sign_in::the_window_wait_ends_at_nine_minutes_not_one_second_before`.
+- `guard::a_bodys_inline_pictures_are_fetched_once`: 4 where 3 are expected.
+- `meet::a_meet_link_is_made_in_two_requests_and_opens_with_its_password`.
+- The core library tests' process crashing at exit after every test passed (a background thread closing a store).
+
 ## To decide with the maintainer
 
 - **Caching (docs/design/caching.md), two answers.** (1) The contacts' fill uses Proton's export

@@ -78,12 +78,13 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
   heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
   not taken: Proton's SDK and Cera's crates build incrementally, so it saved a minute.
-- Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
+- The gate lock is `~/scratch/cera-away/gate.lock` (the scripts make the folder when it is gone; `CERA_GATE_LOCK`
+  moves it). Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
   minutes killed queued gates.
 
 ## Flaky tests
 
-`~/scratch/cera-away/flakes.md` lists tests seen failing only under load (each passing alone). Collect them as gates
+ROADMAP.md, "Tests unsteady under load", lists tests seen failing only under load (each passing alone). Collect them as gates
 meet them and fix them in rounds (a Sonnet agent, the brief: find what the test races, wait for it properly with
 `settled_count` or `waits_for`, never weaken the test).
 
