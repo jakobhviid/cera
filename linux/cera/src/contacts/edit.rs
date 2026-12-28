@@ -146,7 +146,7 @@ impl Buttons {
 }
 
 impl ContactsWindow {
-    pub(super) fn is_editing(&self) -> bool {
+    pub(crate) fn is_editing(&self) -> bool {
         self.inner().editing.borrow().is_some()
     }
 
@@ -297,6 +297,8 @@ impl ContactsWindow {
     pub(super) fn leave_editing(&self) {
         let inner = self.inner();
         inner.editing.replace(None);
+        // A restart for an update waits for the editor to close.
+        crate::restart::changed();
         inner.form.elsewhere(None);
         inner.card_page.set_title("Contact");
         inner.buttons.header.set_show_title(false);

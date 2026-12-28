@@ -249,6 +249,17 @@ pub fn run() -> glib::ExitCode {
     }
     // What a login starts (Open at Login): no window, only the top bar icon and the notifications.
     app.add_main_option("background", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Start with no window, for the top bar icon and notifications", None);
+    // After an update (`restart`): the cask's postflight asks a running Cera to restart as the new version, and the old
+    // one starts the new with `--replacing` and its process id, which waits for the old to end before it registers.
+    app.add_main_option("restart-for-update", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Ask a running Cera to restart as this version, and exit", None);
+    app.add_main_option("replacing", glib::Char(0), glib::OptionFlags::HIDDEN, glib::OptionArg::Int, "Wait for the version this one replaces to end", Some("PID"));
+    app.connect_handle_local_options(|_, options| {
+        // Before the application registers, or this one would hand its start to the old one, which is quitting.
+        if let Ok(Some(pid)) = options.lookup::<i32>("replacing") {
+            crate::restart::wait_for(pid);
+        }
+        std::ops::ControlFlow::Continue(())
+    });
     let held = Rc::new(Held::default());
     HELD.with(|kept| kept.replace(Rc::downgrade(&held)));
     // A second `cera --calendar` hands over to the running Cera, which does what it asks (GApplication's own forwarding;
@@ -302,6 +313,7 @@ pub fn run() -> glib::ExitCode {
         // Quitting while contacts are being synced into Proton says so first (ARCHITECTURE.md, "What Cera may keep itself").
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| crate::system_contacts::quit_asking(app)).build();
         app.add_action_entries([quit]);
+        crate::restart::install(app);
         // A message's notification's buttons (`crate::sending`), which work with no window open.
         let undo_send = gio::SimpleAction::new("undo-send", Some(glib::VariantTy::UINT64));
         undo_send.connect_activate(|_, key| {
@@ -383,10 +395,25 @@ pub fn run() -> glib::ExitCode {
                         Kind::Viewer => {}
                     }
                 }
+                reopen_composers(&held);
             }
         }
     });
     app.run()
+}
+
+/// After a restart for an update (`restart`): the composers that were open are open again, each on its draft, once the
+/// Mail window shows its accounts. Nothing at any other start: the old version kept the drafts for this one only.
+fn reopen_composers(held: &Rc<Held>) {
+    let drafts = crate::restart::drafts_to_reopen();
+    if drafts.is_empty() {
+        return;
+    }
+    when_open(held, Opens::Mail, true, move |_| {
+        for target in &drafts {
+            crate::sending::open_draft(target);
+        }
+    });
 }
 
 /// Opens what a launch handed Cera (`cera_core::outside::launch`), each in the window it belongs to once the window shows

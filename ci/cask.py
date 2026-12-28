@@ -90,6 +90,15 @@ cask "{token}" do
           writable_paths: [".local/share/icons/hicolor"],
           writable_base:  :home,
           must_succeed:   false
+      # Why: Homebrew swaps the files while a running Cera goes on as the old version, for days where the computer
+      # is seldom restarted. The new version asks it to restart, once no message is going out and no event or contact
+      # is being edited, with its windows as they were; one not running is not started. The bus is reached from the
+      # sandbox (`network_access`), and the running app, not this step, starts the new version.
+      run "/bin/sh",
+          args:           ["-c", "{{{{HOMEBREW_PREFIX}}}}/bin/cera --restart-for-update"],
+          network_access: true,
+          print_stdout:   true,
+          must_succeed:   false
     end
 
     uninstall_postflight_steps do
@@ -124,6 +133,10 @@ cask "{token}" do
       libwebkitgtk-6.0-4 on Ubuntu and Debian); Cera says so when it starts.
 
       Cera's results in GNOME's overview search show from your next login.
+
+      After an upgrade, a running Cera restarts as the new version, with its
+      windows as they were, once no message is going out and no event or
+      contact is being edited.
 
       Cera is an independent, unofficial project, not affiliated with,
       endorsed by, or sponsored by Proton AG.

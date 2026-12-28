@@ -37,6 +37,7 @@ mod person_popover;
 mod pictures;
 mod place_menus;
 mod preferences;
+mod restart;
 mod search_field;
 mod search_provider;
 mod row_hover;
@@ -64,6 +65,11 @@ fn main() -> glib::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("Cera {}", cera_core::product::version_line());
         return glib::ExitCode::SUCCESS;
+    }
+    // `cera --restart-for-update`, from the Homebrew cask's postflight after an upgrade: asks a running Cera over D-Bus to
+    // restart as this version, and ends; nothing running, nothing started. Before GTK, so it needs no display.
+    if std::env::args().skip(1).any(|argument| argument == "--restart-for-update") {
+        return restart::ask_running(&restart::program());
     }
     application::run()
 }

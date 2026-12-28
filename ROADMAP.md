@@ -1057,7 +1057,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - **The page and the feed** are pushed to a `gh-pages` branch by the publish (GitHub Pages from that branch).
 - **GitHub keeps `ci.yml` alone** (pull requests from others, a weekly run against Proton's changes, if any).
 - **On an update,** a running Cera restarts as the new version in the same mode (window or background), after what is
-  in progress (a send, a sync); one that was not running is not started.
+  in progress (a send, an editor open); one that was not running is not started. Built for Homebrew on Linux
+  (`cera --restart-for-update`, 2026-12-28; ARCHITECTURE.md, "Restarting for an update"). Left: the Flatpak (the
+  portal's update monitor and `Spawn`, as Vox Nubis does), the Mac (Sparkle and the cask's `uninstall quit:`), and the
+  first upgrade from 1.1.0, which cannot be asked and must be restarted by hand once.
 - **Provisioning profiles** are copied into `~/Library/Developer/Xcode/UserData/Provisioning Profiles` on the Mac and
   named by UUID, never installed by opening them.
 - No Linux aarch64 builds unless a need shows.

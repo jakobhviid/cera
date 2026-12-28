@@ -202,6 +202,14 @@ Proton's refresh numbers anew. The place is written a moment after it changes an
 The first start after an update, with nothing kept, opens at the Inbox, the week and All Contacts. Another Mail window
 (New Viewer Window) and a viewer start at the Inbox and are not kept.
 
+**After an update** (GNOME, built 2026-12-28; the maintainer: "like Vox, it kills it, and starts it again after upgrade
+if it was open before"): a running Cera restarts as the new version once Homebrew has installed it, and comes back as
+it was: the windows that were open, in their places, or no window where none was shown (the icon and the notifications
+only, as a login starts it); a composer that was open is open again on its draft, as it was saved a moment before.
+Cera does not restart while a message is going out (Undo is still offered), nor while an event or a contact is being
+edited: it restarts when the message has gone or the editor is closed, and asks nothing and shows nothing meanwhile.
+Not running, Cera is not started by an update. Details in ARCHITECTURE.md, "Restarting for an update".
+
 **Not chosen:** one window with the three as tabs (Proton's web app, Outlook): separate windows let a week sit
 beside the inbox, and each can be its platform's own app.
 

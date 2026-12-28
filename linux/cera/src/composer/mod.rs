@@ -39,6 +39,7 @@ use cera_core::extras::{EXPIRY_LEAST, EXPIRY_MOST, Expiry, ExpiryReach};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
 use cera_core::save_pace::SavePace;
+use cera_core::update_restart::DraftRef;
 use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
@@ -215,6 +216,29 @@ pub struct Composer {
     loading: Cell<bool>,
     /// Closing has begun (or the draft was deleted): nothing more is saved from here.
     closing: Cell<bool>,
+    /// A restart for an update waits to hear which draft this composer left, once it is queued to be saved
+    /// ([`Composer::close_all_for_restart`]).
+    report: RefCell<Option<Report>>,
+}
+
+/// Where a composer closed for a restart says which draft it left (`cera_core::update_restart::Reopen`): said once, or
+/// as none when the composer is dropped without saying (a new message with nothing written is thrown away, not left).
+struct Report(Option<async_channel::Sender<Option<DraftRef>>>);
+
+impl Report {
+    fn done(mut self, draft: Option<DraftRef>) {
+        if let Some(tell) = self.0.take() {
+            let _ = tell.try_send(draft);
+        }
+    }
+}
+
+impl Drop for Report {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0.take() {
+            let _ = tell.try_send(None);
+        }
+    }
 }
 
 thread_local! {
@@ -424,6 +448,20 @@ impl Composer {
             composer.close();
         }
         (writing.len(), kept)
+    }
+
+    /// Closes every composer, window or inline, for a restart for an update (ARCHITECTURE.md, "Restarting for an
+    /// update"): each draft is saved as closing saves it, and the restart opens it again at the start. Gives how many
+    /// were closed and where each says which draft it left (a draft of a new message with nothing written is none:
+    /// it is thrown away).
+    pub fn close_all_for_restart() -> (usize, async_channel::Receiver<Option<DraftRef>>) {
+        let (tell, told) = async_channel::unbounded();
+        let writing: Vec<Rc<Composer>> = OPEN.with(|open| open.borrow().iter().filter_map(Weak::upgrade).collect());
+        for composer in &writing {
+            composer.report.replace(Some(Report(Some(tell.clone()))));
+            composer.close();
+        }
+        (writing.len(), told)
     }
 
     /// The conversation an inline reply answers moved in the Mail window's accounts (another account closed).
@@ -657,6 +695,7 @@ impl Composer {
             generation: Cell::new(0),
             loading: Cell::new(true),
             closing: Cell::new(false),
+            report: RefCell::default(),
         });
         this.add_actions();
         this.add_keys();
@@ -1217,7 +1256,9 @@ impl Composer {
         if self.closing.replace(true) {
             return;
         }
+        let report = self.report.take();
         let Some(held) = self.held.borrow_mut().take() else { return };
+        let user_id = self.accounts[held.account].0.user_id.clone();
         let draft = Arc::clone(&held.draft);
         // Closed before the draft showed: its fields say nothing yet, and must never be saved over it.
         if self.loading.get() {
@@ -1246,6 +1287,10 @@ impl Composer {
                 glib::g_warning!("cera", "The pictures taken out of the text stayed on the draft: {error}");
             }
             if let Ok(pending) = saving.save(&fields).await {
+                // Queued in the SDK's queue, on disk: a restart may go on, and open the draft again.
+                if let Some(report) = report {
+                    report.done(saving.id().await.ok().map(|id| DraftRef { user_id, id }));
+                }
                 tasks::runtime().spawn(async move {
                     let _ = pending.done(Duration::from_secs(60)).await;
                 });

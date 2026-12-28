@@ -73,6 +73,9 @@ adwaita_new_enough() {
 }
 
 if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ]; then
+    # This launcher's path as it was started, links kept (Homebrew's bin/cera): what a restart for an update starts,
+    # which by then is the new version's (ARCHITECTURE.md, "Restarting for an update").
+    case $0 in /*) CERA_PROGRAM=$0 && export CERA_PROGRAM ;; esac
     exec "$window" "$@"
 fi
 

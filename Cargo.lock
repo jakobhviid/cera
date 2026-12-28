@@ -634,6 +634,7 @@ dependencies = [
  "quickpick",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "webkit6",

@@ -1730,6 +1730,15 @@ impl CalendarWindow {
         if !editing && inner.render_waiting.replace(false) {
             self.render();
         }
+        if !editing {
+            // A restart for an update waits for the editor to close.
+            crate::restart::changed();
+        }
+    }
+
+    /// A popover or the form is editing an event now: what a restart for an update waits for.
+    pub fn is_editing(&self) -> bool {
+        self.inner().editing.get()
     }
 
     /// The popover or form just opened edits an event of `user_id`'s account; `close` closes it, should the account

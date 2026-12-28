@@ -74,6 +74,7 @@ pub mod signatures;
 mod stores;
 pub mod threads;
 pub mod tray;
+pub mod update_restart;
 pub mod views;
 pub mod windows;
 

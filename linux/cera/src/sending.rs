@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
@@ -64,6 +64,10 @@ struct Flight {
     /// Taken back: what the queue says after is not told.
     stopped: Arc<AtomicBool>,
     _hold: Option<gio::ApplicationHoldGuard>,
+    /// When it was queued, and whether it waits for the network: neither holds a restart for an update for long
+    /// (`in_flight`).
+    began: Instant,
+    offline: bool,
 }
 
 thread_local! {
@@ -124,7 +128,7 @@ pub fn start(outgoing: Outgoing, at: Option<u64>, queued: impl Future<Output = R
     FLIGHTS.with(|flights| {
         flights.borrow_mut().insert(
             key,
-            Flight { outgoing, id: None, at, undo_until: None, toast: None, notified: false, undo_wanted: false, stopped: Arc::clone(&stopped), _hold: hold },
+            Flight { outgoing, id: None, at, undo_until: None, toast: None, notified: false, undo_wanted: false, stopped: Arc::clone(&stopped), _hold: hold, began: Instant::now(), offline: false },
         )
     });
     show_sending(key, false);
@@ -166,6 +170,18 @@ pub fn start(outgoing: Outgoing, at: Option<u64>, queued: impl Future<Output = R
             heard_of(key, heard);
         }
     });
+}
+
+/// How long a message on its way holds a restart for an update: Proton's undo-send delay is 30 seconds at most, so a
+/// flight older than this is stuck, and a restart does not wait for it (its message is in the SDK's queue, which a
+/// restart keeps as Quit does).
+const HOLDS_RESTART: Duration = Duration::from_secs(300);
+
+/// Whether a message is on its way that a restart for an update waits for (ARCHITECTURE.md, "Restarting for an
+/// update"): sent, or going out, while its Undo shows. A message waiting for the network does not hold it: it is in the
+/// queue on disk and goes at the next start, as it does when Cera quits.
+pub fn in_flight() -> bool {
+    FLIGHTS.with(|flights| flights.borrow().values().any(|flight| !flight.offline && flight.began.elapsed() < HOLDS_RESTART))
 }
 
 /// Runs `with` on the flight `key`, if it is still on its way.
@@ -218,6 +234,10 @@ fn heard_of(key: u64, heard: Heard) {
 
 /// The toast or notification while the message is on its way, with Undo.
 fn show_sending(key: u64, offline: bool) {
+    with(key, |flight| flight.offline = offline);
+    if offline {
+        crate::restart::changed();
+    }
     let scheduled = with(key, |flight| flight.at.is_some()).unwrap_or(false);
     let title = match (offline, scheduled) {
         (true, _) => "Offline: the message is sent when Cera is back online",
@@ -277,6 +297,8 @@ fn dismiss(key: u64, (toast, notified): (Option<adw::Toast>, bool)) {
 fn land(key: u64) -> Option<Flight> {
     let mut flight = FLIGHTS.with(|flights| flights.borrow_mut().remove(&key))?;
     dismiss(key, (flight.toast.take(), std::mem::take(&mut flight.notified)));
+    // A restart for an update may have waited for it.
+    crate::restart::changed();
     Some(flight)
 }
 

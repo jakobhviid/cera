@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 157 | 0 |
+| Built | 158 | 0 |
 | Partly | 43 | 0 |
 | Designed | 18 | 189 |
-| Not built | 4 | 26 |
+| Not built | 4 | 27 |
 | N/A | 9 | 16 |
 
-Of the 231 rows, 176 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 58 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 232 rows, 177 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 59 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -55,6 +55,7 @@ Of the 231 rows, 176 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Built | Designed | not yet: the Mac (M3); on GNOME the code large and monospaced, Cancel, Back and closing stop the asking at once (`SignIn::wait_unless_cancelled`), "The sign-in request ended." with Start Again after nine minutes; seen on the VM up to Cancel (the nine minutes tested on the fake only) |
 | An account already in Cera said so when added again | Built (unchecked) | Designed | not yet: the Mac (M3); on GNOME a dialog naming the account with Show Account, which opens its page in Preferences; the core's side is tested against the fake (`SignInError::AlreadySignedIn`, the account keeps its session); not run on the VM, which would swap a lab account's session |
 | Open at Login offered once after the first sign-in, saying why | Built | Designed | on purpose: an XDG autostart entry running `cera --background` on GNOME, the Background portal's autostart in a Flatpak (GNOME 50's portal refuses a program outside a sandbox), `SMAppService` on the Mac. Built and seen on the lab VM: the offer, the switch in Preferences, General (found by Go To), the entry, a start with no window; in the Flatpak the portal's entry and its start (2026-12-28) |
+| A running Cera restarts as the new version after an update, its windows as they were | Built | Not built | not yet (M3); on purpose: Homebrew's cask runs `cera --restart-for-update`, which asks the running Cera over D-Bus; it restarts at once, or once no message is going out (Proton's undo-send delay) and no event or contact editor is open, closes its composers (drafts saved) and opens them again, and comes back with the windows that were open, or with none where none was shown. The rules are the core's (`cera_core::update_restart`), shared with the Mac, whose Sparkle update and cask `uninstall quit:` will follow them. A Flatpak runs nothing after an update, so a running Cera goes on until quit (ARCHITECTURE.md, "Restarting for an update") |
 | Account labels in merged views (the primary address until the person names the account), optional tint per account | Built | Designed | not yet: the Mac (M3); on GNOME the name and the tint (six colours) on the account's page in Preferences, Accounts, kept on this computer in `account-names.json`; the label in the sidebar's sections, at a list row's end and everywhere `model::label` is used, the tint on the sidebar's titles and the rows' labels; no two accounts share a name |
 | New items in a merged view use the selected place's account, shown before saving | Built | Designed | not yet: the Mac (M3); on GNOME a new message from the mailbox shown (From shown with two accounts), a new event in the default calendar of the account whose calendar was last chosen in the sidebar (its popover naming the calendar), a new contact in the group's or card's account (the form asking with two) |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Built | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG). On GNOME (checked on the VM, 2026-12-28) each window comes back at its size and maximized, and the windows open at quit come back at the next plain start (`windows.json`); the place inside each window comes back too (checked on the VM, 2026-12-28): Mail's mailbox and message, Calendar's view and date, Contacts' contact and group, read from `windows.json` with no request to Proton, a place gone since falling back (the first mailbox, the day, the first contact); not kept: the place on Wayland (GTK 4 cannot place a window); not yet: the Mac (M3) |

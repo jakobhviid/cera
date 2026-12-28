@@ -1994,6 +1994,92 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 - **No CI service.** Builds and checks run on the maintainer's machines, which are faster; releases are built there
   and uploaded to GitHub releases (below).
 
+## Restarting for an update
+
+An update replaces the files while the old version runs on, for days where the computer is seldom restarted, so the
+running Cera restarts as the new version on its own (maintainer, 2026-12-28: "like Vox, it kills it, and starts it
+again after upgrade if it was open before"). Ported from Vox Nubis's design of the same name (THIRD-PARTY-NOTICES.md).
+The rule is the core's, `cera_core::update_restart`, a pure state machine the apps feed: asked to restart, at once
+where nothing is in flight, else when what holds it is done; back with the windows that were open, or with none
+where none was shown. The app owns the restart, not the installer, so a message is never cut and the mode is the
+app's to keep.
+
+- **What waits for what.**
+  - *A message on its way* waits (`sending::in_flight`): from Send until the flight lands, which is Proton's
+    undo-send delay (30 seconds at most) and the outcome, "Sent" or "Not Sent". Waiting is chosen over leaving the
+    message "scheduled with Proton" because the restart would take its Undo away from a person who has just pressed
+    Send (Undo is offered by the running app only), and the wait is short. A message waiting for the network does not
+    hold it: it is in the SDK's queue on disk, which a restart keeps as Quit does, and an offline person's update
+    would otherwise wait for their network. A flight older than five minutes is stuck and does not hold it.
+  - *An event or contact editor open* waits, until the person closes it (`CalendarWindow::is_editing`, any popover or
+    form editing an event; `ContactsWindow::is_editing`). What is typed there is the person's to save or to throw
+    away: a restart that saved it would write to Proton what they did not choose, one that threw it away would lose
+    it, and neither can be reopened as it was, since an editor's state is not kept anywhere. Waiting is the least
+    surprising; the cost, an old version running until the editor is closed, is small, and nothing is shown or
+    asked meanwhile.
+  - *A composer with typing* does not wait: its draft is saved as one types and when it closes ("Drafts save as
+    one types", DESIGN.md), so the restart closes each composer, window or inline reply, as closing does, waits for
+    each to say which draft it left (queued in the SDK's queue, on disk, at most eight seconds), keeps their
+    accounts and draft IDs in `restart.json` in the data folder (`update_restart::Reopen`, believed for two
+    minutes, taken once by the new version and removed), and the new version opens each again in a composer once
+    the Mail window shows its accounts. A new message with nothing written is thrown away, as closing does.
+  - *A fill, an index batch, a sync of the computer's contacts* do not wait: they are resumable (the store is a
+    cache, `docs/design/caching.md`: what is missing or stale is fetched again at the next start, paced), and the
+    quit is the one Quit takes without its question about contacts being synced ("the rest is synced at the next
+    start"). Nothing is lost that Quit would not lose.
+  - *Viewer windows* (a message opened in a window of its own) are not opened again, as at any start: `windows.json`
+    keeps no place for them (`Kind::reopens`).
+- **Linux** (`linux/cera/src/restart.rs`): a stateful GApplication action, `app.restart-for-update`, which GLib
+  exports on the bus at `/dev/hviid/Cera` (`org.gtk.Actions`), takes the program to start. The cask's postflight
+  runs `{{HOMEBREW_PREFIX}}/bin/cera --restart-for-update`, which ends before the toolkit starts (`main`, so it needs
+  no display): no owner of `dev.hviid.Cera` on the session bus, nothing started and nothing said, exit 0; else it
+  activates the action with its own launcher's path (`CERA_PROGRAM`, which `cera-launcher.sh` exports: the prefix's
+  link, now the new version's, never `/proc/self/exe` of the old Caskroom folder, which an upgrade removes) and reads
+  the action's state for what to say in Homebrew's output ("Cera is restarting as the new version.", or "Cera
+  restarts as the new version once the message being sent has gone.", or "...once the event or contact being edited
+  is closed."). The app starts that program with `--replacing PID` (and `--background` where no window was shown),
+  in a session of its own and, under systemd, in a scope of its own (`systemd-run --user --scope`, waited for until
+  the child has left the app's control group: started by login or by the desktop the app is a systemd service, whose
+  processes all end with it), and quits; the new process waits for that PID to end before it registers on the bus
+  (`handle-local-options`), as it would otherwise only hand its start to the old one. The windows come back from
+  `windows.json` as at any plain start (the old version writes what its windows kept before it goes); `--background`
+  starts as a login does, with none. "Window shown" is any window of the app visible: with Run in Background on and
+  every window closed, Cera restarts hidden, and the person who had it open is not surprised by a window.
+  **Homebrew's sandbox:** cask steps run under Landlock, with an empty home and the environment's names prefixed
+  `HOMEBREW_`; the step asks for `network_access` so the bus's socket is reachable, and finds the bus from
+  `HOMEBREW_DBUS_SESSION_BUS_ADDRESS` or `/run/user/UID/bus`. Nothing started from the step would leave the sandbox,
+  which is why the running app starts the new version. A debug build runs under `dev.hviid.Cera.Dev`, so the flag
+  reaches only a build of the same kind.
+- **A running version without the action** (1.1.0 and older, the version an upgrade replaces the first time): it
+  cannot be asked, and Cera has no D-Bus service file the bus could start the new version from (the desktop's search
+  must not start Cera, so the provider has none), so the step says so in Homebrew's output ("Cera is running as the
+  version before this one, which cannot restart itself. Quit it and open it again to use the new version.") and does
+  nothing else. This costs one upgrade; from the version with the action, every upgrade restarts it. Not chosen:
+  quitting it and starting the new one through a transient unit of the user's systemd (`StartTransientUnit` on the
+  session bus, outside the sandbox), which would also work for the old versions, left for later as it needs a
+  session whose environment (`WAYLAND_DISPLAY`) the user manager has.
+- **The tarball:** nothing runs after unpacking it, so a running Cera goes on until it is quit; `bin/cera
+  --restart-for-update` from the new folder, by its absolute path, does what the cask's step does, for someone who
+  wants it in a script.
+- **In a Flatpak:** no step runs after a Flatpak update (it goes through `flatpak update` or the software centre),
+  and the sandbox sees neither its installation nor the host's processes, so a running Flatpak Cera goes on until it
+  is quit. Vox Nubis asks the Flatpak portal for an update monitor (`CreateUpdateMonitor`, `UpdateAvailable`) and
+  starts the new version through `Spawn` with `latest-version`; that is the way here too, when the Flatpak is
+  built, by the same core rules (ROADMAP.md). Flatpak impact of this change: none, since nothing of it runs there,
+  and nothing in it leaves a Flatpak impossible: the action is on the bus in a sandbox too, and `restart.json` is in
+  the app's own data folder.
+- **The Mac** is Sparkle's update restarting the app by the same core rules, with the cask's `uninstall quit:` for
+  Homebrew's upgrades, as Vox Nubis does (`UpdateRestart` in its `Updates.swift`); not built, the Mac app is M3.
+- **Tested:** the state machine's cases and the file of drafts (`cera_core::update_restart`), the postflight's call
+  that finds nothing running, with no bus and with a private bus and no Cera on it (`linux/cera/tests/restart.rs`),
+  the bus address under Homebrew's names, the types the action's activation carries, and on the lab VM (2026-12-28,
+  a debug build, both lab accounts) the whole restart: the flag run from a second binary at another path came back as
+  that binary with the windows as they were and a composer reopened with the words typed a moment before; a message
+  being sent was waited for (16 seconds, the undo delay) and then restarted; an open contact editor was waited for
+  and the restart came when it was cancelled; with every window closed it came back with none (`--background`); with
+  Cera not running the flag started nothing and said nothing. The log's request counts did not climb.
+
+
 ## Releases
 
 Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
