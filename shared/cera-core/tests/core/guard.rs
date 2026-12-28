@@ -3193,6 +3193,11 @@ async fn saving_all_a_messages_files_keeps_to_its_budget() {
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
     account.open(id, Showing::default()).await.expect("opened");
     let before = settled_count(&fake).await;
+    let ids = ["file-one", "file-two", "file-three", "file-inline"];
+    let mut before_files = Vec::new();
+    for id in ids {
+        before_files.push(fake.requests("GET", &format!("/mail/v4/attachments/{id}")).await.len());
+    }
     let folder = tempfile::tempdir().expect("a folder");
     let one = folder.path().join("one");
     let two = folder.path().join("two");
@@ -3205,7 +3210,11 @@ async fn saving_all_a_messages_files_keeps_to_its_budget() {
     account.save_message_files(id, &two).await.expect("saved all again");
     let again = settled_count(&fake).await - between;
     within("every file of a message saved", &FILES_SAVED_ALL, first, again);
-    assert_eq!(crate::files::file_requests(&fake).await, 3, "each card once, the picture of the body never");
+    for (id, before_count) in ids.into_iter().zip(before_files) {
+        let after = fake.requests("GET", &format!("/mail/v4/attachments/{id}")).await.len();
+        let expected = if id == "file-inline" { 0 } else { 1 };
+        assert_eq!(after - before_count, expected, "{id}: each card once, the picture of the body never");
+    }
 }
 
 /// Show Headers, Show Original and the expiry ask Proton nothing beyond the body an opened message holds.
