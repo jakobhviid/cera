@@ -1931,16 +1931,19 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   `dev.hviid.Cera-symbolic.svg` the symbolic one. What the choice is, and each look's name and default, is the core's
   (`cera_core::app_icon`: `Design`, `Wax`, `AppIcon`, one look for a style; kept as `appIconLight` and `appIconDark`,
   none until chosen, and `sealWax` in `settings.json`). Every drawing is carried in the program
-  (`cera_linux::app_icon::DRAWINGS`: the release's thirty-two looks and the Dev build's sixteen, by their icon names)
+  (`cera_linux::app_icon::RELEASE_DRAWINGS`, `DEV_DRAWINGS`: the release's thirty-six looks and the Dev build's
+  eighteen, each for Mail, Calendar and Contacts (`cera_core::app_icon::Launcher`), by their icon names)
   and the window writes this build's into the cache folder the icon theme searches (`crate::icons::install`), so the
   window, About, the sign-in page and Preferences' choice find any look by name, in a tarball, a checkout or a
   Flatpak alike; a test holds the table to the drawings `draw.py` makes. App Icon is applied as Vox Nubis's is (its
   ARCHITECTURE.md, "The app icon's choice", where the alternatives were weighed): GNOME Shell shows an app's icon from
   its launcher entry and knows the window by its app ID, and a desktop entry has one `Icon` and none per style, so the
-  choice writes the entry's `Icon` line with the look of the desktop's current style, and writes it again when the
-  style turns (`cera_linux::app_icon::apply`, off the window's thread, from libadwaita's style as it starts and when
-  the choice or the style changes, also while the window is hidden). The release's own look (Tablet by day, red) is
-  named by the app's icon name, which every install puts in the icon theme; any other by the path of a copy of its
+  choice writes the `Icon` line of the three launcher entries, Mail's (`<app id>.desktop`), Calendar's and Contacts'
+  (`<app id>.Calendar.desktop`, `.Contacts.desktop`), each with its own drawing of the look of the desktop's current
+  style, and writes them again when the style turns (`cera_linux::app_icon::apply`, off the window's thread, from libadwaita's style as it starts and when
+  the choice or the style changes, also while the window is hidden; Calendar's and Contacts' windows show their
+  launcher's drawing, `crate::icons::show_in_window` from `crate::dock::group`). The release's own look (Tablet by
+  day, red) is named by each launcher's icon name, which every install puts in the icon theme; any other by the path of a copy of its
   drawing in the data folder, since the Shell reads the entry outside Cera and Cera's cache folder is not in its theme;
   the copies of both styles' looks stay and any other goes. Over a system package's entry (the lab VM's, in
   `/usr/local/share/applications`) Cera writes one of its own in `~/.local/share/applications`, marked in its first
@@ -1950,7 +1953,8 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   next login. **The Dev build** (a debug build, `dev.hviid.Cera.Dev`) draws every look with a blue seal whichever wax is
   chosen, under icon names of its own (`dev.hviid.Cera.Dev-<look>`), and always writes its entry's `Icon` as a path,
   since its icon is in no theme. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak
-  exports, so the Flatpak exports Tablet and hides App Icon, with the Appearance page, and Go To's rows for it
+  exports, so the Flatpak exports Tablet for the three launchers (`dev.hviid.Cera.svg`, `.Calendar.svg`,
+  `.Contacts.svg`, the manifest's install lines) and hides App Icon, with the Appearance page, and Go To's rows for it
   (`settings_rows::set_sandboxed`, from `cera_linux::portal::sandboxed`).
 - **Window at Launch, Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Window at Launch
   (`launchWindow`: mail, calendar or contacts) and Allow AI Agents (`aiAgents`, off) are Cera's own, in

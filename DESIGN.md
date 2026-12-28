@@ -71,16 +71,20 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
 ## The icon
 
 A letter closed with wax: *cera* is the wax the Romans wrote their letters on and the wax that seals a letter, and a
-sealed letter is what Proton's encryption is. Eight designs, each drawn by day and by night and with its seal in red
-or in violet wax, so thirty-two looks, all offered under App Icon. The drawings are
-`linux/packaging/icons/dev.hviid.Cera.svg` and `dev.hviid.Cera-<look>.svg`, written by
+sealed letter is what Proton's encryption is. Nine designs, each drawn by day and by night and with its seal in red
+or in violet wax, so thirty-six looks, all offered under App Icon, and each drawn for the three launchers, Mail,
+Calendar and Contacts, which follow the one look chosen (maintainer, 2026-12-28). The drawings are
+`linux/packaging/icons/dev.hviid.Cera.svg` and `dev.hviid.Cera-<look>.svg` for Mail, and
+`dev.hviid.Cera.Calendar[-<look>].svg` and `dev.hviid.Cera.Contacts[-<look>].svg`, written by
 `linux/packaging/icons/draw.py`, which also lays them side by side at 192, 48 and 16 pixels on light and dark
-(`--sheet`). The maintainer chose them from prototypes (2026-12-26); a change to the drawings needs the maintainer.
-`draw.py` also draws Calendar's and Contacts' launchers in every look (`dev.hviid.Cera.Calendar-<look>.svg`,
-`.Contacts-<look>.svg`: on a tablet a page of days or a person's card lies on the board, sealed at its lower right;
-from an envelope the page or card rises out of it behind the sealed flap), and a ninth design for all three, Rounded
-Tablet (`tablet-rounded`: the tablet's board as Apple's rounded square on Apple's grid, with its depth and a raised,
-glassy seal), drawn for the maintainer's choice (2026-12-28) and not yet offered under App Icon.
+(`--sheet`, all three launchers or those named). The maintainer chose them from prototypes (2026-12-26; Calendar's,
+Contacts' and Rounded Tablet 2026-12-28); a change to the drawings needs the maintainer.
+
+- **Calendar and Contacts in every look:** on a tablet, a page of days or a person's card lies on that look's board
+  (its wood and shape, no cord and no address), sealed at its lower right; from an envelope, the same page or card
+  rises out of it behind the flap, sealed as Mail's. **The calendar page's band is red in every look**, the violet
+  ones too: only the seal, and Boxwood Tablet's cord, follow the wax, so no violet calendar page, which is close to
+  Proton's (maintainer, 2026-12-28). The page carries no day's number.
 
 - **Never Proton's shapes** (PRINCIPLES.md, 9): no gradient envelope like Proton Mail's, no calendar page, nothing
   like Proton's mark (a P), no P in the seal. Proton's violet is used only as the alternative wax, its colour and
@@ -104,14 +108,14 @@ glassy seal), drawn for the maintainer's choice (2026-12-28) and not yet offered
 | Square Envelope (`envelope-square`) | A square envelope is the icon, edge to edge | |
 | Envelope on a Tile (`envelope-tile`) | The envelope on the tile | |
 | Blue Envelope (`envelope-blue`) | The envelope turned a little, in Verso's Mist blue-grey paper | |
+| Rounded Tablet (`tablet-rounded`) | The Mac's way on Linux: the tablet's board as Apple's rounded square on Apple's grid (824 of 1024), with Apple's depth: a soft light from above and a bright rim at the top, the boards' edges at its foot, the shadow of what lies on it and of the square, the seal raised and glassy. Cera's tablet and seal, never Apple's own icons nor Proton's shapes (maintainer, 2026-12-28) | |
 
 - **A look's name** is its design's, with `-night` for its night drawing and `-violet` for its violet seal
   (`tablet-square-night-violet`). By night, for the dark style, the wood is walnut and the paper slate; on a tile, the
   tile goes charcoal and what stands on it stays, as Vox Nubis's tile does.
-- **Defaults:** on GNOME, Tablet by day in both styles, the light and the dark (maintainer, 2026-12-28: the Calendar and
-  Contacts launchers' icons have no night drawings, so the three icons stay one set in the dark style; the night looks
-  stay offered under App Icon, and a look a person chose is kept); `dev.hviid.Cera.svg`, Tablet by
-  day, is the app icon in the icon theme. On the Mac, Square Tablet, its day and night drawings the light and dark
+- **Defaults:** on GNOME, Tablet by day in both styles, the light and the dark (maintainer, 2026-12-28; the night looks
+  are offered under App Icon, and a look a person chose is kept); `dev.hviid.Cera.svg`, `dev.hviid.Cera.Calendar.svg`
+  and `dev.hviid.Cera.Contacts.svg`, Tablet by day, are the three launchers' icons in the icon theme. On the Mac, Square Tablet, its day and night drawings the light and dark
   appearances of the app icon. The seal red on both.
 - **On the Mac** every look stands in Apple's rounded square on Apple's grid (the square 824 wide on a 1024 canvas):
   the edge-to-edge looks fill it, the tile looks take it as their tile, and the others stand on it filled light
@@ -120,21 +124,23 @@ glassy seal), drawn for the maintainer's choice (2026-12-28) and not yet offered
 - **App Icon:** in Preferences, Appearance on GNOME, and Settings, General on the Mac (Mail has no Appearance tab):
   a design for the light style and one for the dark, each by day or by night, and the seal's wax, Red or Violet,
   defaulting to the platform's design, in red: on GNOME by day in both styles (maintainer, 2026-12-28), on the Mac
-  by day in the light appearance and by night in the dark. On GNOME it names the launcher's icon, so the
-  dash, the overview and the app grid show it, and the window, About and the sign-in page show it too; the Flatpak
-  hides it, with the Appearance page, and shows the defaults, since a sandbox cannot change its exported entry
+  by day in the light appearance and by night in the dark. On GNOME it names the icons of all three launchers at
+  once, Mail's, Calendar's and Contacts', each in its own drawing of the look (maintainer, 2026-12-28), so the dash,
+  the overview and the app grid show them, and the windows (each its launcher's), About and the sign-in page show
+  them too; the Flatpak hides it, with the Appearance page, and shows the defaults, since a sandbox cannot change its exported entry
   (ARCHITECTURE.md, "Linux"). On the Mac it is the icon in the Dock and the app switcher while Cera runs.
   **Built on GNOME (2026-12-28):** Preferences, Appearance, App Icon holds **App Icon in the Light Style** and **App
-  Icon in the Dark Style**, each a list of the sixteen choices (a design by day, then by night) with each look drawn
-  beside its name and the one chosen drawn large before the row, and **Seal Wax** (Red, Violet). A choice is kept at
-  once, with no Apply: the window's, About's and the sign-in page's icon turn at once, the launcher entry is written
-  at once, and the dash and the app grid show it when Cera starts again (KDE Plasma's panel at once). The icon follows
+  Icon in the Dark Style**, each a list of the eighteen choices (a design by day, then by night) with each look drawn
+  beside its name and the one chosen drawn before the row for Mail, Calendar and Contacts, and **Seal Wax** (Red,
+  Violet). A choice is kept at once, with no Apply: the windows', About's and the sign-in page's icon turn at once,
+  the three launcher entries are written at once, and the dash and the app grid show it when Cera starts again (KDE Plasma's panel at once). The icon follows
   the desktop's style: the look of the style now is the one named, and it is named again when the style turns, while
   Cera runs (also with its window hidden). Go To finds each row.
 - **The Dev build's icon:** a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look with a blue seal
   (a third wax, `#1e88d4`), whichever wax is chosen, so it is never taken for the release beside it and nothing is
-  added to the drawing; Seal Wax is dimmed there and says so. Sixteen drawings, `dev.hviid.Cera.Dev-<look>.svg`
-  (Tablet by day is `dev.hviid.Cera.Dev.svg`), written by `draw.py`. On the Mac the Dev build's icon is an Icon
+  added to the drawing; Seal Wax is dimmed there and says so. Eighteen drawings for each launcher,
+  `dev.hviid.Cera.Dev[.Calendar|.Contacts]-<look>.svg` (Tablet by day is `dev.hviid.Cera.Dev.svg` and so on), written
+  by `draw.py`. On the Mac the Dev build's icon is an Icon
   Composer document with the same blue seal (`AppIconDev.icon`), with the Mac app.
 - **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
   notifications and empty states: the envelope's outline and flap, wider than tall, the seal solid at the flap's
@@ -1863,7 +1869,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    Calendar" and "Cera Contacts" in the app grid and the overview's search, each with its own icon (the Tablet's wood
    with a page of days, or a card with a person, sealed in red wax; `icons/dev.hviid.Cera.Calendar.svg` and
    `.Contacts.svg`, drawn by `draw.py`), running `cera --calendar` and `cera --contacts`, with New Event and New Contact as their own
-   actions. Their icons are fixed: App Icon changes the main entry's alone. **Each window is its own app in the dock**
+   actions. Their icons follow App Icon with the main entry's, each in its own drawing of the look chosen ("The icon"). **Each window is its own app in the dock**
    (maintainer, 2026-12-28; `linux/cera/src/dock.rs`, ARCHITECTURE.md, "The app ID of each window"): the Calendar window
    tells the desktop it is `dev.hviid.Cera.Calendar`, the Contacts window `dev.hviid.Cera.Contacts`, and Mail (with the
    messages opened in windows of their own, the composers and Preferences) `dev.hviid.Cera`, so GNOME's dock, overview
@@ -2166,7 +2172,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
-| Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen, and the seal's wax ("The icon"); not in a Flatpak |
+| Appearance | App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees (not yet: the page has the one switch, and says the server is not built yet) |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
