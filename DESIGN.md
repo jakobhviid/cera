@@ -1487,7 +1487,10 @@ buttons. A click opens the right window at the message, event or account.
   day and time; Accept, Maybe, Decline; a click opens it in Calendar, its home); an account that must sign in again,
   once, with Sign In…. Each is withdrawn when handled elsewhere: mail read, moved or deleted; a reminder's event over,
   moved or deleted; an invitation answered or cancelled; and all of them when Cera quits, as nothing keeps them current
-  then. Not yet: a sender's picture as the icon, "Anna accepted Design review", the settings in Preferences.
+  then. Preferences' Notifications page holds New Mail per account (Inbox Only, Inbox and Chosen Folders with a
+  switch per folder and label, None), Calendar Reminders and New Invitations (for every account), and says that GNOME
+  Settings can turn Cera's notifications off and chooses what the lock screen shows; Go To finds each. Not yet: a
+  sender's picture as the icon, "Anna accepted Design review".
 - **On KDE Plasma:** outside a sandbox GLib sends them to Plasma's own server (`org.freedesktop.Notifications`),
   buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
   takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.
@@ -1560,7 +1563,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Meet Links Automatically (Proton's `AutoAddConferenceLink`, which Cera follows as Proton's other apps do: a new
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
-  Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon, Notifications for posting, Appearance for
+  Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
+  "Notifications" above says (built 2026-12-27); Appearance waits for
   App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default

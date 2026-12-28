@@ -260,14 +260,15 @@ attachments are cleared when the core opens and closes.
   Posting on GNOME built 2026-12-27 (`linux/cera/src/notifications.rs`; ARCHITECTURE.md, "Notifications and running
   in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store) and
   invitations from the calendar store, with their buttons, withdrawn by IDs of the account and Proton's IDs; an
-  account to sign in again once. Left: the settings in Preferences; a sender's picture as the icon; the Mail window's focus told to the notifier
+  account to sign in again once; Preferences' Notifications page (New Mail per account, Calendar Reminders, New
+  Invitations), found by Go To. Left: a sender's picture as the icon; the Mail window's focus told to the notifier
   (today a notification for the conversation being read is left out by the window); "Anna accepted Design review";
   a background poll of the calendar so invitations, new events' reminders and changed alarms show with the Calendar
   window closed (to decide: a request the person's own use would make only with Proton's calendar open; without it a
   reminder for an event made elsewhere while the window is closed does not come); invitations also from the
   invitation's mail; the call to `Core::poll_interval_for` as windows come and go; the Mac. Checked on the lab VM
   (2026-12-28): new mail and its buttons, the click, withdrawing when read elsewhere and at quit, no backlog
-  after a restart, an invitation and Accept, a reminder at its minute and Snooze, about four
+  after a restart, an invitation and Accept, a reminder at its minute and Snooze, the page and Go To, about four
   to six requests a minute per account throughout. To check: the lock screen (the headless session cannot be
   locked); Join on a reminder whose event has a link; a Calendar window opened by a click in GNOME Shell's
   notification list took no clicks or keys on the VM (the same action through D-Bus, with or without an activation
@@ -880,7 +881,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   dark style; Reply All as the default and Reply in a New Window (no draft left on closing it empty); Back to the List
   after Archive (then Ctrl+Z); Ask Before Opening Links Always; Forget…; Go To's "sender images" opening the row. Seen
   only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
-  (Notifications, Appearance with App Icon, AI Agents with the MCP server), an
+  (Appearance with App Icon, AI Agents with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the shortcuts window's line for Ctrl+comma, the Mac.
 - **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,

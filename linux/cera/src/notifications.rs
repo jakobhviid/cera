@@ -45,6 +45,7 @@ const AFTER_A_FAILURE: Duration = Duration::from_secs(30);
 
 /// What the main loop asks of an account's task.
 enum Ask {
+    Choices(Choices),
     /// Reminders and invitations on or off (Preferences, for every account).
     Want { reminders: bool, invitations: bool },
     Snooze { calendar_id: String, alarm_id: String },
@@ -223,6 +224,12 @@ async fn follow(
             },
             ask = asked.recv() => match ask {
                 None => return,
+                Some(Ask::Choices(new)) => {
+                    match open.watched_places(&new).await {
+                        Ok(places) => mail.set_places(places),
+                        Err(error) => tracing::warn!(%error, "the places to notify of could not be read"),
+                    }
+                }
                 Some(Ask::Want { reminders: on, invitations }) => {
                     calendar.want(on, invitations);
                     reminders = on;
@@ -402,6 +409,15 @@ pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &ce
     FOLLOWED.with(|followed| {
         for followed in followed.borrow().values() {
             let _ = followed.asks.send(Ask::Want { reminders: after.notify_reminders, invitations: after.notify_invitations });
+        }
+    });
+}
+
+/// The person changed an account's new-mail notifications (Preferences): followed at once.
+pub fn choices_changed(user_id: &str, choices: Choices) {
+    FOLLOWED.with(|followed| {
+        if let Some(followed) = followed.borrow().get(user_id) {
+            let _ = followed.asks.send(Ask::Choices(choices));
         }
     });
 }

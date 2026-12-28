@@ -61,11 +61,10 @@ impl Page {
     }
 
     /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), General (Run in
-    /// Background, Open at Login and the top bar's icon), Mail, Calendar and Privacy and Security. The others wait for
-    /// what they hold: Notifications for posting, Appearance for App Icon, AI Agents for the MCP
-    /// server.
+    /// Background, Open at Login and the top bar's icon), Mail, Calendar, Notifications and Privacy and Security. The
+    /// others wait for what they hold: Appearance for App Icon, AI Agents for the MCP server.
     pub fn shown_on_linux(self) -> bool {
-        matches!(self, Page::Accounts | Page::General | Page::Mail | Page::Calendar | Page::Privacy)
+        matches!(self, Page::Accounts | Page::General | Page::Mail | Page::Calendar | Page::Notifications | Page::Privacy)
     }
 }
 
@@ -144,6 +143,9 @@ setting_ids! {
     InvitationsAutomatically = "invitations-automatically",
     MeetLinksAutomatically = "meet-links-automatically",
     BlockedSenders = "blocked-senders",
+    NewMailNotifies = "new-mail-notifies",
+    RemindersNotify = "reminders-notify",
+    InvitationsNotify = "invitations-notify",
 }
 
 /// A setting Go To finds.
@@ -178,6 +180,8 @@ pub const INVITATIONS: &str = "Invitations";
 pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
+pub const MAIL: &str = "Mail";
+pub const CALENDAR: &str = "Calendar";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
@@ -349,6 +353,24 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",
         keywords: "blocklist, unblock, banned",
         ..row(SettingId::BlockedSenders, Page::Accounts, BLOCKED_SENDERS, "Blocked Senders", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",
+        keywords: "notify, banner, popup",
+        platforms: LINUX,
+        ..row(SettingId::NewMailNotifies, Page::Notifications, MAIL, "New Mail", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A notification at each reminder's time, with Join and Snooze, while Cera runs",
+        keywords: "alarm, remind",
+        platforms: LINUX,
+        ..row(SettingId::RemindersNotify, Page::Notifications, CALENDAR, "Calendar Reminders", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A notification when someone invites you to an event, with Accept, Maybe and Decline",
+        keywords: "invite, rsvp",
+        platforms: LINUX,
+        ..row(SettingId::InvitationsNotify, Page::Notifications, CALENDAR, "New Invitations", Owner::Cera)
     },
     SettingRow {
         meaning: "Pictures and other content from the web, loaded as a message opens",

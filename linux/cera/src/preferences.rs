@@ -1,5 +1,6 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
-//! and Verso's have it: Accounts (the accounts, Add Account…), Mail (Reading and Composing) and Privacy and Security.
+//! and Verso's have it: Accounts (the accounts, Add Account…), General, Mail (Reading and Composing), Calendar,
+//! Notifications and Privacy and Security.
 //! A page with nothing built to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`).
 //! One at a time: asked again, the open one comes to the front. Opened from the main menu, Go To and Ctrl+comma.
 //!
@@ -19,6 +20,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
+use cera_core::notify::{Choices as NotifyChoices, NewMail};
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
@@ -40,6 +42,9 @@ struct Held {
     settings: RefCell<ProtonSettings>,
     /// The calendars the person may write to, by ID and name: where Default Calendar chooses among.
     calendars: Vec<(String, String)>,
+    /// Which new mail notifies (Cera's own, kept in the account's store), and the folders and labels it may choose.
+    choices: RefCell<NotifyChoices>,
+    places: Vec<(u64, String)>,
 }
 
 impl Held {
@@ -140,16 +145,19 @@ fn show_then(mail: &MailWindow, then: impl FnOnce() + 'static) {
                     .await
                     .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
                     .unwrap_or_default();
-                read.push((crate::model::label(&account), open, settings, calendars));
+                // New mail's notifications, and the folders and labels they may follow: the store alone.
+                let choices = open.notification_choices().await.unwrap_or_default();
+                let places = open.places().await.map(|places| choosable(&places)).unwrap_or_default();
+                read.push((crate::model::label(&account), open, settings, calendars, choices, places));
             }
             read
         },
         move |read| {
             OPENING.set(false);
             let mut accounts = Vec::new();
-            for (label, account, settings, calendars) in read {
+            for (label, account, settings, calendars, choices, places) in read {
                 match settings {
-                    Ok(settings) => accounts.push(Held { label, account, settings: RefCell::new(settings), calendars }),
+                    Ok(settings) => accounts.push(Held { label, account, settings: RefCell::new(settings), calendars, choices: RefCell::new(choices), places }),
                     Err(problem) => mail.toast(&format!("The settings of {label} could not be read: {problem}")),
                 }
             }
@@ -169,6 +177,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
                 Page::General => general_page(mail),
                 Page::Mail => mail_page(mail, &accounts),
                 Page::Calendar => calendar_page(mail, &accounts),
+                Page::Notifications => notifications_page(mail, &accounts),
                 _ => privacy_page(mail, &accounts),
             };
             (page, made)
@@ -573,6 +582,144 @@ fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage
         page.add(&invitations);
     }
     page
+}
+
+/// The folders (with those inside them, by their path) and labels new mail may notify from beside the Inbox.
+fn choosable(places: &cera_core::places::Places) -> Vec<(u64, String)> {
+    fn folders(into: &mut Vec<(u64, String)>, places: &[cera_core::places::Place], path: &str) {
+        for place in places {
+            let name = if path.is_empty() { place.name.clone() } else { format!("{path} / {}", place.name) };
+            into.push((place.id, name.clone()));
+            folders(into, &place.children, &name);
+        }
+    }
+    let mut found = Vec::new();
+    folders(&mut found, &places.folders, "");
+    found.extend(places.labels.iter().map(|label| (label.id, label.name.clone())));
+    found
+}
+
+/// Notifications (DESIGN.md, "Settings and Preferences"): which new mail notifies, each account's own (Inbox Only,
+/// Inbox and Chosen Folders, None), and calendar reminders and invitations, for every account. GNOME Settings' own
+/// switch for Cera still wins, and chooses what the lock screen shows; the page says so.
+fn notifications_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+    use cera_core::settings_rows::{CALENDAR, MAIL};
+    let page = adw::PreferencesPage::builder()
+        .description("GNOME Settings, Notifications, can turn Cera’s notifications off altogether and chooses what the lock screen shows of them: by default, not their words.")
+        .build();
+    let group = adw::PreferencesGroup::builder().title(MAIL).build();
+    for (at, held) in accounts.iter().enumerate() {
+        let (row, chosen) = new_mail_rows(mail, held, accounts.len() > 1);
+        if at == 0 {
+            searchable(row.clone(), SettingId::NewMailNotifies);
+        } else {
+            row.set_title(SettingRow::of(SettingId::NewMailNotifies).title);
+        }
+        if accounts.len() > 1 {
+            row.set_subtitle(&held.label);
+        }
+        group.add(&row);
+        group.add(&chosen);
+    }
+    if !accounts.is_empty() {
+        page.add(&group);
+    }
+    let calendar = adw::PreferencesGroup::builder().title(CALENDAR).build();
+    calendar.add(&own_switch(SettingId::RemindersNotify, |kept| kept.notify_reminders, |kept, on| kept.notify_reminders = on));
+    calendar.add(&own_switch(SettingId::InvitationsNotify, |kept| kept.notify_invitations, |kept, on| kept.notify_invitations = on));
+    page.add(&calendar);
+    page
+}
+
+/// One account's New Mail row, and the folders and labels it may choose, shown while it is Inbox and Chosen Folders.
+/// A change is kept in the account's store and followed at once.
+/// A combo row's choices in full: the default cuts "Inbox and Chosen Folders" short, with room to spare. The list's
+/// rows carry the checkmark the default gives the chosen one.
+fn whole_words(list: bool) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.append(&gtk::Label::builder().xalign(0.0).hexpand(true).build());
+        if list {
+            let check = gtk::Image::from_icon_name("object-select-symbolic");
+            item.bind_property("selected", &check, "opacity").transform_to(|_, chosen: bool| Some(if chosen { 1.0 } else { 0.0 })).sync_create().build();
+            row.append(&check);
+        }
+        item.set_child(Some(&row));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = item.child().and_then(|row| row.first_child()).and_downcast::<gtk::Label>();
+        if let (Some(label), Some(text)) = (label, item.item().and_downcast::<gtk::StringObject>()) {
+            label.set_label(&text.string());
+        }
+    });
+    factory
+}
+
+fn new_mail_rows(mail: &MailWindow, held: &Held, several: bool) -> (adw::ComboRow, adw::ExpanderRow) {
+    let titles: Vec<&str> = NewMail::ALL.iter().map(|choice| choice.title()).collect();
+    let now = held.choices.borrow().clone();
+    let selected = NewMail::ALL.iter().position(|choice| *choice == now.new_mail).unwrap_or(0) as u32;
+    let row = adw::ComboRow::builder().model(&gtk::StringList::new(&titles)).selected(selected).factory(&whole_words(false)).list_factory(&whole_words(true)).build();
+    let chosen = adw::ExpanderRow::builder()
+        .title("Chosen Folders")
+        .subtitle(if several { format!("New mail in these notifies too, for {}", held.label) } else { "New mail in these notifies too".to_owned() })
+        .visible(now.new_mail == NewMail::InboxAndChosen)
+        .build();
+    let keep: Rc<dyn Fn(NotifyChoices)> = {
+        let (mail, account) = (mail.clone(), Arc::clone(&held.account));
+        Rc::new(move |choices: NotifyChoices| {
+            let (mail, account) = (mail.clone(), Arc::clone(&account));
+            tasks::run(
+                {
+                    let account = Arc::clone(&account);
+                    let choices = choices.clone();
+                    async move { account.set_notification_choices(&choices).await.map(|()| choices) }
+                },
+                move |kept| match kept {
+                    Ok(choices) => {
+                        if let Some(user_id) = mail.opened().into_iter().find(|(_, open)| Arc::ptr_eq(open, &account)).map(|(kept, _)| kept.user_id) {
+                            crate::notifications::choices_changed(&user_id, choices);
+                        }
+                    }
+                    Err(error) => toast(&mail, &format!("The notification settings were not kept: {error}")),
+                },
+            );
+        })
+    };
+    if held.places.is_empty() {
+        chosen.add_row(&adw::ActionRow::builder().title("No folders or labels yet").sensitive(false).build());
+    }
+    let shared = Rc::new(RefCell::new(now));
+    for (id, name) in &held.places {
+        let id = *id;
+        let switch = adw::SwitchRow::builder().title(name).active(shared.borrow().chosen.contains(&id)).build();
+        let (shared, keep) = (Rc::clone(&shared), Rc::clone(&keep));
+        switch.connect_active_notify(move |switch| {
+            let mut choices = shared.borrow_mut();
+            if switch.is_active() {
+                choices.chosen.insert(id);
+            } else {
+                choices.chosen.remove(&id);
+            }
+            keep(choices.clone());
+        });
+        chosen.add_row(&switch);
+    }
+    let showing = chosen.clone();
+    row.connect_selected_notify(move |row| {
+        let Some(choice) = NewMail::ALL.get(row.selected() as usize).copied() else { return };
+        showing.set_visible(choice == NewMail::InboxAndChosen);
+        if choice == NewMail::InboxAndChosen {
+            showing.set_expanded(true);
+        }
+        let mut choices = shared.borrow_mut();
+        choices.new_mail = choice;
+        keep(choices.clone());
+    });
+    (row, chosen)
 }
 
 /// An hour of the day as a row says it: "08:00" or "8:00 AM", and for the end of the day, "Midnight" for 24.
