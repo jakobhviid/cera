@@ -599,6 +599,10 @@ mod tests {
         Filter { id: id.into(), name: name.into(), enabled, priority: 0, version: VERSION, sieve: String::new(), simple: None }
     }
 
+    fn target(path: &str) -> Target {
+        Target { path: path.into(), name: path.into(), level: 0 }
+    }
+
     #[test]
     fn places_are_offered_by_path_and_split_as_the_web_app_splits_them() {
         use crate::places::Kind;
@@ -667,5 +671,65 @@ mod tests {
     fn a_sieve_issue_says_its_line() {
         let read = issue(&json!({ "from": { "line": 2, "ch": 0 }, "to": { "line": 2, "ch": 4 }, "message": "unexpected token", "severity": "error" }));
         assert_eq!(read.to_string(), "Line 3: unexpected token");
+    }
+
+    #[test]
+    fn description_puts_folder_before_labels_and_ignores_unknown_places() {
+        let folders = [target("Work")];
+        let labels = [target("Bills"), target("Receipts")];
+        let simple = Simple {
+            operator: Operator::All,
+            conditions: vec![Condition { field: Field::Subject, comparator: Comparator::Contains, values: vec!["news".into()] }],
+            actions: Actions {
+                file_into: vec!["Bills".into(), "Missing".into(), "Work".into(), "Receipts".into()],
+                ..Actions::default()
+            },
+        };
+        assert_eq!(
+            describe(&simple, &folders, &labels),
+            "If the subject contains “news”, then move emails to Work and label emails as Bills and Receipts"
+        );
+    }
+
+    #[test]
+    fn joined_places_split_back_to_the_same_folder_and_labels() {
+        let folders = [target("Work")];
+        let labels = [target("Bills"), target("Receipts")];
+        let cases = [
+            (Some("Work"), vec!["Bills".to_owned(), "Receipts".to_owned()]),
+            (None, vec!["Bills".to_owned()]),
+            (Some("Work"), Vec::new()),
+        ];
+        for (folder, chosen) in cases {
+            let joined = join_places(folder, &chosen);
+            let (split_folder, split_labels) = split_places(&joined, &folders, &labels);
+            assert_eq!(split_folder.as_deref(), folder);
+            assert_eq!(split_labels, chosen);
+            assert_eq!(join_places(split_folder.as_deref(), &split_labels), joined);
+        }
+    }
+
+    #[test]
+    fn name_validation_handles_empty_case_and_editing_exceptions() {
+        let filters = [filter("a", "News", true), filter("b", "Receipts", true)];
+        assert_eq!(name_problem(&filters, "", None), Some(FilterRefusal::NoName));
+        assert_eq!(name_problem(&filters, "   ", None), Some(FilterRefusal::NoName));
+        assert_eq!(name_problem(&filters, "nEwS", None), Some(FilterRefusal::NameTaken));
+        assert_eq!(name_problem(&filters, "NEWS", Some("a")), None);
+        assert_eq!(name_problem(&filters, "NEWS", Some("b")), Some(FilterRefusal::NameTaken));
+    }
+
+    #[test]
+    fn builder_validation_rejects_blank_condition_values() {
+        let condition = Condition { field: Field::Subject, comparator: Comparator::Contains, values: vec![" ".into(), "\t".into()] };
+        let simple = Simple {
+            operator: Operator::All,
+            conditions: vec![condition],
+            actions: Actions { file_into: vec!["archive".into()], ..Actions::default() },
+        };
+        assert_eq!(simple_problem(&simple), Some(FilterRefusal::ConditionIncomplete));
+        let mut valid = simple;
+        valid.conditions[0].values.push("news".into());
+        assert_eq!(simple_problem(&valid), None);
     }
 }

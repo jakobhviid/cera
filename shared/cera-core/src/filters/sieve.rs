@@ -714,6 +714,32 @@ fn from_fixture(simple: &Value) -> Simple {
 mod tests {
     use super::*;
 
+    fn special_values() -> Vec<String> {
+        vec![
+            r#"double "quote" and \ backslash"#.into(),
+            "* and ?".into(),
+            "${recipient}".into(),
+            "Æ Ø Å".into(),
+            "😀🚀".into(),
+            "  leading and trailing  ".into(),
+            "x".repeat(5000),
+        ]
+    }
+
+    fn one_condition(field: Field, comparator: Comparator, values: Vec<String>) -> Simple {
+        Simple {
+            operator: Operator::All,
+            conditions: vec![Condition { field, comparator, values }],
+            actions: Actions { file_into: vec!["archive".into()], ..Actions::default() },
+        }
+    }
+
+    fn assert_round_trip(simple: &Simple, version: u8) {
+        let tree = Value::from(to_tree(simple, version));
+        assert_eq!(from_tree(&tree).as_ref(), Some(simple), "from_tree version {version}");
+        assert_eq!(simple_of(&tree, version).as_ref(), Some(simple), "simple_of version {version}");
+    }
+
     /// Proton's own fixtures for the web app's writer and reader (WebClients `packages/sieve/fixtures`), as JSON.
     fn fixtures() -> Value {
         serde_json::from_str(include_str!("sieve_fixtures.json")).expect("the fixtures")
@@ -790,5 +816,48 @@ mod tests {
         assert_eq!(sent["Conditions"][0]["Type"], json!({ "value": "sender", "label": "The sender" }));
         assert_eq!(sent["Conditions"][0]["Comparator"], json!({ "value": "is", "label": "is exactly" }));
         assert_eq!(sent["Actions"], json!({ "FileInto": ["archive"], "Mark": { "Read": false, "Starred": false }, "Vacation": null }));
+    }
+
+    #[test]
+    fn special_values_round_trip_in_both_versions() {
+        for version in [V1, V2] {
+            let simple = Simple {
+                operator: Operator::Any,
+                conditions: vec![
+                    Condition { field: Field::Subject, comparator: Comparator::Contains, values: special_values() },
+                    Condition {
+                        field: Field::Sender,
+                        comparator: Comparator::Matches,
+                        values: vec!["*".into(), "?".into(), "\\".into(), "${name}".into()],
+                    },
+                ],
+                actions: Actions {
+                    file_into: vec!["archive".into(), "Æ label".into()],
+                    mark_read: true,
+                    star: true,
+                    auto_reply: None,
+                },
+            };
+            assert_round_trip(&simple, version);
+        }
+    }
+
+    #[test]
+    fn every_comparator_round_trips_in_version_two() {
+        for comparator in Comparator::ALL {
+            let simple = one_condition(Field::Subject, comparator, special_values());
+            assert_round_trip(&simple, V2);
+        }
+    }
+
+    #[test]
+    fn every_condition_field_round_trips_in_both_versions() {
+        for version in [V1, V2] {
+            for field in Field::ALL {
+                let values = if field == Field::Attachments { Vec::new() } else { vec!["value".into()] };
+                assert_round_trip(&one_condition(field, Comparator::Contains, values), version);
+            }
+            assert_round_trip(&one_condition(Field::Attachments, Comparator::DoesNotContain, Vec::new()), version);
+        }
     }
 }
