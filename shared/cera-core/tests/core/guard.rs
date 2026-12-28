@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use cera_core::actions::Act;
 use cera_core::bodies::Showing;
+use cera_core::composer::Document;
+use cera_core::drafts::DraftFields;
 use cera_core::calendar::{CalendarInfo, CalendarKind, INVITATIONS_AHEAD_DAYS};
 use cera_core::finding::{self, Query};
 use cera_core::guard::{LIMITS, Why};
@@ -3276,4 +3278,63 @@ async fn deciding_notifications_asks_nothing() {
     assert_eq!(account.message_row(1).await.expect("a row"), None, "no such message kept");
     let all = settled_count(&fake).await - before;
     assert_eq!(all, 0, "deciding notifications asked Proton {all} times");
+}
+
+/// A paragraph typed, over a minute of keystrokes with a few pauses: Proton's apps and Cera save the draft as one types,
+/// and the pace (`cera_core::save_pace`) keeps that to a save after a pause, at the latest every fifteen seconds of
+/// typing on, and no two within five seconds. A keystroke never makes a request.
+const PARAGRAPH_TYPED: Budget = Budget { first: 6, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
+    use cera_core::save_pace::SavePace;
+
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+
+    // Four hundred and eighty keys, one every 125 ms, fifteen seconds to a run. After every run the typist stops
+    // for three seconds. The loop plays the window's timer on a counted clock: a change arms it, a key before it fires moves
+    // it, and when it fires the draft is saved with what is written so far.
+    let sentence = "Dear Anna, thank you for the notes from Thursday; I have read them twice and have three questions. ";
+    let save = |text: String| {
+        let open = &open;
+        async move {
+            let fields = DraftFields { to: vec!["someone@example.com".into()], subject: "Notes".into(), body: Document::from_text(&text), ..Default::default() };
+            open.save(&fields).await.expect("queued").done(WAIT).await.expect("saved");
+        }
+    };
+    let mut text = String::new();
+    let mut pace = SavePace::default();
+    let mut now = Duration::ZERO;
+    let mut due = None::<Duration>;
+    let mut saved_at = Vec::new();
+    let mut keys = 0;
+    for key in 0..480 {
+        let next = now + Duration::from_millis(if key % 120 == 119 { 3000 } else { 125 });
+        // The timer fires before the next key if it was due.
+        if let Some(at) = due.filter(|at| *at <= next) {
+            pace.saved(at);
+            saved_at.push(at);
+            save(text.clone()).await;
+        }
+        now = next;
+        text.push(sentence.as_bytes()[key % sentence.len()] as char);
+        keys += 1;
+        due = Some(now + pace.changed(now));
+    }
+    // Typing stops: the last pause saves the rest.
+    saved_at.push(due.take().expect("a save is due"));
+    save(text.clone()).await;
+    let saves = saved_at.len();
+
+    assert_eq!(keys, 480);
+    for pair in saved_at.windows(2) {
+        assert!(pair[1] - pair[0] >= cera_core::save_pace::GAP, "two saves {:?} apart", pair[1] - pair[0]);
+    }
+    let (made, changed) = crate::drafts::saves(&fake, &draft).await;
+    within("A paragraph typed", &PARAGRAPH_TYPED, made + changed, 0);
+    assert_eq!(made + changed, saves, "each save the pace allowed was one request, none more");
+    assert!(saves >= 4, "typing on for over a minute is kept in Proton on the way: {saves} saves");
 }

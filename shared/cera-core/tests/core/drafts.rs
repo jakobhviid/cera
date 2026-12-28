@@ -19,7 +19,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Someone outside Proton.
 const OUTSIDE: &str = "someone@example.com";
 
-fn written(subject: &str) -> DraftFields {
+pub(crate) fn written(subject: &str) -> DraftFields {
     DraftFields {
         to: vec![OUTSIDE.to_owned()],
         subject: subject.to_owned(),
@@ -29,7 +29,7 @@ fn written(subject: &str) -> DraftFields {
 }
 
 /// Proton saves a draft, the first time and each time after, answering it in Drafts with `subject`.
-async fn proton_saves(fake: &FakeProton, subject: &str) -> ApiMessage {
+pub(crate) async fn proton_saves(fake: &FakeProton, subject: &str) -> ApiMessage {
     let mut draft = message_body_test_message_simple();
     draft.metadata.subject = subject.to_owned();
     draft.metadata.label_ids = vec![LabelId::drafts(), LabelId::all_drafts()];
@@ -44,7 +44,7 @@ async fn proton_saves(fake: &FakeProton, subject: &str) -> ApiMessage {
 }
 
 /// The saves Proton got: the draft made, then each change.
-async fn saves(fake: &FakeProton, draft: &ApiMessage) -> (usize, usize) {
+pub(crate) async fn saves(fake: &FakeProton, draft: &ApiMessage) -> (usize, usize) {
     let made = fake.requests("POST", "/mail/v4/messages").await.len();
     let changed = fake.requests("PUT", &format!("/mail/v4/messages/{}", draft.metadata.id)).await.len();
     (made, changed)

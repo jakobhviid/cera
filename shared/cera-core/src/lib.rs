@@ -49,6 +49,7 @@ pub mod product;
 pub mod recipients;
 pub mod sender_actions;
 pub mod senders;
+pub mod save_pace;
 pub mod sending;
 pub mod preferences;
 pub mod settings;

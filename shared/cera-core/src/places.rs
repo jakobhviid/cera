@@ -203,14 +203,16 @@ pub struct Each {
     pub count: u64,
 }
 
-/// The system places merged across accounts, in the sidebar's order; a kind no account has is left out, and an
+/// The system places merged across accounts, in the sidebar's order (Outbox after Drafts, as the review decided); a
+/// kind no account has is left out (Proton's sidebar lists Snoozed, Scheduled and Outbox only while they hold mail), and an
 /// account with two places of a kind (Sent and All Sent) gives the one Proton lists first.
 pub fn merged(accounts: &[&Places]) -> Vec<Merged> {
-    const ORDER: [Kind; 10] = [
+    const ORDER: [Kind; 11] = [
         Kind::Inbox,
         Kind::Snoozed,
         Kind::Scheduled,
         Kind::Drafts,
+        Kind::Outbox,
         Kind::Sent,
         Kind::Starred,
         Kind::Archive,
@@ -516,11 +518,12 @@ mod tests {
         ]);
         let merged = merged(&[&work, &personal]);
         let kinds: Vec<Kind> = merged.iter().map(|place| place.kind).collect();
-        assert_eq!(kinds, [Kind::Inbox, Kind::Snoozed, Kind::Sent, Kind::AllMail], "Outbox is not merged");
+        assert_eq!(kinds, [Kind::Inbox, Kind::Snoozed, Kind::Outbox, Kind::Sent, Kind::AllMail], "Outbox follows Drafts, and shows with the accounts that have it");
         assert_eq!(merged[0].count, 5);
         assert_eq!(merged[0].each, [Each { account: 0, id: 2, count: 3 }, Each { account: 1, id: 10, count: 2 }]);
         assert_eq!(merged[1].each, [Each { account: 1, id: 13, count: 1 }], "only the account that has it");
-        assert_eq!(merged[2].each[1].id, 11, "the first Sent Proton lists");
-        assert_eq!(merged[3].name, "Almost All Mail");
+        assert_eq!(merged[2].each, [Each { account: 0, id: 4, count: 0 }], "Outbox, only in the account that has it");
+        assert_eq!(merged[3].each[1].id, 11, "the first Sent Proton lists");
+        assert_eq!(merged[4].name, "Almost All Mail");
     }
 }
