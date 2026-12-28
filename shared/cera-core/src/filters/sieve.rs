@@ -804,6 +804,92 @@ mod tests {
         assert_eq!(unescape_characters(&escape_characters("plain")), "plain");
     }
 
+    fn subject(comparator: Comparator, values: &[&str]) -> Simple {
+        Simple {
+            operator: Operator::All,
+            conditions: vec![Condition { field: Field::Subject, comparator, values: values.iter().map(|value| (*value).to_owned()).collect() }],
+            actions: Actions { file_into: vec!["archive".into()], ..Actions::default() },
+        }
+    }
+
+    /// Where the web app's own round trip falls short, Cera's does the same, on purpose: a filter that does not come
+    /// back is read as a Sieve one, never changed.
+    ///
+    /// Version 1 has no comparator comment, so `starts`, `ends` and their negations read back as `matches` and
+    /// `does not match`, keeping the wildcard: `fromSieveTree` takes the comparator from the match alone
+    /// (`fromSieveTree.helpers.ts:162-170`), and Proton's own fixture reads a V1 `starts with*` as `matches`
+    /// (`fixtures/v1StartsEndsTest.ts:13-21,67-76`, tested in `fromTree.test.ts:29-33`). The tree it writes for that
+    /// is the same, so the filter stays simple (`computeFromTree`, `mail-settings/filters/utils.ts:12-23`).
+    #[test]
+    fn version_one_reads_starts_and_ends_as_matches() {
+        for (written, read, value) in [
+            (Comparator::Starts, Comparator::Matches, "news*"),
+            (Comparator::Ends, Comparator::Matches, "*news"),
+            (Comparator::DoesNotStart, Comparator::DoesNotMatch, "news*"),
+            (Comparator::DoesNotEnd, Comparator::DoesNotMatch, "*news"),
+        ] {
+            let tree = Value::from(to_tree(&subject(written, &["news"]), V1));
+            let simple = simple_of(&tree, V1).unwrap_or_else(|| panic!("{written:?} stays simple"));
+            assert_eq!(simple.conditions[0].comparator, read, "{written:?} reads as {read:?}");
+            assert_eq!(simple.conditions[0].values, vec![value.to_owned()], "{written:?} keeps its wildcard");
+            assert_eq!(Value::from(to_tree(&simple, V1)), tree, "{written:?} writes the same tree again");
+        }
+        // Version 2 has the comment, so the same filters come back as they were.
+        for comparator in [Comparator::Starts, Comparator::Ends, Comparator::DoesNotStart, Comparator::DoesNotEnd] {
+            let filter = subject(comparator, &["news"]);
+            assert_eq!(simple_of(&Value::from(to_tree(&filter, V2)), V2), Some(filter), "{comparator:?} in V2");
+        }
+    }
+
+    /// Version 1 writes an auto-reply as `Vacation\Vacation` (`toSieveTree.helpers.ts:21-27`), and the reader takes
+    /// only `Vacation` (`fromSieveTree.helpers.ts:368`), so the web app drops it on reading; the tree it would write
+    /// again then lacks the reply, and the filter is a Sieve one (`utils.ts:12-23`). Cera does the same.
+    #[test]
+    fn a_version_one_auto_reply_is_not_read_back() {
+        let mut filter = subject(Comparator::Contains, &["news"]);
+        filter.actions.auto_reply = Some("<p>Away</p>".into());
+        let tree = Value::from(to_tree(&filter, V1));
+        assert!(tree.to_string().contains("Vacation\\\\Vacation"), "the writer's name: {tree}");
+        assert_eq!(from_tree(&tree).expect("reads").actions.auto_reply, None, "the reader does not know it");
+        assert_eq!(simple_of(&tree, V1), None, "so the filter is Sieve");
+        // Version 2 writes `Vacation`, and the reply comes back.
+        assert_eq!(simple_of(&Value::from(to_tree(&filter, V2)), V2), Some(filter));
+    }
+
+    /// A `starts` value ending in a backslash loses it on reading: the writer doubles the backslash and adds `*`
+    /// (`helpers.ts:17`, `toSieveTree.helpers.ts:93-96`), and `unescapeCharacters` (`helpers.ts:22`) takes `a\\*`
+    /// as an escaped star, so `fromSieveTree` cuts one character too many (`fromSieveTree.helpers.ts:148-154`). The
+    /// tree written for what is read differs, so the web app calls the filter Sieve; Cera does the same.
+    #[test]
+    fn a_starts_value_ending_in_a_backslash_is_read_as_the_web_app_reads_it() {
+        let filter = subject(Comparator::Starts, &["a\\"]);
+        let tree = Value::from(to_tree(&filter, V2));
+        assert_eq!(tree[5]["If"]["Tests"][0]["Keys"], json!(["a\\\\*"]));
+        let read = from_tree(&tree).expect("reads");
+        assert_eq!(read.conditions[0].values, vec!["a".to_owned()], "the backslash is gone");
+        assert_eq!(simple_of(&tree, V2), None, "so the filter is Sieve");
+        // A backslash inside the value is kept.
+        let inside = subject(Comparator::Starts, &["a\\b"]);
+        assert_eq!(simple_of(&Value::from(to_tree(&inside, V2)), V2), Some(inside));
+    }
+
+    /// Empty condition values are dropped on reading, for every comparator but `starts` and `ends` (whose wildcard
+    /// makes them `*`): `values.map(unescapeVariables).filter(isTruthy)` (`fromSieveTree.helpers.ts:141`, `isTruthy`
+    /// is `!!t`, `packages/utils/src/isTruthy.ts:1-3`) runs before the comparator is looked at. A list mixing an empty
+    /// and a non-empty value then writes a different tree, and the web app calls the filter Sieve; Cera does the same.
+    #[test]
+    fn empty_values_are_dropped_as_the_web_app_drops_them() {
+        let mixed = subject(Comparator::Contains, &["", "news"]);
+        let tree = Value::from(to_tree(&mixed, V2));
+        assert_eq!(from_tree(&tree).expect("reads").conditions[0].values, vec!["news".to_owned()]);
+        assert_eq!(simple_of(&tree, V2), None, "so the filter is Sieve");
+        // `starts` and `ends` write `*` for an empty value, which is not empty, so the list comes back whole.
+        for comparator in [Comparator::Starts, Comparator::Ends] {
+            let filter = subject(comparator, &["", "news"]);
+            assert_eq!(simple_of(&Value::from(to_tree(&filter, V2)), V2), Some(filter), "{comparator:?}");
+        }
+    }
+
     #[test]
     fn a_simple_filter_goes_as_the_web_app_sends_it() {
         let simple = Simple {

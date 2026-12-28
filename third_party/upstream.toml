@@ -709,6 +709,7 @@ paths = [
     "packages/sieve/src/toSieve/toSieveTree.helpers.ts",
     "packages/sieve/src/fromSieve/fromSieveTree.ts",
     "packages/sieve/src/fromSieve/fromSieveTree.helpers.ts",
+    "packages/utils/src/isTruthy.ts",
     "packages/sieve/src/toSieve/toTree.test.ts",
     "packages/sieve/src/fromSieve/fromTree.test.ts",
     "packages/sieve/fixtures",
