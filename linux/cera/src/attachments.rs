@@ -395,7 +395,9 @@ fn nothing(name: &str, _mime: &str) -> adw::StatusPage {
 
 /// The file a drag out gives, found only when the receiving app asks for it (a waiting content provider): `text/uri-list`
 /// names the file, which is fetched, decrypted into memory and staged then. A drag within Cera, or one cancelled before
-/// any app asked, writes nothing.
+/// any app asked, writes nothing. In a Flatpak an app outside the sandbox cannot read a path in it, so the drag offers
+/// the FileTransfer portal's key first (`cera_linux::portal::transfer`), as GTK does for a file list: the receiving
+/// app asks the portal for the file with it, which the document portal then shows it alone, read-only.
 pub type Make = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<PathBuf, String>> + Send>>>;
 
 mod imp {
@@ -419,7 +421,11 @@ mod imp {
 
     impl ContentProviderImpl for Staged {
         fn formats(&self) -> gdk::ContentFormats {
-            gdk::ContentFormats::new(&["text/uri-list"])
+            if cera_linux::portal::sandboxed() {
+                gdk::ContentFormats::new(&[cera_linux::portal::FILE_TRANSFER, "text/uri-list"])
+            } else {
+                gdk::ContentFormats::new(&["text/uri-list"])
+            }
         }
 
         fn write_mime_type_future(
@@ -428,7 +434,8 @@ mod imp {
             stream: &gio::OutputStream,
             io_priority: glib::Priority,
         ) -> Pin<Box<dyn Future<Output = Result<(), glib::Error>> + 'static>> {
-            let wanted = mime_type == "text/uri-list";
+            let portal = mime_type == cera_linux::portal::FILE_TRANSFER;
+            let wanted = portal || mime_type == "text/uri-list";
             let (make, staged, stream) = (self.make.borrow().clone(), self.staged.borrow().clone(), stream.clone());
             let this = self.obj().clone();
             Box::pin(async move {
@@ -448,8 +455,20 @@ mod imp {
                         path
                     }
                 };
-                let line = format!("{}\r\n", gio::File::for_path(path).uri());
-                stream.write_all_future(line.into_bytes(), io_priority).await.map_err(|(_, error)| error)?;
+                let bytes = if portal {
+                    // The key, ended by a NUL as GTK writes it.
+                    let key = tasks::runtime()
+                        .spawn(async move { cera_linux::portal::transfer(&path).await })
+                        .await
+                        .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?
+                        .map_err(|why| glib::Error::new(gio::IOErrorEnum::Failed, &why))?;
+                    let mut bytes = key.into_bytes();
+                    bytes.push(0);
+                    bytes
+                } else {
+                    format!("{}\r\n", gio::File::for_path(path).uri()).into_bytes()
+                };
+                stream.write_all_future(bytes, io_priority).await.map_err(|(_, error)| error)?;
                 Ok(())
             })
         }

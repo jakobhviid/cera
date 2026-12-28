@@ -183,8 +183,9 @@ fn view_of(summary: &Summary) -> View {
     }
 }
 
-/// Shows `view` in the icon.
+/// Shows `view` in the icon, and its status line in GNOME's Background Apps in a Flatpak (`background::status`).
 fn show(view: View) {
+    crate::background::status(&view.status_line);
     VIEWS.with(|kept| {
         if let Some(views) = kept.borrow().as_ref() {
             views.send_if_modified(|current| {
@@ -194,6 +195,11 @@ fn show(view: View) {
             });
         }
     });
+}
+
+/// The status line the icon shows now (its tooltip, and the Background Apps' line in a Flatpak).
+pub fn status_line() -> String {
+    VIEWS.with(|kept| kept.borrow().as_ref().map(|views| views.borrow().status_line.clone()).unwrap_or_default())
 }
 
 /// Makes the view again from what was last read, after a setting changed.
@@ -206,6 +212,10 @@ pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &ce
         && let Some(app) = gio::Application::default()
     {
         keep_running(&app, after.run_in_background);
+        // Turned on in a Flatpak: the portal's leave first, or it goes off again with a word.
+        if after.run_in_background {
+            crate::background::ask();
+        }
     }
 }
 
@@ -234,7 +244,8 @@ pub fn keep_running(app: &impl IsA<gio::Application>, on: bool) {
 
 /// A main window closed: if none is left and Cera stays running, say so once where no tray shows it (DESIGN.md: "the
 /// first close says once 'Cera is still running' with Quit"). With a tray showing the icon the person can see it
-/// runs, and the notice is not spent.
+/// runs, and the notice is not spent. In a Flatpak the Background portal's leave is asked again first
+/// (`background::ask`), and the notice names Background Apps, where GNOME lists Cera while it runs with no window.
 pub fn window_closed(app: &adw::Application) {
     let app = app.clone();
     // After the close: the window is still among the application's until then.
@@ -242,12 +253,17 @@ pub fn window_closed(app: &adw::Application) {
         if app.windows().iter().any(|window| window.is_visible()) {
             return;
         }
+        crate::background::ask();
         let settings = crate::settings::get();
         if !settings.run_in_background || settings.told_running || is_shown() {
             return;
         }
         let notice = gio::Notification::new("Cera is still running");
-        notice.set_body(Some("Cera keeps checking your mail and calendar with its windows closed. Open it again from the app grid, or quit it here."));
+        notice.set_body(Some(if crate::background::needed() {
+            "Cera keeps checking your mail and calendar with its windows closed. GNOME lists it under Background Apps in the quick settings; open it again from the app grid, or quit it here."
+        } else {
+            "Cera keeps checking your mail and calendar with its windows closed. Open it again from the app grid, or quit it here."
+        }));
         notice.add_button("Quit Cera", "app.quit");
         notice.set_default_action("app.mail");
         notice.set_icon(&gio::ThemedIcon::new(cera_linux::ICON));

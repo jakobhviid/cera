@@ -2,16 +2,15 @@
 //! put among the programs a login starts, to run with no window (`cera --background`).
 //!
 //! **Outside a sandbox** that is an XDG autostart entry, `$XDG_CONFIG_HOME/autostart/<app id>.desktop`, which GNOME's
-//! session and Plasma's both read. **In a Flatpak** it is the Background portal's `RequestBackground` with `autostart`,
-//! since the app cannot write the host's autostart folder and the portal does it with the person's say: the portal
-//! refuses a program outside a sandbox ("Autostart not supported (no AppId detected)", checked on GNOME 50 with
-//! xdg-desktop-portal 1.22.2), which is why both exist. Flatpak impact: the portal needs no `--talk-name` of its own
-//! (`org.freedesktop.portal.Desktop` is reachable from the sandbox), and the command it is given is the Flatpak's own
-//! (`cera --background`, which the portal runs as `flatpak run dev.hviid.Cera --background`).
+//! session and Plasma's both read; this module. **In a Flatpak** it is the Background portal's `RequestBackground`
+//! with `autostart` (`crate::portal::request_background`), since the app cannot write the host's autostart folder and
+//! the portal does it with the person's say: the portal refuses a program outside a sandbox ("Autostart not supported
+//! (no AppId detected)", checked on GNOME 50 with xdg-desktop-portal 1.22.2), which is why both exist. Flatpak impact:
+//! the portal needs no `--talk-name` of its own (`org.freedesktop.portal.Desktop` is reachable from the sandbox), and
+//! the command it is given is the Flatpak's own (`cera --background`, which the portal writes as `flatpak run
+//! --command=cera dev.hviid.Cera --background`).
 
 use std::path::{Path, PathBuf};
-
-use zbus::zvariant::{OwnedValue, Value};
 
 /// The flag a login start passes: no window, the tray and notifications only, if Run in Background is on.
 pub const BACKGROUND_FLAG: &str = "--background";
@@ -97,52 +96,6 @@ pub fn set(on: bool) -> std::io::Result<()> {
 /// Whether the entry is there.
 pub fn is_set() -> bool {
     folder().is_some_and(|folder| entry_in(&folder).exists())
-}
-
-/// What the portal said to a `RequestBackground`.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Portal {
-    /// Allowed: the portal made the entry (or removed it).
-    Done,
-    /// The person said no in the portal's dialog, or the portal refused (a program outside a sandbox).
-    Refused(String),
-}
-
-/// Asks the Background portal for autostart with `command`, or to take it away, and waits for its answer: the one way
-/// in a Flatpak. Without a sandbox the portal refuses (`Portal::Refused`), so the caller uses [`set`] there.
-pub async fn request_portal(on: bool, command: Vec<String>) -> Result<Portal, String> {
-    use futures_util::StreamExt;
-    let connection = zbus::Connection::session().await.map_err(|error| error.to_string())?;
-    let sender = connection.unique_name().map(|name| name.trim_start_matches(':').replace('.', "_")).ok_or("no bus name")?;
-    let token = "cera_login";
-    // The request's object path is known before the call, so the answer is awaited from the first moment.
-    let request = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
-    let signal = zbus::Proxy::new(&connection, "org.freedesktop.portal.Desktop", request.as_str(), "org.freedesktop.portal.Request")
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut responses = signal.receive_signal("Response").await.map_err(|error| error.to_string())?;
-    let options: std::collections::HashMap<&str, Value<'_>> = std::collections::HashMap::from([
-        ("handle_token", Value::from(token)),
-        ("reason", Value::from("Cera opens at login to keep checking your mail and calendar")),
-        ("autostart", Value::from(on)),
-        ("commandline", Value::from(command)),
-        ("dbus-activatable", Value::from(false)),
-    ]);
-    let portal = zbus::Proxy::new(&connection, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Background")
-        .await
-        .map_err(|error| error.to_string())?;
-    let _handle: zbus::zvariant::OwnedObjectPath = match portal.call("RequestBackground", &("", options)).await {
-        Ok(handle) => handle,
-        Err(error) => return Ok(Portal::Refused(error.to_string())),
-    };
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(120), responses.next()).await.map_err(|_| "the portal did not answer".to_owned())?;
-    let message = answer.ok_or("the portal's answer was lost")?;
-    let (code, results): (u32, std::collections::HashMap<String, OwnedValue>) = message.body().deserialize().map_err(|error| error.to_string())?;
-    if code != 0 {
-        return Ok(Portal::Refused("the request was declined".into()));
-    }
-    let granted = results.get("autostart").and_then(|value| bool::try_from(value).ok()).unwrap_or(false);
-    Ok(if granted == on { Portal::Done } else { Portal::Refused("the portal did not set autostart".into()) })
 }
 
 #[cfg(test)]

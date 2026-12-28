@@ -50,7 +50,7 @@ and contacts with several accounts. The GNOME app now has Mail, Calendar and Con
 - Keep Cera running after the last window closes, and reopen it.
 - Use Preferences for accounts, mail, calendar and privacy.
 
-Not yet: the Mac app, the Flatpak, and the parts docs/parity.md marks as designed.
+Not yet: the Mac app, and the parts docs/parity.md marks as designed.
 
 ## Install
 
@@ -64,6 +64,10 @@ brew install --cask jakobhviid/tap/cera@beta
 
 Or download `cera-VERSION-BUILD-x86_64.tar.gz` from the [releases](https://github.com/jakobhviid/cera/releases),
 unpack it anywhere and run `cera/bin/cera`.
+
+Or, on any distribution with Flatpak, download `cera-VERSION-BUILD-x86_64.flatpak` from a release that has one and
+`flatpak install --user` it (GNOME's runtime comes from Flathub). In the Flatpak, GNOME's search shows Cera once it is
+turned on in Settings, Search.
 
 Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and
 newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions. Install WebKitGTK 6.0 from your distribution

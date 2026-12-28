@@ -15,10 +15,12 @@
 # A build: a clean worktree of REF in ~/.cache/cera-release/cera; the version from ci/version.sh there (or --version);
 # the build number the UTC time to the minute; the gate (clippy twice and the tests) in the toolbox `cera`; the
 # AppStream <releases> written into the worktree; the tarball (linux/packaging/cera-tarball.sh), which holds
-# `bin/cera --version` to "Cera VERSION (build BUILD)"; SHA256SUMS; and manifest.json (the commit, the version, the
+# `bin/cera --version` to "Cera VERSION (build BUILD)"; the Flatpak bundle from the same tree, version and build
+# number (linux/flatpak/source-archive.sh in the toolbox, then linux/flatpak/build.sh --from in a podman container,
+# whose manifest holds `cera --version` to the same line); SHA256SUMS; and manifest.json (the commit, the version, the
 # build number, whether the gate ran, the toolchain, each file's sha256 and size). The Rust caches are kept in
-# target/release-cache, so a build after another takes minutes. Linux's tarball alone for now: the Flatpak and the
-# Mac's disk image come with their packaging (ROADMAP.md).
+# target/release-cache and the Flatpak's runtime, SDK and state in ~/.cache/cera-flatpak (CERA_FLATPAK_HOME), so a
+# build after another takes minutes. The Mac's disk image comes with its packaging (ROADMAP.md).
 #
 # Publishing a beta holds each file to the manifest; tags the commit `vVERSION-build.BUILD` (signed by the SSH agent's
 # key; the commit must be on origin/develop) and pushes the tag; makes the release as a draft titled
@@ -122,8 +124,19 @@ PY
   local tarball=cera-$version-$build-x86_64.tar.gz
   mv "$out/stage/cera-x86_64.tar.gz" "$out/$tarball"
   rm -rf "$out/stage"
-  (cd "$out" && sha256sum "$tarball" > SHA256SUMS)
-  tail -n 1 "$out/logs/tarball.log" >/dev/null
+
+  step "flatpak"
+  # The source from the same worktree, with its <releases>, vendored in the toolbox (cargo); then built in a container,
+  # as the host has no flatpak-builder.
+  in_toolbox "cd '$worktree' && CERA_VERSION='$version' CERA_BUILD='$build' \
+    CERA_METAINFO='$worktree/linux/packaging/dev.hviid.Cera.metainfo.xml' linux/flatpak/source-archive.sh '$out/flatpak-source'" \
+    > "$out/logs/flatpak.log" 2>&1 || die "the Flatpak's source failed: $out/logs/flatpak.log"
+  (cd "$worktree" && linux/flatpak/build.sh --from "$out/flatpak-source" "$out/stage") >> "$out/logs/flatpak.log" 2>&1 ||
+    die "the Flatpak failed: $out/logs/flatpak.log"
+  local bundle=cera-$version-$build-x86_64.flatpak
+  mv "$out/stage/cera-x86_64.flatpak" "$out/$bundle"
+  rm -rf "$out/stage" "$out/flatpak-source"
+  (cd "$out" && sha256sum "$tarball" "$bundle" > SHA256SUMS)
 
   step "manifest"
   local rustc
@@ -227,6 +240,7 @@ PY
   local body=$TMPDIR/body-$build.md
   { cat "$notes"; printf '\n## Installing\n\n'
     printf 'Linux (x86_64): `brew install --cask jakobhviid/tap/cera@beta`, or unpack `%s` anywhere and run `cera/bin/cera`. ' "$tarball"
+    printf 'The Flatpak, `%s`, runs on any distribution with Flatpak: `flatpak install --user %s` (GNOME'"'"'s runtime comes from Flathub). ' "${tarball%.tar.gz}.flatpak" "${tarball%.tar.gz}.flatpak"
     printf 'Cera needs glibc 2.43, GNOME 49'"'"'s libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch. '
     printf '`SHA256SUMS` holds the checksum. The Mac app is not built yet.\n\n'
     printf 'Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.\n'

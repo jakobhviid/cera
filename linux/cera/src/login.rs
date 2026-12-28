@@ -14,12 +14,13 @@ use crate::{settings, tasks};
 /// the person.
 pub fn apply(on: bool, done: impl FnOnce(Result<(), String>) + 'static) {
     if crate::clock::sandboxed() {
-        // The Flatpak's own command, which the portal runs as `flatpak run dev.hviid.Cera --background`.
-        let command = vec!["cera".to_owned(), cera_linux::autostart::BACKGROUND_FLAG.to_owned()];
-        tasks::run(async move { cera_linux::autostart::request_portal(on, command).await }, move |result| {
+        // The Flatpak's own command, `cera --background`, which the portal runs as `flatpak run --command=cera
+        // dev.hviid.Cera --background`; the same request asks the leave to run with no window.
+        let reason = "Cera opens at login to keep checking your mail and calendar";
+        tasks::run(async move { cera_linux::portal::request_background(on, reason).await }, move |result| {
             done(match result {
-                Ok(cera_linux::autostart::Portal::Done) => Ok(()),
-                Ok(cera_linux::autostart::Portal::Refused(why)) => Err(format!("The desktop did not allow it: {why}")),
+                Ok(leave) if leave.autostart == on => Ok(()),
+                Ok(_) => Err("The desktop did not allow it (Settings, Apps).".to_owned()),
                 Err(problem) => Err(format!("Cera could not ask the desktop: {problem}")),
             });
         });

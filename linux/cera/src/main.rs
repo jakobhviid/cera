@@ -4,6 +4,7 @@ mod account_names;
 mod again;
 mod application;
 mod attachments;
+mod background;
 mod body_view;
 mod calendar;
 mod clock;

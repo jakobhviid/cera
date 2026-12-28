@@ -1376,7 +1376,7 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   notifications of an app with no desktop file: a debug build is `dev.hviid.Cera.Dev`, so a run from the checkout
   posts nothing until one is installed (`lab/gnome-vm/deploy.sh` installs it on the lab VM). **Flatpak impact:** none
   to add; GApplication posts through the Notification portal in a sandbox, which needs no permission, and the
-  Flatpak's desktop file is the app's.
+  Flatpak's desktop file is the app's (seen in the Flatpak on the lab VM, 2026-12-28).
 - **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
@@ -1391,7 +1391,11 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   the Background portal's autostart in a Flatpak (GNOME 50's portal refuses a program outside a sandbox: "Autostart not
   supported (no AppId detected)", and `SetStatus`: "Only sandboxed applications can set background status", checked
   2026-12-27), a login item on the Mac, as Vox Nubis. `--background` makes the Mail window and keeps it hidden, which
-  opens the core and the tray with no window showing.
+  opens the core and the tray with no window showing. In a Flatpak the switch asks the portal for the leave with
+  `autostart` set or not (`cera_linux::portal::request_background`, commandline `cera --background`); the portal
+  writes `~/.config/autostart/dev.hviid.Cera.desktop` running `flatpak run --command=cera dev.hviid.Cera --background`
+  itself, and an answer without the autostart asked for puts the switch back with a word (seen on the lab VM,
+  2026-12-28).
 - **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
   lines, its icon's state and its status line are the core's, made from a `Summary`, so the Mac's menu bar item has
   the same words; the summary is read from what the core already holds: the Inbox's unread count in the SDK's store
@@ -1411,8 +1415,15 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   stable item ids, every property said each time, registered again whenever a tray starts, the activation token
   kept 5 seconds for the window a click shows). Run in Background holds the `adw::Application`, so closing the last
   window leaves it running; the first such close with no tray showing says so once. **Flatpak impact:**
-  `--talk-name=org.kde.StatusNotifierWatcher`; and the Background portal's leave, asked before the last window
-  closes (a sandboxed app with no window and no leave is stopped at once), which is not built yet. The icon's Unread
+  `--talk-name=org.kde.StatusNotifierWatcher` (the item registers and its menu opens from the sandbox, seen on the lab
+  VM, 2026-12-28); and the Background portal's leave (`linux/cera/src/background.rs`), since GNOME may stop a
+  sandboxed app that has no window and no leave. It is asked as Cera starts with Run in Background on, when the
+  setting turns on and when the last window closes (the portal keeps its answer in the permission store, where GNOME
+  Settings, Apps, changes it); refused, Run in Background turns off and a toast says closing the last window quits
+  Cera. The tray's status line goes to the
+  portal's `SetStatus` too (96 characters at most, at most once a minute, only when it changed), which GNOME shows
+  under Background Apps in the quick settings, and the first close's notice names Background Apps in a sandbox.
+  Outside a sandbox none of this is asked: the portal refuses an unsandboxed app. The icon's Unread
   Count (the Inbox's, all mail's, none) and Colour Icon are choices between values the one reading holds
   (`Reading::unread` and `unread_all`), so neither asks Proton for more.
 
@@ -1504,8 +1515,8 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   are refused while they hover (`drafts::room_for_paths`, the sizes alone read), the reason shown and the drop
   declined; a paste of files or of a picture is taken before the text view's paste,
   a pasted picture written as PNG into Cera's cache (`pasted/`) for the SDK to copy, and removed after. **Flatpak
-  impact:** none for the window: the file chooser is the portal's (`GtkFileDialog` uses it in a sandbox) and hands
-  over paths through the document portal, drops and pasted files come as a file list through the FileTransfer portal
+  impact:** none for the window: the file chooser is the portal's (`GtkFileDialog` uses it in a sandbox, seen
+  attaching a file in the Flatpak on the lab VM, 2026-12-28) and hands over paths through the document portal, drops and pasted files come as a file list through the FileTransfer portal
   (GTK reads them so; a drag's list is read as it enters, and the files' sizes from the document portal's paths), and
   the pasted picture goes to the app's own cache, so no filesystem permission is needed; the
   Flatpak carries libspelling beside the GNOME runtime's GtkSourceView, as Vox Nubis's does.
@@ -1530,10 +1541,19 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   notifications' own actions (`app.notification-open`, `app.notification-event`) or Show Contact, and Cera's icon
   runs `app.go-to` with the words. The Shell reads search providers from the system's data folders only
   (`XDG_DATA_DIRS`): the tarball carries the file in `share/gnome-shell/search-providers`, which the Shell finds where
-  the prefix's `share` is among them; the Homebrew cask's files under `~/.local/share` are not, so the cask gives no
-  desktop search yet (ROADMAP.md). **Flatpak impact:** the provider is exported with the app (Flatpak exports
-  `share/gnome-shell/search-providers` files named for the app's ID), and the Shell calls the app's own bus name,
-  which the sandbox owns already; no new permission.
+  the prefix's `share` is among them. The Homebrew cask puts the file in a folder of Cera's own,
+  `$(brew --prefix)/share/cera/gnome-shell/search-providers`, and writes `~/.config/environment.d/60-cera.conf`, which
+  adds that folder to `XDG_DATA_DIRS` from the next login (`XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:`
+  and the folder: systemd's environment.d syntax, which the user manager reads as it starts, before GNOME Shell);
+  uninstalling removes both (`ci/cask.py`; seen on the lab VM, 2026-12-28, after a fresh login). Not Homebrew's whole
+  `share`: that would put every formula's desktop entries in the app grid and their D-Bus and GSettings files in the
+  session. No D-Bus service file is needed, since the provider is not activatable. **Flatpak impact:** the provider is
+  exported with the app (Flatpak exports `share/gnome-shell/search-providers` files named for the app's ID), and the
+  Shell calls the app's own bus name, which the sandbox owns already; no new permission. Flatpak adds
+  `DefaultDisabled=true` to an exported provider, so GNOME shows Cera's results only once the person turns Cera on in
+  Settings, Search, and nothing in the sandbox may turn it on: Preferences, General, says so in a Flatpak (seen on the
+  lab VM, 2026-12-28). The Shell keeps one provider per `ObjectPath`, the first it reads, so a Dev build's and the
+  Flatpak's on one desktop answer as whichever comes first.
 - **KRunner's runner** (`krunner.rs`) is `org.kde.krunner1` on the same connection at `/dev/hviid/Cera/KRunner`, beside
   the provider, over the same gathering (`search_provider::with_items`) and the same core matching
   (`desktop_search::matches_query`, the query split at whitespace): `Match` answers `a(sssida{sv})` (the row's ID, title,
@@ -1578,6 +1598,27 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
   deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its
   Flatpak impact).
+- **The Flatpak** (`linux/flatpak/`, as Vox Nubis's): `dev.hviid.Cera.yml` on the GNOME 51 runtime with the Rust
+  SDK extension, built offline from a source archive whose crates are vendored (`source-archive.sh`, which keeps
+  the `proton` registry's patch in `.cargo/config.toml`), by `flatpak-builder` in a privileged Fedora container
+  (`build.sh`, podman, its state in `~/.cache/cera-flatpak`); it carries libspelling beside the runtime's
+  GtkSourceView, and checks that `cera --version` says the build's version. The app behaves the same inside the
+  sandbox; where it cannot, it knows it is in one by `/.flatpak-info` (`cera_linux::portal::sandboxed`) and says so:
+  the Background portal's leave and status line ("Notifications and running in the background"), Open at Login
+  through the portal, a drag out of a staged file through the FileTransfer portal (`attachments::Staged` offers
+  `application/vnd.portal.filetransfer` and hands over the key; GTK does it itself for a file list), and Preferences'
+  word on GNOME's search. Its `finish-args`, each for one thing:
+  - `--share=network`: Proton's API, and remote pictures through Proton's proxy.
+  - `--socket=wayland` and `--socket=fallback-x11`, with `--share=ipc` for X11's shared memory: the window.
+  - `--device=dri`: GTK's drawing on the GPU, and WebKit's opt-in GPU path.
+  - `--talk-name=org.kde.StatusNotifierWatcher`: the tray.
+
+  Nothing more: no home folder (files come and go through the file chooser, document and FileTransfer portals),
+  no `talk-name` for notifications, Background, OpenURI or the keyring (portals: the Secret portal hands the app a
+  key for `oo7`'s file keyring in its own data folder, so a Flatpak's sessions are not the tarball's), and the search
+  provider is the app's own bus name. Checked on the lab VM (2026-12-28): signing in, Mail, Calendar, Contacts, the
+  tray, notifications, the search provider (once on in Settings), Open at Login, `--background`, Background Apps'
+  status line and the file chooser; the drag out to another app is built and not yet tried there.
 - **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Tablet, red, by day) is the app
   icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
   `dev.hviid.Cera-symbolic.svg` the symbolic one; the other thirty-one looks go among the app's own icons, where the
@@ -1589,8 +1630,8 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   entry's `Icon` line with the look of the desktop's current style, and writes it again when the style changes.
   KDE Plasma's launcher and task manager show a change at once; GNOME Shell when Cera starts again, its app grid from
   the next login. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak exports, so the
-  Flatpak hides App Icon, exports Tablet, and carries Tablet by night among the app's own icons for the window, About
-  and the sign-in page, as Vox Nubis's Flatpak does with its tile.
+  Flatpak exports Tablet and will hide App Icon when GNOME's Appearance page shows it (it does not yet, on either
+  build: `settings_rows::Page::shown_on_linux`).
 
 ## The Mac
 
@@ -1646,7 +1687,8 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 ## Releases
 
 Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
-locally: `ci/release.sh` builds the Linux tarball and the Flatpak in the toolbox, `ci/mac.sh` builds, signs and
+locally: `ci/release.sh` builds the Linux tarball in the toolbox and the Flatpak bundle with `flatpak-builder` in a
+container (both in the build's manifest of hashes), `ci/mac.sh` builds, signs and
 notarizes the Mac's disk image on the Mac, and both upload to the tag's GitHub release with `gh`, then move the
 Homebrew casks. Nothing runs on GitHub's runners.
 

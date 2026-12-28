@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, a manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle, the Flatpak), for when Cera gets those.
+description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, the Flatpak bundle in a container, one manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle), for when Cera gets those.
 ---
 
 # Releasing Cera
@@ -22,13 +22,18 @@ release.
 (`~/.cache/cera-release/cera`), the version from `ci/version.sh` there (or `--version`; the first release has no tag
 to count from and needs it), the build number `date -u +%Y%m%d%H%M`, then, each step's log in `logs/`: the gate in
 the toolbox `cera`; the AppStream `<releases>` written into the worktree; `linux/packaging/cera-tarball.sh`, which
-holds `bin/cera --version` to "Cera VERSION (build BUILD)" and every library to the toolbox's; `SHA256SUMS`;
-`manifest.json`. The Rust caches stay in `target/release-cache` (the first build takes long: the SDK twice, the gate's
-debug build and the release build). `--vm` unpacks it into tester's `~/.local/opt/cera` in the GNOME lab VM (also
+holds `bin/cera --version` to "Cera VERSION (build BUILD)" and every library to the toolbox's; the Flatpak bundle
+from the same worktree (`linux/flatpak/source-archive.sh` in the toolbox vendors the crates and writes the version
+in, then `linux/flatpak/build.sh --from` runs `flatpak-builder` in the podman image `localhost/cera-flatpak-builder`,
+the manifest holding `cera --version` to the same line; `logs/flatpak.log`); `SHA256SUMS` of both; `manifest.json`,
+which `publish` uploads every file of. The Rust caches stay in `target/release-cache` (the first build takes long: the SDK twice, the gate's
+debug build and the release build), the Flatpak's runtime, SDK and downloads in `~/.cache/cera-flatpak`
+(`CERA_FLATPAK_HOME`; the first build fetches GNOME 51's SDK from Flathub). `--vm` unpacks it into tester's `~/.local/opt/cera` in the GNOME lab VM (also
 `ci/release.sh vm [BUILD]`); run it there with `lab/gnome-vm/run-in-session.sh -d /home/tester/.local/opt/cera/bin/cera`.
 
 **Before beta:** the build on the GNOME VM: it starts, About says its version, the icon shows, an account opens or
-the sign-in page shows. The released app is `dev.hviid.Cera` with its own folder (`~/.local/share/cera`) and keyring
+the sign-in page shows. The Flatpak too, when the package touched it: `flatpak install --user` the bundle as tester
+(the `lab-desktop-vm` skill, "The Flatpak"), then uninstall it. The released app is `dev.hviid.Cera` with its own folder (`~/.local/share/cera`) and keyring
 entries, apart from the debug build's (`dev.hviid.Cera.Dev`, `cera-dev-build`), so it starts with no account.
 
 **`publish BUILD beta [--notes FILE] [--dry-run]`** holds each file to the manifest, checks the commit is on
@@ -47,7 +52,7 @@ commit. Before stable: time on beta without a blocking report, notes the maintai
 | What | Beta | Stable |
 |---|---|---|
 | The app (About, `--version`) | 0.1.0 (build 202612261800) | the same |
-| The files | `cera-0.1.0-202612261800-x86_64.tar.gz`, `SHA256SUMS` | the same files |
+| The files | `cera-0.1.0-202612261800-x86_64.tar.gz`, `cera-0.1.0-202612261800-x86_64.flatpak`, `SHA256SUMS` | the same files |
 | The tag | `v0.1.0-build.202612261800` | `v0.1.0`, the same commit |
 | The release | "Cera 0.1.0 (build 202612261800)", a pre-release | "Cera 0.1.0", Latest |
 | The casks | `cera@beta`: `version "0.1.0,202612261800"` | both |
@@ -73,5 +78,15 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
   building. The tarball's script stops a window that needs the system's `libssl` or `libcrypto`, or exports OpenSSL's
   symbols.
 - **`/tmp` on the workstation is RAM:** `ci/release.sh` keeps its temporary files in `target/release-tmp`.
+- **Desktop search from the cask:** GNOME Shell reads search providers only from `XDG_DATA_DIRS`. The cask puts the
+  provider's `.ini` in `$(brew --prefix)/share/cera/gnome-shell/search-providers` and writes
+  `~/.config/environment.d/60-cera.conf` adding that folder (a `write_file` step before install, an `artifact` into
+  the home folder, so uninstalling removes it); it works from the next login, which the caveats say. Never Homebrew's
+  whole `share`: every formula's desktop entries would join the app grid. Testing a cask from a file needs a tap
+  (`brew tap-new --no-git`, `brew trust --tap`); run `brew uninstall` with `HOMEBREW_NO_AUTOREMOVE=1`, or it removes
+  the workstation's orphaned formulae.
+- **The Flatpak's download** of libspelling from download.gnome.org can time out; `flatpak-builder` keeps what it
+  fetched in `~/.cache/cera-flatpak/state/downloads`, so a retry or a copy of Vox Nubis's
+  (`~/.cache/vox-nubis-flatpak/state/downloads`) gets past it.
 - **The icons** are drawn by `linux/packaging/icons/draw.py`; the tarball installs `dev.hviid.Cera.svg` and
   `dev.hviid.Cera-symbolic.svg` alone (the other looks are for the App Icon setting, not built).

@@ -114,7 +114,8 @@ or in violet wax, so thirty-two looks, all offered under App Icon. The drawings 
   a design for the light style and one for the dark, each by day or by night, and the seal's wax, Red or Violet,
   defaulting to the platform's design by day and by night, in red. On GNOME it names the launcher's icon, so the
   dash, the overview and the app grid show it, and the window, About and the sign-in page show it too; the Flatpak
-  hides it and shows the defaults (ARCHITECTURE.md, "Linux"). On the Mac it is the icon in the Dock and the app
+  will hide it and show the defaults, since a sandbox cannot change its exported entry (ARCHITECTURE.md, "Linux";
+  GNOME's Appearance page waits for App Icon on every build). On the Mac it is the icon in the Dock and the app
   switcher while Cera runs.
 - **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
   notifications and empty states: the envelope's outline and flap, wider than tall, the seal solid at the flap's
@@ -583,9 +584,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   Save… to keep its files" (Save as File… for the message), since a copy would outlive the sender's end; Save… and Open
   do work, as in Proton's web app. **Flatpak impact:** the file chooser and Open go through the file chooser and
   open-URI portals with no extra permission, and so does Print's dialog; the drag folder is inside the sandbox's own
-  `$XDG_RUNTIME_DIR`. A receiving app outside the sandbox cannot read a path there from a `text/uri-list`, so the Flatpak
-  must hand the drag over through the file-transfer portal (GTK does for a file list); it is not built or tried yet and
-  is part of the Flatpak package (ROADMAP.md, 4D). Not yet: Quick Look's Space on the Mac.
+  `$XDG_RUNTIME_DIR`. A receiving app outside the sandbox cannot read a path there from a `text/uri-list`, so in a
+  Flatpak the drag also offers the file-transfer portal's type and, when the receiver asks for it, stages the file
+  and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
+  another app on the lab VM. Not yet: Quick Look's Space on the Mac.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
   style, the sun or moon; the conversation's menu, the keys and Go To run the same on the newest message.
   **Show Headers** (Ctrl+Shift+H) opens a dialog with the message's headers as Proton keeps them; **Show Original**
@@ -1647,10 +1649,11 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     (`~/.config/autostart/<app id>.desktop`, `NoDisplay`, running the release's launcher `bin/cera`, which checks the
     system's libraries first), written at each start so a program that moved (an update, Homebrew's new folder) is
     followed; in a Flatpak it is the Background portal's autostart, since the portal refuses a program outside a sandbox
-    and a Flatpak cannot write the host's folder. A refusal puts the switch back with a toast saying why. The Flatpak
-    path is built against the portal's documented request and answered by it on GNOME 50 only as a refusal of a host
-    program: unchecked in a Flatpak until one exists. **Flatpak impact:** no `--talk-name` (the portal is reachable from
-    the sandbox); the command it runs is `cera --background`.
+    and a Flatpak cannot write the host's folder. A refusal puts the switch back with a toast saying why. Seen in the
+    Flatpak on GNOME 50 (2026-12-28): the offer's Open at Login made the portal write the autostart entry
+    (`flatpak run --command=cera dev.hviid.Cera --background`), and that command started Cera with no window, listed in
+    Background Apps with its status line. **Flatpak impact:** no `--talk-name` (the portal is reachable from the
+    sandbox); the command it runs is `cera --background`.
   - **The top bar icon's choices** (built 2026-12-27), in Preferences, General, Top Bar with Show in Top Bar, which is
     where the Tray rows have always been, not on Appearance (maintainer's brief, 2026-12-27; Appearance keeps App Icon
     alone): **Unread Count** (Inbox Only, the default; All Unread; None) chooses which unread mail the icon's dot and
@@ -1670,10 +1673,14 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     icon stay; the menu's Mail shows a window again).
   - **The status line in Background Apps is a Flatpak's** (checked on GNOME 50 with xdg-desktop-portal 1.22.2,
     2026-12-27): the portal answers `SetStatus` from a program outside a sandbox with "Only sandboxed applications can
-    set background status", and `RequestBackground`'s autostart with "Autostart not supported (no AppId detected)", so
-    the line, and the portal's leave to run with no window, wait for the Flatpak. A non-Flatpak Cera shows the same
-    facts in the tray's tooltip (the status line, which the AppIndicator extension shows on hover) and keeps itself
-    running with the application's hold, which needs no leave outside a sandbox.
+    set background status", and `RequestBackground`'s autostart with "Autostart not supported (no AppId detected)". So
+    the Flatpak alone asks the portal's leave to run with no window and sends the tray's status line, the same words
+    (built and seen on GNOME 50, 2026-12-28: "Cera, 8 unread" under Background Apps with every window closed). A
+    non-Flatpak Cera shows the same facts in the tray's tooltip (the status line, which the AppIndicator extension
+    shows on hover) and keeps itself running with the application's hold, which needs no leave outside a sandbox.
+    In a Flatpak the first close's notice says where Cera went: "GNOME lists it under Background Apps in the quick
+    settings; open it again from the app grid, or quit it here." A leave refused turns Run in Background off, with a
+    toast: "Closing the last window quits Cera: the desktop does not let it run in the background (Settings, Apps)".
   - **What the menu reads:** the store alone, never Proton (nor a fetch of its own: a change to the store reads
     again, a minute's tick makes the countdown anew). The Inbox's unread count over every open account, an item
     "Inbox: 12 Unread" (just "Inbox" with none); the events and the invitations come from the weeks the Calendar window
@@ -1692,10 +1699,10 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     attention) before unread mail (the dot) before Proton out of reach (faded); the plain icon otherwise. Their colour
     versions are Colour Icon's (below). Seen in GNOME 50's top bar (2026-12-27).
   - **Flatpak impact:** `--talk-name=org.kde.StatusNotifierWatcher` for the item; its own connection needs no name; the
-    exported hicolor icons stand in for `IconThemePath`, which is empty there. A sandboxed Cera that keeps running
-    with no window needs the Background portal's leave first (xdg-desktop-portal stops an app with no window and no
-    leave at once), asked at start and at each close while Run in Background is on: not built yet, with the status
-    line (both wait for the Flatpak, above). Colour Icon's four icons are exported to hicolor with the others.
+    exported hicolor icons stand in for `IconThemePath`, which is empty there (seen in the top bar from the Flatpak,
+    2026-12-28). A sandboxed Cera that keeps running with no window needs the Background portal's leave first (GNOME
+    may stop an app with no window and no leave), asked at start, when Run in Background turns on and at each last
+    close while it is on (above). Colour Icon's four icons are exported to hicolor with the others.
 - **On KDE Plasma:** the same StatusNotifierItem in Plasma's system tray. Its icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
   Dark at once (Vox Nubis, verified in Plasma 6.8; checked for Cera's on 2026-12-28: dark on the light panel, light on
@@ -1767,7 +1774,11 @@ buttons. A click opens the right window at the message, event or account.
   notifications do, and a contact in Contacts; Cera's icon opens Go To over the Mail window with the words typed.
   Nothing typed there asks Proton anything: every row comes from the accounts' stores, read once and kept for 30
   seconds while one types. With Cera not running the overview shows none of its rows (there is no D-Bus activation
-  of its own, so a search never starts Cera). Checked on the GNOME VM with both lab accounts (2026-12-28).
+  of its own, so a search never starts Cera). Checked on the GNOME VM with both lab accounts (2026-12-28). The
+  Homebrew install's search shows from the next login with no step of the person's (ARCHITECTURE.md, "Linux"). The
+  Flatpak's comes to GNOME switched off (Flatpak exports a provider so), and a sandbox cannot switch it on, so
+  Preferences, General ends with a word in a Flatpak only: "GNOME's search shows Cera's messages, events and contacts
+  once Cera is turned on in Settings, Search." Seen in the Flatpak (2026-12-28) once switched on.
   **Built on KDE Plasma (2026-12-28):** KRunner lists the same rows under the heading "Cera", five at most, each with
   Breeze's icon for its kind (a person, a calendar, an envelope) and, selected, its second line (the contact's address,
   the event's day and time in Plasma's clock format, the message's sender and day, the account's label with two or

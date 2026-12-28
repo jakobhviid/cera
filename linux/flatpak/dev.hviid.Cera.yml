@@ -1,0 +1,92 @@
+# Cera as a Flatpak (ARCHITECTURE.md, "Linux", "The Flatpak"): the GNOME app, built offline from the crates vendored
+# into its source archive. Each permission's reason is beside it, and in ARCHITECTURE.md. Adapted from Vox Nubis's
+# (linux/packaging/flatpak/dev.hviid.VoxNubis.yml, THIRD-PARTY-NOTICES.md).
+#
+# It is built from a copy beside the source with its crates (`cera-source.tar.gz`), both made from the repository's
+# root by
+#   linux/flatpak/source-archive.sh OUT_DIR
+# which adds the archive's sha256 under its path in the copy (flatpak-builder's cache tells a local archive by its
+# checksum). Then, in OUT_DIR:
+#   flatpak-builder --force-clean --repo=repo build dev.hviid.Cera.yml
+#   flatpak build-bundle repo cera-x86_64.flatpak dev.hviid.Cera --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+# linux/flatpak/build.sh OUT_DIR does all of it in a container; `ci/release.sh build` builds a release's beside its
+# tarball.
+app-id: dev.hviid.Cera
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: cera
+# The translations stay in the app (libspelling's), rather than in a .Locale extension of their own, which a
+# single-file bundle leaves out.
+separate-locales: false
+finish-args:
+  # Proton's API, and the remote pictures the core fetches through Proton's proxy.
+  - --share=network
+  # X11's shared memory, for the fallback below.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # GTK 4 draws its windows with the GPU; without it every frame is drawn on the CPU. Message bodies stay on the CPU
+  # unless CERA_WEBKIT_GPU=on, which needs it too.
+  - --device=dri
+  # The top bar icon (StatusNotifierItem): registering with the desktop's tray. The tray calls the item back on the
+  # app's own connection, which needs no name.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Nothing else: no home or other folder (the file chooser, Open, drops and drags go through the portals), no
+  # --talk-name for notifications, the Background portal or the keyring (the Secret portal keeps the session key in
+  # the app's own keyring file), and the search provider is the app's own bus name, which the sandbox owns already.
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  # The composer's spell checking (ARCHITECTURE.md, "Linux", the composer), LGPL-2.1-or-later, which the runtime
+  # lacks; the app loads it at run time (`dlopen`). GtkSourceView 5 and enchant 2 are the runtime's, and so are the
+  # dictionaries: English in the runtime itself, other languages in its org.gnome.Platform.Locale extension.
+  - name: libspelling
+    buildsystem: meson
+    config-opts:
+      - -Ddocs=false
+      - -Dintrospection=disabled
+      - -Dvapi=false
+      - -Dsysprof=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/libspelling/0.4/libspelling-0.4.11.tar.xz
+        sha256: 52e53ec3fba0f604cfd0931e26af7f7241a0d4f0208dd5574f43b3589f6d28b2
+  # GTK 4, libadwaita, WebKitGTK 6.0 and OpenSSL's libcrypto (the SDK's SQLCipher) are the runtime's.
+  - name: cera
+    buildsystem: simple
+    build-options:
+      env:
+        # Cargo's home in the build folder, so no configuration of the builder's is read; the source's
+        # .cargo/config.toml points it at the vendored crates, and says the version and build number.
+        CARGO_HOME: /run/build/cera/cargo
+    build-commands:
+      - cargo build --release --offline --locked -p cera
+      - install -Dm755 target/release/cera /app/bin/cera
+      - install -Dm644 linux/packaging/dev.hviid.Cera.desktop /app/share/applications/dev.hviid.Cera.desktop
+      - install -Dm644 linux/packaging/dev.hviid.Cera.metainfo.xml /app/share/metainfo/dev.hviid.Cera.metainfo.xml
+      # GNOME Shell's search provider, exported with the app (Flatpak exports files named for its ID). It answers
+      # from the running app alone, so there is no D-Bus service file to start it.
+      - install -Dm644 linux/packaging/dev.hviid.Cera.search-provider.ini /app/share/gnome-shell/search-providers/dev.hviid.Cera.search-provider.ini
+      - desktop-file-validate /app/share/applications/dev.hviid.Cera.desktop
+      - appstreamcli validate --no-net /app/share/metainfo/dev.hviid.Cera.metainfo.xml
+      # The app icon (Tablet, by day), exported: a sandboxed app cannot change the entry its Flatpak exports, so
+      # App Icon is hidden here (DESIGN.md, "The icon").
+      - install -Dm644 linux/packaging/icons/dev.hviid.Cera.svg /app/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg
+      # The symbolic icon and the top bar icon's states, symbolic and in colour (Colour Icon), exported for the
+      # desktop that draws the icon: the tray's IconThemePath is empty in a Flatpak.
+      - for state in "" -unread -sign-in -offline; do install -Dm644 "linux/packaging/icons/dev.hviid.Cera${state}-symbolic.svg" "/app/share/icons/hicolor/symbolic/apps/dev.hviid.Cera${state}-symbolic.svg"; install -Dm644 "linux/packaging/icons/dev.hviid.Cera-tray${state}.svg" "/app/share/icons/hicolor/scalable/apps/dev.hviid.Cera-tray${state}.svg"; done
+      - install -Dm644 LICENSE /app/share/licenses/dev.hviid.Cera/LICENSE
+      # Our notices for code taken from others, then every crate the window links, with its license, made with
+      # the archive (source-archive.sh).
+      - install -Dm644 THIRD-PARTY-LICENSES.md /app/share/licenses/dev.hviid.Cera/THIRD-PARTY-LICENSES.md
+      # The window says the version it was built as, as the tarball's does.
+      - test "$(/app/bin/cera --version)" = "$(cat CERA-VERSION)"
+    sources:
+      - type: archive
+        path: cera-source.tar.gz

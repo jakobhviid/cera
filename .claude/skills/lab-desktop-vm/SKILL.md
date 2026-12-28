@@ -125,6 +125,39 @@ as Proton's web calendar does and gives the scope back. It refuses any account w
 Check with `cera-dev calendars` that it is gone. One unlock per calendar, and if Proton answers with a CAPTCHA or a rate
 limit, stop: never try again in a loop.
 
+## The Flatpak
+
+The VMs carry no Flatpak; a check of the bundle (`linux/flatpak/build.sh`, or a build's `.flatpak`) brings it and
+takes it all away after.
+
+- **In:** `dnf -y install flatpak` as root, then **reboot the VM** and `session.sh` (the user manager adds Flatpak's
+  exports to `XDG_DATA_DIRS` only as it starts, and without them the Shell sees neither the app nor its search
+  provider). As tester: `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`,
+  push the bundle (`inc file push`) and `flatpak install --user -y` it. Run it with
+  `run-in-session.sh -d flatpak run dev.hviid.Cera`. Its files are in `~/.var/app/dev.hviid.Cera/` (the log
+  `cache/cera/logs/cera.log`, the settings `data/cera/settings.json`); it signs in on its own (its keyring is its own),
+  once, as "Signing in" says.
+- **Stuck at "Opening…"** is the Secret portal not answering: unlock the keyring (session.sh's way) and restart the
+  portal so it has the session's environment (`systemctl --user restart xdg-desktop-portal.service`), then start the
+  app again. What worked on 2026-12-28: the keyring's own user units (`systemctl --user start
+  gnome-keyring-daemon.socket gnome-keyring-daemon.service`) in place of session.sh's, unlocked, then the portal
+  restarted.
+- **Its search provider comes switched off** (Flatpak adds `DefaultDisabled`): `gsettings set
+  org.gnome.desktop.search-providers enabled "['dev.hviid.Cera.desktop']"`. The Shell keeps one provider per
+  `ObjectPath`, and the Dev build's has the same: move `/usr/local/share/gnome-shell/search-providers/dev.hviid.Cera.Dev.search-provider.ini`
+  aside while checking, and back after. The Shell reads providers as it starts, and `session.sh`'s restart of it
+  kills the Flatpak's window too: start the app after. A search typed before its core opened shows "No results"
+  until the words change.
+- **The first close's notice** shows only with no tray icon: set `showInTopBar` false in its settings first.
+  Background Apps: `Main.panel.statusArea.quickSettings._backgroundApps.quickSettingsItems[0].menu.open()` through the
+  Shell's `Eval`; the portal's own view is `org.freedesktop.background.Monitor`'s `BackgroundApps` property.
+- **Out, leaving the VM as found:** `flatpak kill dev.hviid.Cera`, `flatpak uninstall --user -y --delete-data
+  dev.hviid.Cera`, `flatpak uninstall -y --all` (user and system), `flatpak remote-delete` flathub, remove
+  `~/.config/autostart/dev.hviid.Cera.desktop` (the portal's, which uninstalling leaves), `gsettings reset
+  org.gnome.desktop.search-providers enabled`; then `dnf history undo` of the install, `rm -rf /var/lib/flatpak
+  ~tester/.var ~tester/.local/share/flatpak ~tester/.cache/flatpak`, reboot the VM (or the user manager keeps
+  Flatpak's `XDG_DATA_DIRS`), `session.sh`, and start the Dev build again if it ran before.
+
 ## Traps
 
 - **A restore signs the VM out:** the fresh snapshot has an empty keyring and no stores, so after `up.sh` the app

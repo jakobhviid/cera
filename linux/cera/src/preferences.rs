@@ -479,6 +479,16 @@ fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
     top.add(&count);
     top.add(&colour);
     page.add(&top);
+    // A Flatpak's search provider comes to GNOME turned off (Flatpak exports it with `DefaultDisabled`), and nothing in
+    // the sandbox may turn it on: said here, where the person looks for what Cera does on the desktop.
+    if cera_linux::portal::sandboxed() {
+        page.add(
+            &adw::PreferencesGroup::builder()
+                .title("Search")
+                .description("GNOME's search shows Cera's messages, events and contacts once Cera is turned on in Settings, Search.")
+                .build(),
+        );
+    }
     page
 }
 

@@ -265,8 +265,10 @@ pub fn run() -> glib::ExitCode {
             });
             app.add_action(&action);
         }
-        // Closing the last window leaves Cera running unless Run in Background is off (DESIGN.md).
+        // Closing the last window leaves Cera running unless Run in Background is off (DESIGN.md); in a Flatpak with
+        // the Background portal's leave, asked now, before a window could close (a login's start shows none).
         crate::tray::keep_running(app, crate::settings::get().run_in_background);
+        crate::background::ask();
         // What a drag out of an attachment wrote is cleared at each start and stop (`attachments`).
         crate::attachments::clear_staging();
         // The shortcuts action is window-local, so each window registers its own accelerator.
