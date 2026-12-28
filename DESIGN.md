@@ -790,8 +790,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   lists, Indent and Outdent; the quote level; Link…; Remove Formatting.
 - **Proton's extras, as toggles that show their state:** **Password** (Password, Repeat, Hint, and the 28 days Proton
   gives such mail, stated) and **Expiration** (1 hour, 1 day, 3 days, 1 week, Custom…; the button reads "Expires in
-  1 day"). In the composer's menu: **Attach Public Key**, a check item, from the account's setting; and **Insert ▸
-  Free Times…** and **Booking Link** ("Moving between the windows", 6), which wait for Calendar. **Request Read
+  1 day"). In the composer's menu: **Attach Public Key**, a check item, from the account's setting; **Insert ▸ Booking Link** where the
+  account has a booking page ("Moving between the windows", 6; built on GNOME, 2026-12-28: "Here is my
+  availability:" and the page's name linked to it, as the web composer inserts it; the link alone in plain text; one
+  line per page, by name, with several); and **Insert ▸ Free Times…**, which waits for Calendar. **Request Read
   Receipt** and **Sign** are left out: Proton's SDK cannot do them for one message (below).
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
   Proton's limit is refused at once with why.
@@ -1147,7 +1149,9 @@ dragging mail in.
 - **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel; deleting
   says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
 - **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
-  Meet and links the core recognises.
+  Meet and links the core recognises. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
+  link, else the soonest shown whose Join is on offer now; with neither, a toast says there is no meeting to join
+  (built on GNOME, 2026-12-28).
 - **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
   it"). Add Proton Meet Link, in the form under title and place and in the popover of an event the person organizes,
   makes the meeting at once, as the person asked for it (from the popover with the change itself, after "Send Update?"
@@ -1331,11 +1335,25 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   says so in the web calendar's words above the fields as the dialog opens, and its action waits. Removing a holiday
   calendar needs no password, but a subscription's or one's own calendar's removal does, so those go to Proton's
   page (Delete Calendar…).
-- **Booking pages** (Proton's paid scheduling; important to the maintainer, **the first step after the basics**):
-  the account's booking pages listed in the calendar menu with Copy Booking Link, and Insert ▸ Booking Link in the
-  composer; booked meetings arrive as events with their Proton Meet link and say "Booked through your booking page";
-  then making and editing pages in Cera (availability, length, calendar) where Proton's API allows (**unverified**),
-  else Edit on Proton… opens the web calendar's page.
+- **Booking pages** (Proton's paid scheduling; important to the maintainer, **the first step after the basics**;
+  built on GNOME, 2026-12-28, checked against the fake Proton only, the lab accounts being free). Under the calendars
+  in the sidebar, as the web calendar puts them, a **Booking Pages** section per account that has a page or room for
+  one, its + making a new one. Each page is a row in its calendar's colour with its name (a warning mark where its
+  signatures do not hold); choosing it copies its link ("Link copied to clipboard", the web calendar's words), and
+  its menu (right click, the Menu key, Shift+F10) has Copy Booking Link, Edit Booking Page… and Delete Booking
+  Page…, which asks in the web calendar's words ("Previously booked events won’t be deleted"). The page's dialog,
+  GNOME Calendar's editor's way, has Title and Description; Proton Meet Link (each booking its own meeting) or a
+  Location; Calendar (one of the person's own, fixed once made, as Proton keeps a page in its calendar); Length (15,
+  30, 60, 90 or 120 minutes, 30 to start); Minimum Notice (none, 2 hours, 48 hours, not on the same day); Available
+  Times, each a weekday with a from and a to by the quarter hour in the page's zone, repeating every week (the
+  working days from 9:00 to 17:00 to start, as the web calendar starts them); and Check for Conflicts, a switch per
+  calendar. A page of single dates made in the web calendar keeps its dates as they are, which the dialog says. Save
+  is refused with the web calendar's words ("Add a title", "Add a time slot", "You’ve reached the limit of booking
+  slots (n/200)"). New Booking Page… is also in Go To where an account's plan has room; a plan without booking pages
+  shows no section and no command, and Go To's row is not offered. An event booked through a page carries the
+  booking mark (a person added) in every view, says "booked through your booking page" to a screen reader, and its
+  popover says "Booked through your booking page “Name”". Insert ▸ Booking Link is in the composer ("The
+  composer").
 - **Import and export, a basic:** an `.ics` dropped, opened or chosen with Import… asks which calendar and shows
   how many events it holds before adding them; Export… writes one calendar, or the selected events, as `.ics`.
   Syncing with the system's calendars is later ("The desktop's integration"). **Export… built on GNOME
@@ -2116,7 +2134,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 | Time zones | Secondary ruler; per-event zones | | |
 | Reminders | Event form; notifications | | |
 | Proton Meet | Add Proton Meet Link; Join in popover, notification, tray | | ⌘J |
-| Booking pages (first after the basics) | Pages listed with Copy Booking Link; composer Insert; booked events marked; editing where the API allows | Calendar's menu | Event menu |
+| Booking pages (first after the basics) | Pages listed with Copy Booking Link; composer Insert; booked events marked; made, edited and deleted | Sidebar's Booking Pages | Event menu |
 | Signed and encrypted contact fields | "Signed" on the card | | |
 | Contact groups (paid) | Groups sidebar | | |
 | Per-contact keys and preferences | Card's Encryption section | Expander rows | Sheet from Card menu |
@@ -2374,7 +2392,9 @@ Checked on 2026-12-26:
   and blog; It's FOSS, AlternativeTo). The SDK exposes them, for the Inbox only (checked 2026-12-26).
 - **Proton Calendar's booking pages** exist on paid plans (one page on Mail Essentials, Plus, Unlimited, Duo, Family;
   25 on Workspace and Meet Professional), made in the web calendar's sidebar, links under
-  `calendar.proton.me/bookings#` (Proton's support page). **Unverified:** an API Cera can read them from.
+  `calendar.proton.me/bookings#` (Proton's support page). Proton's API lists, makes, changes and deletes them
+  (`calendar/v1/booking`, WebClients' `calendarBookings.ts`), each page's words sealed with a password derived from a
+  secret only its link holds; a free plan's list is empty (lab account A, 2026-12-28).
 - **Apple Mail on the Mac has categories** since macOS 15.4, shown with View ▸ Show Mail Categories (Apple's Mail
   guide).
 - **Mac keys** marked ✓ in the table were read on Apple's Mail, Calendar and Contacts keyboard-shortcut pages, which

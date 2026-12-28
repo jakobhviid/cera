@@ -53,6 +53,8 @@ struct Inner {
     dates: RefCell<Vec<Date>>,
     shown: RefCell<Option<Date>>,
     calendars: gtk::Box,
+    /// The Booking Pages under the calendars (`booking`).
+    bookings: gtk::Box,
     /// The Invitations row under the mini month, with its count, shown while any wait.
     invitations: gtk::ListBox,
     invitations_row: gtk::ListBoxRow,
@@ -119,6 +121,8 @@ impl Sidebar {
         column.append(&grid);
         column.append(&invitations);
         column.append(&calendars);
+        let bookings = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_bottom(12).build();
+        column.append(&bookings);
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&column).build();
         let this = Self(Rc::new(Inner {
             scrolled,
@@ -129,6 +133,7 @@ impl Sidebar {
             dates: RefCell::default(),
             shown: RefCell::default(),
             calendars,
+            bookings,
             invitations,
             invitations_row,
             invitations_count,
@@ -193,6 +198,11 @@ impl Sidebar {
         inner.invitations_count.set_label(&count.to_string());
         let spoken = if count == 1 { "Invitations, 1 waiting".to_owned() } else { format!("Invitations, {count} waiting") };
         inner.invitations_row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    }
+
+    /// The column the Booking Pages are listed in, under the calendars.
+    pub fn bookings(&self) -> &gtk::Box {
+        &self.0.bookings
     }
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {

@@ -371,6 +371,9 @@ fn spoken(item: &Item, zone: &TimeZone) -> String {
     if let Some(mark) = super::marks::spoken(item) {
         parts.push(mark.to_owned());
     }
+    if let Some(mark) = super::booking::spoken(item) {
+        parts.push(mark.to_owned());
+    }
     if item.occurrence.cancelled {
         parts.push("cancelled".to_owned());
     }
@@ -392,6 +395,9 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Start).build();
     let line = gtk::Box::builder().spacing(4).build();
     if let Some(mark) = super::marks::mark(item, Some(12)) {
+        line.append(&mark);
+    }
+    if let Some(mark) = super::booking::mark(item, Some(12)) {
         line.append(&mark);
     }
     let mut title = title_of(item);
@@ -1000,6 +1006,9 @@ pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow
     dot.add_css_class(&style::class(&item.calendar.color));
     row.add_prefix(&dot);
     if let Some(mark) = super::marks::mark(item, None) {
+        row.add_suffix(&mark);
+    }
+    if let Some(mark) = super::booking::mark(item, None) {
         row.add_suffix(&mark);
     }
     row.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(&spoken(item, zone))]);

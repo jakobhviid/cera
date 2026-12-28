@@ -32,6 +32,11 @@ pub struct Context<'a> {
     /// The event selected is an invitation to the person (not cancelled): its title and their answer so far, which
     /// the answers are offered against (rule 4, and rule 10: the answer given is left out).
     pub invited: Option<(&'a str, Option<Answer>)>,
+    /// The title of the meeting Join Meeting joins: the event selected with a link, else the one whose Join is on
+    /// offer now (from ten minutes before it starts, `crate::tray::join_open`).
+    pub joinable: Option<&'a str>,
+    /// Some account's plan has room for a booking page (`crate::booking::MayMake::Yes`).
+    pub may_make_booking_page: bool,
 }
 
 
@@ -77,6 +82,7 @@ impl Definition {
             "view-month" => "Month View",
             "view-year" => "Year View",
             "sidebar" => "Show or Hide Sidebar",
+            "join-meeting" => "Join Meeting",
             _ => return (self.title)(&Context::default()),
         };
         Some(title.to_owned())
@@ -245,6 +251,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| context.invited.map(|_| "Show Invitation in Mail".to_owned()),
     },
     Definition {
+        name: "join-meeting",
+        aliases: &["meet", "call", "video", "conference"],
+        linux: &["<Control>j"],
+        mac: Some("⌘J"),
+        title: |context| context.joinable.map(|title| format!("Join {}", quoted(title))),
+    },
+    Definition {
         name: "today",
         aliases: &["now", "this week"],
         linux: &["<Control>t"],
@@ -334,6 +347,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |_| plain("Add Holidays…"),
     },
     Definition {
+        name: "new-booking-page",
+        aliases: &["booking link", "scheduling", "appointments", "availability"],
+        linux: &[],
+        mac: None,
+        title: |context| context.may_make_booking_page.then(|| "New Booking Page…".to_owned()),
+    },
+    Definition {
         name: "mail-window",
         aliases: &["inbox", "messages"],
         linux: &["<Control><Alt>1"],
@@ -410,6 +430,10 @@ mod tests {
         assert!(!invited.iter().any(|title| title.starts_with("Maybe")), "the answer given is left out");
         assert!(invited.contains(&"Show Invitation in Mail".to_owned()));
         assert!(!shown.iter().any(|title| title.starts_with("Accept") || title.starts_with("Show Invitation")), "not invited");
+        assert!(!shown.iter().any(|title| title.starts_with("Join") || title.starts_with("New Booking")), "nothing to join, no room");
+        let joining = titles(&Context { joinable: Some("Standup"), may_make_booking_page: true, ..week });
+        assert!(joining.contains(&"Join “Standup”".to_owned()) && joining.contains(&"New Booking Page…".to_owned()));
+        assert_eq!(definition("join-meeting").and_then(|join| join.key(Platform::Mac)).as_deref(), Some("⌘J"));
         let names: std::collections::HashSet<&str> = COMMANDS.iter().map(|definition| definition.name).collect();
         assert_eq!(names.len(), COMMANDS.len());
     }

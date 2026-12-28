@@ -7,6 +7,7 @@
 //! popover and the form (`popover`, `form`), each change through the core at once and undone with Ctrl+Z (`edit`).
 
 pub mod answers;
+mod booking;
 mod canvas;
 mod drag;
 mod drag_out;
@@ -802,6 +803,8 @@ impl CalendarWindow {
             crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Calendar);
         });
         plain("new-event", quick::open);
+        plain("join-meeting", meet::join);
+        plain("new-booking-page", booking::new_page);
         plain("find-events", search::open);
         plain("search-messages", |this| crate::message_mode::open(&this.inner().window));
         plain("undo", edit::undo);
@@ -1024,6 +1027,8 @@ impl CalendarWindow {
         }
         inner.accounts.replace(accounts);
         self.show_sidebar();
+        // The booking pages under the calendars: one request per account, kept a few minutes by the core.
+        booking::read(self);
         self.tell_followers();
         // The period shown first; the Invitations row's half year and Go To's weeks after it, so the window's own
         // read never waits for their fetches of the same calendars.
@@ -1910,6 +1915,7 @@ impl CalendarWindow {
         let selected_title = selected.as_ref().map(views::title_of);
         let copied = inner.copied.borrow().as_ref().map(|copied| copied.title.clone());
         let undo = inner.undo.borrow().last().map(|undo| undo.what);
+        let joinable = meet::to_join(self).map(|item| views::title_of(&item));
         let context = cera_core::calendar_commands::Context {
             view: self.view(),
             narrow: inner.narrow.get(),
@@ -1921,6 +1927,8 @@ impl CalendarWindow {
             copied: copied.as_deref(),
             undo,
             invited: invited.as_ref().map(|(title, answer)| (title.as_str(), *answer)),
+            joinable: joinable.as_deref(),
+            may_make_booking_page: booking::may_make(),
         };
         let mut rows = cera_core::goto::calendar_rows(&places);
         rows.extend(goto::event_rows());

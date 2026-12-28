@@ -197,6 +197,9 @@ pub struct Composer {
     /// The time 1 Week gave, so its choice stays marked in Expiration's menu (it is a time, as Custom…'s is).
     week: Cell<Option<u64>>,
     reach: RefCell<ExpiryReach>,
+    /// The account's booking pages, for Insert ▸ Booking Link (DESIGN.md, "The composer"): none asked for on a plan
+    /// without them (`OpenAccount::composer_booking_pages`).
+    bookings: RefCell<Vec<cera_core::booking::BookingPage>>,
     /// The window is narrow: Password and Expiration are in the footer's menu.
     narrow: Cell<bool>,
     fields_box: gtk::Box,
@@ -644,6 +647,7 @@ impl Composer {
             expiry: Cell::new(Expiry::Never),
             week: Cell::new(None),
             reach: RefCell::default(),
+            bookings: RefCell::default(),
             narrow: Cell::new(false),
             fields_box,
             actions: gio::SimpleActionGroup::new(),
@@ -907,6 +911,7 @@ impl Composer {
         let draft = Arc::clone(&held.draft);
         let accounts: Vec<Arc<OpenAccount>> = self.accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
         let account = Arc::clone(&held.open);
+        self.read_bookings(Arc::clone(&account));
         self.held.replace(Some(held));
         let weak = Rc::downgrade(self);
         tasks::run(
@@ -2019,7 +2024,7 @@ impl Composer {
         let weak = Rc::downgrade(self);
         self.extras.menu.set_create_popup_func(move |button| {
             if let Some(this) = weak.upgrade() {
-                button.set_menu_model(Some(&message_menu(this.narrow.get(), this.expiry.get())));
+                button.set_menu_model(Some(&message_menu(this.narrow.get(), this.expiry.get(), &this.bookings.borrow())));
             }
         });
     }
@@ -2496,6 +2501,16 @@ impl Composer {
             crate::shortcuts::show(this.root.upcast_ref::<gtk::Widget>(), cera_core::shortcuts::Window::Composer);
         });
         plain("link", |this| this.link());
+        let booking = gio::SimpleAction::new("booking-link", Some(glib::VariantTy::STRING));
+        {
+            let weak = Rc::downgrade(self);
+            booking.connect_activate(move |_, id| {
+                if let (Some(this), Some(id)) = (weak.upgrade(), id.and_then(|id| id.get::<String>())) {
+                    this.insert_booking_link(&id);
+                }
+            });
+        }
+        self.actions.add_action(&booking);
         plain("remove-formatting", |this| this.body.remove_formatting());
         plain("quote-more", |this| this.body.quote(true));
         plain("quote-less", |this| this.body.quote(false));
@@ -2722,6 +2737,35 @@ impl Composer {
         }
     }
 
+    /// The account's booking pages, for the menu: kept by the core, so none is asked for on a free plan.
+    fn read_bookings(self: &Rc<Self>, open: Arc<OpenAccount>) {
+        let weak = Rc::downgrade(self);
+        tasks::run(async move { open.composer_booking_pages().await }, move |pages| {
+            if let Some(this) = weak.upgrade() {
+                this.bookings.replace(pages);
+            }
+        });
+    }
+
+    /// Insert ▸ Booking Link: the web composer's line, "Here is my availability:" and the page's name linked to it (in
+    /// plain text, its link).
+    fn insert_booking_link(&self, id: &str) {
+        let Some((lead, name, link)) = self.bookings.borrow().iter().find(|page| page.id == id).map(|page| {
+            let (lead, name, link) = page.insert_line();
+            (lead.to_owned(), name.to_owned(), link.to_owned())
+        }) else {
+            return;
+        };
+        let buffer = self.body.view().buffer();
+        if self.plain.get() {
+            buffer.insert_interactive_at_cursor(&format!("{lead} {link}"), true);
+        } else {
+            buffer.insert_interactive_at_cursor(&format!("{lead} "), true);
+            self.body.set_link(Some(&link), &name);
+        }
+        self.body.view().grab_focus();
+    }
+
     /// Delete Draft…: asks first only when Proton has the draft; then it goes, and the window closes.
     fn delete_draft(self: &Rc<Self>) {
         let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
@@ -2822,6 +2866,7 @@ impl Composer {
                 let Some(this) = weak.upgrade() else { return };
                 match moved {
                     Ok((open, moved, body)) => {
+                        this.read_bookings(Arc::clone(&open));
                         this.held.replace(Some(Held { account, open, draft: Arc::new(moved), began_here: began_here || saved }));
                         this.draft_id.set(None);
                         // The recipients go with the draft, checked again for the new sender.
@@ -2937,7 +2982,7 @@ fn format_bar() -> adw::WrapBox {
 
 /// The footer's menu: Attach Public Key, a check item showing the draft's state; Delete Draft, away from Send; folded
 /// in a narrow window, Password and Expiration first.
-fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
+fn message_menu(narrow: bool, expiry: Expiry, bookings: &[cera_core::booking::BookingPage]) -> gio::Menu {
     let menu = gio::Menu::new();
     if narrow {
         let extras = gio::Menu::new();
@@ -2957,6 +3002,17 @@ fn message_menu(narrow: bool, expiry: Expiry) -> gio::Menu {
     menu.append_section(None, &format);
     let message = gio::Menu::new();
     message.append(Some("Attach Public Key"), Some("composer.public-key"));
+    // Insert ▸ Booking Link, where the account has a page: each page by its name where there are several.
+    if !bookings.is_empty() {
+        let insert = gio::Menu::new();
+        for page in bookings {
+            let words = if bookings.len() == 1 { "Booking Link".to_owned() } else { format!("Booking Link: {}", page.name()) };
+            let item = gio::MenuItem::new(Some(&words), None);
+            item.set_action_and_target_value(Some("composer.booking-link"), Some(&page.id.to_variant()));
+            insert.append_item(&item);
+        }
+        message.append_submenu(Some("Insert"), &insert);
+    }
     menu.append_section(None, &message);
     let draft = gio::Menu::new();
     let delete = gio::MenuItem::new(Some("Delete Draft…"), Some("composer.delete-draft"));
@@ -3083,7 +3139,7 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     let (face, expiration_label) = with_words("cera-expiration-symbolic");
     let expiration = gtk::MenuButton::builder().child(&face).menu_model(&expiration_menu(Expiry::Never)).tooltip_text("Expiration").build();
     expiration.add_css_class("flat");
-    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false, Expiry::Never)).tooltip_text("Message Menu").build();
+    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false, Expiry::Never, &[])).tooltip_text("Message Menu").build();
     menu.add_css_class("flat");
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     start.append(&format_toggle);

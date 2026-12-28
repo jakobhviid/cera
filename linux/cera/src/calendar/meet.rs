@@ -242,3 +242,34 @@ pub fn remove_from(window: &CalendarWindow, item: &Item) {
     let said = format!("Removed the meeting link from “{}”", super::views::title_of(item));
     edit::change(window, item, "Remove Meet Link", said, false, |fields| fields.conference = None);
 }
+
+/// What Join Meeting (Ctrl+J, Go To) joins: the event selected where it has a meeting link, else the soonest shown
+/// whose Join is on offer now, from ten minutes before it starts until it ends (`cera_core::tray::join_open`), as the
+/// notification and the tray offer it.
+pub fn to_join(window: &CalendarWindow) -> Option<Item> {
+    let inner = window.inner();
+    let selected = inner.selected.borrow().clone().and_then(|key| window.item(&key));
+    if let Some(item) = selected.filter(|item| item.occurrence.link.is_some() && !item.occurrence.cancelled) {
+        return Some(item);
+    }
+    let now = jiff::Zoned::now();
+    let items = inner.items.borrow();
+    items
+        .iter()
+        .filter(|item| !item.occurrence.cancelled && !item.declined())
+        .filter_map(|item| {
+            let cera_calendar::recurrence::When::Timed { start, end } = &item.occurrence.occurrence.when else { return None };
+            let event = cera_core::tray::Event { title: String::new(), start: start.clone(), end: end.clone(), all_day: false, link: item.occurrence.link.clone() };
+            cera_core::tray::join_open(&event, &now).then(|| (start.timestamp(), item))
+        })
+        .min_by_key(|(start, _)| *start)
+        .map(|(_, item)| item.clone())
+}
+
+/// Join Meeting: opens the meeting's link, or says there is none to join now.
+pub fn join(window: &CalendarWindow) {
+    match to_join(window).and_then(|item| item.occurrence.link) {
+        Some(link) => gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {}),
+        None => window.toast("No meeting to join now"),
+    }
+}

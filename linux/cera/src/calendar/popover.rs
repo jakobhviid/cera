@@ -171,6 +171,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
         column.append(&button);
     }
     super::with_mail::popover_lines(window, item, column);
+    super::booking::popover_lines(item, column, line);
     super::marks::popover_lines(window, item, column, line);
 }
 
