@@ -36,12 +36,14 @@ pub struct WhenEditor {
     pub end_time: gtk::Entry,
     when: Rc<RefCell<Times>>,
     zone: Rc<RefCell<TimeZone>>,
+    /// The zone the end is shown in: the start's, unless the event ends in another (a flight).
+    end_zone: Rc<RefCell<TimeZone>>,
     changed: Changed,
     quiet: Rc<Cell<bool>>,
 }
 
 /// A date's button: its day, and a calendar to choose another.
-fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
+pub(super) fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
     let calendar = gtk::Calendar::new();
     let popover = gtk::Popover::builder().child(&calendar).build();
     let button = gtk::MenuButton::builder().popover(&popover).valign(gtk::Align::Center).build();
@@ -57,7 +59,7 @@ fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
     button
 }
 
-fn show_date(button: &gtk::MenuButton, date: Date) {
+pub(super) fn show_date(button: &gtk::MenuButton, date: Date) {
     button.set_label(&date.strftime("%a %-d %b %Y").to_string());
     button.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B %Y").to_string())]);
     if let Some(calendar) = button.popover().and_then(|popover| popover.child()).and_downcast::<gtk::Calendar>()
@@ -84,6 +86,7 @@ impl WhenEditor {
             end_time: time_entry("End time"),
             when: Rc::new(RefCell::new(when.clone())),
             zone: Rc::new(RefCell::new(zone.clone())),
+            end_zone: Rc::new(RefCell::new(zone.clone())),
             changed: Rc::default(),
             quiet: Rc::new(Cell::new(false)),
         };
@@ -115,6 +118,13 @@ impl WhenEditor {
         editor
     }
 
+    /// Shows the end in `zone` from the first, where the event ends in another zone than it starts in.
+    fn showing_end_in(self, zone: &TimeZone) -> Self {
+        self.end_zone.replace(zone.clone());
+        self.show();
+        self
+    }
+
     /// What is called with the times each time they change.
     pub fn on_changed(&self, changed: impl Fn(&Times) + 'static) {
         self.changed.replace(Some(Rc::new(changed)));
@@ -128,20 +138,45 @@ impl WhenEditor {
         self.zone.borrow().clone()
     }
 
-    /// Shows the times in `zone`, the same on the clock there (Time Zone in the form: "10:00 in Tokyo").
+    pub fn end_zone(&self) -> TimeZone {
+        self.end_zone.borrow().clone()
+    }
+
+    /// Shows the start in `zone`, the same on the clock there (Time Zone in the form: "10:00 in Tokyo"), and the end
+    /// with it where it was in the start's zone; an end in a zone of its own keeps it.
     pub fn set_zone(&self, zone: &TimeZone) {
+        let old = self.zone();
+        let together = super::views::same_zone(&old, &self.end_zone());
+        let again = |at: &jiff::Zoned, from: &TimeZone| at.with_time_zone(from.clone()).datetime().to_zoned(zone.clone());
         let moved = match &*self.when.borrow() {
-            Times::Timed { start, end } => {
-                let old = self.zone();
-                let again = |at: &jiff::Zoned| at.with_time_zone(old.clone()).datetime().to_zoned(zone.clone());
-                match (again(start), again(end)) {
-                    (Ok(start), Ok(end)) => Some(Times::Timed { start, end }),
-                    _ => None,
-                }
-            }
+            Times::Timed { start, end } => match (again(start, &old), if together { again(end, &old) } else { Ok(end.clone()) }) {
+                (Ok(start), Ok(end)) => Some(Times::Timed { start, end }),
+                _ => None,
+            },
             Times::AllDay { .. } => None,
         };
         self.zone.replace(zone.clone());
+        if together {
+            self.end_zone.replace(zone.clone());
+        }
+        if let Some(moved) = moved {
+            self.set(moved);
+        } else {
+            self.show();
+        }
+    }
+
+    /// Shows the end in `zone`, the same on the clock there: an event that ends in another zone than it starts in
+    /// (DESIGN.md, "a time zone per end").
+    pub fn set_end_zone(&self, zone: &TimeZone) {
+        let old = self.end_zone();
+        let moved = match &*self.when.borrow() {
+            Times::Timed { start, end } => {
+                end.with_time_zone(old.clone()).datetime().to_zoned(zone.clone()).ok().map(|end| Times::Timed { start: start.clone(), end: if end.timestamp() < start.timestamp() { start.with_time_zone(zone.clone()) } else { end } })
+            }
+            Times::AllDay { .. } => None,
+        };
+        self.end_zone.replace(zone.clone());
         if let Some(moved) = moved {
             self.set(moved);
         } else {
@@ -163,7 +198,7 @@ impl WhenEditor {
 
     fn show(&self) {
         self.quiet.set(true);
-        let zone = self.zone();
+        let (zone, end_zone) = (self.zone(), self.end_zone());
         // Read first: setting the widgets calls back (a calendar's day chosen), which reads the times again.
         let when = self.when();
         match &when {
@@ -176,7 +211,7 @@ impl WhenEditor {
             }
             Times::Timed { start, end } => {
                 self.all_day.set_active(false);
-                let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
+                let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(end_zone.clone()));
                 show_date(&self.start_date, start.date());
                 show_date(&self.end_date, end.date());
                 self.start_time.set_text(&clock(start.time()));
@@ -194,13 +229,13 @@ impl WhenEditor {
         if self.quiet.get() {
             return;
         }
-        let zone = self.zone();
+        let (zone, end_zone) = (self.zone(), self.end_zone());
         let now = self.when();
         let changed = match (&now, on) {
             (Times::Timed { start, end }, true) => {
-                let (first, last) = (start.with_time_zone(zone.clone()).date(), end.with_time_zone(zone.clone()).date());
+                let (first, last) = (start.with_time_zone(zone.clone()).date(), end.with_time_zone(end_zone.clone()).date());
                 // An event to midnight ends the day before.
-                let last = if end.with_time_zone(zone.clone()).time() == jiff::civil::Time::midnight() && last > first { last.yesterday().unwrap_or(last) } else { last };
+                let last = if end.with_time_zone(end_zone.clone()).time() == jiff::civil::Time::midnight() && last > first { last.yesterday().unwrap_or(last) } else { last };
                 Some(Times::AllDay { first, last: last.max(first) })
             }
             (Times::AllDay { first, .. }, false) => {
@@ -233,7 +268,7 @@ impl WhenEditor {
         if self.quiet.get() {
             return;
         }
-        let zone = self.zone();
+        let zone = self.end_zone();
         let when = self.when();
         let changed = match &when {
             Times::AllDay { first, .. } => Ok(Times::AllDay { first: *first, last: date.max(*first) }),
@@ -253,7 +288,8 @@ impl WhenEditor {
         if self.quiet.get() || !WidgetExt::is_visible(entry) {
             return;
         }
-        let zone = self.zone();
+        // Each end is typed as the clock in its own zone shows it.
+        let zone = if start { self.zone() } else { self.end_zone() };
         let when = self.when();
         let Times::Timed { start: from, end: to } = &when else { return };
         let Some(time) = parse_clock(&entry.text()) else {
@@ -408,12 +444,15 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.name.clone().unwrap_or_else(|| organizer.email.clone()));
     let times: Times = fields.when.clone().into();
     let person = window.zone_of();
-    let own = match &times {
-        Times::Timed { start, .. } => start.time_zone().clone(),
-        Times::AllDay { .. } => person.clone(),
+    let (own, own_end) = match &times {
+        Times::Timed { start, end } => (start.time_zone().clone(), end.time_zone().clone()),
+        Times::AllDay { .. } => (person.clone(), person.clone()),
     };
-    let differs = own.iana_name().is_some() && !super::views::same_zone(&own, &person);
-    let editor = WhenEditor::new(&times, if differs { &own } else { &person });
+    // A zone per end where the event ends in another than it starts in (DESIGN.md: "a time zone per end").
+    let ends_apart = own_end.iana_name().is_some() && !super::views::same_zone(&own, &own_end);
+    let differs = (own.iana_name().is_some() && !super::views::same_zone(&own, &person)) || ends_apart;
+    let start_zone = if differs { own.clone() } else { person.clone() };
+    let editor = WhenEditor::new(&times, &start_zone).showing_end_in(if ends_apart { &own_end } else { &start_zone });
 
     let page = adw::PreferencesPage::new();
     let words = adw::PreferencesGroup::new();
@@ -446,48 +485,182 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     when.add(&all_day);
     when.add(&starts);
     when.add(&ends);
-    // The time zone, where the event's differs from this computer's or the person asks for it.
+    // The time zone, where the event's differs from this computer's or the person asks for it; the end's own where
+    // it ends in another (a flight), or the person asks.
     let names = cera_calendar::zones::offered();
     let zone_names = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
-    let zone_row = adw::ComboRow::builder().title("Time Zone").model(&zone_names).enable_search(true).build();
-    zone_row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
-    let current_zone = editor.zone().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_default();
-    if let Some(at) = names.iter().position(|name| *name == current_zone) {
-        zone_row.set_selected(at as u32);
-    }
+    let zone_row_for = |title: &str, zone: &TimeZone| {
+        let row = adw::ComboRow::builder().title(title).model(&zone_names).enable_search(true).build();
+        row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
+        let current = zone.iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_default();
+        if let Some(at) = names.iter().position(|name| *name == current) {
+            row.set_selected(at as u32);
+        }
+        row
+    };
+    let zone_row = zone_row_for(if ends_apart { "Start Time Zone" } else { "Time Zone" }, &editor.zone());
+    let end_zone_row = zone_row_for("End Time Zone", &editor.end_zone());
+    let quiet_zones = Rc::new(Cell::new(false));
     {
-        let (editor, names) = (editor.clone(), names.clone());
+        let (editor, names, end_row, quiet) = (editor.clone(), names.clone(), end_zone_row.clone(), Rc::clone(&quiet_zones));
         zone_row.connect_selected_notify(move |row| {
+            if quiet.get() {
+                return;
+            }
             if let Some(zone) = names.get(row.selected() as usize).and_then(|name| TimeZone::get(name).ok()) {
                 editor.set_zone(&zone);
+                // An end shown with the start follows it.
+                quiet.set(true);
+                if let Some(at) = editor.end_zone().iana_name().and_then(|name| names.iter().position(|offered| offered == cera_calendar::zones::proton_zone(name))) {
+                    end_row.set_selected(at as u32);
+                }
+                quiet.set(false);
             }
         });
     }
-    let ask_zone = adw::ButtonRow::builder().title("Set Time Zone…").build();
-    zone_row.set_visible(differs);
-    ask_zone.set_visible(!differs && matches!(times, Times::Timed { .. }));
     {
-        let (zone_row, button) = (zone_row.clone(), ask_zone.clone());
+        let (editor, names, quiet) = (editor.clone(), names.clone(), Rc::clone(&quiet_zones));
+        end_zone_row.connect_selected_notify(move |row| {
+            if quiet.get() {
+                return;
+            }
+            if let Some(zone) = names.get(row.selected() as usize).and_then(|name| TimeZone::get(name).ok()) {
+                editor.set_end_zone(&zone);
+            }
+        });
+    }
+    let timed = matches!(times, Times::Timed { .. });
+    let ask_zone = adw::ButtonRow::builder().title("Set Time Zone…").build();
+    let ask_end_zone = adw::ButtonRow::builder().title("Set End Time Zone…").build();
+    zone_row.set_visible(differs);
+    end_zone_row.set_visible(ends_apart);
+    ask_zone.set_visible(!differs && timed);
+    ask_end_zone.set_visible(differs && !ends_apart && timed);
+    {
+        let (zone_row, button, ask_end) = (zone_row.clone(), ask_zone.clone(), ask_end_zone.clone());
         ask_zone.connect_activated(move |_| {
             button.set_visible(false);
             zone_row.set_visible(true);
+            ask_end.set_visible(true);
             zone_row.grab_focus();
         });
     }
+    {
+        let (zone_row, end_row, button) = (zone_row.clone(), end_zone_row.clone(), ask_end_zone.clone());
+        ask_end_zone.connect_activated(move |_| {
+            button.set_visible(false);
+            zone_row.set_title("Start Time Zone");
+            end_row.set_visible(true);
+            end_row.grab_focus();
+        });
+    }
+    // An all-day event has no zone: the rows go while All Day is on.
+    {
+        let (zone_row, end_row, ask, ask_end) = (zone_row.clone(), end_zone_row.clone(), ask_zone.clone(), ask_end_zone.clone());
+        editor.all_day.connect_active_notify(move |switch| {
+            let timed = !switch.is_active();
+            let (zoned, end_zoned) = (zone_row.is_visible() || ask_end.is_visible(), end_row.is_visible());
+            if !timed {
+                for row in [zone_row.upcast_ref::<gtk::Widget>(), end_row.upcast_ref(), ask.upcast_ref(), ask_end.upcast_ref()] {
+                    row.set_visible(false);
+                }
+            } else if !zoned && !end_zoned {
+                ask.set_visible(true);
+            }
+        });
+    }
     when.add(&zone_row);
+    when.add(&end_zone_row);
     when.add(&ask_zone);
+    when.add(&ask_end_zone);
     page.add(&when);
 
-    // Repeat, and the calendar.
+    // Repeat, Proton's choices and Custom… last, and the calendar.
     let more = adw::PreferencesGroup::new();
-    let mut repeats: Vec<Repeat> = Repeat::CHOICES.to_vec();
+    let repeats: Vec<Repeat> = Repeat::CHOICES.to_vec();
     let now = Repeat::of(fields.repeat.as_deref());
-    if let Repeat::Custom(_) = now {
-        repeats.push(now.clone());
-    }
-    let repeat_words: Vec<&str> = repeats.iter().map(Repeat::title).collect();
+    let mut repeat_words: Vec<&str> = repeats.iter().map(Repeat::title).collect();
+    repeat_words.push("Custom…");
+    let custom_at = repeats.len() as u32;
     let repeat = adw::ComboRow::builder().title("Repeat").model(&gtk::StringList::new(&repeat_words)).build();
-    repeat.set_selected(repeats.iter().position(|choice| *choice == now).unwrap_or(0) as u32);
+    // A rule of its own is kept as it is until the person chooses another (DESIGN.md, Repeat's Custom…).
+    let custom_rule: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(match &now {
+        Repeat::Custom(rule) => Some(rule.clone()),
+        _ => None,
+    }));
+    let start_day = |when: &Times| match when {
+        Times::AllDay { first, .. } => *first,
+        Times::Timed { start, .. } => start.date(),
+    };
+    let first_start = start_day(&times);
+    let say_custom = {
+        let (repeat, custom_rule, editor) = (repeat.clone(), Rc::clone(&custom_rule), editor.clone());
+        Rc::new(move || {
+            let rule = custom_rule.borrow().clone();
+            let words = rule.map(|rule| match cera_calendar::custom::Custom::from_rule(&rule, start_day(&editor.when()), &editor.zone()) {
+                Some(custom) => custom.words(start_day(&editor.when())),
+                None => "A rule of its own, kept as it is".to_owned(),
+            });
+            repeat.set_subtitle(words.as_deref().unwrap_or(""));
+        })
+    };
+    repeat.set_selected(if custom_rule.borrow().is_some() { custom_at } else { repeats.iter().position(|choice| *choice == now).unwrap_or(0) as u32 });
+    say_custom();
+    let edit_custom = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Edit Custom Repeat…").build();
+    edit_custom.set_visible(custom_rule.borrow().is_some());
+    repeat.add_suffix(&edit_custom);
+    let last_choice = Rc::new(Cell::new(repeat.selected()));
+    let quiet_repeat = Rc::new(Cell::new(false));
+    let open_custom = {
+        let (repeat, custom_rule, editor, say_custom, last_choice, quiet, edit_custom) =
+            (repeat.clone(), Rc::clone(&custom_rule), editor.clone(), Rc::clone(&say_custom), Rc::clone(&last_choice), Rc::clone(&quiet_repeat), edit_custom.clone());
+        Rc::new(move || {
+            let start = start_day(&editor.when());
+            let zone = editor.zone();
+            let custom = custom_rule.borrow().as_deref().and_then(|rule| cera_calendar::custom::Custom::from_rule(rule, start, &zone)).unwrap_or_else(|| cera_calendar::custom::Custom::new(start));
+            let all_day = matches!(editor.when(), Times::AllDay { .. });
+            let (chosen, said, editing, last) = (Rc::clone(&custom_rule), Rc::clone(&say_custom), edit_custom.clone(), Rc::clone(&last_choice));
+            let (back, back_quiet, back_last) = (repeat.clone(), Rc::clone(&quiet), Rc::clone(&last_choice));
+            super::repeat::show(
+                &repeat,
+                start,
+                custom,
+                move |custom| {
+                    chosen.replace(Some(custom.rule(start, all_day, &zone)));
+                    editing.set_visible(true);
+                    last.set(custom_at);
+                    said();
+                },
+                move || {
+                    // Cancelled: Repeat as it was.
+                    back_quiet.set(true);
+                    back.set_selected(back_last.get());
+                    back_quiet.set(false);
+                },
+            );
+        })
+    };
+    {
+        let (open_custom, custom_rule, say_custom, last_choice, quiet, edit_custom) =
+            (Rc::clone(&open_custom), Rc::clone(&custom_rule), Rc::clone(&say_custom), Rc::clone(&last_choice), Rc::clone(&quiet_repeat), edit_custom.clone());
+        repeat.connect_selected_notify(move |row| {
+            if quiet.get() {
+                return;
+            }
+            if row.selected() == custom_at {
+                open_custom();
+            } else {
+                custom_rule.replace(None);
+                edit_custom.set_visible(false);
+                last_choice.set(row.selected());
+                say_custom();
+            }
+        });
+    }
+    {
+        let open_custom = Rc::clone(&open_custom);
+        edit_custom.connect_clicked(move |_| open_custom());
+    }
     more.add(&repeat);
     let calendars: Vec<(String, String)> = window
         .accounts()
@@ -684,6 +857,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
         let attendee_names = attendee_names.clone();
         let meet = meet.clone();
+        let custom_rule = Rc::clone(&custom_rule);
         Rc::new(move || {
             if meet.as_ref().is_some_and(|meet| meet.busy()) {
                 window.toast("Wait for the Proton Meet link to be made");
@@ -692,7 +866,18 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             attendees.finish();
             let buffer = notes.buffer();
             let reminders = (!defaults.is_active()).then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
-            let chosen = repeats.get(repeat.selected() as usize).cloned().unwrap_or(Repeat::Never);
+            let chosen = match (repeat.selected() == custom_at, custom_rule.borrow().clone()) {
+                // A custom rule moves with a start moved since it was chosen (its weekday, its month's day, its end).
+                (true, Some(rule)) => {
+                    let (start, zone) = (start_day(&editor.when()), editor.zone());
+                    let all_day = matches!(editor.when(), Times::AllDay { .. });
+                    match cera_calendar::custom::Custom::from_rule(&rule, first_start, &zone) {
+                        Some(custom) if start != first_start => Repeat::Custom(custom.moved(first_start, start).rule(start, all_day, &zone)),
+                        _ => Repeat::Custom(rule),
+                    }
+                }
+                _ => repeats.get(repeat.selected() as usize).cloned().unwrap_or(Repeat::Never),
+            };
             let changed = EventFields {
                 title: title.text().to_string(),
                 location: place.text().to_string(),
@@ -764,4 +949,42 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     dialog.set_default_widget(Some(&save));
     dialog.present(Some(window.window()));
     title.grab_focus();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A zone per end (DESIGN.md, "a time zone per end"): the start's zone moves the end with it while both are
+    /// shown in one, the end's own zone changes the end alone, and each end is typed as its own zone's clock shows it.
+    #[test]
+    fn each_end_keeps_its_own_zone() {
+        crate::gtk_test::run("each_end_keeps_its_own_zone", || {
+            let copenhagen = TimeZone::get("Europe/Copenhagen").expect("a zone");
+            let tokyo = TimeZone::get("Asia/Tokyo").expect("a zone");
+            let new_york = TimeZone::get("America/New_York").expect("a zone");
+            let at = |hour, zone: &TimeZone| jiff::civil::date(2027, 2, 1).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let editor = WhenEditor::new(&Times::Timed { start: at(10, &copenhagen), end: at(11, &copenhagen) }, &copenhagen);
+
+            // Both shown in Tokyo: the same on the clock there, both ends in Tokyo's zone.
+            editor.set_zone(&tokyo);
+            let Times::Timed { start, end } = editor.when() else { panic!("timed") };
+            assert_eq!((start.time_zone(), end.time_zone()), (&tokyo, &tokyo));
+            assert_eq!((start.hour(), end.hour()), (10, 11));
+
+            // The end landing in New York at 18:00 there: the start stays in Tokyo.
+            editor.set_end_zone(&new_york);
+            editor.end_time.set_text("18:00");
+            editor.typed(&editor.end_time.clone(), false);
+            let Times::Timed { start, end } = editor.when() else { panic!("timed") };
+            assert_eq!((start.time_zone(), start.hour()), (&tokyo, 10));
+            assert_eq!((end.time_zone(), end.hour()), (&new_york, 18), "typed as New York's clock shows it");
+            assert_eq!(editor.end_time.text(), "18:00");
+
+            // A start moved to another zone now leaves the end's own as it is.
+            editor.set_zone(&copenhagen);
+            let Times::Timed { end: kept, .. } = editor.when() else { panic!("timed") };
+            assert_eq!(kept, end, "the end in a zone of its own stays");
+        });
+    }
 }

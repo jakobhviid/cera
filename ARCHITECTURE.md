@@ -941,7 +941,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   the core's (`question`: which occurrences, offered as the web calendar offers them, and the invitees told, both
   in one alert), and so is what the window's gestures mean in time (`cera_calendar::editing`: a drag across empty
   time, a double click, a move or resize snapped to quarters of an hour, a nudge by the keys, each end of an event
-  keeping its own zone; a typed time; Repeat's choices as the web calendar's form writes them; a week's number). A
+  keeping its own zone; a typed time; Repeat's choices as the web calendar's form writes them, and Custom… as its
+  custom frequency form reads, writes and moves a rule, `cera_calendar::custom`, within Proton's limits; a week's
+  number). A
   copy (a copy-drag, Duplicate, Paste) is a single event with no one invited (`copied`), so making it mails no one.
   New events go to Proton's default calendar where the person may write to it, else the first of their own
   (`default_calendar`). The GNOME window makes its changes one at a time, each read after the last is written, so two

@@ -405,6 +405,21 @@ how = "ported"
 paths = ["packages/calendar/recurrence/rrule.ts", "packages/shared/lib/calendar/constants.ts"]
 
 [[uses]]
+cera = "shared/cera-calendar/src/custom.rs"
+source = "webclients"
+how = "ported"
+# Repeat's Custom…: the web calendar's custom frequency form, read from a rule, written as one, and moved with the start.
+paths = [
+    "applications/calendar/src/app/components/eventModal/eventForm/propertiesToFrequencyModel.tsx",
+    "applications/calendar/src/app/components/eventModal/eventForm/modelToFrequencyProperties.ts",
+    "applications/calendar/src/app/components/eventModal/eventForm/getFrequencyModelChange.ts",
+    "packages/calendar/recurrence/rrule.ts",
+    "packages/calendar/recurrence/rruleProperties.ts",
+    "packages/calendar/vcalConverter.ts",
+    "packages/shared/lib/calendar/constants.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/pace.rs"
 source = "webclients"
 how = "ported"

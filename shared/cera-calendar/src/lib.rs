@@ -2,6 +2,7 @@
 
 pub mod alarms;
 pub mod conference;
+pub mod custom;
 pub mod editing;
 pub mod layout;
 pub mod links;

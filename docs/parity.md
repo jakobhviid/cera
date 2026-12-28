@@ -30,8 +30,8 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 93 | 0 |
-| Partly | 46 | 0 |
+| Built | 94 | 0 |
+| Partly | 45 | 0 |
 | Designed | 66 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
@@ -210,9 +210,9 @@ Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Move a selected event by keys | Partly | Designed | on purpose: Alt+Shift+arrows on GNOME (its Ctrl+Alt+arrows switch workspaces), ⌃⌥ arrows on the Mac. Not yet: built on GNOME, a burst of presses one change; the Mac (M3) |
 | New Event in natural language, parsed by the core, English and Danish first | Partly | Designed | not yet: built on GNOME (the header's "+" and Ctrl+N open one line, read live in the core: title, time, place and invitees from contacts, shown part by part before Return; Add Details… opens the form filled in; Go To's "New Event “…”" row in the Calendar window); the same row in Mail's Go To, date ranges and "tonight" later; the Mac (M3) |
 | Event popover that edits simple fields in place | Partly | Designed | not yet: built on GNOME (title, All Day, the start's and end's date and time, calendar, place and notes, each saved as one leaves it, a repeating event's or one with invitees' once as it closes; its menu Edit…, Duplicate, Delete; read only for one that cannot be changed, saying why; for an invitation Accept, Maybe and Decline and Show Invitation in Mail; for the organiser each attendee's answer and Invite or Edit Attendees… opening the form); the Mac (M3) |
-| Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in Proton's choices, calendar, notifications, attendees as tokens completed from contacts with each one's answer, a Proton Meet link, notes, Delete Event); Repeat's Custom… and Email Attendees… later; the Mac (M3) |
+| Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in Proton's choices, calendar, notifications, attendees as tokens completed from contacts with each one's answer, a Proton Meet link, notes, Delete Event, Repeat's Custom… with the web calendar's choices); Email Attendees… later; the Mac (M3) |
 | Get Info for a calendar or event | Built | Designed | on purpose: Calendar Settings… on GNOME (a calendar's name, colour, description, length and notifications for new events, read-only with its reason for one that is not the person's own); Calendar.app's Get Info (⌘I) on the Mac. Not yet: the Mac (M3); an event's Get Info is its popover on GNOME |
-| Per-event time zones | Partly | Designed | not yet: on GNOME the form's Time Zone (one for the event, among the zones Proton keeps); a zone per end and the Mac later |
+| Per-event time zones | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME the form's Time Zone, among the zones Proton keeps, and a zone per end (Start Time Zone and End Time Zone, or Set End Time Zone…), each end typed as its zone's clock shows it |
 | Repeating events: this, all future, all | Partly | Designed | not yet: built on GNOME, each change and delete asking as the web calendar offers (no All Future Events from the first event); the Mac (M3) |
 | Invitees told before an update or delete is mailed | Partly | Designed | not yet: built on GNOME, asking what the change mails ("Send Invitation to 1 Invitee?", "Send Update to 3 Invitees?", "Send Cancellation to 1 Invitee?", "Send Mail to 4 Invitees?", nothing for a change that mails no one), "Delete and Notify", a repeating one with invitees both in one alert, Undo asking again; the Mac (M3) |
 | Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone, a change to an event and those after it or their deletion, joined back into the series; not a series deleted whole); the Mac (M3) |

@@ -1060,8 +1060,16 @@ dragging mail in.
   one that repeats). The view behind waits while a popover or the form is open, so the popover stays on its event.
   The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
-  there; only the zones Proton keeps); Repeat (Never, Every Day, Every Week, Every Month, Every Year, and Custom for
-  a rule of its own, kept as it is); Calendar; Notifications (The Calendar's Own, or the event's own reminders, each
+  there; only the zones Proton keeps), and a zone per end: Start Time Zone and End Time Zone where the event ends in
+  another zone than it starts in (a flight), else Set End Time Zone… under the Time Zone shown, the end then typed
+  as the clock there shows it and the start's zone moving the end with it only while both are in one; Repeat
+  (Never, Every Day, Every Week, Every Month, Every Year, and Custom… last, which opens Custom Repeat over the form:
+  Every so many days, weeks, months or years, a week's days with the start's always one, a month's day as the
+  start's date, its weekday's place ("the second Tuesday") or the last such weekday, and Ends Never, After so many
+  times (49 at most, Proton's) or On a day (2037 at the latest), the rule said in words under it as it is chosen;
+  Done gives it to the form, Cancel leaves Repeat as it was; a custom rule shows its words under Repeat with an Edit
+  button, moves with the start as the web calendar's does, and a rule beyond the form is kept as it is until
+  another is chosen); Calendar; Notifications (The Calendar's Own, or the event's own reminders, each
   a choice and Notification or Email, Remove, Add Notification); Attendees (below, Invitations); Notes; Delete Event at the foot; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A change to a repeating
   event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event, All Future Events (not
   from its first event) and All Events (one giving it a new rule not for one event); one with invitees "Send Update
@@ -1080,8 +1088,7 @@ dragging mail in.
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
   (2026-12-27). Left: dragging onto another calendar or account and out of the window;
-  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours; Repeat's
-  Custom….
+  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours.
 - **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button and Ctrl+N open a popover with one
   line to type, in English or Danish ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på
   Café Noir"). The core reads it as it is typed (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed

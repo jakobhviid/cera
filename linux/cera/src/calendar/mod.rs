@@ -19,6 +19,7 @@ mod placeholder;
 mod popover;
 mod properties;
 mod quick;
+mod repeat;
 mod search;
 mod sidebar;
 mod style;

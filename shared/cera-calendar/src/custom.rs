@@ -1,0 +1,455 @@
+//! Repeat's Custom… (DESIGN.md, "Making and changing events": the full form's Repeat with Custom…), as Proton's web
+//! calendar's custom frequency form models it (WebClients, GPL-3.0: `propertiesToFrequencyModel.tsx`,
+//! `modelToFrequencyProperties.ts`, `getFrequencyModelChange.ts`, `packages/calendar/recurrence/rrule.ts`): every so
+//! many days, weeks (on some weekdays), months (on the start's date, its weekday's place in the month, or its last
+//! such weekday) or years; ending never, after so many times, or on a day. Within Proton's limits (`rules`), so a rule
+//! made here is one Proton keeps and the web calendar edits.
+//!
+//! A rule beyond what the form models (several month days, say) is read as none, and the form keeps it as it is.
+
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+use jiff::ToSpan as _;
+
+use crate::rules::COUNT_MAX;
+
+/// How often, as the form's first choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl Frequency {
+    pub const ALL: [Frequency; 4] = [Frequency::Daily, Frequency::Weekly, Frequency::Monthly, Frequency::Yearly];
+
+    /// The most a rule may skip at this frequency (`FREQUENCY_INTERVALS_MAX`).
+    pub fn interval_max(self) -> u32 {
+        match self {
+            Frequency::Daily | Frequency::Monthly => 1000 - 1,
+            Frequency::Weekly => 5000 - 1,
+            Frequency::Yearly => 100 - 1,
+        }
+    }
+
+    /// Its unit, as the form's interval says it: "day" or "days".
+    pub fn unit(self, count: u32) -> &'static str {
+        match (self, count == 1) {
+            (Frequency::Daily, true) => "day",
+            (Frequency::Daily, false) => "days",
+            (Frequency::Weekly, true) => "week",
+            (Frequency::Weekly, false) => "weeks",
+            (Frequency::Monthly, true) => "month",
+            (Frequency::Monthly, false) => "months",
+            (Frequency::Yearly, true) => "year",
+            (Frequency::Yearly, false) => "years",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Frequency::Daily => "DAILY",
+            Frequency::Weekly => "WEEKLY",
+            Frequency::Monthly => "MONTHLY",
+            Frequency::Yearly => "YEARLY",
+        }
+    }
+}
+
+/// Which day of the month a monthly rule falls on, from its start (`MONTHLY_TYPE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonthlyOn {
+    /// The start's date: "on day 15".
+    Date,
+    /// The start's weekday, its place in the month: "on the second Tuesday".
+    Weekday,
+    /// The start's weekday, the last in the month: "on the last Friday".
+    LastWeekday,
+}
+
+/// When a rule ends (`END_TYPE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ends {
+    Never,
+    /// After so many occurrences, at most [`COUNT_MAX`].
+    After(u32),
+    /// On this day, its last occurrence that day at the latest.
+    On(Date),
+}
+
+/// A custom rule as the form edits it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Custom {
+    pub frequency: Frequency,
+    /// Every so many, from 1.
+    pub interval: u32,
+    /// The weekdays of a weekly rule, the start's always among them.
+    pub days: Vec<Weekday>,
+    pub monthly: MonthlyOn,
+    pub ends: Ends,
+}
+
+/// The last day a rule may end on (`MAXIMUM_DATE`).
+pub const LAST_DAY: Date = Date::constant(2037, 12, 31);
+
+/// Monday first, as RRULE names them.
+const DAYS: [(Weekday, &str); 7] = [
+    (Weekday::Monday, "MO"),
+    (Weekday::Tuesday, "TU"),
+    (Weekday::Wednesday, "WE"),
+    (Weekday::Thursday, "TH"),
+    (Weekday::Friday, "FR"),
+    (Weekday::Saturday, "SA"),
+    (Weekday::Sunday, "SU"),
+];
+
+fn day_name(day: Weekday) -> &'static str {
+    DAYS.iter().find(|(weekday, _)| *weekday == day).map_or("MO", |(_, name)| name)
+}
+
+fn day_of(name: &str) -> Option<Weekday> {
+    DAYS.iter().find(|(_, short)| *short == name).map(|(day, _)| *day)
+}
+
+/// The place of `date`'s weekday in its month, from the start (`getPositiveSetpos`): 1 to 5.
+pub fn place_in_month(date: Date) -> i8 {
+    (date.day() - 1) / 7 + 1
+}
+
+/// Whether `date`'s weekday is the last such in its month (`getNegativeSetpos` is -1).
+pub fn last_in_month(date: Date) -> bool {
+    date.checked_add(7.days()).is_ok_and(|week_on| week_on.month() != date.month())
+}
+
+impl Custom {
+    /// The form's start for an event starting on `start` with no custom rule yet: every week on its weekday, as the
+    /// web calendar opens it, ending never.
+    pub fn new(start: Date) -> Self {
+        Self { frequency: Frequency::Weekly, interval: 1, days: vec![start.weekday()], monthly: MonthlyOn::Date, ends: Ends::Never }
+    }
+
+    /// `rule` (an RRULE's value) as the form edits it, for an event starting on `start` in `zone`; none for a rule
+    /// beyond the form, which a form keeps as it is.
+    pub fn from_rule(rule: &str, start: Date, zone: &TimeZone) -> Option<Self> {
+        let mut custom = Self::new(start);
+        let (mut by_day, mut by_set_pos, mut count, mut until) = (None, None, None, None);
+        let mut frequency = None;
+        for part in rule.trim().split(';').filter(|part| !part.is_empty()) {
+            let (name, value) = part.split_once('=')?;
+            match name {
+                "FREQ" => frequency = Some(*Frequency::ALL.iter().find(|frequency| frequency.name() == value)?),
+                "INTERVAL" => custom.interval = value.parse().ok().filter(|interval| *interval >= 1)?,
+                "BYDAY" => by_day = Some(value.to_owned()),
+                "BYSETPOS" => by_set_pos = Some(value.parse::<i8>().ok()?),
+                "COUNT" => count = Some(value.parse::<u32>().ok()?),
+                "UNTIL" => until = Some(until_day(value, zone)?),
+                "WKST" => {}
+                // A month's day or a year's month is the start's, as the web calendar writes none.
+                "BYMONTHDAY" if value.parse::<i8>().ok() == Some(start.day()) => {}
+                "BYMONTH" if value.parse::<i8>().ok() == Some(start.month()) => {}
+                _ => return None,
+            }
+        }
+        custom.frequency = frequency?;
+        if custom.interval > custom.frequency.interval_max() {
+            return None;
+        }
+        custom.ends = match (count, until) {
+            (Some(count), None) if (1..=COUNT_MAX).contains(&count) => Ends::After(count),
+            (None, Some(day)) if day <= LAST_DAY => Ends::On(day),
+            (None, None) => Ends::Never,
+            _ => return None,
+        };
+        match (custom.frequency, by_day) {
+            (Frequency::Weekly, Some(days)) => {
+                let mut read: Vec<Weekday> = days.split(',').map(day_of).collect::<Option<_>>()?;
+                if !read.contains(&start.weekday()) {
+                    read.push(start.weekday());
+                }
+                custom.days = sorted(read);
+            }
+            (Frequency::Monthly, Some(day)) => {
+                // `2TU`, or `TU` with BYSETPOS=2, the start's weekday and its place.
+                let (place, name) = match day.find(|letter: char| letter.is_ascii_alphabetic()) {
+                    Some(0) => (by_set_pos?, day.as_str()),
+                    Some(at) => (day[..at].parse::<i8>().ok()?, &day[at..]),
+                    None => return None,
+                };
+                if day_of(name)? != start.weekday() {
+                    return None;
+                }
+                custom.monthly = match place {
+                    -1 if last_in_month(start) => MonthlyOn::LastWeekday,
+                    place if place == place_in_month(start) && place <= 4 => MonthlyOn::Weekday,
+                    _ => return None,
+                };
+            }
+            (_, Some(_)) => return None,
+            (_, None) if by_set_pos.is_some() => return None,
+            (_, None) => {}
+        }
+        Some(custom)
+    }
+
+    /// The RRULE value for an event starting on `start` (all day or in `zone`), as the web calendar writes it: the
+    /// frequency, an interval above 1, a weekly rule's days where there are several, a monthly rule's weekday and its
+    /// place, a COUNT, or an UNTIL at the end of its day in the start's zone, in UTC (an all-day event's a date).
+    pub fn rule(&self, start: Date, all_day: bool, zone: &TimeZone) -> String {
+        let mut parts = vec![format!("FREQ={}", self.frequency.name())];
+        let interval = self.interval.clamp(1, self.frequency.interval_max());
+        if interval > 1 {
+            parts.push(format!("INTERVAL={interval}"));
+        }
+        match self.frequency {
+            Frequency::Weekly => {
+                let mut days = self.days.clone();
+                if !days.contains(&start.weekday()) {
+                    days.push(start.weekday());
+                }
+                let days = sorted(days);
+                if days.len() > 1 {
+                    parts.push(format!("BYDAY={}", days.iter().map(|day| day_name(*day)).collect::<Vec<_>>().join(",")));
+                }
+            }
+            Frequency::Monthly => match self.monthly {
+                MonthlyOn::Date => {}
+                // A fifth weekday is the last, as the web calendar makes it (`getFrequencyModelChange`).
+                MonthlyOn::Weekday if place_in_month(start) <= 4 => {
+                    parts.push(format!("BYDAY={}", day_name(start.weekday())));
+                    parts.push(format!("BYSETPOS={}", place_in_month(start)));
+                }
+                MonthlyOn::Weekday | MonthlyOn::LastWeekday => {
+                    parts.push(format!("BYDAY={}", day_name(start.weekday())));
+                    parts.push("BYSETPOS=-1".to_owned());
+                }
+            },
+            Frequency::Daily | Frequency::Yearly => {}
+        }
+        match self.ends {
+            Ends::Never => {}
+            Ends::After(count) => parts.push(format!("COUNT={}", count.clamp(1, COUNT_MAX))),
+            Ends::On(day) => {
+                let day = day.max(start).min(LAST_DAY);
+                if all_day {
+                    parts.push(format!("UNTIL={}", day.strftime("%Y%m%d")));
+                } else {
+                    // `getUntilProperty`: the end of that day in the start's zone, in UTC.
+                    let end = day.at(23, 59, 59, 0).to_zoned(zone.clone()).map(|end| end.with_time_zone(TimeZone::UTC));
+                    match end {
+                        Ok(end) => parts.push(format!("UNTIL={}", end.strftime("%Y%m%dT%H%M%SZ"))),
+                        Err(_) => parts.push(format!("UNTIL={}T235959Z", day.strftime("%Y%m%d"))),
+                    }
+                }
+            }
+        }
+        parts.join(";")
+    }
+
+    /// The rule once the event's start moves from `from` to `to` (`getFrequencyModelChange`): a weekly rule's start
+    /// day moved with it (kept where the new day is chosen already), a monthly rule's last weekday kept only where
+    /// the new start is the last, and an end before the new start moved to it.
+    pub fn moved(&self, from: Date, to: Date) -> Self {
+        let mut moved = self.clone();
+        let (old, new) = (from.weekday(), to.weekday());
+        if !moved.days.contains(&new) {
+            moved.days = sorted(moved.days.iter().map(|day| if *day == old { new } else { *day }).collect());
+        }
+        if !moved.days.contains(&new) {
+            moved.days.push(new);
+            moved.days = sorted(moved.days);
+        }
+        moved.monthly = match moved.monthly {
+            MonthlyOn::LastWeekday if !last_in_month(to) => MonthlyOn::Weekday,
+            MonthlyOn::Weekday if place_in_month(to) == 5 => MonthlyOn::LastWeekday,
+            other => other,
+        };
+        if let Ends::On(day) = moved.ends
+            && day < to
+        {
+            moved.ends = Ends::On(to);
+        }
+        moved
+    }
+
+    /// The rule in words for an event starting on `start`: "Every 2 weeks on Monday and Wednesday, 10 times",
+    /// "Every month on the last Friday, until 31 March 2027".
+    pub fn words(&self, start: Date) -> String {
+        let interval = self.interval.max(1);
+        let every = if interval == 1 { format!("Every {}", self.frequency.unit(1)) } else { format!("Every {interval} {}", self.frequency.unit(interval)) };
+        let on = match self.frequency {
+            Frequency::Daily => String::new(),
+            Frequency::Weekly => {
+                let mut days = self.days.clone();
+                if !days.contains(&start.weekday()) {
+                    days.push(start.weekday());
+                }
+                format!(" on {}", listed(&sorted(days).iter().map(|day| weekday_name(*day).to_owned()).collect::<Vec<_>>()))
+            }
+            Frequency::Monthly => match self.monthly {
+                MonthlyOn::Date => format!(" on day {}", start.day()),
+                MonthlyOn::Weekday if place_in_month(start) <= 4 => format!(" on the {} {}", ordinal(place_in_month(start)), weekday_name(start.weekday())),
+                MonthlyOn::Weekday | MonthlyOn::LastWeekday => format!(" on the last {}", weekday_name(start.weekday())),
+            },
+            Frequency::Yearly => format!(" on {}", start.strftime("%-d %B")),
+        };
+        let ends = match self.ends {
+            Ends::Never => String::new(),
+            Ends::After(1) => ", once".to_owned(),
+            Ends::After(count) => format!(", {count} times"),
+            Ends::On(day) => format!(", until {}", day.strftime("%-d %B %Y")),
+        };
+        format!("{every}{on}{ends}")
+    }
+}
+
+/// The day an UNTIL ends on, in the start's zone (`getUntilDate`): a date as it is, a time in UTC read there.
+fn until_day(value: &str, zone: &TimeZone) -> Option<Date> {
+    let (day, time) = value.split_once('T').unwrap_or((value, ""));
+    let date = Date::strptime("%Y%m%d", day).ok()?;
+    if time.is_empty() {
+        return Some(date);
+    }
+    let time = time.trim_end_matches('Z');
+    let at = jiff::civil::Time::strptime("%H%M%S", time).ok()?;
+    let zoned = date.to_datetime(at).to_zoned(TimeZone::UTC).ok()?;
+    Some(zoned.with_time_zone(zone.clone()).date())
+}
+
+fn sorted(mut days: Vec<Weekday>) -> Vec<Weekday> {
+    days.sort_by_key(|day| day.to_monday_zero_offset());
+    days.dedup();
+    days
+}
+
+/// A weekday's name, as the form's words say it.
+pub fn weekday_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => "Monday",
+        Weekday::Tuesday => "Tuesday",
+        Weekday::Wednesday => "Wednesday",
+        Weekday::Thursday => "Thursday",
+        Weekday::Friday => "Friday",
+        Weekday::Saturday => "Saturday",
+        Weekday::Sunday => "Sunday",
+    }
+}
+
+/// "first" to "fourth".
+pub fn ordinal(place: i8) -> &'static str {
+    match place {
+        1 => "first",
+        2 => "second",
+        3 => "third",
+        _ => "fourth",
+    }
+}
+
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+
+    fn copenhagen() -> TimeZone {
+        TimeZone::get("Europe/Copenhagen").expect("a zone")
+    }
+
+    #[test]
+    fn a_custom_rule_is_written_as_the_web_calendar_writes_it() {
+        let monday = date(2027, 2, 1);
+        let zone = copenhagen();
+        let mut custom = Custom::new(monday);
+        assert_eq!(custom.rule(monday, false, &zone), "FREQ=WEEKLY", "one day, the start's, is not written");
+        custom.interval = 2;
+        custom.days = vec![Weekday::Wednesday, Weekday::Monday];
+        assert_eq!(custom.rule(monday, false, &zone), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE");
+        assert_eq!(custom.words(monday), "Every 2 weeks on Monday and Wednesday");
+        custom.days = vec![Weekday::Friday];
+        assert_eq!(custom.rule(monday, false, &zone), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR", "the start's day is always one");
+
+        let tuesday = date(2027, 2, 9); // The second Tuesday.
+        let monthly = Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::Weekday, ends: Ends::After(10), ..Custom::new(tuesday) };
+        assert_eq!(monthly.rule(tuesday, false, &zone), "FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2;COUNT=10");
+        assert_eq!(monthly.words(tuesday), "Every month on the second Tuesday, 10 times");
+        let last = date(2027, 2, 26); // The last Friday.
+        let monthly = Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::LastWeekday, ends: Ends::On(date(2027, 3, 31)), ..Custom::new(last) };
+        assert_eq!(monthly.rule(last, false, &zone), "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1;UNTIL=20270331T215959Z", "the day's end in Copenhagen, in UTC");
+        assert_eq!(monthly.rule(last, true, &zone), "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1;UNTIL=20270331", "an all-day event's a date");
+        assert_eq!(monthly.words(last), "Every month on the last Friday, until 31 March 2027");
+
+        let daily = Custom { frequency: Frequency::Daily, interval: 3, ..Custom::new(monday) };
+        assert_eq!((daily.rule(monday, false, &zone), daily.words(monday)), ("FREQ=DAILY;INTERVAL=3".to_owned(), "Every 3 days".to_owned()));
+        let yearly = Custom { frequency: Frequency::Yearly, ends: Ends::After(COUNT_MAX + 10), ..Custom::new(monday) };
+        assert_eq!(yearly.rule(monday, false, &zone), "FREQ=YEARLY;COUNT=49", "Proton's most");
+        assert_eq!(Custom { ends: Ends::On(date(2040, 1, 1)), ..Custom::new(monday) }.rule(monday, true, &zone), "FREQ=WEEKLY;UNTIL=20371231");
+    }
+
+    #[test]
+    fn a_rule_is_read_back_and_one_beyond_the_form_is_not() {
+        let zone = copenhagen();
+        let monday = date(2027, 2, 1);
+        for (rule, start) in [
+            ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", monday),
+            ("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2;COUNT=10", date(2027, 2, 9)),
+            ("FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1;UNTIL=20270331T215959Z", date(2027, 2, 26)),
+            ("FREQ=DAILY;INTERVAL=3", monday),
+            ("FREQ=YEARLY;UNTIL=20300201", monday),
+        ] {
+            let read = Custom::from_rule(rule, start, &zone).unwrap_or_else(|| panic!("{rule} read"));
+            let all_day = !rule.contains("T21");
+            assert_eq!(read.rule(start, all_day, &zone), rule, "{rule} written back as it was");
+        }
+        let read = Custom::from_rule("FREQ=MONTHLY;BYDAY=2TU", date(2027, 2, 9), &zone).expect("read");
+        assert_eq!(read.monthly, MonthlyOn::Weekday, "a day with its place");
+        assert_eq!(Custom::from_rule("FREQ=WEEKLY;BYDAY=WE", monday, &zone).expect("read").days, [Weekday::Monday, Weekday::Wednesday], "the start's day added");
+        for beyond in ["FREQ=MONTHLY;BYMONTHDAY=1,15", "FREQ=HOURLY", "FREQ=DAILY;BYDAY=MO", "FREQ=WEEKLY;COUNT=60", "FREQ=MONTHLY;BYDAY=WE;BYSETPOS=2"] {
+            assert_eq!(Custom::from_rule(beyond, date(2027, 2, 9), &zone), None, "{beyond}");
+        }
+    }
+
+    #[test]
+    fn a_start_moved_takes_the_rule_with_it() {
+        let monday = date(2027, 2, 1);
+        let weekly = Custom::new(monday);
+        assert_eq!(weekly.moved(monday, date(2027, 2, 3)).days, [Weekday::Wednesday], "one day moves with the start");
+        let two = Custom { days: vec![Weekday::Monday, Weekday::Thursday], ..Custom::new(monday) };
+        assert_eq!(two.moved(monday, date(2027, 2, 4)).days, [Weekday::Monday, Weekday::Thursday], "a day chosen already stays");
+        assert_eq!(two.moved(monday, date(2027, 2, 2)).days, [Weekday::Tuesday, Weekday::Thursday]);
+        let last = Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::LastWeekday, ..Custom::new(date(2027, 2, 26)) };
+        assert_eq!(last.moved(date(2027, 2, 26), date(2027, 2, 19)).monthly, MonthlyOn::Weekday, "no longer the last");
+        let fifth = Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::Weekday, ..Custom::new(date(2027, 3, 1)) };
+        assert_eq!(fifth.moved(date(2027, 3, 1), date(2027, 3, 29)).monthly, MonthlyOn::LastWeekday, "the fifth is the last");
+        let ending = Custom { ends: Ends::On(date(2027, 2, 10)), ..Custom::new(monday) };
+        assert_eq!(ending.moved(monday, date(2027, 3, 1)).ends, Ends::On(date(2027, 3, 1)));
+    }
+
+    #[test]
+    fn every_rule_written_is_one_proton_keeps() {
+        let zone = copenhagen();
+        let start = date(2027, 2, 26);
+        for frequency in Frequency::ALL {
+            for monthly in [MonthlyOn::Date, MonthlyOn::Weekday, MonthlyOn::LastWeekday] {
+                for ends in [Ends::Never, Ends::After(5), Ends::On(date(2027, 12, 1))] {
+                    let custom = Custom { frequency, interval: frequency.interval_max() + 5, days: vec![Weekday::Monday, Weekday::Friday], monthly, ends };
+                    let rule = custom.rule(start, false, &zone);
+                    let ics = format!(
+                        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:r\r\nDTSTAMP:20260101T000000Z\r\n\
+                         DTSTART:20270226T090000Z\r\nRRULE:{rule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+                    );
+                    let read = mail_ical::VCalendar::from_bytes(ics.as_bytes()).expect("a calendar").cal.events.remove(0).rrule.expect("a rule").value;
+                    let until = rule.split(';').find_map(|part| part.strip_prefix("UNTIL="));
+                    assert!(crate::rules::supported(&read, until), "{rule}");
+                }
+            }
+        }
+    }
+}
