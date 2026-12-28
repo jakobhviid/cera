@@ -833,8 +833,10 @@ impl MailWindow {
         }
         // The message in view: its actions, and its sender.
         let mut near = cera_core::one_list::message_actions(Platform::Linux, &context);
+        // A conversation's row names everyone in it ("John Smith, Jane Doe"): its sender is the address the row has,
+        // named as the people known name it.
         if let [one] = rows.as_slice()
-            && let Some(sender) = cera_core::one_list::sender_row(&one.row.from_name, &one.row.from)
+            && let Some(sender) = cera_core::one_list::sender_row(&one_list::name_of(&one.row.from_name, &one.row.from), &one.row.from)
         {
             near.push(sender);
         }

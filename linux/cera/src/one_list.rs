@@ -152,6 +152,21 @@ pub fn person(name: &str, address: &str, user_id: Option<&str>) -> Known {
     found.unwrap_or_else(|| Known { name: name.to_owned(), address: Some(address.trim().to_owned()), user_id: user_id.map(str::to_owned), ..Known::default() })
 }
 
+/// The name to show for `address`, given as `named` (a list row's sender, which for a conversation names everyone in
+/// it): `named` where it is one name, else the name the people known give the address, else none (the address shows).
+pub fn name_of(named: &str, address: &str) -> String {
+    if !named.contains(',') {
+        return named.to_owned();
+    }
+    PEOPLE.with(|kept| {
+        kept.borrow()
+            .iter()
+            .find(|known| known.address.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(address.trim())))
+            .map(|known| known.name.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// What a person's actions are decided over, as last read.
 pub fn facts_of(known: &Known) -> PersonFacts {
     let address = known.address.as_deref();
