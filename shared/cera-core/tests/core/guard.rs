@@ -192,6 +192,17 @@ const FOLLOWING_CHANGES_ELSEWHERE: Budget = Budget { first: 0, again: 0 };
 /// card opens and every picture shows with no request.
 const CARDS_FILLED: Budget = Budget { first: 3, again: 0 };
 
+/// An event dragged onto another account's calendar is copied there: its fields read from the store of the account it is
+/// in (nothing asked), and made in the other as any event is made, as the web calendar makes one.
+const EVENT_COPIED_ACROSS: Budget = Budget { first: 2, again: 1 };
+
+/// A contact dragged onto another account's heading or group is copied there (`copy_contacts_to`): its card is read from
+/// this account's store (nothing asked where the store holds it, as after it was made or opened), and made in the other
+/// account as the web app makes a contact, one request for up to ten, kept in the store from Proton's own answer. Joining
+/// a group there is one more. Nothing to copy asks nothing.
+const CONTACTS_COPIED: Budget = Budget { first: 1, again: 0 };
+const COPIES_JOINING_A_GROUP: Budget = Budget { first: 1, again: 0 };
+
 /// A contact made: the card posted, then the contact fetched into the store so the window shows it at once.
 const CONTACT_MADE: Budget = Budget { first: 2, again: 0 };
 /// A contact changed: Proton's fresh copy first (so a change made elsewhere is not written over), the cards put, and
@@ -5275,4 +5286,85 @@ async fn booking_pages_keep_to_their_budgets() {
     let first = settled_count(&fake).await;
     account.booking_pages().await.expect("listed, kept");
     within("a booking page deleted", &BOOKING_PAGE_DELETED, first - before, settled_count(&fake).await - first);
+}
+
+/// Contacts copied into another account (dropped on its heading or group in Contacts): the one request that makes them
+/// there, none here where the store holds the cards, one more to put them in a group; the original is untouched.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_copied_to_another_account_keep_to_their_budget() {
+    use cera_core::contacts::ContactFields;
+    let (jane, john) = (crate::contacts::two_contacts().await, crate::contacts::grouped_contacts().await);
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(jane.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(jane.server()).await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(john.server()).await;
+    let ((_jane_core, from), (_john_core, into)) = tokio::join!(jane.sign_in(), john.sign_in());
+    let ada = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec!["ada@example.com".to_owned()], phones: vec!["+44 20 7946 0000".to_owned()], ..ContactFields::default() };
+    let id = from.create_contact(&ada).await.expect("made in the first account");
+
+    let (before_here, before_there) = (settled_count(&jane).await, settled_count(&john).await);
+    let copied = from.copy_contacts_to(&[id], &into).await.expect("copied");
+    assert_eq!((copied.made.len(), copied.failed.len(), copied.left_out.len()), (1, 0, 0), "{copied:?}");
+    let (here, there) = (settled_count(&jane).await - before_here, settled_count(&john).await - before_there);
+    assert_eq!(here, 0, "the card was read from this account's store, Proton asked {here}");
+    let nothing = from.copy_contacts_to(&[], &into).await.expect("nothing to copy");
+    assert!(nothing.made.is_empty());
+    let again = settled_count(&john).await - before_there - there;
+    within("a contact copied to another account", &CONTACTS_COPIED, there, again);
+
+    let made = into.contacts().await.expect("the contacts there").into_iter().find(|row| row.name == "Ada Lovelace").expect("the copy");
+    let card = into.contact(made.id).await.expect("the copy's card");
+    assert_eq!((card.emails, card.phones), (vec!["ada@example.com".to_owned()], vec!["+44 20 7946 0000".to_owned()]), "the copy carries the card");
+    assert_eq!(from.contacts().await.expect("the original's list").iter().filter(|row| row.name == "Ada Lovelace").count(), 1, "the original is untouched");
+
+    // Dropped on a group there: one more request, whatever the number of contacts.
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/emails/label"))
+        .respond_with(move |request: &wiremock::Request| {
+            let asked: Value = request.body_json().expect("JSON");
+            let responses: Vec<Value> = asked["ContactEmailIDs"].as_array().expect("addresses").iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .expect(1)
+        .mount(john.server())
+        .await;
+    let before = settled_count(&john).await;
+    let joined = into.add_contacts_to_group(&copied.made, "g-friends").await.expect("joined the group");
+    assert_eq!(joined.len(), 1, "the copy's address joined");
+    within("copies joining a group", &COPIES_JOINING_A_GROUP, settled_count(&john).await - before, 0);
+}
+
+/// An event copied into another account (dropped on its calendar in Calendar): read from the store where it is, nothing
+/// asked there, and made in the other account with the requests that making any event asks, and no more for a second
+/// copy than for a second event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_copied_to_another_account_asks_only_what_making_one_asks() {
+    use cera_core::calendar::{Target, copied};
+    use crate::calendar::stored;
+    let (jane, john) = (calendar().await, calendar().await);
+    let ((_jane_core, from), (_john_core, into)) = tokio::join!(jane.sign_in(), john.sign_in());
+    from.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made in the first account");
+    let created = sent(&jane, 0).await;
+    let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    stored(&jane, &event).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .mount(jane.server())
+        .await;
+    // On screen: the week the window shows is in the store.
+    let week = at(0).checked_add(jiff::Span::new().days(7)).expect("a week");
+    assert_eq!(from.occurrences(CALENDAR, &at(0), &week).await.expect("the week shown").len(), 1);
+
+    let (before_here, before_there) = (settled_count(&jane).await, settled_count(&john).await);
+    let target = Target { calendar_id: CALENDAR.into(), event_id: "ev1".into(), moment: None };
+    let read = from.read_target(&target).await.expect("read where it is");
+    assert_eq!(read.title, "Lab review");
+    assert_eq!(settled_count(&jane).await - before_here, 0, "the event was read from the store of its own account");
+    into.make(CALENDAR, &copied(&read)).await.expect("copied into the other account");
+    let first = settled_count(&john).await - before_there;
+    into.make(CALENDAR, &copied(&read)).await.expect("copied again");
+    let again = settled_count(&john).await - before_there - first;
+    within("an event copied to another account", &EVENT_COPIED_ACROSS, first, again);
+    assert_eq!(settled_count(&jane).await - before_here, 0, "the original's account was asked nothing by the copy");
 }

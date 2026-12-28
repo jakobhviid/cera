@@ -39,7 +39,7 @@ pub use photo::{Crop, MAX_ZOOM, PHOTO_MAX_BYTES, PHOTO_MAX_SOURCE, PHOTO_QUALITY
 pub use picture::PictureLoad;
 pub use share::share_vcards;
 pub use read::{CardProblem, CardRead, Reads};
-pub use transfer::{Exported, IMPORT_BATCH, IMPORT_GAP, ImportCard, Imported, MAX_IMPORT_FILE, Skipped, VcardFile, export_file_name, read_vcards, why_stopped};
+pub use transfer::{Copied, Exported, IMPORT_BATCH, IMPORT_GAP, ImportCard, Imported, MAX_IMPORT_FILE, Skipped, VcardFile, export_file_name, read_vcards, why_stopped};
 
 /// One contact in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]

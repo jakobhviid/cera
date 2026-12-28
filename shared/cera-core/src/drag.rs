@@ -359,6 +359,210 @@ pub fn reorder(
     Ok((Reorder::Order { parent, ids, moved }, format!("Put {} {side} {onto_name}", dragged.name)))
 }
 
+// Calendar and Contacts (`docs/design/drag-and-drop.md`, sections 4 to 7): what a drop of contacts, an event or files
+// means, decided here for both platforms. Nothing moves between two Proton accounts: contacts and events dropped on
+// another account are copied (Finder's rule across volumes), a move (Shift, or ⌘ on the Mac) refused.
+
+/// The reason contacts dropped on another account with Move held are refused.
+pub const CARDS_ACROSS: &str = "Proton can't move contacts between accounts";
+/// The reason an event dropped on another account with Move held is refused.
+pub const EVENTS_ACROSS: &str = "Proton can't move events between accounts";
+/// The reason a group of a free plan takes no contact.
+pub const GROUPS_NEED_PLAN: &str = "Contact groups need a paid Proton plan";
+/// The reason an event with people invited goes to no other account.
+pub const SECOND_ORGANISER: &str = "An event with attendees cannot go to another account: it would have a second organiser";
+
+/// What dropping contacts or an event does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carry {
+    /// Moved within its account (an event onto another calendar of it).
+    Move,
+    /// Copied within its account (an event with Copy held).
+    Copy,
+    /// Copied as new in another account: the original stays, as a copy does across containers.
+    CopyAcross,
+    /// Joins a group of its own account, keeping its other groups.
+    Join,
+}
+
+/// What a drop does, with its words (the drag's icon and the tooltip), or why it is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Do(Carry, String),
+    Refused(String),
+}
+
+/// Where the contacts dragged are from, against the account they are dropped on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Every one is of that account.
+    Same,
+    /// Every one is of another account.
+    Other,
+    /// From more than one account.
+    Mixed,
+}
+
+/// The account's heading or group in Contacts' sidebar a drag is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardsOnto {
+    /// The account as named in the sidebar ("Work").
+    pub account: String,
+    /// A group of it: its name, and whether the plan allows groups.
+    pub group: Option<(String, bool)>,
+}
+
+/// "1 contact", "3 contacts".
+pub fn cards_words(count: usize) -> String {
+    if count == 1 { "1 contact".to_owned() } else { format!("{count} contacts") }
+}
+
+/// What `count` contacts from `origin` do dropped on `onto` with `modifier` held. Onto another account they are copied
+/// as new contacts there, joining the group when a group is the target; never moved. Onto a group of their own account
+/// they join it.
+pub fn cards_onto(count: usize, origin: Origin, onto: &CardsOnto, modifier: Modifier) -> Outcome {
+    let refused = |why: &str| Outcome::Refused(why.to_owned());
+    if count == 0 {
+        return refused("Nothing to copy");
+    }
+    if origin == Origin::Mixed {
+        return refused("The contacts are from more than one account");
+    }
+    if let Some((_, false)) = onto.group {
+        return refused(GROUPS_NEED_PLAN);
+    }
+    match (origin, &onto.group) {
+        (Origin::Same, None) => Outcome::Refused(format!("{} already in {}", if count == 1 { "It is" } else { "They are" }, onto.account)),
+        (Origin::Same, Some((group, _))) => Outcome::Do(Carry::Join, format!("Add to {group}")),
+        (_, _) if modifier == Modifier::Move => refused(CARDS_ACROSS),
+        (_, None) => Outcome::Do(Carry::CopyAcross, format!("Copy {} to {}", cards_words(count), onto.account)),
+        (_, Some((group, _))) => Outcome::Do(Carry::CopyAcross, format!("Copy {} to {} and add to {group}", cards_words(count), onto.account)),
+    }
+}
+
+/// What a copy of contacts says once made: "Copied 3 contacts to Work", "Copied Anna Berg to Work and added to Friends".
+pub fn cards_copied_words(count: usize, first: &str, account: &str, group: Option<&str>) -> String {
+    let who = if count == 1 && !first.trim().is_empty() { first.trim().to_owned() } else { cards_words(count) };
+    match group {
+        Some(group) => format!("Copied {who} to {account} and added to {group}"),
+        None => format!("Copied {who} to {account}"),
+    }
+}
+
+/// The event dragged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventDragged {
+    pub title: String,
+    /// It invites people, or is an invitation: it would have a second organiser in another account.
+    pub with_people: bool,
+    /// Why it cannot be changed (only the organiser changes it, a calendar it may not write), when it cannot.
+    pub unchangeable: Option<String>,
+}
+
+/// The calendar an event is dropped on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarOnto {
+    pub name: String,
+    /// The account's name when it is not the event's own.
+    pub other_account: Option<String>,
+    pub writable: bool,
+    /// The event is in it already.
+    pub holds_it: bool,
+}
+
+/// What an event dropped on a calendar does with `modifier` held: moved there within its account (Copy held: copied),
+/// copied as new into another account, never moved (Move held is refused); a read-only calendar takes none, nor does
+/// an event with people invited go to another account.
+pub fn event_onto(event: &EventDragged, onto: &CalendarOnto, modifier: Modifier) -> Outcome {
+    let title = format!("\u{201c}{}\u{201d}", event.title);
+    if onto.holds_it {
+        return Outcome::Refused("The event is in this calendar".to_owned());
+    }
+    if !onto.writable {
+        return Outcome::Refused(format!("\u{201c}{}\u{201d} is read-only", onto.name));
+    }
+    match &onto.other_account {
+        Some(_) if event.with_people => Outcome::Refused(SECOND_ORGANISER.to_owned()),
+        Some(_) if modifier == Modifier::Move => Outcome::Refused(EVENTS_ACROSS.to_owned()),
+        Some(account) => Outcome::Do(Carry::CopyAcross, format!("Copy {title} to {} ({account})", onto.name)),
+        None if modifier == Modifier::Copy => Outcome::Do(Carry::Copy, format!("Copy {title} to {}", onto.name)),
+        None => match &event.unchangeable {
+            Some(why) => Outcome::Refused(why.clone()),
+            None => Outcome::Do(Carry::Move, format!("Move {title} to {}", onto.name)),
+        },
+    }
+}
+
+/// What an event dropped on a calendar says once made.
+pub fn event_done_words(carry: Carry, title: &str, calendar: &str, account: Option<&str>) -> String {
+    let into = match account {
+        Some(account) => format!("{calendar} ({account})"),
+        None => calendar.to_owned(),
+    };
+    match carry {
+        Carry::Move => format!("Moved \u{201c}{title}\u{201d} to {into}"),
+        _ => format!("Copied \u{201c}{title}\u{201d} to {into}"),
+    }
+}
+
+/// What the composer says while an event hovers over it, and once it is dropped: its details join the text and its
+/// `.ics` is attached.
+pub const EVENT_ATTACH_WORDS: &str = "Add its details and attach its .ics";
+pub const EVENT_ATTACHED_WORDS: &str = "Event details added and its .ics attached";
+
+/// What a drop of files on the Calendar window (the grid or a calendar's row) does: only `.ics` files, imported (the
+/// count asked first); Proton's events carry no attachments.
+pub fn files_on_calendar(names: &[String]) -> Result<(), String> {
+    if names.is_empty() {
+        Err("Nothing to import".to_owned())
+    } else if names.iter().any(|name| ends_with(name, &[".ics"])) {
+        Ok(())
+    } else {
+        Err("Proton's events carry no attachments: only .ics files can be dropped here".to_owned())
+    }
+}
+
+/// What a drop of files on Contacts' list or a group does: `.vcf` files, imported into the account asked (a group's
+/// own, and added to it, when it is one; a free plan has none); a picture or a key belongs on a card.
+pub fn files_on_contacts(names: &[String], group_plan: Option<bool>) -> Result<(), String> {
+    if names.is_empty() {
+        return Err("Nothing to import".to_owned());
+    }
+    if !names.iter().any(|name| ends_with(name, &[".vcf"])) {
+        let picture = names.iter().any(|name| ends_with(name, PICTURES));
+        let key = names.iter().any(|name| ends_with(name, KEYS));
+        return Err(if picture {
+            "Only .vcf files make contacts: drop a picture on a contact's card for its photo".to_owned()
+        } else if key {
+            "Only .vcf files make contacts: drop a key on a contact's address to pin it".to_owned()
+        } else {
+            "Only .vcf files make contacts".to_owned()
+        });
+    }
+    if group_plan == Some(false) {
+        return Err(GROUPS_NEED_PLAN.to_owned());
+    }
+    Ok(())
+}
+
+const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".avif"];
+const KEYS: &[&str] = &[".asc", ".gpg", ".pgp", ".key"];
+
+fn ends_with(name: &str, endings: &[&str]) -> bool {
+    let name = name.to_lowercase();
+    endings.iter().any(|ending| name.ends_with(ending))
+}
+
+/// What a drop of files on a contact's card does: a picture is its photo, a key (`.asc`) is pinned from the card's
+/// Encryption section.
+pub fn files_on_card(names: &[String]) -> Result<(), String> {
+    if names.iter().any(|name| ends_with(name, PICTURES) || ends_with(name, KEYS)) {
+        Ok(())
+    } else {
+        Err("Drop a picture here for its photo, or a key (.asc) on an address in Encryption".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -889,5 +1093,93 @@ mod tests {
             reorder(&only, 0, Some((Kind::Folder, 20)), Position::After, &jane),
             Err("It is here already".into())
         );
+    }
+
+    fn cards_target(account: &str, group: Option<(&str, bool)>) -> CardsOnto {
+        CardsOnto { account: account.to_owned(), group: group.map(|(name, paid)| (name.to_owned(), paid)) }
+    }
+
+    #[test]
+    fn contacts_dropped_on_another_account_are_copied_never_moved() {
+        let work = cards_target("Work", None);
+        assert_eq!(
+            cards_onto(3, Origin::Other, &work, Modifier::Plain),
+            Outcome::Do(Carry::CopyAcross, "Copy 3 contacts to Work".to_owned())
+        );
+        assert_eq!(cards_onto(1, Origin::Other, &work, Modifier::Copy), Outcome::Do(Carry::CopyAcross, "Copy 1 contact to Work".to_owned()));
+        assert_eq!(cards_onto(2, Origin::Other, &work, Modifier::Move), Outcome::Refused(CARDS_ACROSS.to_owned()));
+        assert_eq!(cards_onto(2, Origin::Same, &work, Modifier::Plain), Outcome::Refused("They are already in Work".to_owned()));
+        assert_eq!(cards_onto(1, Origin::Same, &work, Modifier::Plain), Outcome::Refused("It is already in Work".to_owned()));
+        assert_eq!(cards_onto(2, Origin::Mixed, &work, Modifier::Plain), Outcome::Refused("The contacts are from more than one account".to_owned()));
+        assert_eq!(cards_onto(0, Origin::Other, &work, Modifier::Plain), Outcome::Refused("Nothing to copy".to_owned()));
+    }
+
+    #[test]
+    fn contacts_dropped_on_a_group_join_it_or_are_copied_into_its_account() {
+        let friends = cards_target("Work", Some(("Friends", true)));
+        assert_eq!(cards_onto(2, Origin::Same, &friends, Modifier::Plain), Outcome::Do(Carry::Join, "Add to Friends".to_owned()));
+        assert_eq!(
+            cards_onto(2, Origin::Other, &friends, Modifier::Plain),
+            Outcome::Do(Carry::CopyAcross, "Copy 2 contacts to Work and add to Friends".to_owned())
+        );
+        assert_eq!(cards_onto(2, Origin::Other, &friends, Modifier::Move), Outcome::Refused(CARDS_ACROSS.to_owned()));
+        let free = cards_target("Home", Some(("Friends", false)));
+        assert_eq!(cards_onto(2, Origin::Other, &free, Modifier::Plain), Outcome::Refused(GROUPS_NEED_PLAN.to_owned()));
+        assert_eq!(cards_onto(2, Origin::Same, &free, Modifier::Plain), Outcome::Refused(GROUPS_NEED_PLAN.to_owned()));
+        assert_eq!(cards_copied_words(1, "Anna Berg", "Work", Some("Friends")), "Copied Anna Berg to Work and added to Friends");
+        assert_eq!(cards_copied_words(3, "Anna Berg", "Work", None), "Copied 3 contacts to Work");
+        assert_eq!(cards_copied_words(1, " ", "Work", None), "Copied 1 contact to Work");
+    }
+
+    fn event(with_people: bool, unchangeable: Option<&str>) -> EventDragged {
+        EventDragged { title: "Review".to_owned(), with_people, unchangeable: unchangeable.map(str::to_owned) }
+    }
+
+    fn calendar(other: Option<&str>, writable: bool, holds_it: bool) -> CalendarOnto {
+        CalendarOnto { name: "Team".to_owned(), other_account: other.map(str::to_owned), writable, holds_it }
+    }
+
+    #[test]
+    fn an_event_dropped_on_a_calendar_moves_within_its_account_and_is_copied_across() {
+        let own = calendar(None, true, false);
+        assert_eq!(event_onto(&event(true, None), &own, Modifier::Plain), Outcome::Do(Carry::Move, "Move \u{201c}Review\u{201d} to Team".to_owned()));
+        assert_eq!(event_onto(&event(true, None), &own, Modifier::Copy), Outcome::Do(Carry::Copy, "Copy \u{201c}Review\u{201d} to Team".to_owned()));
+        let only_organiser = event(false, Some("Only the organiser can change the time"));
+        assert_eq!(event_onto(&only_organiser, &own, Modifier::Plain), Outcome::Refused("Only the organiser can change the time".to_owned()));
+        assert_eq!(event_onto(&only_organiser, &own, Modifier::Copy), Outcome::Do(Carry::Copy, "Copy \u{201c}Review\u{201d} to Team".to_owned()), "a copy changes nothing");
+        assert_eq!(event_onto(&event(false, None), &calendar(None, true, true), Modifier::Plain), Outcome::Refused("The event is in this calendar".to_owned()));
+        assert_eq!(event_onto(&event(false, None), &calendar(None, false, false), Modifier::Plain), Outcome::Refused("\u{201c}Team\u{201d} is read-only".to_owned()));
+
+        let other = calendar(Some("Work"), true, false);
+        assert_eq!(
+            event_onto(&event(false, None), &other, Modifier::Plain),
+            Outcome::Do(Carry::CopyAcross, "Copy \u{201c}Review\u{201d} to Team (Work)".to_owned())
+        );
+        assert_eq!(event_onto(&event(false, Some("not yours")), &other, Modifier::Copy), Outcome::Do(Carry::CopyAcross, "Copy \u{201c}Review\u{201d} to Team (Work)".to_owned()));
+        assert_eq!(event_onto(&event(false, None), &other, Modifier::Move), Outcome::Refused(EVENTS_ACROSS.to_owned()));
+        assert_eq!(event_onto(&event(true, None), &other, Modifier::Plain), Outcome::Refused(SECOND_ORGANISER.to_owned()));
+        assert_eq!(event_done_words(Carry::CopyAcross, "Review", "Team", Some("Work")), "Copied \u{201c}Review\u{201d} to Team (Work)");
+        assert_eq!(event_done_words(Carry::Move, "Review", "Team", None), "Moved \u{201c}Review\u{201d} to Team");
+    }
+
+    fn listed(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn files_dropped_on_calendar_and_contacts_say_what_they_can_be() {
+        assert_eq!(files_on_calendar(&listed(&["a.ics", "b.png"])), Ok(()));
+        assert_eq!(files_on_calendar(&listed(&["A.ICS"])), Ok(()));
+        assert!(files_on_calendar(&listed(&["b.png"])).unwrap_err().contains("no attachments"));
+        assert!(files_on_calendar(&[]).is_err());
+        assert_eq!(files_on_contacts(&listed(&["a.VCF"]), None), Ok(()));
+        assert_eq!(files_on_contacts(&listed(&["a.vcf"]), Some(true)), Ok(()));
+        assert_eq!(files_on_contacts(&listed(&["a.vcf"]), Some(false)), Err(GROUPS_NEED_PLAN.to_owned()));
+        assert!(files_on_contacts(&listed(&["me.jpg"]), None).unwrap_err().contains("photo"));
+        assert!(files_on_contacts(&listed(&["key.asc"]), None).unwrap_err().contains("pin"));
+        assert_eq!(files_on_contacts(&listed(&["notes.txt"]), None), Err("Only .vcf files make contacts".to_owned()));
+        assert_eq!(files_on_card(&listed(&["me.jpg"])), Ok(()));
+        assert_eq!(files_on_card(&listed(&["key.asc"])), Ok(()));
+        assert!(files_on_card(&listed(&["a.vcf"])).is_err());
     }
 }

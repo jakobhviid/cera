@@ -240,6 +240,23 @@ pub fn export_file_name(names: &[&str], on: jiff::civil::Date) -> String {
     format!("{}-{on}.vcf", one.as_deref().unwrap_or("Contacts"))
 }
 
+/// What copying contacts into another account did.
+#[derive(Debug, Default)]
+pub struct Copied {
+    /// The local IDs of the contacts made there.
+    pub made: Vec<u64>,
+    /// The contacts that could not be read here, named, with why.
+    pub left_out: Vec<(String, String)>,
+    /// The cards Proton refused, or that could not be made a contact, and why.
+    pub failed: Vec<Skipped>,
+    /// Requests made of this account's Proton, for cards the store lacked.
+    pub asked_here: usize,
+    /// Requests made of the other account's Proton.
+    pub asked_there: usize,
+    /// Why it stopped before the end (offline, Proton busy, the request guard), if it did.
+    pub stopped: Option<MailError>,
+}
+
 /// A set of contacts as a `.vcf` file's text.
 #[derive(Debug, Default)]
 pub struct Exported {
@@ -300,6 +317,27 @@ impl OpenAccount {
         exported.count = contacts.len();
         exported.text = file_of(&contacts);
         Ok(exported)
+    }
+
+    /// Copies the contacts `ids` of this account into `into` as new contacts (dropped on another account in Contacts:
+    /// a copy, never a move, the originals untouched, `docs/design/drag-and-drop.md`, 6). Their cards are read from the
+    /// store, fetched first only where it lacks them, as an export reads them; they are made in `into` as an import
+    /// makes them, ten to a request, as the web app's own import does. A card that cannot be read or that Proton refuses
+    /// is named and the rest go on.
+    pub async fn copy_contacts_to(&self, ids: &[u64], into: &OpenAccount) -> Result<Copied, MailError> {
+        let exported = self.export_contacts(ids).await?;
+        let mut copied = Copied { left_out: exported.left_out, asked_here: exported.asked, ..Copied::default() };
+        if exported.count == 0 {
+            return Ok(copied);
+        }
+        let file = read_vcards(exported.text.as_bytes()).map_err(MailError::Sdk)?;
+        copied.failed = file.skipped;
+        let imported = into.import_contacts(&file.cards, IMPORT_GAP, |_, _| true).await;
+        copied.made = imported.made;
+        copied.failed.extend(imported.failed);
+        copied.asked_there = imported.asked;
+        copied.stopped = imported.stopped;
+        Ok(copied)
     }
 
     /// A contact's name as the store has it, for a line that names it.
