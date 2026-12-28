@@ -55,6 +55,7 @@ pub fn class(colour: &str) -> String {
 
 /// The Calendar window's styles beyond the colours'.
 pub const STYLE: &str = "
+popover.menu button.external-item { font-weight: normal; min-height: 30px; padding: 0 12px; border-radius: 6px; }
 .cera-event { border-radius: 6px; padding: 1px 4px; min-height: 0; min-width: 0; font-weight: normal; }
 .cera-event label { font-size: 0.9em; }
 .cera-event .cera-event-time { font-size: 0.8em; opacity: 0.8; }

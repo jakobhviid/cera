@@ -421,3 +421,23 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
     }
     frame.dialog.present(Some(window.window()));
 }
+
+/// Delete Calendar…: says why it goes to Proton, then opens the calendar's settings there and says so ("Opened in
+/// your browser"), as every password-scoped action does (DESIGN.md, "Password-scoped actions").
+pub(super) fn delete_at_proton(window: &CalendarWindow, calendar: &cera_core::calendar::CalendarInfo) {
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("Delete “{}” at Proton?", calendar.name)),
+        Some("Proton asks for your password to delete a calendar, and the password stays with Proton. This opens the calendar's settings in your browser."),
+    );
+    dialog.add_responses(&[("cancel", "_Cancel"), ("open", "_Open in Browser")]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    dialog.set_close_response("cancel");
+    let (page, window_) = (cera_core::calendar::settings_page(&calendar.id), window.clone());
+    dialog.connect_response(Some("open"), move |_, _| {
+        let told = window_.clone();
+        gtk::UriLauncher::new(&page).launch(Some(window_.window()), gtk::gio::Cancellable::NONE, move |result| {
+            told.toast(if result.is_ok() { cera_core::account_pages::OPENED } else { "Cera could not open the browser" });
+        });
+    });
+    dialog.present(Some(window.window()));
+}

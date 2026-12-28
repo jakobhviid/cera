@@ -129,6 +129,8 @@ pub struct Inner {
     undo: RefCell<Vec<edit::Undoable>>,
     /// The event Ctrl+C copied, for Paste.
     copied: RefCell<Option<edit::Copied>>,
+    /// The main menu's Show One Account, filled with the accounts when there are two or more (`show_sidebar`).
+    accounts_menu: gio::Menu,
     /// The occurrence last focused or opened, which the event's commands act on (`Item::key`).
     selected: RefCell<Option<String>>,
     /// The empty time chosen by a click or the keys, in the views' minutes (in Month a day's start for both).
@@ -359,6 +361,7 @@ impl CalendarWindow {
             calendar_settings: RefCell::default(),
             undo: RefCell::default(),
             copied: RefCell::default(),
+            accounts_menu: gio::Menu::new(),
             selected: RefCell::default(),
             slot: Rc::default(),
             editing: Cell::new(false),
@@ -463,6 +466,7 @@ impl CalendarWindow {
         adding.append(Some("Add Holidays…"), Some("win.add-holidays"));
         calendars.append_submenu(Some("Add Calendar"), &adding);
         menu.append_section(None, &calendars);
+        menu.append_section(None, &inner.accounts_menu);
         let about = gio::Menu::new();
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
@@ -829,6 +833,33 @@ impl CalendarWindow {
             });
         }
         self.inner().window.add_action(&settings);
+        // Show One Account, from the main menu and an account's heading: that account's calendars shown, the others'
+        // hidden, as Show Only This Calendar does for one calendar.
+        let account_only = gio::SimpleAction::new("show-account-only", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            account_only.connect_activate(move |_, user| {
+                if let Some(user) = user.and_then(|user| user.get::<String>()) {
+                    let all = this.all_calendar_infos();
+                    this.show_as(&all, &|owner, _| owner == user);
+                }
+            });
+        }
+        self.inner().window.add_action(&account_only);
+        // Delete Calendar…, from a calendar row's menu: Proton's page for it, where the password stays (`manage`).
+        let delete = gio::SimpleAction::new("delete-calendar", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            delete.connect_activate(move |_, key| {
+                if let Some(key) = key.and_then(|key| key.get::<String>())
+                    && let Some((user, calendar)) = key.split_once('/')
+                    && let Some((_, found)) = this.all_calendar_infos().into_iter().find(|(owner, found)| owner == user && found.id == calendar)
+                {
+                    manage::delete_at_proton(&this, &found);
+                }
+            });
+        }
+        self.inner().window.add_action(&delete);
         // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
         let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
         {
@@ -1121,6 +1152,16 @@ impl CalendarWindow {
         let accounts = inner.accounts.borrow();
         let shown = inner.shown.borrow();
         let several = accounts.len() > 1;
+        inner.accounts_menu.remove_all();
+        if several {
+            let each = gio::Menu::new();
+            for calendars in accounts.iter() {
+                let item = gio::MenuItem::new(Some(&label(&calendars.account)), None);
+                item.set_action_and_target_value(Some("win.show-account-only"), Some(&calendars.account.user_id.to_variant()));
+                each.append_item(&item);
+            }
+            inner.accounts_menu.append_submenu(Some("Show One Account"), &each);
+        }
         let groups: Vec<sidebar::AccountGroup> = accounts
             .iter()
             .map(|calendars| sidebar::AccountGroup {

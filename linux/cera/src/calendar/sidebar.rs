@@ -286,6 +286,7 @@ impl Sidebar {
                     .margin_start(12)
                     .margin_top(12)
                     .build();
+                heading_menu(&label, &group.user_id);
                 column.append(&label);
             }
             for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
@@ -372,6 +373,50 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
     row
 }
 
+/// A menu item that opens Proton's page: its label, and the external-link icon at its end; activated as any item is,
+/// closing the menu.
+fn external_item(popover: &gtk::PopoverMenu, label: &str, action: &str) -> gtk::Button {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    content.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build());
+    content.append(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+    let button = gtk::Button::builder().child(&content).action_name(action).css_classes(["flat", "external-item"]).build();
+    button.update_property(&[gtk::accessible::Property::Label(label), gtk::accessible::Property::Description("Opens in your browser")]);
+    let weak = popover.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(popover) = weak.upgrade() {
+            popover.popdown();
+        }
+    });
+    button
+}
+
+/// An account heading's menu, on a right click: Show Only This Account and Show All Calendars (the main menu's Show One
+/// Account does the same from the keyboard).
+fn heading_menu(label: &gtk::Label, user_id: &str) {
+    let model = gio::Menu::new();
+    let only = gio::MenuItem::new(Some("Show Only This Account"), None);
+    only.set_action_and_target_value(Some("win.show-account-only"), Some(&user_id.to_variant()));
+    model.append_item(&only);
+    model.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
+    let secondary = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let weak = label.downgrade();
+    secondary.connect_pressed(move |gesture, _, x, y| {
+        let Some(label) = weak.upgrade() else { return };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        popover.set_parent(&label);
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    });
+    label.add_controller(secondary);
+}
+
 /// A row's menu (DESIGN.md, "The Calendar window"): Show Only This Calendar; Calendar Settings…, which opens the
 /// calendar's own settings (read-only, and saying why, for a calendar that is not the person's own); Share…, for a
 /// calendar of the person's own (`share`); and Delete Calendar…, which opens the calendar's settings at Proton
@@ -407,10 +452,10 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
     group.add_action(&share);
     let delete = gio::SimpleAction::new("delete", None);
     {
-        let (weak, name, id) = (row.downgrade(), calendar.name.clone(), calendar.id.clone());
+        let (weak, key) = (row.downgrade(), format!("{user_id}/{}", calendar.id));
         delete.connect_activate(move |_, _| {
             if let Some(row) = weak.upgrade() {
-                delete_at_proton(&row, &name, &id);
+                let _ = WidgetExt::activate_action(&row, "win.delete-calendar", Some(&key.to_variant()));
             }
         });
     }
@@ -427,13 +472,18 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
     }
     model.append_section(None, &settings_section);
     let delete_section = gio::Menu::new();
-    delete_section.append(Some("Delete Calendar…"), Some("calendar.delete"));
+    // Password-scoped: the external-link icon says it opens Proton's page (DESIGN.md, "Password-scoped actions"). A
+    // menu item draws no icon beside its label, so this one is the menu's own child (`external_item`).
+    let item = gio::MenuItem::new(None, None);
+    item.set_attribute_value("custom", Some(&"delete".to_variant()));
+    delete_section.append_item(&item);
     model.append_section(None, &delete_section);
     let open = {
         let (weak, model) = (row.downgrade(), model);
         Rc::new(move |at: Option<(f64, f64)>| {
             let Some(row) = weak.upgrade() else { return };
             let popover = gtk::PopoverMenu::from_model(Some(&model));
+            popover.add_child(&external_item(&popover, "Delete Calendar…", "calendar.delete"), "delete");
             popover.set_parent(&row);
             popover.set_has_arrow(false);
             popover.set_halign(gtk::Align::Start);
@@ -468,21 +518,3 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
     row.add_controller(keys);
 }
 
-/// Delete Calendar…: says why it goes to Proton, then opens the calendar's settings there.
-fn delete_at_proton(row: &gtk::ListBoxRow, name: &str, id: &str) {
-    let dialog = adw::AlertDialog::new(
-        Some(&format!("Delete “{name}” at Proton?")),
-        Some("Proton asks for your password to delete a calendar, and the password stays with Proton. This opens the calendar's settings in your browser."),
-    );
-    dialog.add_responses(&[("cancel", "_Cancel"), ("open", "_Open in Browser")]);
-    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
-    dialog.set_close_response("cancel");
-    let (parent, page) = (row.root().and_downcast::<gtk::Window>(), cera_core::calendar::settings_page(id));
-    let launcher = parent.clone();
-    dialog.connect_response(None, move |_, response| {
-        if response == "open" {
-            gtk::UriLauncher::new(&page).launch(launcher.as_ref(), gio::Cancellable::NONE, |_| {});
-        }
-    });
-    dialog.present(parent.as_ref());
-}

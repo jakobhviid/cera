@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 110 | 0 |
-| Partly | 48 | 0 |
-| Designed | 49 | 181 |
+| Built | 113 | 0 |
+| Partly | 47 | 0 |
+| Designed | 47 | 181 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 220 rows, 145 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 46 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 20 are the same on both. No gaps.
+Of the 220 rows, 147 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 47 of them differ **on purpose** too), 1 **not planned**, 46 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 19 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -104,7 +104,7 @@ Of the 220 rows, 145 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Partly | Designed | not yet: the Mac (M3); on GNOME one banner in Mail, Calendar and Contacts, the most pressing, from the core (`cera_core::states`); offline seen on the VM in all three and gone when the line came back, the others only in tests (Proton waiting and a refused version cannot be made on a lab account); auto-reply on is built but waits for the rules page (3C) to tell it, since Cera reads no auto-reply setting yet. On purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
 | Empty, loading, offline and error states as DESIGN.md says | Partly (unchecked) | Designed | not yet: the Mac (M3); on GNOME every status page and banner of Mail, Calendar and Contacts is made by `states.rs`; a list held out of reach says "Offline", not "No Messages"; an empty Contacts offers New Contact…. Left: the message's generic row, which DESIGN.md does not describe |
 | A kind of request the core's request guard stops (a loop in Cera), said once with the account and the counts | Built | Not built | not yet: the Mac (M3); a toast in the window in use on GNOME (Mail's, the Calendar's or the Contacts', whichever is in front) (ARCHITECTURE.md, "The request guard") |
-| Password-scoped actions open Proton's page | Partly | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons. not yet: the Mac (M3); on GNOME Security in the account's page (Password and Two-Factor Authentication…, Recovery Methods…) and Edit on Proton… for a signature; Delete Calendar… still asks first and shows no icon or toast (2B, which owns the calendar sidebar's menu) |
+| Password-scoped actions open Proton's page | Built | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons. not yet: the Mac (M3); on GNOME Security in the account's page (Password and Two-Factor Authentication…, Recovery Methods…), Edit on Proton… for a signature, and Delete Calendar… in a calendar row's menu (its icon drawn by the menu item itself, as GTK's menus draw none beside a label; it asks first, then the toast) |
 | Sign Out asks, with no default button | Built | Designed | not yet: the Mac (M3); the dialog seen on the VM (Cancel leaves the account signed in) and tested for having no default response |
 | AI Agents page for the MCP server | Designed | Designed | |
 | App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
@@ -228,10 +228,10 @@ Of the 220 rows, 145 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |
 | Share a calendar: people and links, in Proton's words | Built (unchecked) | Designed | on purpose: a dialog on GNOME; a sheet on the Mac. not yet: the Mac (M3). On GNOME people invited, changed and removed, and links made, labelled, copied and deleted, as the web calendar does them; a free plan's upgrade notice checked on the VM, sharing itself waits for a paid lab account |
 | New calendar, subscribe by URL, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the main menu's Add Calendar and Go To, New Calendar… (Ctrl+Shift+N) with the web calendar's defaults, Subscribe to Calendar… (Ctrl+Alt+S; an address and a colour, Proton checking the address first and naming the calendar), Add Holidays… from Proton's directory (the time zone's country first); removing a subscription goes to Proton's page, as it needs the password |
-| Delete a calendar on Proton's page | Designed | Designed | |
+| Delete a calendar on Proton's page | Built | Designed | not yet: the Mac (M3); on GNOME a calendar row's Delete Calendar…, with the external-link icon, asks first, opens the calendar's settings at Proton and says "Opened in your browser" |
 | Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |
 | Import and export `.ics` (a basic) | Designed | Designed | |
-| Show one account's calendars | Designed | Designed | on purpose: also a Focus filter on the Mac |
+| Show one account's calendars | Built | Designed | on purpose: also a Focus filter on the Mac. not yet: the Mac (M3); on GNOME the main menu's Show One Account (with two accounts or more) and an account heading's menu (Show Only This Account, Show All Calendars), showing and hiding the calendars as Show Only This Calendar does |
 | Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Built | Designed | not yet: the Mac (M3). On GNOME Preferences' Calendar page: Week Starts On, Show Week Numbers, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically (Proton's, each account's own), Days per Week, Day Starts, Day Ends, Show Declined Events (off: Proton keeps none) and Show and Hide Calendars on Every Device (off; maintainer, 2026-12-27) (Cera's own); Time zones per event is the event form's |
 | Reminder notifications: Join, Snooze | Built | Designed | not yet: the Mac (M3); on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service. On GNOME at high priority from Proton's alarms, "In 10 minutes · Room 4", Snooze for five minutes, withdrawn when the event ends or moves |
 | Invitation notifications: Accept, Maybe, Decline | Built | Designed | not yet: the Mac (M3); on GNOME from the calendar's store (an invitation Proton put in the person's calendar), kept current by the Calendar window's timer and, with the window closed, by the background poll every five minutes, so seen within a poll of its being sent; withdrawn when answered elsewhere |

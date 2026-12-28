@@ -894,8 +894,9 @@ dragging mail in.
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
-  browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of
-  the person's own) and Delete Calendar…; Export… joins the menu with the window it opens (ROADMAP.md).
+  browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on GNOME: Show
+  Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own) and Delete Calendar…; Export…
+  joins the menu with the window it opens (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
   2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
   header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
@@ -1224,7 +1225,11 @@ invitation card in Mail and the notification. Answering one from outside Proton 
 - **Import and export, a basic:** an `.ics` dropped, opened or chosen with Import… asks which calendar and shows
   how many events it holds before adding them; Export… writes one calendar, or the selected events, as `.ics`.
   Syncing with the system's calendars is later ("The desktop's integration").
-- **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter.
+- **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
+  (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
+  account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's
+  calendars and hides the others' as Show Only This Calendar does (kept on this computer, or with Show and Hide
+  Calendars on Every Device written to Proton), and Show All Calendars brings them back.
 
 ## The Contacts window
 
@@ -1793,7 +1798,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **Password-scoped actions** (deleting a calendar; password, two-factor, recovery) open Proton's page; Cera never
   asks for the password. On GNOME the item ends with an ellipsis and an external-link icon and a toast says "Opened in
   your browser"; on the Mac an alert says why first (menus carry no icons). Built on GNOME for Security in an account's
-  page (2026-12-28); Delete Calendar… keeps its question first (the Calendar's sidebar, ROADMAP.md 2B).
+  page and for Delete Calendar… (2026-12-28), which keeps its question first; GTK's menus draw no icon beside a label,
+  so Delete Calendar… is the menu's own item, its label and the icon at its end.
 
 ## Proton's features and where they live
 
