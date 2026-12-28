@@ -518,6 +518,7 @@ impl ContactsWindow {
         let card_menu = gio::Menu::new();
         card_menu.append(Some("New Message"), Some("win.new-message-to"));
         card_menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+        card_menu.append(Some("New Event With…"), Some("win.new-event-with"));
         card_menu.append(Some("Copy Address"), Some("win.copy-address"));
         let sharing = gio::Menu::new();
         sharing.append(Some("Share as QR Code…"), Some("win.share-contact"));
@@ -726,6 +727,7 @@ impl ContactsWindow {
         plain("new-message-to", |this| this.write_to(None));
         plain("show-mail-with", |this| this.show_mail(None));
         plain("copy-address", |this| this.copy_address(None));
+        plain("new-event-with", |this| this.new_event_with(None));
         plain("search-messages", |this| crate::message_mode::open(this.window()));
         plain("find-contacts", |this| {
             this.inner().search.grab_focus();
@@ -793,7 +795,7 @@ impl ContactsWindow {
     }
 
     fn enable_card_actions(&self, on: bool) {
-        for name in ["new-message-to", "show-mail-with", "copy-address"] {
+        for name in ["new-message-to", "show-mail-with", "new-event-with", "copy-address"] {
             if let Some(action) = self.inner().window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_enabled(on);
             }
@@ -1661,6 +1663,19 @@ impl ContactsWindow {
         }
     }
 
+    /// New Event With…: the Calendar window's form with the contact invited at their address, in their own account.
+    fn new_event_with(&self, asked: Option<&str>) {
+        if let Some(entry) = self.selected_entry() {
+            self.new_event_with_entry(&entry, asked);
+        }
+    }
+
+    fn new_event_with_entry(&self, entry: &Entry, asked: Option<&str>) {
+        let Some(address) = entry.address(asked) else { return };
+        let name = entry.title(self.inner().style.get());
+        crate::calendar::with_mail::new_event_with(Some(entry.user_id.clone()), name, address);
+    }
+
     /// Mail with the contact's address, searched in the Mail window.
     fn show_mail(&self, asked: Option<&str>) {
         if let Some(entry) = self.selected_entry() {
@@ -1825,6 +1840,7 @@ impl ContactsWindow {
             if !entry.emails.is_empty() {
                 menu.append(Some("New Message"), Some("win.new-message-to"));
                 menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+                menu.append(Some("New Event With…"), Some("win.new-event-with"));
                 menu.append(Some("Copy Address"), Some("win.copy-address"));
             }
             menu.append(Some("Edit"), Some("win.edit-contact"));

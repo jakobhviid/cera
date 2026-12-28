@@ -1088,7 +1088,7 @@ async fn reminders_come_from_protons_alarms() {
 /// Proton and the attendees' keys as an event with attendees needs them: the change made answered with the event as
 /// Proton keeps it, canonical addresses, zones, the mail sent; a Proton attendee (the SDK's other test user) and
 /// an outside one (`someone@example.com`). Gives the made event's key packet, once it is made.
-async fn invitations(fake: &FakeProton) -> std::sync::Arc<std::sync::Mutex<Value>> {
+pub(crate) async fn invitations(fake: &FakeProton) -> std::sync::Arc<std::sync::Mutex<Value>> {
     use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
     const OUTSIDE: &str = "someone@example.com";
     let packet = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));

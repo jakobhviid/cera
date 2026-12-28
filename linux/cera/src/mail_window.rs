@@ -379,6 +379,7 @@ impl MailWindow {
             ("report-phishing", sender::report_phishing),
             ("block-sender", sender::block_sender),
             ("unsubscribe", sender::unsubscribe),
+            ("new-event-from-message", crate::calendar::with_mail::from_mail_window),
         ] {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
@@ -855,6 +856,7 @@ impl MailWindow {
             "act:show-contact" => crate::contacts::show_address(address),
             "act:edit-contact" => crate::contacts::edit_address(address),
             "act:add-contact" => crate::contacts::add_person(if name.contains('@') { "" } else { name }, address, user_id),
+            "act:new-event-with" => crate::calendar::with_mail::new_event_with(user_id.map(str::to_owned), name.to_owned(), address.to_owned()),
             "act:copy-address" => {
                 self.window.clipboard().set_text(address);
                 self.toast("Address copied");
@@ -1300,7 +1302,7 @@ impl MailWindow {
         }
         // What is done about a sender and the clock: where the core's table says the command applies.
         let context = self.command_context(rows);
-        for name in ["snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe"] {
+        for name in ["snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe", "new-event-from-message"] {
             self.enable(name, commands::definition(name).is_some_and(|definition| (definition.applies)(&context)));
         }
         snooze::prepare(self);
@@ -1339,9 +1341,10 @@ impl MailWindow {
         // Snooze, and what is done about the sender, where the core's table says each applies.
         let context = self.command_context(rows);
         let applies = |name: &str| commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
-        let sections: [&[(&str, &str)]; 2] = [
+        let sections: [&[(&str, &str)]; 3] = [
             &[("snooze", "Snooze…"), ("unsnooze", "Unsnooze")],
             &[("block-sender", "Block Sender…"), ("report-phishing", "Report Phishing…"), ("unsubscribe", "Unsubscribe")],
+            &[("new-event-from-message", "New Event from Message…")],
         ];
         for entries in sections {
             let section = gio::Menu::new();

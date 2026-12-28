@@ -119,6 +119,46 @@ fn when_open(held: &Rc<Held>, window: Opens, accounts: bool, then: impl FnOnce(&
     }
 }
 
+thread_local! {
+    /// What the application holds, for opening a window from another and acting in it once it is ready.
+    static HELD: RefCell<std::rc::Weak<Held>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Raises the Calendar window (opening it if need be) and runs `then` in it once it shows an account (New Event from
+/// Message…, New Event With…): never on calendars not listed yet. Raised once the main loop is idle, so a popover or
+/// menu the person acted from has closed first: raised from inside one, the desktop does not bring the window forward.
+pub fn in_calendar(then: impl FnOnce(&CalendarWindow) + 'static) {
+    glib::idle_add_local_once(move || in_calendar_now(then));
+}
+
+fn in_calendar_now(then: impl FnOnce(&CalendarWindow) + 'static) {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    present_calendar(&app, &held);
+    when_open(&held, Opens::Calendar, true, move |held| {
+        let window = held.calendar.borrow().clone();
+        if let Some(window) = window {
+            then(&window);
+        }
+    });
+}
+
+/// Raises the Mail window (opening it if need be) and runs `then` in it once it shows an account (Email Attendees…,
+/// Show Message), once the main loop is idle as [`in_calendar`] does.
+pub fn in_mail(then: impl FnOnce(&MailWindow) + 'static) {
+    glib::idle_add_local_once(move || in_mail_now(then));
+}
+
+fn in_mail_now(then: impl FnOnce(&MailWindow) + 'static) {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    present_mail(&app, &held);
+    when_open(&held, Opens::Mail, true, move |held| {
+        let window = held.mail.borrow().clone();
+        if let Some(window) = window {
+            then(&window);
+        }
+    });
+}
+
 /// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name.
 const OPTIONS: [(&str, &str); 5] = [
     ("mail", "Open the Mail window"),
@@ -155,6 +195,7 @@ pub fn run() -> glib::ExitCode {
     // What a login starts (Open at Login): no window, only the top bar icon and the notifications.
     app.add_main_option("background", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Start with no window, for the top bar icon and notifications", None);
     let held = Rc::new(Held::default());
+    HELD.with(|kept| kept.replace(Rc::downgrade(&held)));
     // A second `cera --calendar` hands over to the running Cera, which does what it asks (GApplication's own forwarding;
     // the activation token goes with it, so the window comes forward).
     app.connect_command_line({

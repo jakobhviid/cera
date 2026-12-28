@@ -766,6 +766,16 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     if let Some(organizer) = &organizer {
         attendees_group.set_header_suffix(Some(&gtk::Label::builder().label(format!("Organised by {organizer}")).css_classes(["dimmed", "caption"]).build()));
     }
+    if !making && super::with_mail::has_others(item) {
+        let email = gtk::Button::builder().label("Email Attendees…").css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
+        let (window, item) = (window.clone(), item.clone());
+        email.connect_clicked(move |_| {
+            if let Some(open) = edit::account(&window, &item.user_id) {
+                super::with_mail::email_attendees(open, &item);
+            }
+        });
+        attendees_group.add(&email);
+    }
     page.add(&attendees_group);
 
     let notes_group = adw::PreferencesGroup::builder().title("Notes").build();

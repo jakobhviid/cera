@@ -338,8 +338,8 @@ pub enum Window {
 
 /// A person's actions as they exist today, the window's own act first (rule 3): Show Mail, New Message, then Show
 /// Contact and Edit Contact for a person who is a contact, or Add to Contacts… for one who is not (it opens a new
-/// card filled with their name and address, so it asks for more), then Copy Address. New Event With comes with the
-/// Calendar window's form. Their IDs are `act:` and the action's name; none has a key of its own (Ctrl+N is a new
+/// card filled with their name and address, so it asks for more), New Event With… (the Calendar window's form, with them
+/// invited), then Copy Address. Their IDs are `act:` and the action's name; none has a key of its own (Ctrl+N is a new
 /// message to no one).
 pub fn person_actions(window: Window, in_contacts: bool) -> Vec<Row> {
     match window {
@@ -354,10 +354,17 @@ pub fn person_actions(window: Window, in_contacts: bool) -> Vec<Row> {
             } else {
                 rows.push(Row::new("act:add-contact", RowKind::Command, "Add to Contacts…").aliases(["save contact", "new contact", "address book"]));
             }
+            rows.push(new_event_with());
             rows.push(Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]));
             rows
         }
     }
+}
+
+/// New Event With…: the Calendar window's form for a new event with the person invited, saved only on Save (rule 2: it
+/// opens a window that asks for more).
+fn new_event_with() -> Row {
+    Row::new("act:new-event-with", RowKind::Command, "New Event With…").aliases(["meeting", "invite", "calendar"])
 }
 
 /// A contact's row in Go To in the Contacts window: their name (or first address), their address under it (with the
@@ -379,8 +386,8 @@ const ADDRESSES_WITH_VERBS: usize = 2;
 
 /// A contact's actions in the Contacts window (rule 3), Show Contact first as the window's own act, then Edit Contact:
 /// with one address Show Mail, New Message and Copy Address; with several each of those for the first two, naming
-/// the address; with none, Show Contact and Edit Contact alone. Their IDs are `act:` and the action's name, and the address after a colon for one of
-/// several.
+/// the address; then New Event With… for the first address; with none, Show Contact and Edit Contact alone. Their IDs
+/// are `act:` and the action's name, and the address after a colon for one of several.
 pub fn contact_actions(addresses: &[String]) -> Vec<Row> {
     let mut rows = vec![
         Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "open"]),
@@ -404,6 +411,9 @@ pub fn contact_actions(addresses: &[String]) -> Vec<Row> {
             };
             rows.push(Row::new(row_id, RowKind::Command, title).aliases(aliases.into_iter().filter(|alias| !alias.is_empty())));
         }
+    }
+    if !addresses.is_empty() {
+        rows.push(new_event_with());
     }
     rows
 }
@@ -475,11 +485,17 @@ pub struct EventFacts {
     pub cancelled: bool,
     /// The person can change it (its calendar is theirs to write to), so it can be duplicated.
     pub can_change: bool,
+    /// It invites someone besides the person (an organiser or attendees), whom Email Attendees… writes to.
+    pub attendees: bool,
+    /// Its notes name the message it was made from (`cera_core::calendar::named_message`), which Show Message opens.
+    pub from_message: bool,
 }
 
 /// An event's actions (rule 3): Open, which shows it in the Calendar window with its popover; Join Meeting when it
 /// has a link; for an invitation, Accept, Maybe and Decline, each but the answer given (rule 10: Enter on it would
-/// do nothing), and Show Invitation in Mail. Their IDs are `act:` and the action's name.
+/// do nothing), and Show Invitation in Mail; Show Message for one made from a message; Email Attendees… where it
+/// invites anyone (a composer to them all, the title as its subject); Duplicate where the calendar takes a copy. Their
+/// IDs are `act:` and the action's name.
 pub fn event_actions(facts: EventFacts) -> Vec<Row> {
     use crate::invitations::Answer;
     let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["show", "view", "details"])];
@@ -499,6 +515,12 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
             }
         }
         rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "email"]));
+    }
+    if facts.from_message {
+        rows.push(Row::new("act:show-message", RowKind::Command, "Show Message").aliases(["mail", "email", "source"]));
+    }
+    if facts.attendees {
+        rows.push(Row::new("act:email-attendees", RowKind::Command, "Email Attendees…").aliases(["write", "mail", "invitees"]));
     }
     // Rule 10: left out where the calendar cannot take a copy (a subscribed or a read-only one).
     if facts.can_change {
@@ -595,11 +617,11 @@ mod tests {
         assert_eq!(person_row("", "a@example.org").title, "a@example.org");
         let actions = person_actions(Window::Mail, true);
         let titles: Vec<&str> = actions.iter().map(|row| row.title.as_str()).collect();
-        assert_eq!(titles, ["Show Mail", "New Message", "Show Contact", "Edit Contact", "Copy Address"]);
+        assert_eq!(titles, ["Show Mail", "New Message", "Show Contact", "Edit Contact", "New Event With…", "Copy Address"]);
         assert!(actions.iter().all(|row| !row.opens && row.key.is_none()), "each does itself; none has a key that would do it");
         let stranger = person_actions(Window::Mail, false);
         let titles: Vec<&str> = stranger.iter().map(|row| row.title.as_str()).collect();
-        assert_eq!(titles, ["Show Mail", "New Message", "Add to Contacts…", "Copy Address"], "no card to show or edit: one to make");
+        assert_eq!(titles, ["Show Mail", "New Message", "Add to Contacts…", "New Event With…", "Copy Address"], "no card to show or edit: one to make");
     }
 
     #[test]
@@ -615,9 +637,10 @@ mod tests {
             contact_actions(&addresses).into_iter().map(|row| row.title).collect::<Vec<_>>()
         };
         assert_eq!(titles(&[]), ["Show Contact", "Edit Contact"]);
-        assert_eq!(titles(&["a@example.org"]), ["Show Contact", "Edit Contact", "New Message", "Show Mail", "Copy Address"]);
+        assert_eq!(titles(&["a@example.org"]), ["Show Contact", "Edit Contact", "New Message", "Show Mail", "Copy Address", "New Event With…"]);
         let several = titles(&["a@example.org", "b@example.org", "c@example.org"]);
-        assert_eq!(several.len(), 8, "about seven: the first two addresses get verbs, and Show Contact and Edit Contact");
+        assert_eq!(several.len(), 9, "about seven: the first two addresses get verbs, and Show Contact, Edit Contact and New Event With…");
+        assert_eq!(several.last().map(String::as_str), Some("New Event With…"), "one, for the first address");
         assert_eq!(several[2], "New Message to a@example.org");
         assert!(several.iter().all(|title| !title.contains("c@example.org")));
     }
@@ -677,6 +700,10 @@ mod tests {
         let changeable = EventFacts { can_change: true, ..EventFacts::default() };
         assert_eq!(titles(event_actions(changeable)), ["Open", "Duplicate"], "a copy only where the calendar can take one");
         assert_eq!(titles(event_actions(cancelled)), ["Open", "Show Invitation in Mail"]);
+        let from_mail = EventFacts { from_message: true, attendees: true, can_change: true, ..EventFacts::default() };
+        assert_eq!(titles(event_actions(from_mail)), ["Open", "Show Message", "Email Attendees…", "Duplicate"]);
+        let asked = EventFacts { attendees: true, ..invited };
+        assert_eq!(titles(event_actions(asked)), ["Open", "Accept", "Maybe", "Decline", "Show Invitation in Mail", "Email Attendees…"]);
     }
 
     #[test]

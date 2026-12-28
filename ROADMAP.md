@@ -45,7 +45,7 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    person's Show Contact), and its second part, editing (Edit Contact, New Contact, Add to Contacts…, Delete with several
    selected, joining and leaving groups on the card, Undo), are built on GNOME; left are the card's pictures from the
    web, groups as Go To rows, the window's state kept across runs, the name's parts and each field's type, New
-   Contact from pasted text, New Group, photos, import and export, merge and duplicates, and New Event With; to
+   Contact from pasted text, New Group, photos, import and export, and merge and duplicates; to
    check live: joining a group on a paid plan (the lab accounts are free).
    **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
    menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
@@ -514,7 +514,7 @@ what is already half there. 2A (`message_list.rs`, `sidebar.rs`) and 2D (`compos
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
 | 3A | **Window states and notices** | Empty, loading, offline and error states as DESIGN.md says; Window-level notices (offline, Proton waiting, version refused, auto-reply on); Account problem shown in the sidebar; caching step 4 (the "Updating…" indicator); Reading a message (the generic row) | new `states.rs` (one banner and one status-page helper), `mail_window.rs`, `message_list.rs`, `calendar/mod.rs`, `contacts/mod.rs`, `conversation.rs` | none | yes | Sonnet |
-| 3B | **Mail and events both ways** | New Event from Message… (the event keeps what DESIGN.md says, its people invited); New Event With… on a person and the card's New Event; Email Attendees…; Insert Free Times; the event line naming its message | `conversation.rs` (one menu item), `calendar/form.rs`, `calendar/quick.rs`, `composer/mod.rs` (Insert menu), `contacts/card.rs` (one action), core `calendar/edit/invite.rs`, `cera-calendar` `quick/`, `composer_commands.rs` | none (free and busy come from the store); Insert Booking Link waits for 4C | yes | Opus (what an event keeps of a message is design judgment) |
+| 3B | **Mail and events both ways** | Built on GNOME (2026-12-28): New Event from Message…, the event line naming its message, Show Message, New Event With… on a person and the card's New Event, Email Attendees… (DESIGN.md, "Moving between the windows"). Left: Insert Free Times | `conversation.rs` (one menu item), `calendar/form.rs`, `calendar/quick.rs`, `composer/mod.rs` (Insert menu), `contacts/card.rs` (one action), core `calendar/edit/invite.rs`, `cera-calendar` `quick/`, `composer_commands.rs` | none (free and busy come from the store); Insert Booking Link waits for 4C | yes | Opus (what an event keeps of a message is design judgment) |
 | 3C | **Mail rules and aliases at Proton** | Filters, auto-reply, blocked senders edited in the app (filters and auto-reply here, the list is in 1B); Create a Hide-My-Email alias from From; folders and labels managed (rename, colour, delete) | new `preferences/rules.rs`, `preferences/aliases.rs`, `composer/mod.rs` (one menu line), `sidebar.rs` (folder colours), core `settings.rs`, new `filters.rs` | yes: filters (`mail/v4/filters`, Sieve) and the auto-responder (`AutoResponder` exists in `mail-api` as a response only) port from WebClients `packages/mail-settings`; Hide-My-Email (SimpleLogin) is not in the SDK, and "To check" asks if the SDK can; settle with a lab account first, drop it if not | yes | Opus (new APIs, Sieve) |
 | 3D | **Open from outside, and defaults** | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes; Files dropped on the app's icon; the desktop file's actions (New Message, New Event, New Contact, the windows; `DBusActivatable`) | `application.rs`, `main.rs`, `linux/packaging/dev.hviid.Cera.desktop` and `.metainfo.xml`, `calendar/manage.rs` and `contacts/import.rs` (call 2B's and 2C's import) | none (needs 2B and 2C) | yes | Sonnet |
 | 3E | **KDE Plasma** | KDE Plasma: the same GTK window; tray icons in the panel's colours; Cera's own copies of the icons Breeze lacks; notifications through Plasma's server; a KRunner runner (beside 2E's provider); Times in the desktop's clock format (Plasma's clock) | `tray.rs`, `icons.rs`, `clock.rs`, new `krunner.rs`, `linux/packaging/icons/`, new `lab/kde-vm/` adapted from `../vox-nubis/lab/kde-vm` and its skill | none | a KDE VM (to build first from Vox Nubis's; the lab has only GNOME VMs) | Sonnet (Vox Nubis's pattern is the spec); the Akonadi mirror stays in 5D |
@@ -568,12 +568,6 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 
 The app, the tray, the Mail window, then the Calendar window, then Contacts; the search provider; packaging as Vox
 Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("Releases: build once").
-
-- **Later, wanted by the maintainer (2026-12-27): between mail and events, both ways.** Designed, not built: an
-  event or meeting made from an email (New Event from Message… in the conversation's menu, DESIGN.md, "The
-  conversation"; what the event keeps of the message, "What an event made from a message keeps"; its people
-  invited; New Event With… on a person; with Proton Meet links built, a meeting is one step more), and the other
-  way, Email Attendees… on an event (a composer to every invitee, the event's title as the subject).
 
 - Begun 2026-12-26: `linux/cera-linux` (the Secret Service keyring through `oo7`, the XDG folders) and `linux/cera`
   (`dev.hviid.Cera`, `app.mail` and `app.quit`; the Mail window as a split view with the inbox, every open account's
@@ -942,7 +936,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   the fake Proton (an answer sent once, mailed from the calendar's address, read again, Proton's refusal said; what a
   change mails; a second look asking nothing). Checked on the GNOME VM with lab accounts A and B (DESIGN.md has the
   steps). Left: a note with an answer (Proton keeps one; an SDK patch would send it); an invitation from outside
-  Proton answered with a choice of calendar; Email Attendees…; the card's calendar chosen and Update Calendar (a port
+  Proton answered with a choice of calendar; the card's calendar chosen and Update Calendar (a port
   of the web app's write of an update into the person's copy, which the SDK's invitations lack); the Mac.
 - **When Mail is taken up again** (maintainer, 2026-12-27; not before Calendar, Contacts and the tray): a more relaxed
   list, as today's can feel overwhelming, with room for quick actions on hover (Move, Archive, Trash, Star and the

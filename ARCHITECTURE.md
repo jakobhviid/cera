@@ -931,6 +931,15 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **The invitation's message** (`OpenAccount::invitation_message`, Show Invitation in Mail): the mail on this computer
   with one of Proton's invitation or update subjects from the organizer, newest first, each read as an invitation until
   one is for the event's UID.
+- **Between mail and events** (`calendar/messages.rs`): New Event from Message… reads the message from the store
+  (`OpenAccount::event_from_message`: the subject without its reply and forward prefixes, the sender, To and Cc less
+  the account's own addresses, never Bcc) and fills the full form; the event is made only on Save, through the same
+  create as any other, so it costs what a create costs (tested: 8 requests either way, the read 0). The link back is
+  a plain line in the notes with the message's Message-ID (`message_line`), not a hidden property, so Proton's web
+  calendar shows it and the person can read or remove it; Show Message finds the newest message held with that ID
+  (`message_named_in`) and asks Proton nothing. Email Attendees… gives the organiser and attendees less the person's
+  own addresses (`attendees_to_email`), from the store, and the composer saves its draft as any new message does.
+  Each path has a budget in `tests/core/guard.rs`.
 - **Calendars made** as the web calendar makes them (`cera_core::calendar`, `setup`): the calendar for one of the
   person's addresses, then its key given to Proton apart (a new key locked with a random passphrase, the passphrase
   signed with the address's key and encrypted to it). A person with none gets their first as the web calendar makes

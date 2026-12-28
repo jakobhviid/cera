@@ -576,6 +576,15 @@ impl OpenDraft {
         recipients::set(&self.draft, &self.memory, field, wanted).await
     }
 
+    /// Makes the subject `subject`, at once and with no request: a new message about something (Email Attendees…,
+    /// the event's title). Saved with the next [`OpenDraft::save`], as the rest of the draft.
+    pub async fn set_subject(&self, subject: &str) -> Result<(), MailError> {
+        if self.draft.subject().await.map_err(sdk)? != subject {
+            self.draft.set_subject(subject.to_owned()).await.map_err(sdk)?;
+        }
+        Ok(())
+    }
+
     /// The recipients as the SDK checks them: every field first, then each change. What could not be checked
     /// offline is checked again once the account is online.
     pub fn watch_recipients(&self) -> RecipientWatch {

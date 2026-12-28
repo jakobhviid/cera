@@ -1166,7 +1166,7 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   and as a card in his mail (Proton filed that mail as spam), answered Maybe in the popover, Accept on the card and
   Maybe from Go To's "›" list, A saw each answer, and A took B off, B's copy then showing cancelled. Left: a note with
   an answer (Proton keeps one; the SDK's answering sends none); answering an invitation from outside Proton, which
-  asks which calendar; Email Attendees…; the invitation notification.
+  asks which calendar; the invitation notification. Email Attendees… is built (Moving between the windows, 3).
 
 **Calendars, Proton's extras:**
 - **Get Info / Calendar Settings:** name, colour, description, default reminders, default event length, and for a
@@ -1384,8 +1384,8 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
    opening its window there. The person pane is the same at full height. The actions are the core's `person_actions`
    (`cera_core::goto`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
-   are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts…), Copy
-   Address; the design's other rows are added to that list first, then here.
+   are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts…), New
+   Event With…, Copy Address; the design's other rows are added to that list first, then here.
    **Built on GNOME (2026-12-27):** the sender's name and address in a message's head are one flat button, and each
    recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
    message. The popover has the name, the address, the account the message came to, and the core's rows; Enter or
@@ -1393,8 +1393,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    focus back on the name. Whether the person is a contact is read from the contacts already held, and the
    recipients from the stored message: opening it asks Proton for nothing. Add to Contacts… opens the New Contact
    form with the name and address filled, in the account the message came to. Left: the key the mail was signed
-   with offered for pinning (the core has no way to pin a key yet), the lock and badge, New Event With…, Block
-   Sender…, Recent Mail and Upcoming, and the popover on invitees and attendees. Flatpak impact: none.
+   with offered for pinning (the core has no way to pin a key yet), the lock and badge, Block Sender…, Recent Mail and Upcoming, and the popover on invitees and attendees. Flatpak impact: none.
 2. **An invitation in Mail is a calendar card.** Title, time in the person's zone (and the organiser's where it
    differs), place, Join, organiser and "4 attendees", the calendar it lands in (a choice of writable calendars), a
    strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps
@@ -1418,12 +1417,23 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,
    2026-12-27: the newest of Proton's invitation and update mails from the organiser for the event, opened in Mail); Show Message on
    an event made from a message; Email Attendees… opens a composer to every invitee, subject the event's title.
+   **Built on GNOME (2026-12-28):** Show Message and Email Attendees… are lines in the event's popover and rows in
+   its Go To list, and Email Attendees… is at the foot of the form's invitees. Show Message is offered where the
+   notes name a message (the line below) and finds it in the store by its Message-ID, the newest held, in the
+   event's own account; Email Attendees… where the event has someone besides the person, and writes to the organiser
+   and every attendee, never the person's own addresses, from the event's account, in a new draft with the title as
+   its subject. Both read the store only: neither asks Proton for anything until the draft is saved or sent.
 4. **A sender becomes a contact in one step:** Add to Contacts… opens a new card filled with name and address in the
    account the message came to, offering the key the mail was signed with for pinning. Built on GNOME (2026-12-27) in a
    person's list in Mail's Go To, for a person who is not a contact, in the account chosen in the form (the first
    account unless a group or a card of another is shown); the account the message came to and the key wait for the
    person popover.
 5. **A contact shows its context:** Recent Mail and Upcoming Events on the card; New Message and New Event.
+   **New Event With… (built on GNOME, 2026-12-28)** is the card's New Event button, a row in the card's menu and
+   the list's right click, a row in the contact's Go To list, and a row of the core's `person_actions`, so of every
+   person popover and person list in Go To. It opens the full form, unsaved, at the next whole hour, with the person
+   invited (a contact's first address) in the default calendar of the account the person was found in (the message's
+   or the contact's), else where a new event goes; Add Proton Meet Link on the form makes it a meeting.
 6. **Calendar into a message:** Insert ▸ Free Times… in the composer opens a small week; the person marks free slots
    and the text is inserted ("Tuesday 14:00 to 15:00 (Copenhagen)"). No server needed. Insert ▸ Booking Link where
    the account has a booking page.
@@ -1459,6 +1469,15 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 
 **What an event made from a message keeps:** a plain line in its notes naming the message, visible on Proton's web
 too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.
+**New Event from Message… (built on GNOME, 2026-12-28)** is in the conversation's menu and Go To's commands with
+one message shown, and acts on that message. It opens the full form, unsaved, in the default calendar of the
+account the message came to; nothing is made until Save, and Save costs what any new event costs, asking "Send
+Invitation to N Invitees?" first. The form holds: the subject as the title, without its "Re:", "Fwd:" and their
+other languages' forms; the time, when the subject names a time to come that the one-line entry reads ("Lunch
+Friday 12:30"), else the next whole hour, for an hour; as invitees, the sender and everyone in To and Cc,
+never Bcc and never the person's own addresses; and the line in the notes: From the message “Lunch?” from Anna
+Berg, 28 December 2026 (Message-ID: <…>). The line is plain text the person may edit; only a line that begins
+"From the message" and holds a Message-ID is read back.
 
 ## The tray and the menu bar item
 
@@ -1796,12 +1815,13 @@ what Enter will do, without remembering anything done earlier in the list?**
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
    shows at the top which one it is (name and address, or title and time, so the right one of three Peters is
    picked), then its actions, each with its key, the most used first; typing filters them, so "pet", Enter, "wr",
-   Enter writes to Peter. A person's actions: Show Mail, New Message, Show Contact, Edit Contact, New Event With,
+   Enter writes to Peter. A person's actions: Show Mail, New Message, Show Contact, Edit Contact, New Event With…,
    Copy Address (the window's own act first before anything is learned: Show Mail in Mail, Show Contact in
    Contacts). Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
    matches are few; a mail account's contacts run to thousands, so Cera keeps no verb rows on people and opens their
    actions instead (maintainer, 2026-12-27). An event's: Open, Join Meeting (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
-   Mail, Email Attendees, Duplicate (built on GNOME, 2026-12-28, where the calendar can take a copy; Email Attendees waits for the composer's side); one row per event, its next occurrence (or its last, all past) with its time and
+   Mail, Show Message (when made from one), Email Attendees… (when someone else is on it), Duplicate (built on GNOME,
+   2026-12-28, Duplicate where the calendar can take a copy); one row per event, its next occurrence (or its last, all past) with its time and
    calendar, and Open shows it in the Calendar window with its popover. At most about seven each; a new one is added here first.
 4. **Verbs on the selection are rows.** With mail selected, typing a folder's name gives "Move to Receipts" above
    "Go to Receipts", and a label's "Label As Travel"; with an event selected in Calendar, "Accept", "Move to Work";

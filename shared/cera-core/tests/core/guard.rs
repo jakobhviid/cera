@@ -3803,3 +3803,122 @@ async fn the_wider_fill_and_a_window_reading_the_same_weeks_ask_each_part_once()
         assert_eq!(starts.len(), once.len() * 4, "{calendar}: a part asked twice: {starts:?}");
     }
 }
+
+/// An event made from a message (New Event from Message…): what the form starts from (its title, its people, the line
+/// naming the message) read from the store, nothing asked, however often.
+const EVENT_FROM_MESSAGE_READ: Budget = Budget { first: 0, again: 0 };
+/// Show Message on an event made from a message: the message the line names found in the store, nothing asked.
+const SHOW_MESSAGE: Budget = Budget { first: 0, again: 0 };
+/// Email Attendees…: whom it writes to, from the store, nothing asked.
+const ATTENDEES_TO_EMAIL: Budget = Budget { first: 0, again: 0 };
+
+/// A message from the SDK's other test user to the person and, in Cc, someone outside Proton, with its Message-ID,
+/// on a Proton that takes an event with attendees and mails their invitations.
+async fn a_message_to_make_an_event_of() -> FakeProton {
+    use mail_api::services::proton::response_data::MessageRecipient;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let me = message_body_test_addresses()[0].email.clone();
+    let person = |name: &str, address: &str| MessageRecipient { address: address.into(), name: name.to_owned().into(), ..MessageRecipient::default() };
+    let mut message = crate::bodies::message_with("<p>Lunch on Friday?</p>");
+    message.metadata.subject = "Re: Lunch on Friday".to_owned();
+    message.metadata.sender.address = TEST_OTHER_USER_EMAIL.into();
+    message.metadata.sender.name = "Other User".to_owned().into();
+    message.metadata.to_list = vec![person("", &me)];
+    message.metadata.cc_list = vec![person("Someone", "someone@example.com")];
+    message.metadata.bcc_list = vec![person("Hidden", "hidden@example.com")];
+    message.metadata.external_id = Some("lunch.1@mail.example.com".into());
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    let fake = crate::calendar::calendar_with(fake, &bootstrap()).await;
+    crate::calendar::invitations(&fake).await;
+    fake
+}
+
+/// New Event from Message… reads what the event starts as from the store, asking nothing (its people the sender and
+/// Cc, never the person or a blind copy); Show Message finds the message again from the line, asking nothing; and the
+/// event made costs exactly what the same event typed in by hand costs (DESIGN.md, "What an event made from a message
+/// keeps").
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_asks() {
+    use cera_core::calendar::{EventFields, Invitee};
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+    let fake = a_message_to_make_an_event_of().await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+
+    let before = settled_count(&fake).await;
+    let made = account.event_from_message(id, &zone).await.expect("read");
+    let first = settled_count(&fake).await - before;
+    assert_eq!(account.event_from_message(id, &zone).await.expect("read again"), made);
+    let again = settled_count(&fake).await - before - first;
+    within("an event from a message read", &EVENT_FROM_MESSAGE_READ, first, again);
+    assert_eq!(made.title, "Lunch on Friday");
+    let invited: Vec<&str> = made.people.iter().map(|person| person.address.as_str()).collect();
+    assert_eq!(invited, [TEST_OTHER_USER_EMAIL, "someone@example.com"], "the sender and Cc; never the person, never Bcc");
+    assert!(made.line.starts_with("From the message “Re: Lunch on Friday” from Other User, "), "{}", made.line);
+    assert!(made.line.ends_with("(Message-ID: <lunch.1@mail.example.com>)"), "{}", made.line);
+
+    let before = settled_count(&fake).await;
+    let found = account.message_named_in(&format!("Bring the slides.\n\n{}", made.line)).await.expect("looked for").expect("found");
+    assert_eq!(found.id, id);
+    assert!(account.message_named_in("Bring the slides.").await.expect("looked for").is_none(), "notes naming no message");
+    within("Show Message", &SHOW_MESSAGE, settled_count(&fake).await - before, 0);
+
+    let when = fields("", 10, 11).when;
+    let before = settled_count(&fake).await;
+    account.make(CALENDAR, &made.fields(when.clone())).await.expect("made");
+    let from_message = settled_count(&fake).await - before;
+
+    // The same event typed in by hand, on an account in the same state.
+    let typed = EventFields {
+        description: made.line.clone(),
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new("someone@example.com")],
+        ..fields("Lunch on Friday", 10, 11)
+    };
+    let by_hand_fake = a_message_to_make_an_event_of().await;
+    let (_by_hand_core, by_hand) = by_hand_fake.sign_in().await;
+    by_hand.inbox(10, WAIT).await.expect("the inbox");
+    let before = settled_count(&by_hand_fake).await;
+    by_hand.make(CALENDAR, &typed).await.expect("made by hand");
+    let typed_in = settled_count(&by_hand_fake).await - before;
+    eprintln!("an event made from a message: {from_message} requests; typed in by hand: {typed_in}");
+    assert_eq!(from_message, typed_in, "made from a message, it costs what a create costs");
+}
+
+/// Email Attendees…: whom it writes to read from the store, asking nothing, and the new message to them with the
+/// event's title as its subject asks exactly what a new message to the same people asks (the SDK's look-up of each
+/// address's keys); the subject asks nothing until the draft is saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn email_attendees_asks_what_a_new_message_to_them_asks() {
+    use cera_core::calendar::attendee_addresses;
+    use cera_core::calendar::Attendee;
+    use cera_core::invitations::Person;
+    use cera_core::recipients::{Address, Field, Wanted};
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let mut asked = Vec::new();
+    for with_subject in [false, true] {
+        let fake = FakeProton::new().await;
+        let (_core, account) = fake.sign_in().await;
+        let me = message_body_test_addresses()[0].email.clone();
+        let person = |email: &str| Person { name: None, email: email.to_owned() };
+        let attendees = [Attendee { person: person(&me), answer: None }, Attendee { person: person("someone@example.com"), answer: None }];
+
+        let before = settled_count(&fake).await;
+        let own = account.own_addresses().await.expect("own addresses");
+        let to = attendee_addresses(Some(&person(TEST_OTHER_USER_EMAIL)), &attendees, &own);
+        within("whom Email Attendees writes to", &ATTENDEES_TO_EMAIL, settled_count(&fake).await - before, 0);
+        assert_eq!(to, [TEST_OTHER_USER_EMAIL, "someone@example.com"], "the organiser and the attendees, never the person");
+
+        let before = settled_count(&fake).await;
+        let draft = account.new_draft().await.expect("a draft");
+        let wanted: Vec<Wanted> = to.iter().map(|email| Wanted::Person(Address { name: String::new(), email: email.clone() })).collect();
+        draft.set_recipients(Field::To, &wanted).await.expect("set");
+        if with_subject {
+            draft.set_subject("Lunch on Friday").await.expect("the subject");
+            assert_eq!(draft.fields().await.expect("its fields").subject, "Lunch on Friday");
+        }
+        asked.push(settled_count(&fake).await - before);
+    }
+    eprintln!("a new message to the attendees: {}; with the event's title: {}", asked[0], asked[1]);
+    assert_eq!(asked[1], asked[0], "the subject asks nothing");
+}

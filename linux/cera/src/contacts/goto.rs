@@ -124,6 +124,7 @@ fn contact_level(window: &ContactsWindow, key: &str) -> Option<Level> {
                 "new-message" => this.write_to_entry(&shown, address),
                 "show-mail" => this.show_mail_of(&shown, address),
                 "copy-address" => this.copy_address_of(&shown, address),
+                "new-event-with" => this.new_event_with_entry(&shown, address),
                 _ => {}
             }
             None

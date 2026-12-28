@@ -224,6 +224,12 @@ impl Composer {
     /// `to` (a person's New Message in Go To): a new message with only them in To is still one with nothing written,
     /// thrown away when closed.
     pub fn new_message(mail: &MailWindow, account: usize, to: Vec<String>) {
+        Self::new_message_about(mail, account, to, String::new());
+    }
+
+    /// A new message from `account` to `to` with `subject` (Email Attendees…: every invitee, the event's title), as
+    /// [`Composer::new_message`] makes one; nothing goes to Proton until it is saved.
+    pub fn new_message_about(mail: &MailWindow, account: usize, to: Vec<String>, subject: String) {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.set_state("Opening…", false);
@@ -235,6 +241,9 @@ impl Composer {
                 let wanted: Vec<Wanted> = to.iter().filter_map(|text| cera_core::recipients::address(text)).map(Wanted::Person).collect();
                 if !wanted.is_empty() {
                     draft.set_recipients(Field::To, &wanted).await.map_err(|error| error.to_string())?;
+                }
+                if !subject.is_empty() {
+                    draft.set_subject(&subject).await.map_err(|error| error.to_string())?;
                 }
                 Ok::<_, String>((open, draft))
             },

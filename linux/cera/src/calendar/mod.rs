@@ -25,6 +25,7 @@ mod search;
 mod sidebar;
 mod style;
 mod views;
+pub mod with_mail;
 mod year;
 
 use std::cell::{Cell, RefCell};

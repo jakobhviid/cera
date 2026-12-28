@@ -2,7 +2,8 @@
 //! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link (Add
 //! Proton Meet Link where it has none and the person organizes it, Remove Meet Link where it is its conference), the
 //! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees summarised and
-//! their answers, the notes. For an event the person may change, the simple
+//! their answers, the notes, Show Message for one made from a message and Email Attendees… for one that invites anyone
+//! (`with_mail`). For an event the person may change, the simple
 //! fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
 //! notes, each saved through the core as one leaves it (Return in a line, the focus moving on). An event that
 //! repeats or has invitees asks one question, so its changes are kept until the popover closes and go then as one.
@@ -189,6 +190,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
         });
         column.append(&button);
     }
+    super::with_mail::popover_lines(window, item, column);
     super::marks::popover_lines(window, item, column, line);
 }
 

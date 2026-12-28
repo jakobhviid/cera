@@ -193,6 +193,7 @@ impl Card {
             for (action, label, icon, suggested) in [
                 ("win.new-message-to", "New Message", "mail-message-new-symbolic", true),
                 ("win.show-mail-with", "Show Mail", "mail-unread-symbolic", false),
+                ("win.new-event-with", "New Event", "x-office-calendar-symbolic", false),
                 ("win.copy-address", "Copy Address", "edit-copy-symbolic", false),
             ] {
                 let content = adw::ButtonContent::builder().icon_name(icon).label(label).build();

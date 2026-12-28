@@ -199,6 +199,8 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
             invited: found.invited,
             cancelled: found.cancelled,
             can_change: found.can_change,
+            attendees: super::with_mail::has_others(&found.item),
+            from_message: super::with_mail::from_message(&found.item),
         }),
         before: Before::All,
         create: None,
@@ -213,6 +215,16 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
                 "act:maybe" => answer(&found, Answer::Maybe),
                 "act:decline" => answer(&found, Answer::No),
                 "act:duplicate" => duplicate(&found),
+                "act:show-message" => {
+                    if let Some(open) = account(&found.user_id) {
+                        super::with_mail::show_message(open, &found.item);
+                    }
+                }
+                "act:email-attendees" => {
+                    if let Some(open) = account(&found.user_id) {
+                        super::with_mail::email_attendees(open, &found.item);
+                    }
+                }
                 "act:show-invitation" => {
                     if let Some(open) = account(&found.user_id) {
                         super::answers::show_in_mail(open, found.user_id.clone(), found.calendar_info.id.clone(), found.event_id.clone(), found.organizer.clone());

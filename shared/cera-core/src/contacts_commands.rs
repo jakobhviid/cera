@@ -165,6 +165,14 @@ pub const COMMANDS: &[Definition] = &[
         places: &[Menu, ContextMenu],
     },
     Definition {
+        name: "new-event-with",
+        aliases: &["meeting", "invite", "calendar"],
+        linux: &[],
+        mac: None,
+        title: |context| context.selected.filter(|_| context.has_address).map(|name| format!("New Event With {}…", quoted(name))),
+        places: &[Menu, ContextMenu],
+    },
+    Definition {
         name: "copy-address",
         aliases: &["clipboard", "email address"],
         linux: &[],
@@ -274,14 +282,14 @@ mod tests {
     #[test]
     fn rows_say_whose_card_enter_acts_on_and_leave_out_what_would_do_nothing() {
         let none = titles(&Context::default());
-        for absent in ["New Message to", "Show Mail with", "Copy Address", "Hide Sidebar", "Show Sidebar", "Sort by First Name", "Write Names as First Last"] {
+        for absent in ["New Message to", "Show Mail with", "New Event With", "Copy Address", "Hide Sidebar", "Show Sidebar", "Sort by First Name", "Write Names as First Last"] {
             assert!(!none.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on, or already so");
         }
         for present in ["Import Contacts…", "Export All Contacts…", "New Contact from Clipboard", "Find Contacts", "Sort by Surname", "Write Names as Last, First", "Go to Mail", "Go to Calendar", "About Cera"] {
             assert!(none.contains(&present.to_owned()), "{present}");
         }
         let anna = titles(&Context { selected: Some("Anna Berg"), has_address: true, has_sidebar: true, sidebar: true, ..Context::default() });
-        for present in ["New Message to “Anna Berg”", "Show Mail with “Anna Berg”", "Copy Address of “Anna Berg”", "Hide Sidebar"] {
+        for present in ["New Message to “Anna Berg”", "Show Mail with “Anna Berg”", "New Event With “Anna Berg”…", "Copy Address of “Anna Berg”", "Hide Sidebar"] {
             assert!(anna.contains(&present.to_owned()), "{present}");
         }
         assert!(anna.contains(&"Export All Contacts…".to_owned()) && !anna.iter().any(|title| title.contains("QR")), "none counted as selected: all are exported, and no card to share");

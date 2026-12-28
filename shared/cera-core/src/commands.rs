@@ -442,6 +442,12 @@ pub const COMMANDS: &[Definition] = &[
         ..command("light-or-dark", "Light or Dark Message", |context| context.conversation && context.dark)
     },
     Definition {
+        aliases: "event, meeting, calendar",
+        opens: false,
+        places: &[Menu],
+        ..command("new-event-from-message", "New Event from Message…", answerable)
+    },
+    Definition {
         aliases: "find",
         linux: &["<Control><Shift>k"],
         mac: Some("⇧⌘K"),
@@ -711,6 +717,18 @@ mod tests {
         assert!(registry(Platform::Linux).check(&[]).is_empty(), "{:?}", registry(Platform::Linux).check(&[]));
         assert_eq!(definition("archive").expect("archive").key(Platform::Mac).as_deref(), Some("⌃⌘A"));
         assert!(definition("delete-forever").expect("delete").destructive);
+    }
+
+    /// New Event from Message… (DESIGN.md, "What Go To is for, and its rules", 4) shows with one conversation or
+    /// message selected, received or sent, never for a draft or a scheduled message, and never with nothing selected.
+    #[test]
+    fn new_event_from_message_needs_one_message_shown() {
+        let has = |context: &Context| titles(context).contains(&"New Event from Message…".to_owned());
+        let shown = |place: PlaceKind, selected: usize| Context { place: Some(place), selected, ..Context::default() };
+        assert!(has(&shown(PlaceKind::Inbox, 1)) && has(&shown(PlaceKind::Sent, 1)));
+        assert!(!has(&shown(PlaceKind::Drafts, 1)) && !has(&shown(PlaceKind::Scheduled, 1)), "no event from a message not sent");
+        assert!(!has(&shown(PlaceKind::Inbox, 2)), "one message, so its people are clear");
+        assert!(!has(&shown(PlaceKind::Inbox, 0)), "nothing selected");
     }
 
     /// Snooze is for conversations in the Inbox or the Snoozed place (the SDK's snooze locations), Unsnooze only in the

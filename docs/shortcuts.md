@@ -140,6 +140,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Zoom Out | Ctrl+minus | ⌘− | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Actual Size | Ctrl+0 | ⌘0 | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
+| New Event from Message… | none (the conversation's menu, Go To with a message shown) | none | a rare act; no free key reads as it | GNOME built (VM, 2026-12-28) |
 
 ### Composer
 
@@ -198,6 +199,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces. A burst of presses goes to Proton as one change once the keys rest | Mac verified; GNOME built (2026-12-27) |
 | Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | verified (GNOME on the VM, 2026-12-27) |
 | Accept, Maybe, Decline; Show Invitation in Mail | none: Go To's "Accept “Lunch”" (with an invitation selected) and the event's "›" list, the popover, the Invitations row and the card in Mail | none | open question 10 below | GNOME built (2026-12-27; each answered on the VM) |
+| Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the form | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid | unverified |
 | Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key | unverified |
@@ -221,7 +223,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key. On GNOME the list's own key (never a field's), acting on every contact selected and asking first | GNOME verified (VM, 2026-12-27, two contacts selected with Shift+Down) |
 | Undo the last change to a contact (an edit, a new contact, a group) | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, off while a form is open or the search field has the focus (their text's undo); a deletion is not undone | GNOME verified (VM, 2026-12-27: an edit) |
 | Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`) | verified (the key on the GNOME VM not yet read) |
-| New Message, New Event with the card | none (Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | unverified |
+| New Message, New Event with the card | none (the card's buttons, its menu, Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | GNOME built (New Event With… on the VM, 2026-12-28) |
 | Export…, Share as QR Code…, New Contact from Clipboard | none (menus, Go To) | none (Export…, Share and the clipboard's paste are menu items) | no key in GNOME Contacts or Contacts.app that these would not take from another command | GNOME built (2026-12-28, unchecked on the VM) |
 
 ### Go To and pickers
