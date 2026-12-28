@@ -14,6 +14,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::hover::HoverActions;
+
 /// The file's name in the data folder.
 pub const FILE: &str = "settings.json";
 
@@ -160,6 +162,74 @@ impl UnreadCount {
     }
 }
 
+/// How tall the Mail list's rows are (Preferences, Mail: List Density; DESIGN.md, "The list"): Comfortable, the default,
+/// has air between the lines and a 40 pixel picture; Compact is the denser list with a 32 pixel picture. The numbers
+/// are the same on both platforms (points on the Mac). A view, like the sort order, so Cera's own: a merged list spans
+/// accounts whose Proton settings may differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+impl Density {
+    pub const ALL: [Density; 2] = [Density::Comfortable, Density::Compact];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Density::Comfortable => "Comfortable",
+            Density::Compact => "Compact",
+        }
+    }
+
+    /// A row of two lines: 72 high, or 56 (a third line of label chips adds 24).
+    pub fn row_height(self) -> i32 {
+        match self {
+            Density::Comfortable => 72,
+            Density::Compact => 56,
+        }
+    }
+
+    /// The sender's picture's size.
+    pub fn picture(self) -> i32 {
+        match self {
+            Density::Comfortable => 40,
+            Density::Compact => 32,
+        }
+    }
+
+    /// The space above and below the two lines.
+    pub fn padding(self) -> i32 {
+        match self {
+            Density::Comfortable => 14,
+            Density::Compact => 6,
+        }
+    }
+}
+
+/// The list's width in logical pixels (the divider's): 380 until the person drags it, never under 320 nor over 560.
+pub const LIST_WIDTH: u16 = 380;
+pub const MIN_LIST_WIDTH: u16 = 320;
+pub const MAX_LIST_WIDTH: u16 = 560;
+
+/// The least the reading pane keeps beside the list, so a wide list never crowds the message out.
+pub const MIN_PANE_WIDTH: i32 = 420;
+
+/// The width the list takes when the person chose `chosen` and the list and the reading pane have `available` between
+/// them: the choice within 320 and 560, and never so wide that the pane keeps less than [`MIN_PANE_WIDTH`]; when the
+/// window is too small for both, the list holds 320 and the pane takes the rest. The choice itself is not changed by a
+/// small window: it comes back when the window grows.
+pub fn list_width_in(chosen: i32, available: i32) -> i32 {
+    let (least, most) = (i32::from(MIN_LIST_WIDTH), i32::from(MAX_LIST_WIDTH));
+    chosen.clamp(least, (available - MIN_PANE_WIDTH).clamp(least, most))
+}
+
+const fn default_list_width() -> u16 {
+    LIST_WIDTH
+}
+
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
 pub const ZOOM_STEPS: &[i32] = &[50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200, 240, 300];
 pub const MIN_MESSAGE_ZOOM: i32 = 50;
@@ -223,6 +293,18 @@ pub struct Preferences {
     /// outside them are tinted. Cera's own (the web calendar keeps no working hours).
     pub day_starts: u8,
     pub day_ends: u8,
+    /// The Mail list's rows: Comfortable or Compact (Preferences, Mail: List Density).
+    #[serde(default)]
+    pub list_density: Density,
+    /// The width the divider keeps the list at, in logical pixels, one for the window ([`LIST_WIDTH`] until dragged).
+    #[serde(default = "default_list_width")]
+    pub list_width: u16,
+    /// Buttons at a row's top right while the pointer is on it (Preferences, Mail: Hover Actions), and which: up to
+    /// three of `crate::hover::HoverAction::ALL`, shown in its one order.
+    #[serde(default = "on")]
+    pub hover_actions: bool,
+    #[serde(default)]
+    pub hover_choice: HoverActions,
     /// The message bodies' text size, as a percentage. The list, headers and window never zoom with it.
     #[serde(default = "default_message_zoom")]
     pub message_zoom: i32,
@@ -284,6 +366,10 @@ impl Default for Preferences {
             days_per_week: 7,
             day_starts: DAY_STARTS,
             day_ends: DAY_ENDS,
+            list_density: Density::default(),
+            list_width: LIST_WIDTH,
+            hover_actions: true,
+            hover_choice: HoverActions::default(),
             message_zoom: DEFAULT_MESSAGE_ZOOM,
             run_in_background: true,
             show_in_top_bar: true,
@@ -320,6 +406,10 @@ impl Preferences {
             days_per_week: field(&kept, "daysPerWeek", defaults.days_per_week),
             day_starts: field(&kept, "dayStarts", defaults.day_starts),
             day_ends: field(&kept, "dayEnds", defaults.day_ends),
+            list_density: field(&kept, "listDensity", defaults.list_density),
+            list_width: field(&kept, "listWidth", defaults.list_width).clamp(MIN_LIST_WIDTH, MAX_LIST_WIDTH),
+            hover_actions: field(&kept, "hoverActions", defaults.hover_actions),
+            hover_choice: field(&kept, "hoverChoice", defaults.hover_choice),
             message_zoom: field(&kept, "messageZoom", defaults.message_zoom)
                 .clamp(MIN_MESSAGE_ZOOM, MAX_MESSAGE_ZOOM),
             run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
@@ -369,6 +459,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hover::HoverAction;
 
     #[test]
     fn the_defaults_are_designs() {
@@ -389,6 +480,38 @@ mod tests {
         assert!(!defaults.top_bar_colour, "the symbolic icon, in the bar's own colour");
         assert!(!defaults.open_at_login && !defaults.told_login, "Cera opens at login only when asked, and has not yet asked");
         assert!(defaults.notify_reminders && defaults.notify_invitations, "reminders and invitations notify");
+        assert_eq!(defaults.list_density, Density::Comfortable, "the relaxed list is the default (maintainer, 2026-12-28)");
+        assert_eq!(defaults.list_width, 380);
+        assert!(defaults.hover_actions, "hover actions on");
+        assert_eq!(defaults.hover_choice.chosen(), [HoverAction::Read, HoverAction::Archive, HoverAction::Trash]);
+    }
+
+    /// The list keeps what was chosen between 320 and 560, leaves the pane 420, and holds 320 in a small window.
+    #[test]
+    fn the_list_never_crowds_the_pane_out() {
+        assert_eq!(list_width_in(380, 1000), 380);
+        assert_eq!(list_width_in(560, 1020), 560);
+        assert_eq!(list_width_in(560, 800), 380, "the pane keeps 420");
+        assert_eq!(list_width_in(560, 700), 320, "too small for both: the list holds 320");
+        assert_eq!(list_width_in(100, 1500), 320);
+        assert_eq!(list_width_in(900, 1900), 560);
+    }
+
+    /// The list's width is read back within what the divider allows, and the density by its words.
+    #[test]
+    fn the_lists_width_and_density_are_read_within_their_limits() {
+        assert_eq!(Preferences::from_json(br#"{"listWidth": 100}"#).list_width, MIN_LIST_WIDTH);
+        assert_eq!(Preferences::from_json(br#"{"listWidth": 5000}"#).list_width, MAX_LIST_WIDTH);
+        assert_eq!(Preferences::from_json(br#"{"listWidth": 400}"#).list_width, 400);
+        assert_eq!(Preferences::from_json(br#"{"listDensity": "compact"}"#).list_density, Density::Compact);
+        assert_eq!(Preferences::from_json(br#"{"listDensity": "huge"}"#).list_density, Density::Comfortable);
+        let read = Preferences::from_json(br#"{"hoverChoice": ["spam", "trash", "archive", "read"]}"#);
+        assert_eq!(read.hover_choice.count(), 3, "at most three, whatever a file says");
+        assert_eq!(Density::Comfortable.row_height(), 72);
+        assert_eq!(Density::Compact.row_height(), 56);
+        for density in Density::ALL {
+            assert_eq!(density.row_height(), 2 * 20 + 4 + 2 * density.padding(), "two lines of 20, 4 apart, padded");
+        }
     }
 
     #[test]
@@ -418,6 +541,10 @@ mod tests {
             days_per_week: 5,
             day_starts: 9,
             day_ends: 17,
+            list_density: Density::Compact,
+            list_width: 450,
+            hover_actions: false,
+            hover_choice: HoverActions::default().with(HoverAction::Read, false).with(HoverAction::Snooze, true),
             message_zoom: 130,
             run_in_background: false,
             show_in_top_bar: false,

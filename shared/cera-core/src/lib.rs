@@ -32,6 +32,7 @@ pub mod finding;
 pub mod forwarding;
 pub mod goto;
 pub mod guard;
+pub mod hover;
 pub mod core;
 pub mod identity;
 pub mod invitations;

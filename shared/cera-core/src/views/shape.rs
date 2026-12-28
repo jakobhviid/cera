@@ -344,6 +344,7 @@ mod tests {
             size,
             draft: false,
             recipients: if id == 2 { vec!["me@example.org".into()] } else { vec!["other@example.org".into()] },
+            labels: Vec::new(),
         }
     }
 

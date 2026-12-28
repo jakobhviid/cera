@@ -116,6 +116,8 @@ setting_ids! {
     MarkRead = "mark-read",
     DarkBackgrounds = "dark-backgrounds",
     MessageZoom = "message-zoom",
+    ListDensity = "list-density",
+    HoverActions = "hover-actions",
     Conversations = "conversations",
     SenderImages = "sender-images",
     DefaultReply = "default-reply",
@@ -169,6 +171,7 @@ pub struct SettingRow {
 /// The groups, as the window titles them.
 pub const READING: &str = "Reading";
 pub const COMPOSING: &str = "Composing";
+pub const LIST: &str = "List";
 pub const MESSAGES: &str = "Messages";
 pub const LINKS: &str = "Links";
 pub const PROTON: &str = "Proton";
@@ -250,6 +253,16 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "The size of message text, from 50% to 300%",
         keywords: "text size, font size, magnification",
         ..row(SettingId::MessageZoom, Page::Mail, READING, "Message Text Size", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "How tall the list's rows are: Comfortable has air and a larger picture, Compact fits more",
+        keywords: "density, row height, spacing",
+        ..row(SettingId::ListDensity, Page::Mail, LIST, "List Density", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Buttons at a row's top right while the pointer is on it, up to three, always in the same order",
+        keywords: "row buttons, quick actions, pointer",
+        ..row(SettingId::HoverActions, Page::Mail, LIST, "Hover Actions", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, each message is its own row; Snooze needs conversations",

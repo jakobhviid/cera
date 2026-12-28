@@ -180,6 +180,7 @@ fn row(id: u64, time: u64) -> MessageRow {
         size: 0,
         draft: false,
         recipients: Vec::new(),
+        labels: Vec::new(),
     }
 }
 

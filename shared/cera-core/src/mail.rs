@@ -54,6 +54,28 @@ pub struct MessageRow {
     /// The addresses it went to in To and Cc, as Proton compares them ([`canonical`]); a conversation's, every
     /// recipient of its messages (the list's To Me, `views::shape`).
     pub recipients: Vec<String>,
+    /// The person's own labels on it, by Proton's display order, for the chips under a row's subject; a conversation's
+    /// are the labels on its messages.
+    pub labels: Vec<RowLabel>,
+}
+
+/// One of the person's labels, as a row's chip shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowLabel {
+    pub name: String,
+    /// Proton's colour as `#RRGGBB`.
+    pub colour: String,
+}
+
+/// Whether a row shows the paperclip: it carries files a person would look for (Proton's `is_listable`: pictures,
+/// documents, sheets, slides, PDFs, audio and video), not an invitation's `.ics` or a public key, which say nothing in a
+/// list. A message whose attachments the store has not described yet counts by their number, as before.
+fn lists_files(described: &[mail_common::datatypes::AttachmentMetadata], count: u64) -> bool {
+    if described.is_empty() { count > 0 } else { described.iter().any(|file| file.is_listable()) }
+}
+
+fn row_labels(labels: &[mail_common::datatypes::CustomLabel]) -> Vec<RowLabel> {
+    labels.iter().map(|label| RowLabel { name: label.name.clone(), colour: label.color.to_string() }).collect()
 }
 
 /// A message read: its body decrypted, as the SDK gives it (HTML or plain text, by `mime_type`).
@@ -489,12 +511,13 @@ pub(crate) fn row(message: Message) -> MessageRow {
         from: message.sender.address.as_clear_text_str().to_owned(),
         from_name: message.sender.name.as_clear_text_str().trim().to_owned(),
         starred: message.is_starred(),
-        attachments: message.num_attachments > 0,
+        attachments: lists_files(&message.attachments_metadata, u64::from(message.num_attachments)),
         subject: message.subject,
         time: message.time.as_u64(),
         unread: message.unread,
         messages: 1,
         size: message.size,
+        labels: row_labels(&message.custom_labels),
     }
 }
 
@@ -516,8 +539,9 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
         unread: conversation.num_unread > 0,
         messages: conversation.num_messages,
         starred: conversation.is_starred,
-        attachments: conversation.num_attachments > 0,
+        attachments: lists_files(&conversation.attachments_metadata, conversation.num_attachments),
         size: conversation.size,
         draft: false,
+        labels: row_labels(&conversation.custom_labels),
     }
 }

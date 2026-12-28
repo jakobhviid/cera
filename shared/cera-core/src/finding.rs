@@ -996,6 +996,8 @@ fn metadata_row(metadata: &MessageMetadata) -> MessageRow {
         attachments: metadata.num_attachments > 0,
         size: metadata.size,
         draft: metadata.label_ids.iter().any(|label| *label == LabelId::all_drafts() || *label == LabelId::drafts()),
+        // A search's rows come from Proton's metadata, which names no labels.
+        labels: Vec::new(),
     }
 }
 
@@ -1033,6 +1035,7 @@ mod tests {
                 size: 0,
                 draft: false,
                 recipients: Vec::new(),
+                labels: Vec::new(),
             },
             remote: Some(format!("r{id}")),
         }

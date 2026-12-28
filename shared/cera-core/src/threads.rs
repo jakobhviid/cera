@@ -314,6 +314,7 @@ mod tests {
             size: 0,
             draft: false,
             recipients: Vec::new(),
+            labels: Vec::new(),
         }
     }
 

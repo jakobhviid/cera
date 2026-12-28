@@ -3365,6 +3365,67 @@ async fn snoozing_and_unsnoozing_keep_to_their_budget() {
     within("a conversation snoozed", &SNOOZED, snoozed - planned, unsnoozed - snoozed);
 }
 
+/// A hover action is the key's act on one row (`cera_core::hover`): one archive from a row's button is the one request
+/// the key makes (`PUT mail/v4/conversations/label`), however the buttons were chosen and shown, and one snooze the one
+/// request of `snooze`. Choosing and showing the buttons asks nothing: it reads the row and the place in hand.
+const HOVER_ARCHIVED: Budget = Budget { first: 1, again: 0 };
+const HOVER_SNOOZED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_archive_and_one_snooze_from_hover_ask_proton_once_each() {
+    use cera_core::hover::{HoverAction, HoverActions, buttons};
+    let chosen = HoverActions::default().with(HoverAction::Trash, false).with(HoverAction::Snooze, true);
+    // The row a list shows for a thread, as the buttons see it.
+    let row_of = |thread: &cera_core::threads::ThreadRow| cera_core::mail::MessageRow {
+        id: thread.id,
+        conversation: true,
+        from: String::new(),
+        from_name: String::new(),
+        to: String::new(),
+        subject: thread.subject.clone(),
+        time: thread.time,
+        unread: thread.unread > 0,
+        messages: thread.messages,
+        starred: false,
+        attachments: false,
+        size: 0,
+        draft: false,
+        recipients: Vec::new(),
+        labels: Vec::new(),
+    };
+
+    // Archive: the button is offered in the Inbox, and its act is one request.
+    let (fake, thread) = crate::actions::one_unread_thread().await;
+    fake.proton.mock_label_conversation(&LabelId::archive(), vec![thread.id.clone()], None, vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    let (inbox, archive) = (crate::sender::place_id(&account, Kind::Inbox).await, crate::sender::place_id(&account, Kind::Archive).await);
+    let before = settled_count(&fake).await;
+    let shown = buttons(chosen, Some(Kind::Inbox), &row_of(&threads[0]));
+    assert_eq!(shown.iter().map(|button| button.action).collect::<Vec<_>>(), [HoverAction::Read, HoverAction::Snooze, HoverAction::Archive]);
+    let shown_for = settled_count(&fake).await - before;
+    account.act_on_threads(Act::MoveTo(archive), inbox, &[threads[0].id]).await.expect("archived").done(WAIT).await.expect("Proton has it");
+    let archived = settled_count(&fake).await - before - shown_for;
+    within("a hover archive", &HOVER_ARCHIVED, archived, shown_for);
+
+    // Snooze: the button is offered in the Inbox for a conversation, and its act is one request.
+    let (fake, thread) = crate::actions::one_unread_thread().await;
+    let until = jiff::Timestamp::now().as_second() as u64 + 86_400;
+    fake.proton.mock_put_conversations_snooze(vec![thread.id.clone()], until, vec![]).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    let inbox = crate::sender::place_id(&account, Kind::Inbox).await;
+    let before = settled_count(&fake).await;
+    assert!(buttons(chosen, Some(Kind::Inbox), &row_of(&threads[0])).iter().any(|button| button.action == HoverAction::Snooze));
+    assert!(!buttons(chosen, Some(Kind::Archive), &row_of(&threads[0])).iter().any(|button| button.action == HoverAction::Snooze), "Snooze is the Inbox's alone");
+    let plan = account.snooze_plan().await.expect("the plan");
+    assert!(plan.choices_now().is_some(), "Snooze's times are read from the store");
+    let shown_for = settled_count(&fake).await - before;
+    account.snooze(inbox, &[threads[0].id], until).await.expect("snoozed").done(WAIT).await.expect("Proton has it");
+    let snoozed = settled_count(&fake).await - before - shown_for;
+    within("a hover snooze", &HOVER_SNOOZED, snoozed, shown_for);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn blocking_a_sender_and_its_list_keep_to_their_budget() {
     let fake = FakeProton::new().await;
