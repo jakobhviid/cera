@@ -648,7 +648,21 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   more when it scrolls.
 - **The merged inbox** interleaves the accounts' rows by date. Each account's scroller pages on its own, so the merged
   list shows rows only down to the oldest date every account has loaded, and asks for more from the account that has
-  loaded the least; a row never appears above one it should follow.
+  loaded the least; a row never appears above one it should follow. The accounts open at once at start-up, and a
+  list's views open at once (the GNOME `Model::open` and `MessageList::new`): the same requests, sooner, over one
+  HTTP/2 connection to Proton (review-mail-robustness.md, P1; `tests/core/guard.rs`,
+  `accounts_and_their_lists_opened_at_once_keep_to_their_budget`). The SDK itself makes one account's user context at
+  a time (its `active_user_contexts` lock is held while the account's store opens), so the openings still follow each
+  other there; what goes at once is the rest of each opening and the lists. On the GNOME VM with the two lab accounts
+  the first paint is 0.75 to 0.88 s from the process's start cold and 0.44 to 0.53 s warm, the same before and after
+  (the log's "a list's first rows are on screen"). **The first paint waits 1.5 s at most**
+  (`views::live::FIRST_PAINT`, P2): then an account that has brought nothing yet holds the others back no more
+  (`MergedView::first_paint_due`, `merged::merge_late`) and the feed names it late (`Taken::late`); the rows shown from
+  then on stay shown (a floor at the oldest of them), the late account's rows come in where they belong, and it pages,
+  one page at a time as each comes, until it reaches the floor, since rows of its may be missing between rows shown
+  (`below_floor`). That is what the list would ask of it to show those rows anyway: with one account four seconds slow
+  Proton is asked exactly what it is asked with both quick (`tests/core/views.rs`,
+  `a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`; and a budget in `guard.rs`).
 - **What M1 exposes from the SDK,** which has all of it: folders and labels, attachments (sending, opening, saving),
   choosing the sending address, undo send, scheduled send, snooze, messages to non-Proton addresses with a password
   and an expiry, blocking a sender, unsubscribe. Each reaches both apps in the same piece of work.

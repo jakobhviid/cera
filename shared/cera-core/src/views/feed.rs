@@ -38,6 +38,9 @@ pub struct Taken {
     /// A list that asks Proton for no more, and why: offline, or the request guard's stop. One banner says it, and the
     /// feed asks again once it is over.
     pub held: Option<Held>,
+    /// The accounts the list stopped waiting for at the first paint's deadline that have brought nothing yet: the
+    /// window says it is still loading their mail.
+    pub late: Vec<usize>,
 }
 
 /// How often a held feed looks, asking Proton nothing, whether what held it is over.
@@ -49,6 +52,7 @@ struct Shared {
     complete: bool,
     partial: Option<(u64, u64)>,
     held: Option<Held>,
+    late: Vec<usize>,
     /// The rows as last taken, by key and fingerprint.
     taken: Vec<((usize, u64), u64)>,
     /// The window was woken and has not taken since.
@@ -74,6 +78,7 @@ impl Feed {
             complete: false,
             partial: None,
             held: None,
+            late: Vec::new(),
             taken: Vec::new(),
             woken: false,
             failed: Vec::new(),
@@ -101,6 +106,7 @@ impl Feed {
             failed: std::mem::take(&mut shared.failed),
             partial: shared.partial,
             held: shared.held,
+            late: shared.late.clone(),
         }
     }
 
@@ -125,8 +131,18 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
     publish(&view, &shared, &wake, None);
     let mut look = tokio::time::interval(HELD_LOOK_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first paint's deadline: from then the list shows what the accounts that answered have.
+    let first_paint = tokio::time::sleep(super::live::FIRST_PAINT);
+    tokio::pin!(first_paint);
+    let mut painted = false;
     loop {
         tokio::select! {
+            () = &mut first_paint, if !painted => {
+                painted = true;
+                if view.first_paint_due() {
+                    publish(&view, &shared, &wake, None);
+                }
+            }
             update = view.next_update() => match update {
                 Ok(update) => {
                     let failed = view.apply(update).await.err();
@@ -159,17 +175,20 @@ fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Optio
     let complete = view.complete();
     let partial = view.partial();
     let held = view.held();
+    let late = view.late();
     let wakes = {
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
         let moved = keyed(&latest) != keyed(&shared.latest)
             || complete != shared.complete
             || partial != shared.partial
             || held != shared.held
+            || late != shared.late
             || failed.is_some();
         shared.latest = latest;
         shared.complete = complete;
         shared.partial = partial;
         shared.held = held;
+        shared.late = late;
         shared.failed.extend(failed);
         let wakes = moved && !shared.woken;
         shared.woken |= wakes;

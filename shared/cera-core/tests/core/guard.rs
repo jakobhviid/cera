@@ -3339,6 +3339,118 @@ async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
     assert!(saves >= 4, "typing on for over a minute is kept in Proton on the way: {saves} saves");
 }
 
+/// How many requests the fake has had once none has come for two seconds: a sign-in's tail (feature flags, the event
+/// loops' first polls) is over by then, so what follows is the next step's alone.
+async fn quiet(fake: &FakeProton) -> usize {
+    let count = || async { fake.server().received_requests().await.expect("recorded").len() };
+    let mut before = count().await;
+    for _ in 0..15 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let now = count().await;
+        if now == before {
+            break;
+        }
+        before = now;
+    }
+    before
+}
+
+/// The requests since the `since`th, once quiet, as sorted (method, path) pairs: what was asked, whatever the order.
+/// The event loops' polls are left out: they come at the loops' own pace, before or after the quiet, and are the
+/// loops' (`ACCOUNT_OPENED`'s starting points), not the opening's.
+async fn kinds(fake: &FakeProton, since: usize) -> Vec<(String, String)> {
+    let all = quiet(fake).await;
+    let requests = fake.server().received_requests().await.expect("recorded");
+    let mut kinds: Vec<(String, String)> = requests[since..all]
+        .iter()
+        .filter(|request| !request.url.path().contains("/events/"))
+        .map(|request| (request.method.to_string(), request.url.path().to_owned()))
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+/// A kept account opened at a start (a new core on the same store), besides its event loops' first polls: the feature
+/// flags (two kinds) and Proton's session refreshed, as the SDK starts; four at most.
+const KEPT_ACCOUNT_STARTED: Budget = Budget { first: 4, again: 0 };
+
+/// Two accounts opened at once from their kept sessions, as the app starts (review-mail-robustness.md, P1), each
+/// asks what it asks opened one after the other (`KEPT_ACCOUNT_STARTED`). Their inboxes then listed at once in one merged list, as the
+/// window lists them, each asks what one inbox listed asks (`INBOX_LISTED`), and no more again: opening at once is
+/// the same requests, sooner, on one connection to each server.
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_and_their_lists_opened_at_once_keep_to_their_budget() {
+    let messages = |who: &str| -> Vec<_> {
+        (0..30).map(|n| inbox_message(&format!("{who}{n:02}"), &format!("{who} {n}"), 1_700_000_000 - n * 60, false)).collect()
+    };
+    // A start one account after the other, then one with both at once, each after the sign-ins have gone quiet.
+    let (jane, john) = (inbox_with(messages("j")).await, inbox_with(messages("o")).await);
+    let ((jane_core, _), (john_core, _)) = tokio::join!(jane.sign_in(), john.sign_in());
+    let signed_in = (quiet(&jane).await, quiet(&john).await);
+    let (_jane_core, _) = jane.restart(jane_core).await;
+    let (_john_core, _) = john.restart(john_core).await;
+    let in_turn = (kinds(&jane, signed_in.0).await, kinds(&john, signed_in.1).await);
+
+    let (jane, john) = (inbox_with(messages("j")).await, inbox_with(messages("o")).await);
+    let ((jane_core, _), (john_core, _)) = tokio::join!(jane.sign_in(), john.sign_in());
+    let signed_in = (quiet(&jane).await, quiet(&john).await);
+    let ((_jane_core, jane_account), (_john_core, john_account)) = tokio::join!(jane.restart(jane_core), john.restart(john_core));
+    let at_once = (kinds(&jane, signed_in.0).await, kinds(&john, signed_in.1).await);
+    eprintln!("a start: {in_turn:?} one after the other, {at_once:?} at once");
+    // The SDK's own start varies a little with timing (a session refreshed, or the feature flags read once more), so
+    // each start is held to the budget, one after the other as at once.
+    for (who, start) in [("Jane", &in_turn.0), ("John", &in_turn.1)] {
+        within(&format!("{who}'s account started one after the other"), &KEPT_ACCOUNT_STARTED, start.len(), 0);
+    }
+    for (who, start) in [("Jane", &at_once.0), ("John", &at_once.1)] {
+        within(&format!("{who}'s account started at once with the other"), &KEPT_ACCOUNT_STARTED, start.len(), 0);
+    }
+    let opened = (quiet(&jane).await, quiet(&john).await);
+
+    let (jane_view, john_view) = tokio::join!(inbox_view(&jane_account), inbox_view(&john_account));
+    let mut merged = MergedView::new(vec![jane_view, john_view]);
+    tokio::time::timeout(WAIT, async {
+        while merged.rows().len() < 60 {
+            merged.next_change().await.expect("a change");
+            merged.load_more().await.expect("more");
+        }
+    })
+    .await
+    .expect("both inboxes listed");
+    let listed = (settled_count(&jane).await, settled_count(&john).await);
+    drop(merged);
+    for fake in [&jane, &john] {
+        Mock::given(method("GET"))
+            .and(path("/api/mail/v4/messages/count"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Counts": [] })))
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+    let (jane_view, john_view) = tokio::join!(inbox_view(&jane_account), inbox_view(&john_account));
+    let _merged = MergedView::new(vec![jane_view, john_view]);
+    let again = (settled_count(&jane).await - listed.0, settled_count(&john).await - listed.1);
+    within("Jane's inbox listed at once with John's", &INBOX_LISTED, listed.0 - opened.0, again.0);
+    within("John's inbox listed at once with Jane's", &INBOX_LISTED, listed.1 - opened.1, again.1);
+}
+
+/// A merged inbox with one account slow (review-mail-robustness.md, P2): the first paint's deadline shows the quick
+/// one's rows, and the slow one's pages are asked only as the list needs them, down to the rows shown. Each account
+/// keeps to what one inbox listed asks (`INBOX_LISTED`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_account_in_the_merged_inbox_keeps_to_its_budget() {
+    let jane = inbox_with(vec![inbox_message("j-3", "Jane new", 1_700_000_300, false), inbox_message("j-1", "Jane old", 1_700_000_100, false)]).await;
+    let john_messages = (0..15).map(|n| inbox_message(&format!("o-{n}"), &format!("John {n}"), 1_700_000_290 - 10 * n, false)).collect();
+    let john = crate::views::slow_inbox_with(john_messages, Duration::from_secs(4)).await;
+    let (window, _painted, late, _kept) = crate::views::fed_until(&jane, &john, 17).await;
+    assert_eq!((window.rows.len(), late), (17, vec![1]));
+    let (jane_asked, john_asked) = (crate::views::asked(&jane).await.0, crate::views::asked(&john).await.0);
+    // What signing in asked is the account's opening's, counted by `ACCOUNT_OPENED`.
+    let opening = ACCOUNT_OPENED.first;
+    within("the quick account's inbox, merged with a late one", &INBOX_LISTED, jane_asked.saturating_sub(opening), 0);
+    within("the late account's inbox, merged", &INBOX_LISTED, john_asked.saturating_sub(opening), 0);
+}
+
 /// What the Contacts window reads of an account: its contacts, groups and plan, from the store.
 async fn address_book_read(account: &cera_core::core::OpenAccount) -> usize {
     let rows = account.contacts().await.expect("the contacts");

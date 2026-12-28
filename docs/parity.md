@@ -43,7 +43,7 @@ Of the 218 rows, 134 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
 | Sign in through Proton's page in the browser, the code shown | Built | Not built | not yet (M3) |
-| Several accounts, merged in one inbox, each row labelled by account | Built | Not built | not yet (M3) |
+| Several accounts, merged in one inbox, each row labelled by account | Built | Not built | not yet (M3); the accounts and their lists opened at once, and the first paint within 1.5 s however slow one account is, a line naming it until its mail comes (the core's, `views::live::FIRST_PAINT`) |
 | Add an account from the window | Built (main menu) | Not built | not yet (M3) |
 | An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3); on purpose: a banner on GNOME, a list row and the sidebar's key on the Mac (no banners in the Mac's look) |
 | Accounts named by Proton's display name | Built | Not built | not yet (M3) |

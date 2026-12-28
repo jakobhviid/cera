@@ -100,6 +100,7 @@ impl MessageList {
     ) -> Self {
         let store = gio::ListStore::new::<RowObject>();
         let names = Rc::new(names);
+        let late_names = Rc::clone(&names);
         let accounts = Rc::new(places.iter().map(|(account, _)| Arc::clone(account)).collect::<Vec<_>>());
         let places = Rc::new(places);
         let selection = gtk::MultiSelection::new(Some(store.clone()));
@@ -203,17 +204,22 @@ impl MessageList {
         let (told_after, tell_after, selection_after) = (Rc::clone(&told), Rc::clone(&tell), selection.clone());
         tasks::run(
             async move {
-                let mut views = Vec::new();
-                for (account, place) in opening.iter() {
-                    let view = match &source {
-                        Source::Places(shape) => account.open_shaped(*place, PAGE, *shape).await,
-                        Source::Search { query, places, .. } => {
-                            let place = places.get(views.len()).copied().flatten();
-                            account.open_search(query, place, PAGE, &jiff::Zoned::now()).await
+                // Every account's view at once, in the list's order: the same first page each, asked together
+                // (review-mail-robustness.md, P1).
+                let now = jiff::Zoned::now();
+                let opened = futures::future::join_all(opening.iter().enumerate().map(|(at, (account, place))| {
+                    let (source, now) = (&source, &now);
+                    async move {
+                        match source {
+                            Source::Places(shape) => account.open_shaped(*place, PAGE, *shape).await,
+                            Source::Search { query, places, .. } => {
+                                account.open_search(query, places.get(at).copied().flatten(), PAGE, now).await
+                            }
                         }
-                    };
-                    views.push(view.map_err(|error| error.to_string())?);
-                }
+                    }
+                }))
+                .await;
+                let views = opened.into_iter().collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
                 let wake = move || {
                     let _ = woken.try_send(());
                 };
@@ -233,7 +239,15 @@ impl MessageList {
                             let Some(feed) = feed.upgrade() else { break };
                             let Some(taken) = feed.borrow().as_ref().map(Feed::take) else { break };
                             let (complete, held) = (taken.complete, taken.held);
+                            // Past the first paint's deadline, an account that has brought nothing yet is named
+                            // under the list (DESIGN.md, "The list"); its rows come in where they belong.
+                            let late: Vec<String> =
+                                taken.late.iter().filter_map(|at| late_names.get(*at).cloned().flatten()).collect();
                             match taken.partial {
+                                _ if !late.is_empty() => {
+                                    note.set_label(&format!("Still loading the mail of {}…", late.join(" and ")));
+                                    note.set_visible(true);
+                                }
                                 Some((have, total)) => {
                                     note.set_label(&format!(
                                         "Sorted from the {have} of {total} on this computer so far; the rest are still coming."
@@ -280,6 +294,12 @@ impl MessageList {
                                 _ => shown.set_visible_child_name("list"),
                             }
                             if store.n_items() > 0 || complete {
+                                // The first look, timed from the process's start, for measuring it (the log only).
+                                if store.n_items() > 0 && !answered.get() {
+                                    let started = std::fs::metadata("/proc/self").and_then(|process| process.modified()).ok();
+                                    let since = started.and_then(|at| at.elapsed().ok()).map(|since| since.as_millis());
+                                    tracing::info!(rows = store.n_items(), since_start_ms = since, "a list's first rows are on screen");
+                                }
                                 answered.set(true);
                             }
                             // A list shorter than a page asks for more until the inbox has no more to give.
@@ -972,6 +992,7 @@ mod tests {
             failed: Vec::new(),
             partial: None,
             held: None,
+            late: Vec::new(),
         };
         apply(&store, first);
         assert_eq!(subjects(&store), ["c", "b", "a"]);
@@ -985,13 +1006,14 @@ mod tests {
             failed: Vec::new(),
             partial: None,
             held: None,
+            late: Vec::new(),
         };
         apply(&store, next);
         assert_eq!(subjects(&store), ["d", "c", "a, read"]);
     }
 
     fn taken(changes: Changes, rows: Vec<(usize, FeedRow)>, count: usize) -> Taken {
-        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None, held: None }
+        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None, held: None, late: Vec::new() }
     }
 
     /// A row being read that moves (removed from its old place, inserted at its new one) stays selected, and the

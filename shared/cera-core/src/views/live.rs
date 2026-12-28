@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use super::diff::{Changes, changes};
-use super::merged::{Loaded, merge};
+use super::merged::{Late, Loaded, below_floor, merge_late};
 use super::shape::{Kept, Shape, StoredCost};
 use crate::core::OpenAccount;
 use crate::finding::Query;
@@ -433,6 +433,11 @@ impl PlaceView {
     }
 }
 
+/// A row's time as the merge orders by it.
+fn time_of(row: &MessageRow) -> i64 {
+    i64::try_from(row.time).unwrap_or(i64::MAX)
+}
+
 /// One account's update to a merged view, received and not yet applied.
 pub(crate) struct Update {
     account: usize,
@@ -448,10 +453,18 @@ pub struct AccountFailed {
     pub error: MailError,
 }
 
-/// Several accounts' places as one list, newest first ([`merge`]): a row shows only once no account could still
-/// bring one before it.
+/// How long a merged list waits for its slowest account before it shows what the others have
+/// (review-mail-robustness.md, P2): the first paint comes by then at the latest, and the late account's rows come in
+/// where they belong when they come.
+pub const FIRST_PAINT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Several accounts' places as one list, newest first ([`merge_late`]): a row shows only once no account could still
+/// bring one before it, or, from the first paint's deadline on, once the accounts that answered have it
+/// ([`MergedView::first_paint_due`]).
 pub struct MergedView {
     places: Vec<PlaceView>,
+    /// The accounts the first paint's deadline waived, and the rows shown that stay.
+    late: Late,
     /// The order across accounts when it is not Proton's (newest first): every account's rows sorted together.
     shape: Option<Shape>,
     updates: mpsc::UnboundedReceiver<(usize, Change)>,
@@ -485,7 +498,8 @@ impl MergedView {
                 .abort_handle()
             })
             .collect();
-        Self { places, shape: (!shape.paged()).then_some(shape), updates, forwarders }
+        let late = Late { waived: vec![false; places.len()], floor: None };
+        Self { places, late, shape: (!shape.paged()).then_some(shape), updates, forwarders }
     }
 
     /// The stored places the store does not hold whole yet: how many rows they have, of how many, together.
@@ -512,7 +526,69 @@ impl MergedView {
             .zip(&self.places)
             .map(|(rows, place)| Loaded { rows: rows.clone(), complete: place.complete })
             .collect();
-        merge(&loaded, |row| i64::try_from(row.time).unwrap_or(i64::MAX))
+        merge_late(&loaded, time_of, &self.late)
+    }
+
+    fn loaded(&self) -> Vec<Loaded<MessageRow>> {
+        self.places.iter().map(|place| Loaded { rows: place.rows.clone(), complete: place.complete }).collect()
+    }
+
+    /// The first paint's deadline has passed ([`FIRST_PAINT`]): an account that has brought nothing yet holds the
+    /// others back no more, until its first rows come, and the rows shown from then on stay. Asks Proton nothing;
+    /// whether it changed anything (a list Cera sorts, or of one account, has no one to wait for).
+    pub fn first_paint_due(&mut self) -> bool {
+        if self.shape.is_some() || self.places.len() < 2 {
+            return false;
+        }
+        let mut any = false;
+        for (account, place) in self.places.iter().enumerate() {
+            if !place.complete && place.rows.is_empty() {
+                self.late.waived[account] = true;
+                any = true;
+            }
+        }
+        if any {
+            self.lower_floor();
+        }
+        any
+    }
+
+    /// The accounts the list no longer waits for and that have brought nothing yet: the window says it is still
+    /// loading their mail.
+    pub fn late(&self) -> Vec<usize> {
+        self.places
+            .iter()
+            .enumerate()
+            .filter(|(account, place)| self.late.waived[*account] && place.rows.is_empty() && !place.complete)
+            .map(|(account, _)| account)
+            .collect()
+    }
+
+    /// While an account is waived, the rows shown stay: the floor follows the oldest of them.
+    fn lower_floor(&mut self) {
+        if !self.late.waived.contains(&true) {
+            return;
+        }
+        let rows: Vec<Vec<MessageRow>> = self.places.iter().map(PlaceView::rows).collect();
+        let Some(&(account, at)) = self.merged(&rows).rows.last() else { return };
+        let oldest = (time_of(&rows[account][at]), account);
+        let lower = match self.late.floor {
+            None => true,
+            Some((time, at)) => oldest.0 < time || (oldest.0 == time && oldest.1 > at),
+        };
+        if lower {
+            self.late.floor = Some(oldest);
+        }
+    }
+
+    /// Asks each account whose rows stop above the floor for its next page: rows of its may be missing between the
+    /// rows shown. What the list would ask of it to show those rows anyway; each account asks again only once its
+    /// page has come (`PlaceView::load_more`).
+    async fn fill_to_floor(&mut self) -> Result<(), AccountFailed> {
+        for account in below_floor(&self.loaded(), time_of, &self.late) {
+            self.places[account].load_more().await.map_err(|error| AccountFailed { account, error })?;
+        }
+        Ok(())
     }
 
     fn keyed(&self) -> Vec<((usize, u64), u64)> {
@@ -541,10 +617,16 @@ impl MergedView {
         let taken = self.places[account].take(update).await;
         let place_found = changes(&place_before, &self.places[account].keyed());
         self.places[account].answered(&place_found);
+        // A late account's first rows: it holds the others back again, below the rows already shown.
+        if !self.places[account].rows.is_empty() {
+            self.late.waived[account] = false;
+        }
+        self.lower_floor();
         let after = self.keyed();
         let retried = if self.places[account].again { self.places[account].load_more().await } else { Ok(false) };
         taken.map_err(|error| AccountFailed { account, error })?;
         retried.map_err(|error| AccountFailed { account, error })?;
+        self.fill_to_floor().await?;
         Ok(changes(&before, &after))
     }
 
@@ -577,10 +659,12 @@ impl MergedView {
         Ok(any)
     }
 
-    /// Asks the account holding the list back for its next page. Whether one was asked.
+    /// Asks the account holding the list back for its next page: one whose rows stop above the rows shown first.
+    /// Whether one was asked.
     pub async fn load_more(&mut self) -> Result<bool, AccountFailed> {
         let rows: Vec<Vec<MessageRow>> = self.places.iter().map(PlaceView::rows).collect();
-        let Some(account) = self.merged(&rows).next_to_load else { return Ok(false) };
+        let short = below_floor(&self.loaded(), time_of, &self.late).first().copied();
+        let Some(account) = short.or(self.merged(&rows).next_to_load) else { return Ok(false) };
         self.places[account].load_more().await.map_err(|error| AccountFailed { account, error })
     }
 }

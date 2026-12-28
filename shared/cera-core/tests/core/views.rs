@@ -156,9 +156,9 @@ async fn a_page_that_brings_nothing_stops_the_asking() {
 
 /// A window's list, kept only from what a feed hands it: the changes applied, the rows given.
 #[derive(Default)]
-struct Window {
+pub(crate) struct Window {
     /// Each row's account, ID, subject and whether unread.
-    rows: Vec<(usize, u64, String, bool)>,
+    pub(crate) rows: Vec<(usize, u64, String, bool)>,
 }
 
 impl Window {
@@ -366,4 +366,108 @@ async fn to_me_keeps_mail_to_one_of_the_persons_addresses() {
     let mut to_me = account.open_shaped(inbox, 10, Shape { to_me: true, ..Shape::default() }).await.expect("open");
     tokio::time::timeout(WAIT, to_me.next_change()).await.expect("in time").expect("rows");
     assert_eq!(subjects(&to_me.rows()), ["To me", "Copied to me"]);
+}
+
+/// As [`inbox_with`], Proton answering each page of the inbox only after `delay`.
+pub(crate) async fn slow_inbox_with(messages: Vec<MessageMetadata>, delay: Duration) -> FakeProton {
+    use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
+    use wiremock::matchers::{method, path, query_param};
+    let total = messages.len() as u64;
+    let unread = messages.iter().filter(|message| message.unread).count() as u64;
+    let params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total, unread }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    let answer = GetMessagesResponse { messages, tasks_running: RunningTasks::none(), stale: false, total };
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(query_param("LabelID[0]", LabelId::inbox().to_string()))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(answer).set_delay(delay))
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// Two accounts' merged inbox as a window feeds it, until it shows `count` rows: each take applied, more asked while
+/// it is not full. Gives the window, when it first showed a row, which accounts the list named late then, and
+/// whether a row once shown ever left.
+pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, count: usize) -> (Window, Duration, Vec<usize>, bool) {
+    use cera_core::views::feed::Feed;
+    let (_jane_core, jane_account) = jane.sign_in().await;
+    let (_john_core, john_account) = john.sign_in().await;
+    let started = std::time::Instant::now();
+    let merged = MergedView::new(vec![inbox_view(&jane_account).await, inbox_view(&john_account).await]);
+    let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let feed = Feed::new(merged, move || {
+        let _ = woken.send(());
+    });
+    let mut window = Window::default();
+    let mut painted = None;
+    let mut shown: Vec<(usize, u64)> = Vec::new();
+    let mut kept = true;
+    tokio::time::timeout(WAIT, async {
+        while window.rows.len() < count {
+            wakes.recv().await.expect("woken");
+            let taken = feed.take();
+            assert!(taken.failed.is_empty(), "{:?}", taken.failed);
+            let late = taken.late.clone();
+            window.apply(taken);
+            if painted.is_none() && !window.rows.is_empty() {
+                painted = Some((started.elapsed(), late));
+            }
+            kept &= shown.iter().all(|key| window.rows.iter().any(|row| (row.0, row.1) == *key));
+            shown = window.rows.iter().map(|row| (row.0, row.1)).collect();
+            feed.more();
+        }
+    })
+    .await
+    .expect("the rows in time");
+    let (painted, late) = painted.expect("painted");
+    (window, painted, late, kept)
+}
+
+/// What Proton was asked in all, and of it the inbox's pages, once the SDK's prefetch of the bodies listed is over
+/// (a slow Proton's answers come seconds apart, so this waits for two quiet seconds rather than `settled_count`'s
+/// tenth of one).
+pub(crate) async fn asked(fake: &FakeProton) -> (usize, usize) {
+    let count = || async { fake.server().received_requests().await.expect("requests are recorded").len() };
+    let mut before = count().await;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let now = count().await;
+        if now == before {
+            break;
+        }
+        before = now;
+    }
+    (before, fake.requests("GET", "/mail/v4/messages").await.len())
+}
+
+/// The first paint's deadline (review-mail-robustness.md, P2): with one account slow, the merged inbox shows the
+/// other's rows once `FIRST_PAINT` has passed and names the slow one late; its rows come in where they belong when
+/// they come, its second page asked because its first stops above the rows shown; no row shown leaves; and Proton is
+/// asked exactly what it is asked with both accounts quick.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline() {
+    use cera_core::views::live::FIRST_PAINT;
+    let jane_messages = || vec![inbox_message("j-3", "Jane new", 1_700_000_300, false), inbox_message("j-1", "Jane old", 1_700_000_100, false)];
+    let john_messages =
+        || (0..15).map(|n| inbox_message(&format!("o-{n}"), &format!("John {n}"), 1_700_000_290 - 10 * n, false)).collect::<Vec<_>>();
+    let quick = (inbox_with(jane_messages()).await, inbox_with(john_messages()).await);
+    let (window, quick_paint, quick_late, _) = fed_until(&quick.0, &quick.1, 17).await;
+    let quick_asked = (asked(&quick.0).await, asked(&quick.1).await);
+    let full: Vec<(usize, String)> = window.rows.iter().map(|row| (row.0, row.2.clone())).collect();
+    assert!(quick_late.is_empty() && quick_paint < FIRST_PAINT, "both quick: painted at {quick_paint:?}, late {quick_late:?}");
+
+    let slow = (inbox_with(jane_messages()).await, slow_inbox_with(john_messages(), Duration::from_secs(4)).await);
+    let (window, painted, late, kept) = fed_until(&slow.0, &slow.1, 17).await;
+    let slow_asked = (asked(&slow.0).await, asked(&slow.1).await);
+    assert!(painted >= FIRST_PAINT && painted < FIRST_PAINT + Duration::from_secs(1), "painted at {painted:?}");
+    assert_eq!(late, [1], "John's mail is still loading at the first paint");
+    assert!(kept, "a row shown left the list");
+    let merged: Vec<(usize, String)> = window.rows.iter().map(|row| (row.0, row.2.clone())).collect();
+    assert_eq!(merged, full, "the late rows came in where they belong");
+    assert_eq!(slow_asked, quick_asked, "the deadline changed what Proton was asked");
+    assert!(slow.1.requests("GET", "/mail/v4/messages").await.len() >= 2, "John's second page was asked");
 }

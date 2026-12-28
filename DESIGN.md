@@ -306,6 +306,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   changed, Show Sender Images toggled) leaves the conversation in its pane and, in the new list's first answer, selects
   its row and scrolls to it. If the row is not in the answer (filtered out) the pane says "No Message Selected" as when
   nothing is selected. Another mailbox, or search results, empty the pane as before.
+- **A merged list shows within 1.5 s** (2026-12-28, review-mail-robustness.md, P2): rows show only once no account
+  could still bring one above them, but an account that has brought nothing after 1.5 s holds the others back no
+  more: their rows show, a line under the list names the late account ("Still loading the mail of …"), and its rows
+  come in where they belong when they come, never taking a row shown away.
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
 - **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
   Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;

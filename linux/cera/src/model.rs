@@ -65,10 +65,11 @@ impl Model {
                 let core = Arc::new(core);
                 // Listening before the accounts open, so no sign-out between is missed.
                 let signed_out = core.signed_out();
-                let mut kept = Vec::new();
-                for account in core.accounts().await.map_err(|error| error.to_string())? {
-                    kept.push(open_one(&core, account, false).await);
-                }
+                // Every kept account at once, in the core's order (the merged lists' tie-break): opening a kept
+                // session asks Proton nothing, and what the SDK asks after goes over one HTTP/2 connection to
+                // Proton either way (review-mail-robustness.md, P1).
+                let accounts = core.accounts().await.map_err(|error| error.to_string())?;
+                let kept = futures::future::join_all(accounts.into_iter().map(|account| open_one(&core, account, false))).await;
                 Ok::<_, String>((core, kept, signed_out))
             },
             move |opened| {

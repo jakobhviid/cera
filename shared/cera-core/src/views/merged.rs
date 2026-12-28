@@ -30,8 +30,45 @@ pub struct Merged {
 /// account with nothing loaded holds every other account's rows back. The account to page next is the incomplete
 /// one whose oldest loaded row is newest, the one holding the list back most.
 pub fn merge<R>(accounts: &[Loaded<R>], time: impl Fn(&R) -> i64) -> Merged {
+    merge_late(accounts, time, &Late::default())
+}
+
+/// What the first paint's deadline changed of a merge (review-mail-robustness.md, P2): the accounts that had loaded
+/// nothing by then hold no one back until their first rows come, and the rows shown by then stay shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Late {
+    /// Accounts that hold the others back no more, while they have loaded nothing.
+    pub waived: Vec<bool>,
+    /// The oldest row shown while an account was waived, as (time, account): every row at or before it is shown
+    /// from then on, whatever account still lacks rows above it, so no row shown ever leaves.
+    pub floor: Option<(i64, usize)>,
+}
+
+impl Late {
+    fn waived(&self, account: usize) -> bool {
+        self.waived.get(account).copied().unwrap_or(false)
+    }
+
+    /// Whether a row of `account` at `time` comes before the floor: an account whose oldest row does has not
+    /// reached it.
+    fn short_of_floor(&self, account: usize, time: i64) -> bool {
+        self.floor.is_some_and(|(floor, at)| time > floor || (time == floor && account < at))
+    }
+
+    /// Whether a row of `account` at `time` comes at or before the floor.
+    fn above_floor(&self, account: usize, time: i64) -> bool {
+        self.floor.is_some_and(|(floor, at)| time > floor || (time == floor && account <= at))
+    }
+}
+
+/// As [`merge`], with what the first paint's deadline changed: a waived account with nothing loaded holds no one
+/// back, and every row at or before the floor shows. The rows shown are then the rows above the floor, as they come,
+/// and below it the beginning of the merge of everything; an incomplete account whose oldest row is above the floor
+/// is the next to page, until it reaches the floor ([`below_floor`]).
+pub fn merge_late<R>(accounts: &[Loaded<R>], time: impl Fn(&R) -> i64, late: &Late) -> Merged {
     let time = &time;
-    // Each incomplete account's oldest loaded time; `None` where it has loaded nothing.
+    // Each incomplete account's oldest loaded time; `None` where it has loaded nothing. A waived account with nothing
+    // loaded holds no one back.
     let incomplete: Vec<(usize, Option<i64>)> = accounts
         .iter()
         .enumerate()
@@ -39,11 +76,12 @@ pub fn merge<R>(accounts: &[Loaded<R>], time: impl Fn(&R) -> i64) -> Merged {
         .map(|(account, loaded)| (account, loaded.rows.last().map(time)))
         .collect();
     let comes_before_unloaded = |account: usize, row_time: i64| {
-        incomplete.iter().all(|(other, oldest)| match oldest {
-            _ if *other == account => true,
-            None => false,
-            Some(oldest) => row_time > *oldest || (row_time == *oldest && account < *other),
-        })
+        late.above_floor(account, row_time)
+            || incomplete.iter().all(|(other, oldest)| match oldest {
+                _ if *other == account => true,
+                None => late.waived(*other),
+                Some(oldest) => row_time > *oldest || (row_time == *oldest && account < *other),
+            })
     };
     let mut rows: Vec<(usize, usize)> = accounts
         .iter()
@@ -70,6 +108,20 @@ pub fn merge<R>(accounts: &[Loaded<R>], time: impl Fn(&R) -> i64) -> Merged {
         })
         .map(|(account, _)| *account);
     Merged { rows, next_to_load }
+}
+
+/// The incomplete accounts with rows whose oldest is still above the floor: rows of theirs may be missing between
+/// rows shown, so each is to page until it reaches it. What the merged list would ask of them to show those rows
+/// anyway, so no more than without the deadline.
+pub fn below_floor<R>(accounts: &[Loaded<R>], time: impl Fn(&R) -> i64, late: &Late) -> Vec<usize> {
+    accounts
+        .iter()
+        .enumerate()
+        .filter(|(account, loaded)| {
+            !loaded.complete && loaded.rows.last().is_some_and(|oldest| late.short_of_floor(*account, time(oldest)))
+        })
+        .map(|(account, _)| account)
+        .collect()
 }
 
 #[cfg(test)]
@@ -120,6 +172,83 @@ mod tests {
                 assert!(steps < 200, "paging always ends");
             }
         }
+    }
+
+    /// After the first paint's deadline: an account that loaded nothing holds no one back; once its rows come,
+    /// every row shown stays shown, its rows arrive between them, it pages until it reaches the oldest row shown, and
+    /// once every account is complete the list is the merge of everything.
+    #[test]
+    fn a_late_account_never_takes_a_row_shown_away() {
+        const DEADLINE: usize = 2;
+        let mut random = Random::new(17);
+        for _ in 0..3_000 {
+            let account_count = 2 + random.below(3) as usize;
+            let all: Vec<Vec<i64>> = (0..account_count)
+                .map(|_| {
+                    let mut times: Vec<i64> = (0..1 + random.below(12)).map(|_| random.below(20) as i64).collect();
+                    times.sort_unstable_by(|a, b| b.cmp(a));
+                    times
+                })
+                .collect();
+            let full = full_merge(&all);
+            // One account answers late: only from this step on.
+            let slow = random.below(account_count as u64) as usize;
+            let answers = DEADLINE + 1 + random.below(6) as usize;
+            let mut loaded: Vec<Loaded<i64>> = all.iter().map(|_| Loaded { rows: Vec::new(), complete: false }).collect();
+            let mut late = Late { waived: vec![false; account_count], floor: None };
+            let mut shown: Vec<(usize, usize)> = Vec::new();
+            let mut steps = 0;
+            loop {
+                if steps == DEADLINE && loaded[slow].rows.is_empty() {
+                    late.waived[slow] = true;
+                }
+                let merged = merge_late(&loaded, |time| *time, &late);
+                assert!(shown.iter().all(|row| merged.rows.contains(row)), "a row left: {all:?} at {loaded:?}, {late:?}");
+                // While an account is waived, the floor follows the oldest row shown.
+                if late.waived.contains(&true)
+                    && let Some((account, at)) = merged.rows.last()
+                {
+                    let oldest = (loaded[*account].rows[*at], *account);
+                    late.floor = Some(late.floor.map_or(oldest, |(time, at)| {
+                        if oldest.0 < time || (oldest.0 == time && oldest.1 > at) { oldest } else { (time, at) }
+                    }));
+                }
+                shown.clone_from(&merged.rows);
+                let filling = below_floor(&loaded, |time| *time, &late);
+                let can_answer = |account: &usize| *account != slow || steps >= answers;
+                let Some(account) = filling.iter().copied().chain(merged.next_to_load).find(can_answer) else {
+                    if merged.next_to_load.is_none() {
+                        assert_eq!(merged.rows, full, "everything shows once every account is complete");
+                        break;
+                    }
+                    // Only the slow account is left to page, and it has not answered yet: time passes.
+                    steps += 1;
+                    continue;
+                };
+                let until = (loaded[account].rows.len() + 1 + random.below(3) as usize).min(all[account].len());
+                loaded[account].rows = all[account][..until].to_vec();
+                loaded[account].complete = until == all[account].len();
+                if !loaded[account].rows.is_empty() {
+                    late.waived[account] = false;
+                }
+                steps += 1;
+                assert!(steps < 400, "paging always ends");
+            }
+        }
+    }
+
+    #[test]
+    fn after_the_deadline_an_account_with_nothing_loaded_holds_no_one_back() {
+        let accounts = [Loaded { rows: vec![30, 20], complete: false }, Loaded { rows: vec![], complete: false }];
+        let late = Late { waived: vec![false, true], floor: None };
+        assert_eq!(merge_late(&accounts, |time| *time, &late), Merged { rows: vec![(0, 0), (0, 1)], next_to_load: Some(1) });
+        // Its first page comes, newer than the floor: the rows shown stay, its rows above them come in, and it pages
+        // until it reaches the floor.
+        let accounts = [Loaded { rows: vec![30, 20], complete: false }, Loaded { rows: vec![35, 25], complete: false }];
+        let late = Late { waived: vec![false, false], floor: Some((20, 0)) };
+        let merged = merge_late(&accounts, |time| *time, &late);
+        assert_eq!(merged.rows, [(1, 0), (0, 0), (1, 1), (0, 1)]);
+        assert_eq!(below_floor(&accounts, |time| *time, &late), [1]);
     }
 
     #[test]
