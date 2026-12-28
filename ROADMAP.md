@@ -1045,11 +1045,13 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
-- **docs/shortcuts.md against the code** (`python3 tools/shortcuts-check.py`, 2026-12-27): 16 keys the doc marks
-  verified have no binding in the command tables (Ctrl+F in a message, Print, Refresh and F5, Redo, Calendar's
-  Ctrl+plus and Ctrl+minus, Import, Alt+Return), and the composer's Ctrl+KP_Enter is not in the doc. Sort out which are
-  bound elsewhere (a text view's own), which "verified" only meant the key was free, and which are missing; then make
-  `--check` part of the docs' checks.
+- **docs/shortcuts.md against the code** (`python3 tools/shortcuts-check.py`, which reads the command tables,
+  `APP_COMMANDS` and the window files' literal GTK bindings; `--check` exits 1 on a finding): 13 keys the doc lists
+  have no binding (Find Next and Previous, Ctrl+G and Ctrl+Shift+G; Redo, Ctrl+Shift+Z, outside a text view's own;
+  in Mail, Find in Message Ctrl+F, Open in New Window Ctrl+O, Escape to clear the selection, F5; in Calendar, Get
+  Info Alt+Return, Import Ctrl+O, Refresh Ctrl+R and F5, the hours' zoom Ctrl+plus and Ctrl+minus), and Ctrl+KP_Enter
+  (the keypad's Enter, for Send and Save Contact) is bound but not in the doc. Sort out which "verified" only meant
+  the key was free and which are missing; then make `--check` part of the docs' checks.
 - Proton's rate limits for the event loop with several accounts.
 - **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
   Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and

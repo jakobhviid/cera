@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check GNOME keys in docs/shortcuts.md against Cera's command tables.
+"""Check GNOME keys in docs/shortcuts.md against Cera's command tables and GTK bindings.
 
 Doc-only keys are findings only when their row's Status claims GNOME works:
 contains verified without unverified, or explicitly names GNOME as verified.
@@ -15,6 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "shortcuts.md"
 APPLICATION = ROOT / "linux" / "cera" / "src" / "application.rs"
+APP_COMMANDS = ROOT / "shared" / "cera-core" / "src" / "shortcuts.rs"
+LINUX = ROOT / "linux" / "cera" / "src"
 
 CODE_TABLES = (
     ("Mail", "shared/cera-core/src/commands.rs"),
@@ -23,8 +25,23 @@ CODE_TABLES = (
     ("Contacts", "shared/cera-core/src/contacts_commands.rs"),
 )
 
+# Files whose literal GTK bindings belong to one window. Other files can be
+# shared by windows or only handle keys while a particular widget has focus.
+LINUX_FILE_WINDOWS = {
+    "application.rs": "Everywhere",
+    "mail_window.rs": "Mail",
+    "message_list.rs": "Mail",
+    "conversation.rs": "Mail",
+}
+LINUX_DIRECTORY_WINDOWS = {
+    "mail_window": "Mail",
+    "composer": "Composer",
+    "calendar": "Calendar",
+    "contacts": "Contacts",
+}
+
 # Mail has two tables in the document. Everywhere is also a table, and holds
-# the application-wide bindings from application.rs.
+# the application-wide bindings from application.rs and APP_COMMANDS.
 DOC_SECTIONS = {
     "Everywhere": ("Everywhere",),
     "Mail": ("Mail list and triage", "Reading"),
@@ -33,8 +50,9 @@ DOC_SECTIONS = {
     "Contacts": ("Contacts",),
 }
 
-# Doc keys which are bound outside the command tables and application.rs.
-# The key is (window, key); the value is the reason it is allowed.
+# Doc keys which are bound outside the command tables and the literal bindings
+# read from application.rs and linux/cera/src/. The key is (window, key); the
+# value is the reason it is allowed.
 ALLOWLIST = {
     # GTK's own help and menu keys, outside Cera's command tables.
     ("Everywhere", "Ctrl+?"): "GTK help overlay key, not a Cera command.",
@@ -247,13 +265,14 @@ def gnome_claimed(status):
     return "verified" in status
 
 
-def command_blocks(text):
-    """Yield the Definition blocks in a COMMANDS table."""
-    start = text.index("pub const COMMANDS")
-    start = text.index("&[", start) + 2
+def command_blocks(text, marker="pub const COMMANDS", block="Definition"):
+    """Yield the blocks in a Rust command table."""
+    start = text.index(marker)
+    start = text.index("= &[", start) + len("= &[")
     end = text.index("\n];", start)
     table = text[start:end]
-    starts = [match.start() for match in re.finditer(r"(?m)^    Definition \{", table)]
+    pattern = rf"(?m)^    {re.escape(block)} \{{"
+    starts = [match.start() for match in re.finditer(pattern, table)]
     for index, start in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(table)
         yield table[start:end]
@@ -308,7 +327,7 @@ def read_command_tables():
 
 
 def read_application_keys():
-    """Return application.rs accelerators, keyed by normalized key."""
+    """Return application accelerators from application.rs and APP_COMMANDS."""
     text = APPLICATION.read_text(encoding="utf-8")
     keys = defaultdict(set)
     pattern = re.compile(r'set_accels_for_action\(\s*"([^"]+)"\s*,\s*&\[(.*?)\]\s*\)', re.DOTALL)
@@ -316,7 +335,89 @@ def read_application_keys():
         action = match.group(1)
         for accelerator in rust_strings(match.group(2)):
             keys[normalise_accelerator(accelerator)].add(action)
+
+    text = APP_COMMANDS.read_text(encoding="utf-8")
+    for block in command_blocks(text, "pub const APP_COMMANDS", "AppCommand"):
+        title = re.search(r'\btitle:\s*"([^"]+)"', block)
+        linux = re.search(r"\blinux:\s*&\[(.*?)\]", block, re.DOTALL)
+        if not linux:
+            continue
+        name = title.group(1) if title else "application command"
+        # Constants such as SHORTCUTS_KEY are not literal accelerators. The
+        # existing allowlist covers the shortcuts dialog key.
+        for accelerator in rust_strings(linux.group(1)):
+            keys[normalise_accelerator(accelerator)].add(name)
     return keys
+
+
+def literal_accelerator(value):
+    """Whether value is a key-shaped literal that can be a GTK binding."""
+    rest = value.strip()
+    modified = False
+    while rest.startswith("<"):
+        end = rest.find(">")
+        if end < 0 or rest[1:end] not in MODIFIER_NAMES:
+            return False
+        modified = True
+        rest = rest[end + 1 :]
+    if not rest:
+        return False
+    if modified:
+        shape = rf"(?:{NAMED_KEY}|[A-Za-z0-9]|{PUNCTUATION_KEY})"
+    else:
+        shape = rf"(?:{BARE_NAMED_KEY}|{PUNCTUATION_KEY})"
+    return re.fullmatch(shape, rest) is not None
+
+
+def read_linux_keys(code, application):
+    """Add literal GTK bindings from files owned by one window."""
+    accels_pattern = re.compile(r'set_accels_for_action\(\s*"([^"]+)"\s*,\s*&\[(.*?)\]\s*\)', re.DOTALL)
+    direct_pattern = re.compile(r'ShortcutTrigger::parse_string\(\s*"([^"]+)"\s*\)')
+    loop_pattern = re.compile(r"\bfor\s+[^\n]+?\s+in\s+\[(.*?)\]", re.DOTALL)
+    plain_array = re.compile(r'(?:\s*"(?:\\.|[^"\\])*"\s*,?)*')
+
+    for path in sorted(LINUX.rglob("*.rs")):
+        relative = path.relative_to(LINUX).as_posix()
+        if relative in LINUX_FILE_WINDOWS:
+            window = LINUX_FILE_WINDOWS[relative]
+        else:
+            window = LINUX_DIRECTORY_WINDOWS.get(relative.split("/", 1)[0])
+        if window is None:
+            continue
+        text = path.read_text(encoding="utf-8")
+        target = application if window == "Everywhere" else code[window]
+
+        def add(accelerator, title):
+            if literal_accelerator(accelerator):
+                target[normalise_accelerator(accelerator)].add(title)
+
+        for match in accels_pattern.finditer(text):
+            for accelerator in rust_strings(match.group(2)):
+                add(accelerator, match.group(1))
+
+        for match in direct_pattern.finditer(text):
+            following = text[match.end() : match.end() + 600]
+            action = re.search(r'NamedAction::new\(\s*"([^"]+)"', following)
+            add(match.group(1), action.group(1) if action else "shortcut")
+
+        # Shortcut loops often keep the literals in an array and pass the loop
+        # variable to parse_string. Tuple arrays also carry the action name.
+        for match in loop_pattern.finditer(text):
+            following = text[match.end() : match.end() + 1000]
+            if "parse_string" not in following:
+                continue
+            items = match.group(1)
+            pairs = re.findall(r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', items)
+            if pairs:
+                for accelerator, action in pairs:
+                    add(accelerator, action)
+                continue
+            if not plain_array.fullmatch(items):
+                continue
+            action = re.search(r'NamedAction::new\(\s*"([^"]+)"', following)
+            title = action.group(1) if action else "shortcut"
+            for accelerator in rust_strings(items):
+                add(accelerator, title)
 
 
 def read_doc():
@@ -402,6 +503,7 @@ def main():
     try:
         code = read_command_tables()
         application = read_application_keys()
+        read_linux_keys(code, application)
         doc = read_doc()
         problems, not_built = findings(code, application, doc)
     except (OSError, ValueError) as error:
