@@ -33,7 +33,8 @@ lab).
   again each run, since repeated sign-ins bring CAPTCHAs and rate limits. Be gentle with Proton's API (PRINCIPLES.md,
   13). Automated tests run against a fake server, never Proton. An agent cleans up what it made on a lab account
   (a test message, draft, event, calendar, subscription or contact, named so it is plainly a test's), and may delete
-  those for good, never anything it did not make (maintainer, 2026-12-28).
+  those for good, never anything it did not make (maintainer, 2026-12-28). The lab accounts and VMs are the agents'
+  alone: the maintainer neither has nor needs access, so nothing on them is ever left for the maintainer to do.
 - **The macOS test VMs are shared** with Vox Nubis and Verso, one agent per VM across all three: take the VM's lock
   on the workstation before touching it, never break another's, and follow the Mac rules (the `mac-test-vm` skill).
   Building on the build Mac needs no lock.
