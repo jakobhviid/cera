@@ -1221,6 +1221,21 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   alarms made elsewhere is seen at the next fetch of the alarms or the next look of the window, until a background
   poll of the calendar is decided (ROADMAP.md): Cera then asks the calendars nothing, so a reminder for an event made
   elsewhere meanwhile does not come (seen on the lab VM, 2026-12-28).
+- **On GNOME** (`linux/cera/src/notifications.rs`): `gio::Notification` through the application, which reaches GNOME
+  Shell's `org.gtk.Notifications` outside a sandbox and the Notification portal inside one; one task per open account
+  on the runtime follows its two notifiers. A click opens the message in Mail or the event's popover in Calendar
+  (the invitation's too, as its home is the calendar); Reply opens a reply in a window of its own; Archive, Mark as
+  Read, Snooze and the answers work with no window. Reminders go at high priority, not the portal's alarm-clock
+  category; Join is offered as the tray offers it, from ten minutes before the event until its end. An account that
+  must sign in again says so once, with Sign In…. The lock screen: GNOME Shell shows a notification's words there only
+  with the app's "Show Details" on (`details-in-lock-screen`, off by default), and GNotification cannot pass the
+  portal's `display-hint`, so Cera adds no setting of its own. What a run posted goes when Cera quits (by its menu,
+  the session's end or a signal: SIGTERM and SIGINT quit as the menu does, so shutdown runs) and an account's when it
+  closes, since nothing keeps them current after that and a later run cannot know them. GNOME Shell drops the
+  notifications of an app with no desktop file: a debug build is `dev.hviid.Cera.Dev`, so a run from the checkout
+  posts nothing until one is installed (`lab/gnome-vm/deploy.sh` installs it on the lab VM). **Flatpak impact:** none
+  to add; GApplication posts through the Notification portal in a sandbox, which needs no permission, and the
+  Flatpak's desktop file is the app's.
 - **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),

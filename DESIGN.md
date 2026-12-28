@@ -1475,8 +1475,19 @@ buttons. A click opens the right window at the message, event or account.
 
 - New mail: Inbox only by default, per account; chosen folders as an option.
 - **On GNOME:** `GNotification` (the portal in the Flatpak); more than three at once become "5 New Messages";
-  reminders at high priority, not the alarm-clock category; content hidden on the lock screen through the portal's
-  display hint where GNOME 50 honours it (**unverified**), else a setting "Show Message Subjects in Notifications".
+  reminders at high priority, not the alarm-clock category; content hidden on the lock screen by GNOME Shell itself,
+  which shows a notification's words there only with the app's Show Details on in GNOME Settings (off by default),
+  so Cera has no setting of its own for it (GNotification cannot pass the portal's display hint).
+- **Built on GNOME (2026-12-27):** new mail (the sender; the subject, after the account's label with two or more;
+  Archive, Mark as Read, Reply, the last opening a reply in a window of its own; a click opens the message in Mail),
+  each account's Inbox only by default, nothing for mail the person sent, read elsewhere, or is reading in the Mail
+  window in front of them, nor for mail that came before Cera first watched; a reminder at its time ("In 10 minutes ·
+  Room 4", Join from ten minutes before the event as the tray offers it, Snooze for five minutes; a click opens the
+  event's popover in Calendar); an invitation the person's calendar holds ("Anna invited you to Design review", its
+  day and time; Accept, Maybe, Decline; a click opens it in Calendar, its home); an account that must sign in again,
+  once, with Sign In…. Each is withdrawn when handled elsewhere: mail read, moved or deleted; a reminder's event over,
+  moved or deleted; an invitation answered or cancelled; and all of them when Cera quits, as nothing keeps them current
+  then. Not yet: a sender's picture as the icon, "Anna accepted Design review", the settings in Preferences.
 - **On KDE Plasma:** outside a sandbox GLib sends them to Plasma's own server (`org.freedesktop.Notifications`),
   buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
   takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.
@@ -1880,6 +1891,7 @@ Checked on 2026-12-26:
   reuses as it has neither command. Not on those pages, so **unverified:** Mail's ⌘1 to ⌘9, ⌃⌘1 to ⌃⌘9, ⌥⌘F, ⇧⌘L,
   ⇧⌘H, ⌥⌘U, ⌥⌘C, and Calendar.app's ⌥⌘N.
 - **The Notification portal** has `display-hint` with `hide-content-on-lock-screen` since its version 2, and no
-  calendar category (only `alarm.ringing` and others), so reminders take high priority instead. **Unverified:**
-  whether GNOME 50's Shell honours the hint. **The Background portal's** `SetStatus` (version 2) takes at most 96
-  characters.
+  calendar category (only `alarm.ringing` and others), so reminders take high priority instead. GLib's
+  `GNotification` has no way to set the hint; GNOME Shell keeps a notification's words off the lock screen unless the
+  app's `details-in-lock-screen` (GNOME Settings, Notifications, the app's Show Details) is on, off by default.
+  **The Background portal's** `SetStatus` (version 2) takes at most 96 characters.

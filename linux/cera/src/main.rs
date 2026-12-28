@@ -22,6 +22,7 @@ mod message_list;
 mod message_tools;
 mod message_mode;
 mod model;
+mod notifications;
 mod pickers;
 mod person_popover;
 mod pictures;

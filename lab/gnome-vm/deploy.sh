@@ -17,5 +17,13 @@ vm pkill -x cera 2>/dev/null || true
 vm mkdir -p /opt/cera
 inc file push --project "$P" "$stripped" "$VM/opt/cera/cera" --mode 0755 </dev/null
 step "program -> /opt/cera/cera ($(du -h "$stripped" | cut -f1))"
+# A debug build is dev.hviid.Cera.Dev, and GNOME Shell drops the notifications of an app with no desktop file: the
+# packaged one, renamed for it and pointed at /opt/cera/cera.
+desktop=$(mktemp)
+trap 'rm -f "$stripped" "$desktop"' EXIT
+sed -e 's/^Name=Cera$/Name=Cera (Dev)/' -e 's|^Exec=cera|Exec=/opt/cera/cera|' \
+  "$repo/linux/packaging/dev.hviid.Cera.desktop" >"$desktop"
+vm mkdir -p /usr/local/share/applications
+inc file push --project "$P" "$desktop" "$VM/usr/local/share/applications/dev.hviid.Cera.Dev.desktop" --mode 0644 </dev/null
 missing=$(vm sh -c 'ldd /opt/cera/cera | grep "not found" || true')
 [ -z "$missing" ] || die "libraries missing in the VM: $missing"

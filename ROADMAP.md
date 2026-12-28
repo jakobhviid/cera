@@ -257,7 +257,21 @@ attachments are cleared when the core opens and closes.
   newest decided on, or from now on a first run, so it does not bring up every unread message) and
   `Notifier::mute`, in two Cera tables in the account's own store. The interval behind the same day: 60 s, never
   sooner than Proton's `EventLoopInterval` flag asks (`cera_core::pace`, `cera-dev pace`; none set for lab account A).
-  Left: each platform's posting and buttons, and its call to `Core::poll_interval_for` as windows come and go.
+  Posting on GNOME built 2026-12-27 (`linux/cera/src/notifications.rs`; ARCHITECTURE.md, "Notifications and running
+  in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store) and
+  invitations from the calendar store, with their buttons, withdrawn by IDs of the account and Proton's IDs; an
+  account to sign in again once. Left: the settings in Preferences; a sender's picture as the icon; the Mail window's focus told to the notifier
+  (today a notification for the conversation being read is left out by the window); "Anna accepted Design review";
+  a background poll of the calendar so invitations, new events' reminders and changed alarms show with the Calendar
+  window closed (to decide: a request the person's own use would make only with Proton's calendar open; without it a
+  reminder for an event made elsewhere while the window is closed does not come); invitations also from the
+  invitation's mail; the call to `Core::poll_interval_for` as windows come and go; the Mac. Checked on the lab VM
+  (2026-12-28): new mail and its buttons, the click, withdrawing when read elsewhere and at quit, no backlog
+  after a restart, an invitation and Accept, a reminder at its minute and Snooze, about four
+  to six requests a minute per account throughout. To check: the lock screen (the headless session cannot be
+  locked); Join on a reminder whose event has a link; a Calendar window opened by a click in GNOME Shell's
+  notification list took no clicks or keys on the VM (the same action through D-Bus, with or without an activation
+  token, works), to try with a real pointer before deciding it is Cera's.
 - Each account's "Collect usage diagnostics" (`UserSettings.Telemetry`) read and changed, for Preferences: the SDK's
   reports to Proton follow it (decided 2026-12-25). The core's part done the same day: `OpenAccount::usage_diagnostics`
   and `set_usage_diagnostics` (the web app's `PUT core/v4/settings/telemetry`, its answer kept, so the SDK's
@@ -933,7 +947,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   change mails; a second look asking nothing). Checked on the GNOME VM with lab accounts A and B (DESIGN.md has the
   steps). Left: a note with an answer (Proton keeps one; an SDK patch would send it); an invitation from outside
   Proton answered with a choice of calendar; Email Attendees…; the card's day strip, Update Calendar and Remove from
-  Calendar; the invitation notification; the Mac.
+  Calendar; the Mac.
 - **When Mail is taken up again** (maintainer, 2026-12-27; not before Calendar, Contacts and the tray): a more relaxed
   list, as today's can feel overwhelming, with room for quick actions on hover (Move, Archive, Trash, Star and the
   like) and larger sender pictures; and the list and the reading pane resized by a divider, the list keeping its width

@@ -1121,6 +1121,13 @@ impl MailWindow {
         self.searching.borrow().is_some()
     }
 
+    /// Whether the conversation shown is `account`'s `thread` (in conversation mode) or its message `message`: the
+    /// person reading it hears of new mail in it there, not from a notification.
+    pub fn is_reading(&self, account: &Arc<OpenAccount>, message: u64, thread: u64) -> bool {
+        let Some((at, id, conversation)) = *self.showing.borrow() else { return false };
+        self.account_index(account) == Some(at) && if conversation { id == thread } else { id == message }
+    }
+
     /// The place of `account` among the open accounts.
     pub fn account_index(&self, account: &Arc<OpenAccount>) -> Option<usize> {
         self.opened.borrow().iter().position(|(_, open)| Arc::ptr_eq(open, account))

@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 87 | 0 |
+| Built | 92 | 0 |
 | Partly | 47 | 0 |
-| Designed | 71 | 179 |
+| Designed | 66 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 39 of them differ **on purpose** too), 1 **not planned**, 55 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 30 are the same on both. No gaps.
+Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 42 of them differ **on purpose** too), 1 **not planned**, 52 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 29 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -96,8 +96,8 @@ Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Forget What Go To Has Learned (Go To, Move to…, Label As…), asking first | Built | Designed | not yet (M3) |
 | Get Beta Versions, a setting | N/A | Designed | on purpose: the Mac's in-app updates (Sparkle) need a channel; GNOME chooses by what it installs (`cera@beta` or the stable cask, a release's Flatpak), as Vox Nubis's does |
 | Proton's settings read from and written to Proton, marked so | Partly | Designed | not yet: on GNOME Group Messages into Conversations, Show Sender Images, Undo Send, Sign Messages to Outside Recipients, Attach Public Key, Load Remote Content, Load Embedded Images, Block Email Trackers, Collect Usage Diagnostics and Show Week Numbers, Week Starts On, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically, each account's own (one row per account with two or more); Categories with the Inbox's switcher; the Mac's in M3. Which calendars show is this computer's unless Show and Hide Calendars on Every Device is on (maintainer, 2026-12-27) |
-| Notifications posted, withdrawn when handled elsewhere, opening the right place | Designed | Designed | on purpose: `GNotification` on GNOME, `UNUserNotificationCenter` on the Mac |
-| Notification content hidden on the lock screen | Designed | Designed | on purpose: the portal's display hint (unverified on GNOME 50) or a setting on GNOME; the system's previews setting on the Mac |
+| Notifications posted, withdrawn when handled elsewhere, opening the right place | Built | Designed | not yet: the Mac (M3); on purpose: `GNotification` on GNOME (GNOME Shell's, the Notification portal in a Flatpak), `UNUserNotificationCenter` on the Mac. Decided in the core from the store with no request (`cera_core::notify`), each with an ID of its account and Proton's ID; on GNOME a click opens the message in Mail or the event's popover in Calendar; an account to sign in again said once; Preferences' Notifications page (New Mail per account: Inbox Only, Inbox and Chosen Folders, None; Calendar Reminders; New Invitations), found by Go To |
+| Notification content hidden on the lock screen | Built | Designed | on purpose: GNOME Shell's own (a notification's words show on the lock screen only with the app's Show Details on in GNOME Settings, off by default; GNotification cannot pass the portal's display hint), so no setting of Cera's on GNOME; the system's previews setting on the Mac |
 | Keyboard shortcuts list | Built | Designed | not yet VM-checked on GNOME; on purpose: GNOME uses `AdwShortcutsDialog` (Ctrl+?), built from the core's command tables; Help ▸ Keyboard Shortcuts read from the menus on the Mac. VM check pending |
 | Undo of the last action | Built | Designed | not yet: the Mac; on purpose: a toast with Undo and Ctrl+Z on GNOME (moves and marks; Delete Forever asks instead); ⌘Z alone on the Mac (no toasts in the Mac's look). Both: ten minutes at most, refused with its reason when the rows moved or were deleted elsewhere since (`OpenAccount::undoable`, the core's) |
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
@@ -189,7 +189,7 @@ Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
 | Spelling in the composer | Built | Designed | on purpose: libspelling on GNOME, where the system has it (the tarball runs without it); the system's text services on the Mac. not yet (M3) |
 | Filters, auto-reply, blocked senders edited in the app | Partly | Designed | on purpose: the account's page on GNOME; a Filters tab and the Accounts tab on the Mac (Mail's Rules); not yet: filters and auto-reply (3C); the blocked senders' list with Unblock built on GNOME (Preferences, Accounts) |
-| New-mail notification: Archive, Mark as Read, Reply | Designed | Designed | on purpose: many at once summarised on GNOME (HIG); grouped by conversation on the Mac |
+| New-mail notification: Archive, Mark as Read, Reply | Built | Designed | not yet: the Mac (M3); a sender's picture as its icon on GNOME; on purpose: more than three at once from an account summarised on GNOME ("5 New Messages", HIG); grouped by conversation on the Mac. On GNOME the sender, the subject (the account first with two or more), Reply opening a reply in a window of its own, nothing for mail the person sent, read elsewhere or is reading |
 
 ## Calendar
 
@@ -218,9 +218,9 @@ Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone; not a change to following events or a series deleted whole); the Mac (M3) |
 | Copy and Paste, Duplicate of events | Partly | Designed | not yet: built on GNOME (Ctrl+C, Ctrl+V at the empty time chosen, Ctrl+D); the Mac (M3) |
 | Invitees named | Designed | Designed | on purpose: "Attendees" as GNOME Calendar says; "Invitees" as Calendar.app says |
-| Reminders by notification or email | Partly | Designed | not yet: an event's own reminders set in the form on GNOME (or the calendar's); the notifications themselves and the Mac later |
+| Reminders by notification or email | Partly | Designed | not yet: the Mac (M3). On GNOME an event's own reminders set in the form (or the calendar's), and the notifications posted at their time from Proton's alarms |
 | Add Proton Meet Link; automatic links as Proton's setting says | Built | Designed | not yet: the Mac (M3). On GNOME in the event form and the popover, made as the web calendar makes them; Proton's automatic link added when a new event with invitees is saved, the form saying so first with Turn Off and Don't Add (maintainer, 2026-12-27); Remove Meet Link |
-| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover and Go To, for Proton Meet and the links the web calendar recognises; the notification later; the tray's Join item is built and seen in the top bar; the Mac (M3) |
+| Join Meeting in the popover, notification and tray | Partly | Designed | not yet: on GNOME in the popover, Go To and a reminder's notification (from ten minutes before the event, as the tray), for Proton Meet and the links the web calendar recognises; the tray's Join item is built and seen in the top bar; the Mac (M3) |
 | Invitations list: Accept, Maybe, Decline, Show Invitation in Mail | Partly | Designed | on purpose: a sidebar row on GNOME; Calendar.app's toolbar inbox on the Mac. Not yet: built on GNOME (the row with its count under the mini month, a popover of every account's invitations waiting, half a year ahead, each answered there or shown in the grid); the Mac (M3) |
 | An invitation in Mail is a calendar card; Show in Calendar; Show Invitation in Mail | Partly | Designed | not yet: built on GNOME (the card above the body with the event, the answers and Show in Calendar; an outside attendee's answer applied as it opens and said; Show Invitation in Mail from the popover, Go To and the Invitations row); the day's strip, Update Calendar and Remove from Calendar later; the Mac (M3) |
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |
@@ -231,8 +231,8 @@ Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Import and export `.ics` (a basic) | Designed | Designed | |
 | Show one account's calendars | Designed | Designed | on purpose: also a Focus filter on the Mac |
 | Calendar settings: default calendar, week start, days, day hours, week numbers, zones, declined, automatic invitations | Built | Designed | not yet: the Mac (M3). On GNOME Preferences' Calendar page: Week Starts On, Show Week Numbers, Default Calendar, Show a Secondary Time Zone, Secondary Time Zone, Add Invitations Automatically and Add Proton Meet Links Automatically (Proton's, each account's own), Days per Week, Day Starts, Day Ends, Show Declined Events (off: Proton keeps none) and Show and Hide Calendars on Every Device (off; maintainer, 2026-12-27) (Cera's own); Time zones per event is the event form's |
-| Reminder notifications: Join, Snooze | Designed | Designed | on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service |
-| Invitation notifications: Accept, Maybe, Decline | Designed | Designed | |
+| Reminder notifications: Join, Snooze | Built | Designed | not yet: the Mac (M3); on purpose: the next 24 hours also handed to the system on the Mac, so they fire after a quit; GNOME has no such service. On GNOME at high priority from Proton's alarms, "In 10 minutes · Room 4", Snooze for five minutes, withdrawn when the event ends or moves |
+| Invitation notifications: Accept, Maybe, Decline | Built | Designed | not yet: the Mac (M3); on GNOME from the calendar's store (an invitation Proton put in the person's calendar), so seen while the Calendar window follows it or at its next look; withdrawn when answered elsewhere |
 | Grid accessible by screen reader and keyboard | Partly | Designed | not yet: on GNOME each event a button with its title, time, calendar and state, in reading order by Tab, Return opening its popover; not yet heard with a screen reader; the Mac (M3) |
 
 ## Contacts

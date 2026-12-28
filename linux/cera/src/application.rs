@@ -128,6 +128,25 @@ const OPTIONS: [(&str, &str); 5] = [
     ("new-event", "Make a new event"),
 ];
 
+/// Ended by a signal (the session's end, `kill`, Ctrl+C), Cera quits as from its menu, so its shutdown runs. GLib's
+/// `g_unix_signal_add` calls back on the main loop; glib 0.22 left its wrapper to a crate of its own, so it is declared
+/// here.
+fn quit_on_signals() {
+    unsafe extern "C" {
+        fn g_unix_signal_add(signum: libc::c_int, handler: unsafe extern "C" fn(*mut libc::c_void) -> libc::c_int, data: *mut libc::c_void) -> libc::c_uint;
+    }
+    unsafe extern "C" fn quit(_: *mut libc::c_void) -> libc::c_int {
+        if let Some(app) = gio::Application::default() {
+            app.quit();
+        }
+        0 // G_SOURCE_REMOVE
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: GLib's own call, with a callback of the type it asks and no data; it runs on the main context.
+        unsafe { g_unix_signal_add(signal, quit, std::ptr::null_mut()) };
+    }
+}
+
 pub fn run() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(cera_linux::APP_ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
     for (name, help) in OPTIONS {
@@ -168,8 +187,13 @@ pub fn run() -> glib::ExitCode {
         glib::ExitCode::SUCCESS
         }
     });
-    app.connect_shutdown(|_| crate::attachments::clear_staging());
+    // Nothing keeps a notification current once Cera quits, and the next run cannot know it: it goes with Cera.
+    app.connect_shutdown(|_| {
+        crate::attachments::clear_staging();
+        crate::notifications::withdraw_all(None);
+    });
     app.connect_startup(|app| {
+        quit_on_signals();
         let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
         app.add_action_entries([quit]);
         // A message's notification's buttons (`crate::sending`), which work with no window open.
@@ -227,6 +251,7 @@ pub fn run() -> glib::ExitCode {
         .build();
     app.add_action_entries([mail, calendar, contacts]);
     add_tray_actions(&app, &held);
+    add_notification_actions(&app, &held);
     app.connect_activate(move |app| {
         // Launching Cera again raises the window last used (DESIGN.md, "The tray and the menu bar item"); with none open,
         // the Mail window.
@@ -344,6 +369,64 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
     });
 }
 
+/// What the notifications' clicks and buttons ask for (`crate::notifications`): a message or an event opened in its
+/// window once the window shows the accounts, Reply in a window of its own, and Archive, Mark as Read, Snooze and an
+/// invitation's answer with no window at all.
+fn add_notification_actions(app: &adw::Application, held: &Rc<Held>) {
+    fn with<T: glib::variant::FromVariant + glib::variant::StaticVariantType + 'static>(app: &adw::Application, name: &str, run: impl Fn(&adw::Application, T) + 'static) {
+        let kind = T::static_variant_type();
+        let action = gio::SimpleAction::new(name, Some(kind.as_ref()));
+        let weak = app.downgrade();
+        action.connect_activate(move |_, target| {
+            if let (Some(app), Some(target)) = (weak.upgrade(), target.and_then(|target| target.get::<T>())) {
+                run(&app, target);
+            }
+        });
+        app.add_action(&action);
+    }
+    with(app, "notification-open", {
+        let held = Rc::clone(held);
+        move |app, (user_id, id): (String, u64)| {
+            present_mail(app, &held);
+            when_open(&held, Opens::Mail, true, move |held| {
+                if let Some(mail) = held.mail.borrow().as_ref() {
+                    crate::notifications::open_message(mail, user_id, id);
+                }
+            });
+        }
+    });
+    with(app, "notification-reply", {
+        let held = Rc::clone(held);
+        move |app, (user_id, id): (String, u64)| {
+            present_mail(app, &held);
+            when_open(&held, Opens::Mail, true, move |held| {
+                if let Some(mail) = held.mail.borrow().as_ref() {
+                    crate::notifications::reply(mail, &user_id, id);
+                }
+            });
+        }
+    });
+    with(app, "notification-archive", |_, (user_id, id): (String, u64)| crate::notifications::act(&user_id, id, true));
+    with(app, "notification-read", |_, (user_id, id): (String, u64)| crate::notifications::act(&user_id, id, false));
+    with(app, "notification-snooze", |_, (user_id, calendar_id, alarm_id): (String, String, String)| {
+        crate::notifications::snooze(&user_id, calendar_id, alarm_id);
+    });
+    with(app, "notification-answer", |_, (user_id, calendar_id, event_id, answer, title): (String, String, String, String, String)| {
+        crate::notifications::answer(&user_id, &calendar_id, event_id, &answer, title);
+    });
+    with(app, "notification-event", {
+        let held = Rc::clone(held);
+        move |app, target: (String, String, String, i64, bool)| {
+            present_calendar(app, &held);
+            when_open(&held, Opens::Calendar, true, move |held| {
+                if let Some(calendar) = held.calendar.borrow().as_ref() {
+                    crate::notifications::open_event(calendar, target);
+                }
+            });
+        }
+    });
+}
+
 /// Lets a build run from the checkout find Cera's icon (`cera_linux::ICON`), which nothing has installed in the icon
 /// theme there: the drawings' own folder, `linux/packaging/icons`, added to the theme, as Vox Nubis adds its. An
 /// installed Cera has its icons in the theme, so a release build adds nothing and carries no path of the checkout.
@@ -411,9 +494,11 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                             contacts.show(Rc::clone(&model));
                         }
                         crate::tray::refresh(&model);
+                        crate::notifications::start(&model);
                     });
                     held.model.replace(Some(Rc::clone(&model)));
                     crate::tray::start(&model);
+                    crate::notifications::start(&model);
                     let calendar = held.calendar.borrow().clone();
                     if let Some(calendar) = calendar {
                         calendar.show(Rc::clone(&model));
