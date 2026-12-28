@@ -61,8 +61,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
 
-**Found on the VM (2026-12-28), left:** a sent message moved to Trash stays listed in Sent (to check against the web
-app, whose Sent drops it, and fix); an invitee cannot remove a cancelled invitation's copy from their calendar in
+**Found on the VM (2026-12-28), left:** a sent message moved to Trash stays listed in Sent (the web app and the SDK both take label 7, Sent, off
+on a move to Trash and keep 2, All Sent; Sent lists 2 when the account keeps moved messages in Sent, "Show Moved",
+else 7: to check which place Cera opened and the lab account's setting, then refresh or event if both match); an invitee cannot remove a cancelled invitation's copy from their calendar in
 Cera (the web app's Delete on a cancelled event; Calendar, beside 1E's invitations); when the keyring is locked (as the
 lab VM's was, before `run-in-session.sh -d` unlocked it), Cera cannot read an account's calendars ("No user secret
 found") nor start: the app should say the keyring is locked and ask to unlock it, instead of failing.
