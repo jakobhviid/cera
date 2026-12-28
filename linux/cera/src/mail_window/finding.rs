@@ -15,6 +15,10 @@ use crate::search_field::{Target, Targets};
 use cera_core::finding::{Query, Scope};
 use crate::tasks;
 
+/// The rows the triage commands act on, with the places (each open account and the place its rows are listed in)
+/// their groups are looked up in.
+pub type Acting = (Vec<FeedRow>, Rc<Vec<(Arc<OpenAccount>, u64)>>);
+
 impl MailWindow {
     /// A message the search field found opens in the conversation's pane, the list's selection let go first, so a
     /// triage key never acts on a row other than the one shown (it acts on this message, [`MailWindow::acting`]); the
@@ -78,7 +82,7 @@ impl MailWindow {
 
     /// The rows the triage commands act on: the list's selection, or with none, the message opened from the search
     /// field's suggestions, with the open accounts as the places its group is looked up in.
-    pub fn acting(&self) -> Option<(Vec<FeedRow>, Rc<Vec<(Arc<OpenAccount>, u64)>>)> {
+    pub fn acting(&self) -> Option<Acting> {
         let (rows, places) = self.with_list(|list| (list.selected(), list.places()))?;
         if !rows.is_empty() {
             return Some((rows, places));
