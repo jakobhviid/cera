@@ -259,6 +259,12 @@ impl Sidebar {
         }
     }
 
+    /// The calendar row last chosen, as `user ID/calendar ID`: the place a new event belongs to (DESIGN.md,
+    /// "Accounts": making something new uses the account of the selected place).
+    pub fn chosen(&self) -> Option<String> {
+        self.0.focused.borrow().clone()
+    }
+
     /// Lists each account's calendars, grouped by kind.
     pub fn show_calendars(&self, groups: Vec<AccountGroup>, toggle: Toggle) {
         let column = &self.0.calendars;

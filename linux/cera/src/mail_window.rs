@@ -1545,6 +1545,11 @@ impl MailWindow {
         Composer::new_message(self, account.unwrap_or(0), to.to_vec());
     }
 
+    /// The model the window shows, once it has one.
+    pub fn model(&self) -> Option<Rc<Model>> {
+        self.model.borrow().clone()
+    }
+
     /// The open accounts the mail shows, in the core's order.
     pub fn opened(&self) -> Vec<(Account, Arc<OpenAccount>)> {
         self.opened.borrow().clone()
@@ -1632,6 +1637,13 @@ impl MailWindow {
     /// first showing, and the mail again after a sign-in page, build it.
     pub fn show(&self, model: Rc<Model>) {
         self.show_as(model, false);
+    }
+
+    /// An account was named or tinted (Preferences, Accounts): the sidebar's sections and the list's rows say the new
+    /// label, the list opening again on the row it shows.
+    pub fn accounts_renamed(&self) {
+        let Some(model) = self.model.borrow().clone() else { return };
+        self.show_as(model, true);
     }
 
     /// `show`, built anew whatever is shown (`anew`).

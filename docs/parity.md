@@ -30,15 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 80 | 0 |
+| Built | 87 | 0 |
 | Partly | 47 | 0 |
-| Designed | 78 | 179 |
+| Designed | 71 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 118 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 38 of them
-differ **on purpose** too), 1 **not planned**, 56 more **on purpose**, 7 for another reason (a check they wait
-on, what Proton cannot give, what is left out on both), and 36 are the same on both. No gaps.
+Of the 218 rows, 125 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 39 of them differ **on purpose** too), 1 **not planned**, 55 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 30 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -49,16 +47,16 @@ on, what Proton cannot give, what is left out on both), and 36 are the same on b
 | Add an account from the window | Built (main menu) | Not built | not yet (M3) |
 | An account Proton signs out shown at once, with Sign In Again | Built (banner) | Not built | not yet (M3); on purpose: a banner on GNOME, a list row and the sidebar's key on the Mac (no banners in the Mac's look) |
 | Accounts named by Proton's display name | Built | Not built | not yet (M3) |
-| Sign an account out | Designed | Designed | |
+| Sign an account out | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Accounts, the account's page, Sign Out… last, which closes Preferences, lets the windows drop the account, ends its session at Proton and takes its mail and keys off the computer (tested against the fake Proton, never on a lab account); an account Proton had signed out has Remove from This Computer… instead |
 | Tray or menu bar item, running with no window open | Partly | Designed | on purpose: a StatusNotifierItem where there is a tray and the Background portal without one in a Flatpak on GNOME; `MenuBarExtra` on the Mac. Not yet: the Background portal (its leave to run with no window, which a Flatpak needs; the portal refuses a program outside a sandbox). Built and seen in GNOME 50's top bar with the AppIndicator extension: the item, Run in Background (on by default), the one "Cera is still running" notice where no tray shows the icon, launching again raising the last window |
 | Run in Background (GNOME) / Stay in the Dock without a Window (Mac), in General | Built | Designed | on purpose: closing the last window keeps Cera running on GNOME (on by default); the Mac's Dock icon stays by default |
 | Show in Top Bar (GNOME) / Show in Menu Bar (Mac), in General | Built | Designed | on purpose: the tray's item is passive when off, and the desktop hides it |
 | Launching Cera again raises the window last used | Built | Designed | on purpose: GApplication's one instance on GNOME; the Mac's reopen of the running app |
-| Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Designed | Designed | |
-| An account already in Cera said so when added again | Designed | Designed | |
+| Sign-in waiting page: code, Open the Page Again, Copy Link, Cancel, ends after nine minutes | Built | Designed | not yet: the Mac (M3); on GNOME the code large and monospaced, Cancel, Back and closing stop the asking at once (`SignIn::wait_unless_cancelled`), "The sign-in request ended." with Start Again after nine minutes; seen on the VM up to Cancel (the nine minutes tested on the fake only) |
+| An account already in Cera said so when added again | Built (unchecked) | Designed | not yet: the Mac (M3); on GNOME a dialog naming the account with Show Account, which opens its page in Preferences; the core's side is tested against the fake (`SignInError::AlreadySignedIn`, the account keeps its session); not run on the VM, which would swap a lab account's session |
 | Open at Login offered once after the first sign-in, saying why | Built | Designed | on purpose: an XDG autostart entry running `cera --background` on GNOME, the Background portal's autostart in a Flatpak (GNOME 50's portal refuses a program outside a sandbox; the Flatpak path is unchecked until there is one), `SMAppService` on the Mac. Built and seen on the lab VM: the offer, the switch in Preferences, General (found by Go To), the entry, a start with no window |
-| Account labels in merged views (the primary address until the person names the account), optional tint per account | Partly | Designed | not yet: the primary address built on GNOME (merged lists' rows, the sidebar's sections); naming and the tint later |
-| New items in a merged view use the selected place's account, shown before saving | Designed | Designed | |
+| Account labels in merged views (the primary address until the person names the account), optional tint per account | Built | Designed | not yet: the Mac (M3); on GNOME the name and the tint (six colours) on the account's page in Preferences, Accounts, kept on this computer in `account-names.json`; the label in the sidebar's sections, at a list row's end and everywhere `model::label` is used, the tint on the sidebar's titles and the rows' labels; no two accounts share a name |
+| New items in a merged view use the selected place's account, shown before saving | Built | Designed | not yet: the Mac (M3); on GNOME a new message from the mailbox shown (From shown with two accounts), a new event in the default calendar of the account whose calendar was last chosen in the sidebar (its popover naming the calendar), a new contact in the group's or card's account (the form asking with two) |
 | Three windows (Mail, Calendar, Contacts), each restoring its place | Designed | Designed | on purpose: titles "Cera Mail" and so on on GNOME (the overview tells them apart); the content as title on the Mac (HIG) |
 | A window switcher in each window's sidebar header: Mail, Calendar and Contacts as three icon toggles, the current one on, the keys in the tooltips | Built (unchecked) | Designed | on purpose: GNOME's linked toggles as the header's title, with the main menu at its end (Contacts' menu moved above its sidebar, and both in the list's header with no sidebar); the Mac's segmented control in the sidebar column's toolbar. Not yet: the Mac (M3) |
 | Several Mail viewer windows; a conversation in its own window | Designed | Designed | on purpose: Mail's viewer tabs on the Mac ("Prefer tabs"); GNOME windows do not tab |
@@ -91,7 +89,7 @@ on, what Proton cannot give, what is left out on both), and 36 are the same on b
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
 | Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
-| Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, Add Account…), Mail (Reading, Composing) and Privacy and Security; the pages and rows still waiting for their features later (DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
+| Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, each with its own page, Add Account…), Mail (Reading, Composing) and Privacy and Security; the pages and rows still waiting for their features later (DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
 | Cera's own settings kept on this computer (`settings.json`), each applied as it changes | Built | Designed | not yet (M3); the model and its defaults are the core's (`cera_core::preferences`) |
 | Mark Messages as Read: When Opened, After 2 Seconds, Manually | Built | Designed | not yet (M3) |
 | Default Reply: Reply or Reply All on the conversation's Reply button, the keys unchanged | Built | Designed | not yet (M3); on purpose: the split button's main act on GNOME; the toolbar's Reply on the Mac |
@@ -105,8 +103,8 @@ on, what Proton cannot give, what is left out on both), and 36 are the same on b
 | Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
 | Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |
 | A kind of request the core's request guard stops (a loop in Cera), said once with the account and the counts | Built | Not built | not yet: the Mac (M3); a toast in the window in use on GNOME (Mail's, the Calendar's or the Contacts', whichever is in front) (ARCHITECTURE.md, "The request guard") |
-| Password-scoped actions open Proton's page | Designed | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons |
-| Sign Out asks, with no default button | Designed | Designed | |
+| Password-scoped actions open Proton's page | Partly | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons. not yet: the Mac (M3); on GNOME Security in the account's page (Password and Two-Factor Authentication…, Recovery Methods…) and Edit on Proton… for a signature; Delete Calendar… still asks first and shows no icon or toast (2B, which owns the calendar sidebar's menu) |
+| Sign Out asks, with no default button | Built | Designed | not yet: the Mac (M3); the dialog seen on the VM (Cancel leaves the account signed in) and tested for having no default response |
 | AI Agents page for the MCP server | Designed | Designed | |
 | App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
 | Top bar icon choice (Colour Icon: the envelope in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system |
@@ -187,7 +185,7 @@ on, what Proton cannot give, what is left out on both), and 36 are the same on b
 | Drafts saved as one types; close never asks; draft state shown | Designed | Designed | on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac |
 | Undo send | Built | Designed | not yet: the Mac (M3); on purpose: a toast with Undo and Ctrl+Z on GNOME (a notification with no Mail window open); the sidebar's foot and ⌘Z on the Mac; the delay (Off, 5, 10, 20 seconds) in Preferences, Mail, Composing on GNOME |
 | Not sent: Open Draft, Retry; offline sends wait and go | Built | Designed | not yet: the Mac (M3); Retry only where sending again may help; Outbox rows not built on either |
-| Signatures per address from Proton | Designed | Designed | |
+| Signatures per address from Proton | Built | Designed | not yet: the Mac (M3); on GNOME one row per address on the account's page, edited as plain lines and written to Proton as the web app writes it (`PUT core/v4/addresses/{id}`, ported: `third_party/upstream.toml`), the store following at once so the next draft carries it; a signature with a link, picture or styling is shown as it is and edited on Proton's page; the composer swaps it when From changes (the SDK's, already built). Checked on the VM with lab account A: written, a new message carried it, and put back as it was (empty) |
 | Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
 | Spelling in the composer | Built | Designed | on purpose: libspelling on GNOME, where the system has it (the tarball runs without it); the system's text services on the Mac. not yet (M3) |
 | Filters, auto-reply, blocked senders edited in the app | Partly | Designed | on purpose: the account's page on GNOME; a Filters tab and the Accounts tab on the Mac (Mail's Rules); not yet: filters and auto-reply (3C); the blocked senders' list with Unblock built on GNOME (Preferences, Accounts) |

@@ -16,11 +16,11 @@ pub fn shown_name(account: &Account) -> String {
     account.display_name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| account.name.clone())
 }
 
-/// The account's label where accounts are told apart (rows of a merged list, the sidebar's sections): its primary
-/// address, since one person's accounts often share a display name (DESIGN.md, "Accounts"); its name until Proton has
-/// given the address.
+/// The account's label where accounts are told apart (rows of a merged list, the sidebar's sections): the name the
+/// person gave the account, else its primary address, since one person's accounts often share a display name
+/// (DESIGN.md, "Accounts"); its name until Proton has given the address.
 pub fn label(account: &Account) -> String {
-    account.address.clone().filter(|address| !address.trim().is_empty()).unwrap_or_else(|| account.name.clone())
+    crate::account_names::label(account)
 }
 
 /// What the window says of a kind of request the guard stopped for `account`.
@@ -31,6 +31,9 @@ fn stop_words(stop: &cera_core::guard::Stop, account: &str) -> String {
         stop.stopped.kind, stop.stopped.asked, stop.stopped.seconds
     )
 }
+
+/// How long a sign-out waits for the windows to let go of the account's stores before it gives up.
+const SIGN_OUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A kept account, opened or not.
 pub struct Kept {
@@ -71,6 +74,7 @@ impl Model {
             move |opened| {
                 then(opened.map(|(core, kept, signed_out)| {
                     let model = Rc::new(Self { core, accounts: RefCell::new(kept), changed: RefCell::default() });
+                    model.know();
                     model.listen(signed_out);
                     model.listen_for_stops();
                     model
@@ -148,6 +152,76 @@ impl Model {
         }
     }
 
+    /// Tells the labels which accounts there are (`account_names::tint_of_label`).
+    fn know(&self) {
+        crate::account_names::know(self.accounts.borrow().iter().map(|kept| kept.account.clone()).collect());
+    }
+
+    /// The windows draw the accounts' labels again (an account named or tinted).
+    pub fn renamed(&self) {
+        if let Some(changed) = &*self.changed.borrow() {
+            changed(false);
+        }
+        if let Some(mail) = crate::application::mail() {
+            mail.accounts_renamed();
+        }
+    }
+
+    /// Signs the account `user_id` out, as the person asks (DESIGN.md, "Settings and Preferences", Sign Out…): it leaves
+    /// the windows first, which let go of it as they draw again, then its session ends at Proton and its mail leaves
+    /// this computer (`OpenAccount::sign_out_alone`). An account Proton had signed out is only forgotten. When it
+    /// cannot be signed out, it opens again and `done` says why. `done(None)` is a success.
+    pub fn sign_out(self: &Rc<Self>, user_id: &str, done: impl FnOnce(Option<String>) + 'static) {
+        let taken = {
+            let mut accounts = self.accounts.borrow_mut();
+            let at = accounts.iter().position(|kept| kept.account.user_id == user_id);
+            at.map(|at| accounts.remove(at))
+        };
+        let Some(kept) = taken else {
+            done(Some("The account is not in Cera".to_owned()));
+            return;
+        };
+        self.know();
+        if let Some(changed) = &*self.changed.borrow() {
+            changed(true);
+        }
+        let (core, model, user_id) = (Arc::clone(&self.core), Rc::clone(self), user_id.to_owned());
+        let Kept { account, open, .. } = kept;
+        tasks::run(
+            async move {
+                match open {
+                    Some(open) => cera_core::core::OpenAccount::sign_out_alone(open, SIGN_OUT_WAIT).await.map_err(|error| error.to_string()),
+                    None => core.forget_account(&user_id).await.map_err(|error| error.to_string()),
+                }
+            },
+            move |result| match result {
+                Ok(()) => {
+                    crate::account_names::forget(&account.user_id);
+                    model.know();
+                    done(None);
+                }
+                Err(problem) => {
+                    // Nothing was signed out: the account comes back as it was kept.
+                    model.restore(account, move || done(Some(problem)));
+                }
+            },
+        );
+    }
+
+    /// Opens a kept account again from its session, after a sign-out that did not happen.
+    fn restore(self: &Rc<Self>, account: Account, then: impl FnOnce() + 'static) {
+        let core = Arc::clone(&self.core);
+        let model = Rc::clone(self);
+        tasks::run(async move { open_one(&core, account, false).await }, move |kept| {
+            model.accounts.borrow_mut().push(kept);
+            model.know();
+            then();
+            if let Some(changed) = &*model.changed.borrow() {
+                changed(true);
+            }
+        });
+    }
+
     /// The accounts opened, in the order the core keeps them.
     pub fn open_accounts(&self) -> Vec<(Account, Arc<OpenAccount>)> {
         self.accounts
@@ -182,6 +256,7 @@ impl Model {
                     accounts.retain(|known| known.account.user_id != kept.account.user_id);
                     accounts.push(kept);
                 }
+                model.know();
                 then();
                 // The other windows list the account too; the Mail window, which the sign-in was in, has by `then`.
                 if let Some(changed) = &*model.changed.borrow() {

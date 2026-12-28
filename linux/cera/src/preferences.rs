@@ -26,10 +26,10 @@ use cera_core::settings_rows::{
 };
 use gtk::glib;
 
+mod account;
 mod blocked;
 
 use crate::mail_window::MailWindow;
-use crate::model::{label, shown_name};
 use crate::{settings, tasks};
 
 /// One open account's settings at Proton, as the window shows them: its label, the account, and the values last read
@@ -101,6 +101,16 @@ fn open_window() -> Option<adw::Window> {
     OPEN.with_borrow(glib::WeakRef::upgrade)
 }
 
+/// Opens Preferences on an account's own page (an account added again, said to be in Cera already, shows it).
+pub fn show_account(mail: &MailWindow, user_id: &str) {
+    let user_id = user_id.to_owned();
+    let window = mail.clone();
+    show_then(mail, move || {
+        show_page(Page::Accounts);
+        account::open(&window, &user_id);
+    });
+}
+
 /// Opens Preferences over the Mail window, or brings it to the front.
 pub fn show(mail: &MailWindow) {
     show_then(mail, || {});
@@ -155,7 +165,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         .filter(|page| page.shown_on_linux())
         .map(|page| {
             let made = match page {
-                Page::Accounts => accounts_page(mail),
+                Page::Accounts => account::page(mail),
                 Page::General => general_page(mail),
                 Page::Mail => mail_page(mail, &accounts),
                 Page::Calendar => calendar_page(mail, &accounts),
@@ -484,42 +494,6 @@ fn open_at_login_switch(mail: &MailWindow) -> adw::SwitchRow {
         });
     });
     row
-}
-
-/// Accounts: each account open with its address, and Add Account…; an account that must sign in again says so. The
-/// rest of an account's page (its name, signatures, Sign Out…) comes later (ROADMAP.md).
-fn accounts_page(mail: &MailWindow) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::new();
-    let group = adw::PreferencesGroup::new();
-    for (account, _) in mail.opened() {
-        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&shown_name(&account))).subtitle(glib::markup_escape_text(&label(&account))).build();
-        row.add_prefix(&gtk::Image::from_icon_name("avatar-default-symbolic"));
-        group.add(&row);
-    }
-    for (account, _) in mail.closed_accounts() {
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&shown_name(&account)))
-            .subtitle(format!("{} · Must sign in again", glib::markup_escape_text(&label(&account))))
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
-        group.add(&row);
-    }
-    let add = adw::ButtonRow::builder().title("Add Account…").start_icon_name("list-add-symbolic").build();
-    let window = mail.clone();
-    add.connect_activated(move |_| {
-        if let Some(open) = open_window() {
-            open.close();
-        }
-        let _ = WidgetExt::activate_action(window.window(), "win.add-account", None);
-        window.present();
-    });
-    group.add(&add);
-    page.add(&group);
-    // Each account's blocked senders (`blocked.rs`).
-    for blocked in blocked::groups(mail) {
-        page.add(&blocked);
-    }
-    page
 }
 
 /// Mail: Reading and Composing, Cera's own settings first, then the accounts' at Proton.

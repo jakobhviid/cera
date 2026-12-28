@@ -316,7 +316,15 @@ fn quoted(title: &str) -> String {
 /// The calendar a new event goes to: of the first account with one that shows and can be written, its default (Proton's,
 /// else the first of the person's own).
 pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, String)> {
-    window.accounts().into_iter().find_map(|calendars| {
+    let mut accounts = window.accounts();
+    // With several accounts, the one whose calendar was chosen last in the sidebar comes first, as the account of the
+    // selected place does for a new message (DESIGN.md, "Accounts"); the popover names the calendar before it saves.
+    if let Some(chosen) = window.chosen_calendar()
+        && let Some(at) = accounts.iter().position(|calendars| chosen.starts_with(&format!("{}/", calendars.account.user_id)))
+    {
+        accounts[..=at].rotate_right(1);
+    }
+    accounts.into_iter().find_map(|calendars| {
         let user = calendars.account.user_id.clone();
         let shown: Vec<_> = calendars.calendars.iter().filter(|calendar| window.is_shown(&user, calendar)).cloned().collect();
         let settings = window.calendar_settings_of(&user);

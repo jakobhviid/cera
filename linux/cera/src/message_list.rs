@@ -776,6 +776,7 @@ fn draw(item: &gtk::ListItem, names: &[Option<String>], accounts: &[Arc<OpenAcco
         match names.get(feed.account).cloned().flatten() {
             Some(name) => {
                 parts.account.set_label(&name);
+                crate::account_names::tinted(&parts.account, crate::account_names::tint_of_label(&name));
                 parts.account.set_visible(true);
             }
             None => parts.account.set_visible(false),

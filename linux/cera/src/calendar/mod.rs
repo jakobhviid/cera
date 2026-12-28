@@ -1679,6 +1679,11 @@ impl CalendarWindow {
         &self.inner().copied
     }
 
+    /// The calendar row last chosen in the sidebar, as `user ID/calendar ID`.
+    pub fn chosen_calendar(&self) -> Option<String> {
+        self.inner().sidebar.chosen()
+    }
+
     /// Whether the account's calendar shows in the window now.
     pub fn is_shown(&self, user_id: &str, calendar: &CalendarInfo) -> bool {
         self.inner().shown.borrow().shows(user_id, calendar, everywhere())

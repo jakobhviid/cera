@@ -934,9 +934,12 @@ fn fill(item: &gtk::ListItem) {
     if heading {
         name.add_css_class("heading");
         line.set_margin_top(12);
+        // A section is an account's: its tint, where the person gave it one.
+        crate::account_names::tinted(&name, crate::account_names::tint_of_label(&entry.name));
     } else {
         name.remove_css_class("heading");
         line.set_margin_top(3);
+        crate::account_names::tinted(&name, None);
     }
     expander.set_hide_expander(heading);
     // A section's rows line up with the places above it: the heading is no level of its own.

@@ -134,10 +134,18 @@ contact list) are views over each account's state, never copies.
   sidebar's section title. It is the account's primary address until the person names the account ("Work",
   "Private"; Settings, Accounts), as Mail's account Description; a display name does not do, since one person's
   accounts often share it (maintainer, 2026-12-26). The name is kept on this computer, never at Proton. An optional tint per account, off by
-  default, so it never competes with label colours.
+  default, so it never competes with label colours. **Built on GNOME (2026-12-28):** the name and the tint (blue,
+  teal, green, orange, red, purple) are set on the account's page in Preferences, Accounts; a name is trimmed, at most
+  24 characters, and no two accounts share one (compared without case); the tint colours the label's text, in the
+  sidebar's section titles and at a list row's end. Kept in `account-names.json` in the data folder, one entry per
+  Proton user ID, and gone with the account when it is signed out.
 - **Making something new in a merged view** (a message, event, contact, folder) uses the account of the selected
   place, else the default account, and shows it before saving (the From row, the event's calendar, the card's
-  account). Replying uses the address the message came to, never a guess.
+  account). Replying uses the address the message came to, never a guess. **Built on GNOME:** a new message from
+  the mailbox shown, else the first account, its From row there before it is sent; a new event in the default calendar
+  of the account whose calendar was last chosen in the sidebar (else the first account's), the popover naming the
+  calendar before it is saved; a new contact in the account of the group or card shown, the form asking when there are
+  two.
 - **Never merged across accounts:** the same person in two accounts is two cards; duplicates are looked for within
   one account only. A silent merge would hide where a change goes.
 
@@ -1526,8 +1534,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Icon in General; Filters as Mail's Rules pane.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
-  so a page waiting for its feature is left out until then: **Accounts** (each account open with its address, one
-  that must sign in again marked so, and Add Account…; the rest of an account's page, and Sign Out…, later), **Mail**
+  so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name, one
+  that must sign in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
+  (2026-12-28)" below), **Mail**
   (Reading and Composing), **Calendar** and **Privacy and Security**. **Calendar** (built 2026-12-27) holds, in View:
   Week Starts On (Proton's: System Default, Monday, Saturday or Sunday, the days Proton's SDK knows; `core/v4/settings/
   weekstart`), Days per Week (Cera's own: 7, or 5 for Monday to Friday whatever day weeks start on), Day Starts and Day
@@ -1567,6 +1576,24 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   (`cera@beta` or the stable cask, later a release's Flatpak), as Vox Nubis's does.
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."
+- **Accounts, built on GNOME (2026-12-28):** an account's page is an `AdwPreferencesDialog` over Preferences, titled with
+  the account's label: **Name** (an entry with an apply button; Return applies; a taken or too long name says so and is
+  not kept) and **Tint** (None and six colours), **Display Name** and **Address** as Proton has them; **Signatures**,
+  one row per address the account sends from with the first line of its signature, opening a page with the lines to
+  write and Save (enabled once something changed; Proton answers, the SDK's store follows at once, and the next draft
+  carries it); a signature with more in it than lines (a link, a picture, styling written on Proton's page) is not
+  edited here: the page says so and offers Edit on Proton…; **Security** (Password and Two-Factor Authentication…,
+  Recovery Methods…), each row ending in the external-link icon, opening Proton's page in the browser with a toast
+  "Opened in your browser" (the password and every second factor stay with Proton); and **Sign Out…** last, asking
+  first as above, no default button, Escape and Cancel leaving the account signed in. Signing out closes Preferences,
+  tells the windows (the account's rows leave the merged lists, its open messages are closed as for an account Proton
+  signs out, with a toast naming it), ends the account's session at Proton and takes its mail and keys off the
+  computer; with no account left the window shows the sign-in page. If a window will not let go of the account in ten
+  seconds, nothing is signed out and a toast says so. An account Proton has signed out has the same page with **Sign
+  In Again…** and **Remove from This Computer…** (asking first) in place of Signatures, Security and Sign Out…. Not
+  built: plan and storage, Auto-Reply, Filters and Blocked Senders on the page (3C, 1B). **Flatpak impact:** none: the
+  names sit in the app's data folder, the signature is a request to Proton, and Proton's pages open through the same
+  OpenURI portal as the sign-in page (`gtk::UriLauncher`); no permission is added."
 
 ## Sign-in and accounts
 
@@ -1578,14 +1605,22 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **Done:** Mail opens on the merged inbox; then Open at Login is offered once, saying why ("New mail and reminders
   reach this computer only while Cera is open"); then the system's request for notifications.
 - **Add Account…** in the main menu (GNOME) or the Cera menu (Mac) and in Settings opens the same page. An account
-  already in Cera says so and shows it.
+  already in Cera says so and shows it. **Built on GNOME (2026-12-28):** the waiting page (the code at three times the text size, bold
+  monospace, "Check that Proton's page shows this code", "Waiting for Proton…" with a spinner, Open the Page Again,
+  Copy Link, which copies the page's address and says so in a toast, and Cancel), which asks Proton every three
+  seconds, as Proton's own desktop apps do, and ends after nine minutes with "The sign-in request ended." and Start
+  Again. Cancel, the Back button, and closing the window stop the asking at once, so nothing waits on for an account
+  nobody adds. An account added that Cera has already, whichever way (open, or signed out by Proton), is not added
+  twice and keeps the session it had: a dialog "Already in Cera" names it ("Work is signed in to Cera already, so
+  nothing was added.") with OK and Show Account, which opens Preferences on its page.
 - **Signed out by Proton:** at once; the account's rows leave the merged lists; the window says "Jane Doe must sign
   in again" with Sign In…; the tray or menu bar item gains the item; one notification. With no account left, every
   window shows the sign-in page. On GNOME the notice is the window's banner (built); on the Mac a row atop the list and
   the key at the account's sidebar header.
 - **Password-scoped actions** (deleting a calendar; password, two-factor, recovery) open Proton's page; Cera never
   asks for the password. On GNOME the item ends with an ellipsis and an external-link icon and a toast says "Opened in
-  your browser"; on the Mac an alert says why first (menus carry no icons).
+  your browser"; on the Mac an alert says why first (menus carry no icons). Built on GNOME for Security in an account's
+  page (2026-12-28); Delete Calendar… keeps its question first (the Calendar's sidebar, ROADMAP.md 2B).
 
 ## Proton's features and where they live
 
