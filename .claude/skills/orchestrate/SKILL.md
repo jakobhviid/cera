@@ -1,0 +1,95 @@
+---
+name: orchestrate
+description: Use when running Cera's work through several agents at once (the orchestrator) or when an agent must gate, merge or hand back a worktree - the worktrees and their names, the gate and the merge train (tools/agents/), the work packages in waves, briefs that work for Cera, the local model's place, the machine's limits, and the traps met so far. The general rules are the paseo-orchestrator skill; this page is what holds for Cera only.
+---
+
+# Orchestrating Cera
+
+The paseo-orchestrator skill has the general rules (budgets, models, pausing). This page is Cera's: how its work is
+cut, gated and merged on this one machine, and what went wrong before. AGENTS.md's hard rules come first, always.
+
+## The work: packages in waves
+
+ROADMAP.md, "GNOME: the work in packages", holds the GNOME work cut into packages of related rows (each a few files,
+one agent), in waves that can run side by side. Take the next package by "Order in one line"; within a wave pick
+packages that touch different files. Small items ride with the package nearest them (the maintainer: "pair it with
+some real work that's close instead of making tasks too small"); a check alone is never a task.
+
+## Worktrees and their names
+
+Agents work in Paseo's worktrees (`~/.local/share/paseo/worktrees/2ju219xu/claude-*`), never in the main checkout,
+which stays on `develop` for merges. A workspace at work is titled `Cera [Model] task` (the agent the same); one
+waiting is `Cera [spare] worktree <name>`.
+
+```sh
+tools/agents/worktree.sh list                              # titles, branches, build sizes, clean or not
+tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare one, on a new branch, renamed
+tools/agents/worktree.sh release <worktree>                # after its merge: detached, build removed, spare
+```
+
+None spare: make one with Paseo's `create_workspace` (isolation worktree, branch-off from `refs/heads/develop`).
+A fresh agent per task, in a freed worktree; archive an agent once its work is merged (Nano's too).
+
+## The gate and the merge train
+
+- `tools/agents/gate.sh` (in a worktree) is AGENTS.md's green gate under the machine's one gate lock, with the GTK
+  tests under broadway and at most six test threads. It prints `GATING <dir> at <commit> on <branch>` and ends
+  `GATE-GREEN`. Read that in its own step before acting on it; a gate's exit code alone has misled before.
+- `tools/agents/merge.sh <worktree>...` is the only way work reaches `develop`: under the lock it rebases the branch
+  onto `develop`, gates it, and only when green fast-forwards `develop` in the main checkout and pushes. What merges
+  is exactly what was gated, and merges never send each other back to gate. A refused rebase is left aborted:
+  resolve by hand in the worktree (`git rebase develop`), then run it again.
+- While a train runs, commit nothing on `develop` in the main checkout (its fast-forward would be refused).
+- `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
+  appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
+  added survived (`git show <commit> -- docs/parity.md`, each `+|` row present).
+- A gate that fails on a test no branch touched: rerun once; a test failing only under load goes on the flaky list
+  (below), never `#[ignore]`, never a looser assertion.
+
+## Briefs that work here
+
+A brief is the agent's only context. Every Cera brief carried, and should carry:
+- the package's row from ROADMAP.md and the DESIGN.md sections to follow, the files, and what not to touch (another
+  agent's files, the Go To rules, quoting DESIGN.md's test for Go To when a picker or list is involved);
+- AGENTS.md's rules that bite: request budgets in `tests/core/guard.rs` matched to Proton's web app's own count for the
+  same step, SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
+  em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
+- the gate (`tools/agents/gate.sh`), and for a live check the VM lock taken as its own command, acting only on TAKEN,
+  with `CERA_VM_HOLDER` and the main checkout's lab scripts, released after; lab cleanup is the agent's;
+- "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
+- what to report: built, gate line, budgets, VM check with screenshots, left.
+
+Decisions from the maintainer reach a running agent as one message when they change its work; nothing else mid-course.
+
+## The local model (Nano)
+
+`opencode/cawl/mistral-5-95b-a7b-nano-q4kxl`, mode `build`, free of Claude quota, on one machine that runs one task at
+a time well: one Nano task at a time, and every brief says "do not start subagents" (never a restriction in the
+opencode config). Fit: tests at the edges of a pure function a package just added, small tools, read-only research
+written up as a note. Brief it to test the code's actual behaviour and to report what it thinks is wrong instead of
+writing a test that records it: about half its findings are real bugs worth fixing (a parser's lines, a title's
+prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` waits by itself.
+
+## The machine
+
+- The toolbox `cera` allows 2048 tasks and 8 MiB of locked memory per process: the core tests at fourteen threads
+  beside other builds ran out of both (EAGAIN, SQLCipher's mlock). Hence one gate at a time and six test threads.
+- A clean build is about 15 GB and 7 minutes (split debug info and line tables, measured 2026-12-28); a worktree grows
+  to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
+  heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
+  not taken: Proton's SDK and Cera's crates build incrementally, so it saved a minute.
+- Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
+  minutes killed queued gates.
+
+## Flaky tests
+
+`~/scratch/cera-away/flakes.md` lists tests seen failing only under load (each passing alone). Collect them as gates
+meet them and fix them in rounds (a Sonnet agent, the brief: find what the test races, wait for it properly with
+`settled_count` or `waits_for`, never weaken the test).
+
+## The maintainer
+
+Questions go one at a time with a reasoned recommendation, never as a list to answer. What only a paid account or
+mail from outside Proton can show goes on ROADMAP.md's "For the maintainer to check live, with the beta"; lab chores
+are the agents' own (the maintainer has no access to the lab accounts or VMs). No links out to Proton's website as a
+stand-in for a missing feature.

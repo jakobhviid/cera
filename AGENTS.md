@@ -76,7 +76,7 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `release` |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`), `release` |
 
 After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches.
 
@@ -137,6 +137,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
 ```
+
+`tools/agents/gate.sh` runs the three in the toolbox, under the machine's one gate lock, with the app's GTK tests under
+a broadway display; `tools/agents/merge.sh` rebases, gates and fast-forwards `develop` (the `orchestrate` skill).
 
 The second clippy builds without the tests: the SDK's test features (`test-utils`) join the build only with them, so
 code that leans on one (`ApiConfig::default`) passes the first and breaks the real build.
