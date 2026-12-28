@@ -44,6 +44,8 @@ use it only for a clean check or the first time.
 
 ## Several VMs, the lock and the timeout
 
+(The KDE Plasma VM, `ind-cera-kde-1`, is under the same lock and timer, taken by name; its skill is `lab-kde-vm`.)
+
 - **One lock per VM**, a directory under `/tmp` named for the VM (`/tmp/cera-gnome-vm-lock` is `ind-cera-gnome-1`'s,
   as before; the others add `-<vm>`). `lock.sh take NAME` takes the first free VM, `take NAME <vm>` a given one,
   `release NAME` gives back whichever you hold (and says so; it does not stop the VM), `who` lists every VM and its
