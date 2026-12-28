@@ -1128,13 +1128,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
-- `files::the_headers_and_the_original_are_read_from_the_body`: an attachment request counted where none is expected.
-- `public_key::a_from_change_keeps_the_drafts_choice`.
-- `sign_in::the_window_wait_ends_at_nine_minutes_not_one_second_before`.
-- `guard::a_bodys_inline_pictures_are_fetched_once`: 4 where 3 are expected.
-- `meet::a_meet_link_is_made_in_two_requests_and_opens_with_its_password`.
-- `guard::an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_asks`: 9 where 8 are expected.
-- The core library tests' process crashing at exit after every test passed (a background thread closing a store).
+- The core library tests' process crashing at exit after every test passed: SQLite's start-up race is fixed
+  (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
+- `scale::a_row_that_changed_is_read_alone_and_put_in_its_place`: a list misses a store change about one run in
+  seven, even alone (a bug, not load; being worked on).
 
 ## To decide with the maintainer
 
