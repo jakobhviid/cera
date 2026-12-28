@@ -1562,8 +1562,15 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    Space on the focused name opens it, Down and Up move, **Enter acts** (no modifier), Escape closes it with the
    focus back on the name. Whether the person is a contact is read from the contacts already held, and the
    recipients from the stored message: opening it asks Proton for nothing. Add to Contacts… opens the New Contact
-   form with the name and address filled, in the account the message came to. Left: the key the mail was signed
-   with offered for pinning (the core has no way to pin a key yet), the lock and badge, Block Sender…, Recent Mail and Upcoming, and the popover on invitees and attendees. Flatpak impact: none.
+   form with the name and address filled, in the account the message came to.
+   **In the Calendar window (GNOME, 2026-12-28)** each attendee listed in an event's popover ("Anna: going",
+   the answer also its accessible description; past six they are counted) and the organiser ("Organised by", in the
+   popover and in the form's Attendees heading) is a flat name opening the same popover with the same rows. Whether
+   the person is a contact is read from the open accounts' stores as it opens, asking Proton nothing; a row that
+   opens another window acts from the event's account and closes the event's popover too. Left: the key the mail was
+   signed with offered for pinning (the core pins a key, `change_encryption`; reading the sender's key from the
+   message is not built), the lock and badge, Block Sender…, Recent Mail and Upcoming, search rows, and the
+   attendee and recipient tokens, whose click selects the token and whose menu is their own. Flatpak impact: none.
 2. **An invitation in Mail is a calendar card.** Title, time in the person's zone (and the organiser's where it
    differs), place, Join, organiser and "4 attendees", the calendar it lands in (a choice of writable calendars), a
    strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps
@@ -1636,6 +1643,17 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
    `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the desktop file's generic name, "Mail, Calendar and Contacts", and categories
    (Network, Email, Calendar, ContactManagement) say it is more than a mail app.
+   **A contact dragged out of the Contacts list (GNOME, 2026-12-28)** is a `.vcf` and "Name <address>" text to other
+   apps, and Cera's own windows know it as contacts of one account: onto a composer's To, Cc or Bcc, or anywhere on
+   the event form's Attendees, they become tokens as typing them would; onto Mail's New Message button a new message
+   opens to them, from their account where Mail has it open (address text from another app the same; text with no
+   address shows no drop); onto the Calendar's grid a ghost of the event in the calendar's colour shows where it
+   goes ("With Anna Berg and 2 others" and the time), and the drop opens the full new-event form, unsaved, with them
+   invited: in the hours an hour from the half hour under the pointer, in the all-day row or Month that day all day,
+   in their account's default calendar where it takes new events, else where New Event puts one; nothing is sent
+   until Save. Onto a group of their account in the Contacts sidebar they join it; back onto the list they are
+   nothing (never a new contact). A refused drop shows no highlight; words while dragging are not built. None asks
+   Proton anything. Flatpak impact: none.
 
 **What an event made from a message keeps:** a plain line in its notes naming the message, visible on Proton's web
 too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.

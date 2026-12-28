@@ -448,7 +448,6 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         .filter_map(|attendee| Some((attendee.person.email.to_lowercase(), attendee.person.name.clone()?)))
         .filter(|(email, name)| !name.eq_ignore_ascii_case(email))
         .collect();
-    let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.name.clone().unwrap_or_else(|| organizer.email.clone()));
     let times: Times = fields.when.clone().into();
     let person = window.zone_of();
     let (own, own_end) = match &times {
@@ -763,9 +762,12 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let attendees_row = gtk::ListBoxRow::builder().child(&attendees_box).activatable(false).build();
     attendees_frame.append(&attendees_row);
     attendees_group.add(&attendees_frame);
-    if let Some(organizer) = &organizer {
-        attendees_group.set_header_suffix(Some(&gtk::Label::builder().label(format!("Organised by {organizer}")).css_classes(["dimmed", "caption"]).build()));
+    if let Some(by) = super::popover::organised_by(window, item) {
+        by.add_css_class("dimmed");
+        by.add_css_class("caption");
+        attendees_group.set_header_suffix(Some(&by));
     }
+    super::with_mail::take_contacts(attendees_group.upcast_ref(), &attendees);
     if !making && super::with_mail::has_others(item) {
         let email = gtk::Button::builder().label("Email Attendees…").css_classes(["flat"]).halign(gtk::Align::Start).margin_top(6).build();
         let (window, item) = (window.clone(), item.clone());

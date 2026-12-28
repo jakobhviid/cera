@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 128 | 0 |
-| Partly | 45 | 0 |
-| Designed | 37 | 184 |
+| Built | 135 | 0 |
+| Partly | 42 | 0 |
+| Designed | 33 | 184 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 223 rows, 153 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 48 of them differ **on purpose** too), 1 **not planned**, 45 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 16 are the same on both. No gaps.
+Of the 223 rows, 157 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 50 of them differ **on purpose** too), 1 **not planned**, 43 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 14 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -260,8 +260,8 @@ Of the 223 rows, 153 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Duplicates within one account, merge | Built | Designed | not yet: the Mac (M3). On purpose: also a "Possible duplicates" banner atop All Contacts on GNOME (GNOME Contacts), Review… opening the list; Look for Duplicates… on both (Contacts.app). On GNOME found and merged by Proton's web app's rules in the core (`contacts/merge.rs`): each set a row with Merge, and Merge All, the first kept with what the others add and the others deleted |
 | vCard import and export, drag out (a basic) | Built (unchecked) | Designed | not yet: the Mac. On GNOME Import Contacts… (Ctrl+O, or `.vcf` files dropped on the list; vCard 3.0 and 4.0, asks how many and in which account, ten to a request with a pause, Stop, Undo), Export… (as one `.vcf`, named as the web app names it), a row dragged out as a `.vcf` and as text from the cards on this computer (no request); checked on the VM 2026-12-28: Export…, Import with its confirmation and Undo; the drag out and a many-card import (the pause, Stop) are tested only against the fake Proton |
 | Share a card | Built | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac. On GNOME the card's vCard without its picture, with less of itself when a code cannot hold it, said in the dialog; checked on the VM 2026-12-28 (the code is drawn; not scanned with a phone) |
-| Person popover from any name, Add to Contacts | Partly | Designed | not yet: built on GNOME for the sender's and each recipient's name in a message's head (the core's `person_actions`: Show Mail, New Message, Show Contact and Edit Contact or Add to Contacts…, New Event With…, Copy Address; the New Contact form filled in the message's account; Enter or Space opens it); not on invitees, attendees or search rows, and without the lock, Block Sender…, Recent Mail, Upcoming or the pinned key; the Mac (M3) |
-| Drag a contact to a composer, the grid or New Message | Designed | Designed | |
+| Person popover from any name, Add to Contacts | Partly | Designed | not yet: built on GNOME for the sender's and each recipient's name in a message's head, and in the Calendar window for each attendee listed in an event's popover and the organiser there and in the form (the core's `person_actions`: Show Mail, New Message, Show Contact and Edit Contact or Add to Contacts…, New Event With…, Copy Address; the New Contact form filled in the message's or event's account; Enter or Space opens it; whether a contact read from the stores, no request); not on search rows or the tokens of the composer and the form, and without the lock, Block Sender…, Recent Mail, Upcoming or the signed mail's key offered; the Mac (M3) |
+| Drag a contact to a composer, the grid or New Message | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME contacts dragged from the list become tokens on a composer's field or the event form's Attendees, open a new message from their account on New Message, and on the grid show a ghost and open the new-event form, unsaved, with them invited; no words while dragging |
 
 ## Drag and drop
 

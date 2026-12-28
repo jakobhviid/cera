@@ -92,5 +92,6 @@ row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-ghost { padding: 2px 6px; box-shadow: 0 2px 6px alpha(black, 0.25); font-size: 0.9em; }
 .cera-week-number { font-size: 0.75em; padding-top: 2px; }
 .cera-popover-title { font-size: 1.25em; font-weight: bold; }
+button.cera-person { font-weight: normal; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 .cera-time-entry { min-width: 0; }
 ";

@@ -182,6 +182,15 @@ impl Recipients {
         self.insert(Wanted::Person(address), Protection::NotChecked, Vec::new());
     }
 
+    /// Adds `people` as tokens, as typing each would (one the field holds already is left out), and says the field
+    /// changed: contacts dropped beside the field (an event's Attendees).
+    pub fn add_people(&self, people: &[Address]) {
+        for person in people {
+            self.add(Wanted::Person(person.clone()));
+        }
+        self.emit();
+    }
+
     /// Makes `fields` one composer's: a token dragged between them moves, and each token's menu offers the others.
     pub fn join(fields: &[&Recipients]) {
         let family: Family = Rc::new(RefCell::new(fields.iter().map(|field| field.weak()).collect()));

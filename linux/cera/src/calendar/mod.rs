@@ -912,6 +912,8 @@ impl CalendarWindow {
         }
         self.inner().window.add_action(&import_file);
         import::take_drops(&self.inner().host, String::new());
+        // Contacts dragged from the Contacts window onto the grid: a new event with them (`with_mail`).
+        with_mail::take_contacts_on_grid(self);
         // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
         let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
         {

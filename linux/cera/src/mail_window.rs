@@ -1582,11 +1582,44 @@ impl MailWindow {
 
     /// New Message to `address` from the account `user_id` (a contact's own), else as New Message chooses.
     pub fn new_message_to_from(&self, user_id: &str, address: &str) {
-        let at = self.opened.borrow().iter().position(|(account, _)| account.user_id == user_id);
+        self.new_message_to_people(Some(user_id), vec![address.to_owned()]);
+    }
+
+    /// New Message to `to` from the account `user_id` where Mail has it open (the contacts' own), else as New Message
+    /// chooses.
+    fn new_message_to_people(&self, user_id: Option<&str>, to: Vec<String>) {
+        let at = self.opened.borrow().iter().position(|(account, _)| Some(account.user_id.as_str()) == user_id);
         match at {
-            Some(at) if !self.opened.borrow().is_empty() => Composer::new_message(self, at, vec![address.to_owned()]),
-            _ => self.new_message_to(address),
+            Some(at) => Composer::new_message(self, at, to),
+            None => self.new_message_to_all(&to),
         }
+    }
+
+    /// New Message takes people dropped on it (`docs/design/drag-and-drop.md`, "A contact or group onto New
+    /// Message"): contacts dragged from the Contacts window, written to from their account where Mail has it open,
+    /// and address text from elsewhere ("Anna Berg <anna@example.com>", a list of them). Text holding no address shows
+    /// no drop. A new message opens to them; nothing is sent.
+    fn take_people(&self, compose: &gtk::Button) {
+        let target = gtk::DropTarget::new(String::static_type(), gtk::gdk::DragAction::COPY);
+        // The text is read as the drag comes over, so text with no address in it is refused before the drop.
+        target.set_preload(true);
+        target.connect_value_notify(|target| {
+            let text = target.value().and_then(|value| value.get::<String>().ok());
+            if text.is_some_and(|text| people_dropped(&text, crate::contacts::dragged()).1.is_empty()) {
+                target.reject();
+            }
+        });
+        let this = self.clone();
+        target.connect_drop(move |_, value, _, _| {
+            let Ok(text) = value.get::<String>() else { return false };
+            let (user_id, to) = people_dropped(&text, crate::contacts::dragged());
+            if to.is_empty() {
+                return false;
+            }
+            this.new_message_to_people(user_id.as_deref(), to);
+            true
+        });
+        compose.add_controller(target);
     }
 
     /// A new message from a `mailto:` link opened from outside Cera, from the account New Message uses; the link's
@@ -2240,6 +2273,7 @@ impl MailWindow {
             .tooltip_text(crate::tooltips::mail("new-message", "New Message"))
             .action_name("win.new-message")
             .build();
+        self.take_people(&compose);
         content_header.pack_start(&compose);
         let filter = gtk::MenuButton::builder()
             .icon_name("view-sort-descending-symbolic")
@@ -2462,6 +2496,23 @@ fn action_of(name: &str) -> &str {
     }
 }
 
+/// Whom people dropped on New Message are: the contacts of Cera's own drag (`dragged`) and their account when they are
+/// all of one, else the addresses in `text`; each address once. Contacts with no address give no one.
+fn people_dropped(text: &str, dragged: Option<crate::contacts::Dragged>) -> (Option<String>, Vec<String>) {
+    let (user_id, found) = match dragged {
+        Some(dragged) => (dragged.user_id, dragged.people.into_iter().map(|(_, address)| address).collect()),
+        None => (None, cera_core::recipients::addresses(text).0.into_iter().map(|address| address.email).collect::<Vec<_>>()),
+    };
+    let mut to: Vec<String> = Vec::new();
+    for address in found {
+        let address = address.trim().to_owned();
+        if !address.is_empty() && !to.iter().any(|known| known.eq_ignore_ascii_case(&address)) {
+            to.push(address);
+        }
+    }
+    (user_id, to)
+}
+
 /// The action, with its group, for a command of the core's table: the window's, or the app's for the windows.
 fn full_action(name: &str) -> String {
     let action = action_of(name);
@@ -2515,6 +2566,22 @@ mod tests {
 
     fn ids(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// New Message takes Cera's contacts by their addresses and account, and other text by the addresses in it; text
+    /// with none, or contacts with no address, give no one, so the drop is refused.
+    #[test]
+    fn people_dropped_on_new_message_are_their_addresses() {
+        let dragged = crate::contacts::Dragged {
+            user_id: Some("u".to_owned()),
+            keys: vec!["u/1".to_owned(), "u/2".to_owned()],
+            people: vec![("Anna Berg".to_owned(), "anna@example.com".to_owned()), ("Anna".to_owned(), "ANNA@example.com".to_owned()), ("Bob".to_owned(), "bob@example.com".to_owned())],
+        };
+        assert_eq!(people_dropped("ignored", Some(dragged)), (Some("u".to_owned()), ids(&["anna@example.com", "bob@example.com"])));
+        let nobody = crate::contacts::Dragged { user_id: None, keys: vec!["u/1".to_owned()], people: Vec::new() };
+        assert_eq!(people_dropped("Anna <anna@example.com>", Some(nobody)), (None, Vec::new()));
+        assert_eq!(people_dropped("Anna Berg <anna@example.com>\nbob@example.com", None), (None, ids(&["anna@example.com", "bob@example.com"])));
+        assert_eq!(people_dropped("Budget for 2027", None), (None, Vec::new()));
     }
 
     /// An account closing moves the ones after it up, and says which went: what the window keeps by place follows.

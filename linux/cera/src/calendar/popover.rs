@@ -1,10 +1,10 @@
 //! An event's popover (DESIGN.md, "Making and changing events"), opened by a click or Return: its title, time (with
 //! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link (Add
 //! Proton Meet Link where it has none and the person organizes it, Remove Meet Link where it is its conference), the
-//! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees summarised and
-//! their answers, the notes, Show Message for one made from a message and Email Attendees… for one that invites anyone
-//! (`with_mail`). For an event the person may change, the simple
-//! fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
+//! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees and their answers
+//! (each name listed, and the organiser's, opening the person popover), the notes, Show Message for one made from a
+//! message and Email Attendees… for one that invites anyone (`with_mail`). For an event the person may change, the
+//! simple fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
 //! notes, each saved through the core as one leaves it (Return in a line, the focus moving on). An event that
 //! repeats or has invitees asks one question, so its changes are kept until the popover closes and go then as one.
 //! Its menu: Edit… (the form), Duplicate, Delete. One that cannot be changed reads only, saying why.
@@ -157,27 +157,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
     }
     let organizing = editable && occurrence.invited.is_none();
     if !occurrence.attendees.is_empty() {
-        let name = |attendee: &cera_core::calendar::Attendee| attendee.person.name.clone().unwrap_or_else(|| attendee.person.email.clone());
-        let mut words = if occurrence.attendees.len() <= ATTENDEES_LISTED {
-            // Each attendee with their answer, as the organiser follows them.
-            let each: Vec<String> = occurrence.attendees.iter().map(|attendee| format!("{}: {}", name(attendee), short_answer(attendee.answer))).collect();
-            format!("{} invited\n{}", occurrence.attendees.len(), each.join("\n"))
-        } else {
-            let names: Vec<String> = occurrence.attendees.iter().map(name).collect();
-            let count = |answer| occurrence.attendees.iter().filter(|attendee| attendee.answer == answer).count();
-            let mut summary = format!("{} invited: {}", occurrence.attendees.len(), cera_core::calendar::invitees_summary(&names));
-            for (answer, words) in [(Some(Answer::Yes), "going"), (Some(Answer::Maybe), "maybe"), (Some(Answer::No), "not going"), (None, "not answered")] {
-                if count(answer) > 0 {
-                    summary = format!("{summary}\n{} {words}", count(answer));
-                }
-            }
-            summary
-        };
-        if let Some(organizer) = &occurrence.organizer {
-            let who = organizer.name.clone().unwrap_or_else(|| organizer.email.clone());
-            words = format!("{words}\nOrganised by {who}");
-        }
-        column.append(&line("system-users-symbolic", &words, "Attendees"));
+        attendees_lines(window, item, column);
     }
     // The invitees summary leads to the form, where they are invited and removed.
     if organizing {
@@ -196,6 +176,66 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
 
 /// At most this many attendees are listed each with their answer; more are counted.
 const ATTENDEES_LISTED: usize = 6;
+
+/// The attendees: up to six each with their answer ("Anna: going"), more counted by answer, then the organiser. Each
+/// name listed, and the organiser's, is a flat button opening the person's popover (`person_popover`), in the event's
+/// account.
+fn attendees_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
+    let occurrence = &item.occurrence;
+    let host = crate::person_popover::Host::calendar(window);
+    let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+    if occurrence.attendees.len() <= ATTENDEES_LISTED {
+        // Each attendee with their answer, as the organiser follows them.
+        lines.append(&gtk::Label::builder().label(format!("{} invited", occurrence.attendees.len())).xalign(0.0).build());
+        for attendee in &occurrence.attendees {
+            let answer = short_answer(attendee.answer);
+            let button = person_button(&host, item, &attendee.person, &format!("{}: {answer}", shown_name(&attendee.person)));
+            button.update_property(&[gtk::accessible::Property::Description(answer)]);
+            lines.append(&button);
+        }
+    } else {
+        let names: Vec<String> = occurrence.attendees.iter().map(|attendee| shown_name(&attendee.person)).collect();
+        let count = |answer| occurrence.attendees.iter().filter(|attendee| attendee.answer == answer).count();
+        let mut summary = format!("{} invited: {}", occurrence.attendees.len(), cera_core::calendar::invitees_summary(&names));
+        for (answer, words) in [(Some(Answer::Yes), "going"), (Some(Answer::Maybe), "maybe"), (Some(Answer::No), "not going"), (None, "not answered")] {
+            if count(answer) > 0 {
+                summary = format!("{summary}\n{} {words}", count(answer));
+            }
+        }
+        lines.append(&gtk::Label::builder().label(summary).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(44).build());
+    }
+    if let Some(by) = organised_by(window, item) {
+        lines.append(&by);
+    }
+    let row = gtk::Box::builder().spacing(10).build();
+    row.append(&icon_of("system-users-symbolic", "Attendees"));
+    row.append(&lines);
+    column.append(&row);
+}
+
+/// "Organised by Anna", the name a flat button opening the organiser's popover; none for an event with no organiser.
+/// The event's popover and its form say it alike.
+pub(super) fn organised_by(window: &CalendarWindow, item: &Item) -> Option<gtk::Box> {
+    let organizer = item.occurrence.organizer.as_ref()?;
+    let by = gtk::Box::builder().spacing(6).build();
+    by.append(&gtk::Label::builder().label("Organised by").xalign(0.0).build());
+    by.append(&person_button(&crate::person_popover::Host::calendar(window), item, organizer, &shown_name(organizer)));
+    Some(by)
+}
+
+/// A person's name as an event's lines say it: their name, else their address.
+fn shown_name(person: &cera_core::invitations::Person) -> String {
+    person.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| person.email.clone())
+}
+
+/// A flat button saying `words` that opens `person`'s popover, met in `item`'s account.
+fn person_button(host: &crate::person_popover::Host, item: &Item, person: &cera_core::invitations::Person, words: &str) -> gtk::Button {
+    let label = gtk::Label::builder().label(words).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(40).build();
+    let button = crate::person_popover::button_in(host, Some(&item.user_id), item.whose.as_deref(), person.name.as_deref().unwrap_or_default(), &person.email, &label);
+    button.set_halign(gtk::Align::Start);
+    button.add_css_class("cera-person");
+    button
+}
 
 /// An attendee's answer, as the list of them says it.
 fn short_answer(answer: Option<Answer>) -> &'static str {

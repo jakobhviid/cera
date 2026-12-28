@@ -9,17 +9,25 @@
 //! - **Email Attendees…** on an event (the popover, the form's Attendees, Go To's event row): a composer to the
 //!   organiser and every attendee, never the person, the event's title as its subject.
 //! - **Show Message** on an event made from a message: the message its line names, opened in Mail.
+//! - **Contacts dragged** from the Contacts window (`docs/design/drag-and-drop.md`, section 4): onto the grid, the same
+//!   form at the time dropped on with them invited, a ghost showing that time while the drag is over the grid; onto
+//!   the form's Attendees, each becomes an attendee as typing them would.
 //!
 //! Each reads the store only; the form's Save costs what any event made costs, and the composer what any new message
 //! costs. Flatpak impact: none (no new file, portal or service).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use cera_calendar::recurrence::When as Times;
 use cera_core::calendar::{CalendarInfo, EventFields, Invitee, When};
 use cera_core::core::OpenAccount;
+use gtk::gdk;
 use jiff::ToSpan as _;
 
+use super::views::{Hit, when_text};
 use super::{CalendarWindow, Item};
 use crate::tasks;
 
@@ -82,23 +90,162 @@ pub fn from_mail_window(window: &crate::mail_window::MailWindow) {
 /// calendar where the person was met in an account (a contact's, a message's), else where New Event puts one.
 pub fn new_event_with(user_id: Option<String>, name: String, address: String) {
     crate::application::in_calendar(move |window| {
-        let Some(user_id) = user_id.filter(|user_id| super::edit::account(window, user_id).is_some()).or_else(|| super::edit::new_event_calendar(window).map(|(user_id, _)| user_id)) else {
-            window.toast("No calendar shown can take new events");
-            return;
-        };
-        let fields = EventFields {
-            title: String::new(),
-            location: String::new(),
-            description: String::new(),
-            when: next_hour(window),
-            repeat: None,
-            reminders: None,
-            attendees: vec![Invitee::new(address.clone())],
-            conference: None,
-        };
-        let name = if name.eq_ignore_ascii_case(&address) || name.contains('@') { String::new() } else { name };
-        open_form(window, &user_id, fields, &[cera_calendar::quick::Contact { name, email: address }]);
+        let when = next_hour(window);
+        invite(window, user_id, when, vec![(name, address)]);
     });
+}
+
+/// The form for a new event at `when` with `people` (each a name and an address) invited, unsaved: in `user_id`'s
+/// default calendar where that account has one that takes new events, else where New Event puts one.
+fn invite(window: &CalendarWindow, user_id: Option<String>, when: When, people: Vec<(String, String)>) {
+    let Some(user_id) = account_for(window, user_id) else {
+        window.toast("No calendar shown can take new events");
+        return;
+    };
+    let people = invitees(people);
+    let fields = EventFields {
+        title: String::new(),
+        location: String::new(),
+        description: String::new(),
+        when,
+        repeat: None,
+        reminders: None,
+        attendees: people.iter().map(|person| Invitee::new(person.email.clone())).collect(),
+        conference: None,
+    };
+    open_form(window, &user_id, fields, &people);
+}
+
+/// The account a new event with people goes to: `user_id`'s where it has a calendar that takes new events, else the
+/// one New Event uses.
+fn account_for(window: &CalendarWindow, user_id: Option<String>) -> Option<String> {
+    user_id.filter(|user_id| calendar_of(window, user_id).is_some()).or_else(|| super::edit::new_event_calendar(window).map(|(user_id, _)| user_id))
+}
+
+/// People to invite as the form's tokens name them: an address once, a name only where it is not an address.
+fn invitees(people: Vec<(String, String)>) -> Vec<cera_calendar::quick::Contact> {
+    let mut found: Vec<cera_calendar::quick::Contact> = Vec::new();
+    for (name, address) in people {
+        let address = address.trim().to_owned();
+        if address.is_empty() || found.iter().any(|known| known.email.eq_ignore_ascii_case(&address)) {
+            continue;
+        }
+        let name = if name.eq_ignore_ascii_case(&address) || name.contains('@') { String::new() } else { name.trim().to_owned() };
+        found.push(cera_calendar::quick::Contact { name, email: address });
+    }
+    found
+}
+
+/// The time an event made by dropping people at `hit` takes: in the hours, an hour from the half hour under the
+/// pointer; on a day (the all-day row, Month), that day, all day, as a double click there makes. `zone` is the
+/// person's, in which the grid's minutes are.
+fn dropped_when(hit: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
+    match hit {
+        Hit::Time(at) => {
+            let start = at.div_euclid(30) * 30;
+            cera_calendar::editing::timed(start, start + cera_calendar::editing::DEFAULT_LENGTH, zone).ok()
+        }
+        Hit::Day(_, day) => Some(Times::AllDay { first: day, last: day }),
+    }
+}
+
+/// Cera's own drag of contacts, when it holds anyone with an address.
+fn contacts_dragged() -> Option<crate::contacts::Dragged> {
+    crate::contacts::dragged().filter(|dragged| !dragged.people.is_empty())
+}
+
+/// The grid takes contacts dragged from the Contacts window (`docs/design/drag-and-drop.md`, "A contact onto the
+/// grid"): while over it, a ghost in the calendar's colour shows the time their event would take ("With Anna Berg",
+/// "14:30 to 15:30"); dropped, the full form for a new event at that time opens with them invited, in their account's
+/// calendar where it takes new events. Nothing is made or sent until Save, which asks before it mails anyone. Only
+/// that drag is taken, and only with someone with an address in it: an `.ics` from outside is the import's
+/// (`import::take_drops`, which refuses Cera's own drags), and other text shows no drop.
+pub fn take_contacts_on_grid(window: &CalendarWindow) {
+    let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
+    target.connect_accept(|_, drop| drop.drag().is_some() && contacts_dragged().is_some());
+    let ghost: Rc<RefCell<Option<gtk::Label>>> = Rc::default();
+    let at = {
+        let (window, ghost) = (window.clone(), Rc::clone(&ghost));
+        move |x: f64, y: f64| -> Option<Times> {
+            let host: gtk::Widget = window.host().clone().upcast();
+            let hit = window.shown_view().as_ref().and_then(|view| view.hit(&host, x, y));
+            let when = hit.and_then(|hit| dropped_when(hit, &window.zone_of()));
+            match (&when, contacts_dragged()) {
+                (Some(times), Some(dragged)) => show_ghost(&window, &ghost, times, &dragged),
+                _ => hide_ghost(&window, &ghost),
+            }
+            when
+        }
+    };
+    let at = Rc::new(at);
+    {
+        let at = Rc::clone(&at);
+        target.connect_enter(move |_, x, y| if at(x, y).is_some() { gdk::DragAction::COPY } else { gdk::DragAction::empty() });
+    }
+    {
+        let at = Rc::clone(&at);
+        target.connect_motion(move |_, x, y| if at(x, y).is_some() { gdk::DragAction::COPY } else { gdk::DragAction::empty() });
+    }
+    {
+        let (window, ghost) = (window.clone(), Rc::clone(&ghost));
+        target.connect_leave(move |_| hide_ghost(&window, &ghost));
+    }
+    {
+        let (window, ghost) = (window.clone(), Rc::clone(&ghost));
+        target.connect_drop(move |_, _, x, y| {
+            let (when, dragged) = (at(x, y), contacts_dragged());
+            hide_ghost(&window, &ghost);
+            let (Some(when), Some(dragged)) = (when, dragged) else { return false };
+            invite(&window, dragged.user_id, when.into(), dragged.people);
+            true
+        });
+    }
+    window.host().add_controller(target);
+}
+
+/// Shows the dropped people's ghost over `times`, in the colour of the calendar their event would go to.
+fn show_ghost(window: &CalendarWindow, ghost: &Rc<RefCell<Option<gtk::Label>>>, times: &Times, dragged: &crate::contacts::Dragged) {
+    let label = ghost.borrow_mut().get_or_insert_with(|| super::drag::ghost_label(window)).clone();
+    let colour = account_for(window, dragged.user_id.clone())
+        .and_then(|user_id| calendar_of(window, &user_id))
+        .map_or_else(|| "#273EB2".to_owned(), |calendar| calendar.color);
+    let words = format!("{}\n{}", with_whom(&dragged.people), when_text(times, &window.zone_of()));
+    let (area, start, end) = super::drag::area_of(window, times);
+    super::drag::place_label(window, &label, area, start, end, &words, &colour);
+}
+
+fn hide_ghost(window: &CalendarWindow, ghost: &Rc<RefCell<Option<gtk::Label>>>) {
+    if let Some(label) = ghost.borrow_mut().take()
+        && label.parent().is_some()
+    {
+        window.ghost_layer().remove(&label);
+    }
+}
+
+/// Whom a dropped event invites, as its ghost says it: "With Anna Berg", "With Anna Berg and 2 others".
+fn with_whom(people: &[(String, String)]) -> String {
+    let first = people.first().map(|(name, address)| if name.trim().is_empty() { address.as_str() } else { name.as_str() }).unwrap_or_default();
+    match people.len() {
+        0 | 1 => format!("With {first}"),
+        2 => format!("With {first} and 1 other"),
+        count => format!("With {first} and {} others", count - 1),
+    }
+}
+
+/// An event's Attendees take contacts dragged from the Contacts window anywhere over them, not only over the field:
+/// each becomes an attendee as typing them would (`recipients`, whose own field takes address text too).
+pub fn take_contacts(widget: &gtk::Widget, attendees: &crate::composer::recipients::Recipients) {
+    let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
+    target.connect_accept(|_, drop| drop.drag().is_some() && contacts_dragged().is_some());
+    let attendees = attendees.clone();
+    target.connect_drop(move |_, _, _, _| {
+        let Some(dragged) = contacts_dragged() else { return false };
+        let people: Vec<cera_core::recipients::Address> =
+            invitees(dragged.people).into_iter().map(|person| cera_core::recipients::Address { name: person.name, email: person.email }).collect();
+        attendees.add_people(&people);
+        true
+    });
+    widget.add_controller(target);
 }
 
 /// Email Attendees…: a composer in Mail from the event's account to its organiser and attendees (never the person),
@@ -217,6 +364,40 @@ mod tests {
             },
             laid: cera_calendar::view::event_of(&when, &jiff::tz::TimeZone::UTC),
         }
+    }
+
+    /// A drop in the hours makes an hour from the half hour under the pointer, in the person's zone; a drop on a day
+    /// (the all-day row, Month) that day, all day.
+    #[test]
+    fn a_drop_takes_the_half_hour_under_it_or_the_day() {
+        let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let day = jiff::civil::date(2027, 1, 29);
+        let at = |hour: i64, minute: i64| cera_calendar::view::start_of(day) + hour * 60 + minute;
+        for (minute, start) in [(0, 0), (14, 0), (29, 0), (30, 30), (59, 30)] {
+            let Some(Times::Timed { start: from, end }) = dropped_when(Hit::Time(at(14, minute)), &zone) else { panic!("a timed hour") };
+            assert_eq!((from.hour(), from.minute()), (14, start));
+            assert_eq!(end.duration_since(&from).as_mins(), 60);
+            assert_eq!(from.time_zone(), &zone);
+        }
+        for kind in [super::super::views::AreaKind::AllDay, super::super::views::AreaKind::Month] {
+            assert_eq!(dropped_when(Hit::Day(kind, day), &zone), Some(Times::AllDay { first: day, last: day }));
+        }
+    }
+
+    /// People dropped are invited once each by address, named only where the name is no address; the ghost says
+    /// whom.
+    #[test]
+    fn people_dropped_are_invited_once_each() {
+        let people = vec![
+            ("Anna Berg".to_owned(), "anna@example.com".to_owned()),
+            ("Anna".to_owned(), "ANNA@example.com".to_owned()),
+            ("bob@example.com".to_owned(), " bob@example.com ".to_owned()),
+        ];
+        let found: Vec<(String, String)> = invitees(people.clone()).into_iter().map(|person| (person.name, person.email)).collect();
+        assert_eq!(found, [("Anna Berg".to_owned(), "anna@example.com".to_owned()), (String::new(), "bob@example.com".to_owned())]);
+        assert_eq!(with_whom(&people[..1]), "With Anna Berg");
+        assert_eq!(with_whom(&people[..2]), "With Anna Berg and 1 other");
+        assert_eq!(with_whom(&people), "With Anna Berg and 2 others");
     }
 
     /// Show Message is offered only where the notes carry Cera's line with a Message-ID; Email Attendees… only where
