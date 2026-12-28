@@ -793,10 +793,13 @@ fn out_of_window(window: &CalendarWindow, gesture: &gtk::GestureDrag, offset: (f
     let (Some(item), Some(device)) = (drag.item, gesture.device()) else { return };
     let zone = window.zone_of();
     let when = when_text(&item.occurrence.occurrence.when, &zone).replace('\n', ", ");
-    let mut words = format!("{}, {when}", title_of(&item));
-    if let Some(place) = item.occurrence.location.as_deref().filter(|place| !place.trim().is_empty()) {
-        words = format!("{words}, {place}");
-    }
+    let words = cera_calendar::quick::drag_text(
+        &title_of(&item),
+        &item.occurrence.occurrence.when,
+        item.occurrence.location.as_deref(),
+        &zone,
+        &super::views::clock,
+    );
     let icon = gtk::Label::builder()
         .label(format!("{}\n{when}", title_of(&item)))
         .xalign(0.0)

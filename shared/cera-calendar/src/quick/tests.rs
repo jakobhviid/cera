@@ -849,6 +849,32 @@ fn words_for_the_line() {
 }
 
 #[test]
+fn drag_text_matches_the_design() {
+    let clock = |time: Time| time.strftime("%H:%M").to_string();
+    let zone = zone();
+    let at = |day: Date, hour: i8, minute: i8| day.at(hour, minute, 0, 0).to_zoned(zone.clone()).expect("a time");
+    let friday = date(2026, 1, 2);
+    let saturday = date(2026, 1, 3);
+    let same_day = When::Timed { start: at(friday, 14, 0), end: at(friday, 15, 0) };
+
+    assert_eq!(
+        drag_text("Design review", &same_day, None, &zone, &clock),
+        "Design review, Friday 2 January, 14:00 to 15:00"
+    );
+    let all_day = When::AllDay { first: friday, last: friday };
+    assert_eq!(drag_text("Design review", &all_day, None, &zone, &clock), "Design review, Friday 2 January, all day");
+    let across_days = When::Timed { start: at(friday, 22, 0), end: at(saturday, 1, 0) };
+    assert_eq!(
+        drag_text("Design review", &across_days, None, &zone, &clock),
+        "Design review, Friday 2 January, 22:00 to Saturday 3 January, 01:00"
+    );
+    assert_eq!(
+        drag_text("Design review", &same_day, Some("Room 4"), &zone, &clock),
+        "Design review, Friday 2 January, 14:00 to 15:00, Room 4"
+    );
+}
+
+#[test]
 fn the_sample_lines_of_the_design_read() {
     // The lines DESIGN.md and the typed-times notes give.
     let r = reading("Lunch Friday 12:30 at Café Noir");

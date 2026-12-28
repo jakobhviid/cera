@@ -1377,6 +1377,20 @@ pub fn when_words(when: &When, clock: &dyn Fn(Time) -> String) -> String {
     }
 }
 
+/// The plain text of an event dragged out of the Calendar window, in `zone`, with `clock` as the desktop writes times.
+pub fn drag_text(title: &str, when: &When, place: Option<&str>, zone: &jiff::tz::TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+    let shown = match when {
+        When::AllDay { .. } => None,
+        When::Timed { start, end } => Some(When::Timed { start: start.with_time_zone(zone.clone()), end: end.with_time_zone(zone.clone()) }),
+    };
+    let when = shown.as_ref().unwrap_or(when);
+    let mut words = format!("{title}, {}", when_words(when, clock));
+    if let Some(place) = place.filter(|place| !place.trim().is_empty()) {
+        words = format!("{words}, {place}");
+    }
+    words
+}
+
 fn start_zone(when: &When) -> jiff::tz::TimeZone {
     match when {
         When::Timed { start, .. } => start.time_zone().clone(),
