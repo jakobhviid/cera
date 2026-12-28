@@ -95,8 +95,11 @@ const CONVERSATION_OPENED: Budget = Budget { first: 4, again: 0 };
 const LONG_CONVERSATION_OPENED: Budget = Budget { first: 6, again: 0 };
 /// The folded twenty-five unfolded: one body each.
 const LONG_CONVERSATION_UNFOLDED: Budget = Budget { first: 25, again: 0 };
-/// A search's list opened with ten results: its page and each result's body. Opened again, its page is asked afresh.
-const SEARCH_LISTED: Budget = Budget { first: 2, again: 1 };
+/// A search's list opened with ten results: its page and each result's body. Opened again, its page is asked afresh,
+/// and with it the page after a full one, as Proton's web app asks (WebClients `applications/mail/src/app/store/elements/
+/// helpers/elementQuery.ts`: `PAGE_FETCH_COUNT = 2`, `More: elements.length >= pageSize`, `Total` not consulted;
+/// measured against the web app, 2026-12-28, the maintainer's rule that a budget is the web app's own count).
+const SEARCH_LISTED: Budget = Budget { first: 2, again: 2 };
 /// A Mail reader taking every store wake asks nothing beyond its first listing.
 const MAIL_READER: Budget = Budget { first: 0, again: 0 };
 /// The Calendar window's first look at two calendars, the month and the invitations' half year: each calendar's
@@ -1011,7 +1014,6 @@ async fn a_search_with_to_subject_and_a_folder_token_keeps_to_its_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "budget exceeded: 2 vs 1, see review R8"]
 async fn a_search_listed_keeps_to_its_budget() {
     let messages: Vec<ApiMessage> = (0..10)
         .map(|n| {

@@ -713,6 +713,14 @@ how = "follows"
 paths = ["applications/mail/src/app/constants.ts", "applications/mail/src/app/store/elements/elementsSelectors.ts"]
 
 [[uses]]
+cera = "shared/cera-core/tests/core/guard.rs"
+source = "webclients"
+how = "matches"
+# A search's list keeps to the web app's own count: two pages a load, the second asked whenever the first is full,
+# Proton's Total not consulted (the budget `SEARCH_LISTED`).
+paths = ["applications/mail/src/app/store/elements/helpers/elementQuery.ts"]
+
+[[uses]]
 cera = "shared/cera-core/src/content_search.rs"
 source = "sdk"
 how = "follows"
