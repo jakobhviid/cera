@@ -883,7 +883,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   composer waits: the list offers no message as a drag yet (`docs/design/drag-and-drop.md`, sections 3 and 8).
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
   none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
-  need a patch to the SDK, a decision for the maintainer). Signing mail to outside recipients follows the account's
+  need a patch to the SDK; the maintainer chose to carry one, 2026-12-28, not built yet). Signing mail to outside recipients follows the account's
   setting ("Sign external messages", Sign Messages to Outside Recipients in Composing) and a contact's own, which the SDK reads at each send; none of Proton's apps,
   the web app included, offers it for one message, so neither does Cera. Both are named in ROADMAP.md.
 - **On GNOME:** an `AdwWindow` whose header bar holds only the title (the subject, or "New Message") and the close

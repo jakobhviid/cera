@@ -1124,8 +1124,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   selection has it, New Folder and New Label made in each account. To confirm, or change.
 - Request Read Receipt in the composer (DESIGN.md, "The composer"): Proton's SDK saves every draft with no flags, so
   it needs a patch (a receipt flag carried on the draft into its save, read back from the message's flags as a draft
-  opens; about three SDK files and the save's queued form). Left out until the maintainer says whether Cera carries
-  that patch or asks Proton for it.
+  opens; about three SDK files and the save's queued form). The maintainer's choice (2026-12-28): Cera carries the
+  patch, offered to Proton later, built in wave 4 or 5 beside other composer work.
 - The sender's public key shown as a chip like any file (decided by the agent building it, 2026-12-27): it is a file
   the recipient gets, it counts towards Proton's limits and Send waits for its upload, so it is shown, its × the same
   as taking the menu's check off. Proton's web app attaches it at the send and shows nothing. To confirm, or hide it.
