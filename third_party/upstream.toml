@@ -432,6 +432,29 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/signatures.rs"
+source = "webclients"
+how = "follows"
+# An address's signature, written as the web app's mail settings write it: `PUT core/v4/addresses/{id}` with the
+# address's display name and the signature (the SDK's account API has no call for it), and the address's own page.
+paths = [
+    "packages/shared/lib/api/addresses.ts",
+    "packages/account/addresses/updateAddress.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/account_pages.rs"
+source = "webclients"
+how = "follows"
+# The pages of Proton's account settings that Cera opens in the browser for what asks for the password: the web
+# app's settings paths for the password, the recovery methods and the addresses.
+paths = [
+    "packages/components/hooks/useRecoveryIndicators.ts",
+    "packages/components/containers/pass/dashboard/PassOrgSetupChecklistSection.tsx",
+    "packages/activation/src/byoe/freeTrial/FreeTrialFlow.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/own_settings.rs"
 source = "webclients"
 how = "follows"

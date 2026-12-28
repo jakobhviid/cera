@@ -82,3 +82,57 @@ async fn proton_ending_the_session_is_told_and_the_account_kept() {
     assert_eq!(core.account_ids().await.expect("the accounts"), std::slice::from_ref(&account.user_id));
     assert!(matches!(core.open_account(&account.user_id, false).await, Err(CoreError::NotSignedIn(_))));
 }
+
+/// An account the windows hold is signed out once they let go of it: the wait ends as the last holder drops, and the
+/// account's session ends at Proton.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_held_by_a_window_is_signed_out_when_it_lets_go() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    let user_id = account.user_id.clone();
+    let held = std::sync::Arc::new(account);
+    let window = std::sync::Arc::clone(&held);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(window);
+    });
+    cera_core::core::OpenAccount::sign_out_alone(held, Duration::from_secs(10)).await.expect("signed out");
+    assert_eq!(core.account_ids().await.expect("the accounts"), Vec::<String>::new());
+    assert_eq!(paths_naming(fake.folder(), &user_id), Vec::<std::path::PathBuf>::new());
+}
+
+/// A window that never lets go leaves the account signed in: nothing is asked of Proton, and the account opens again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_a_window_will_not_let_go_of_stays_signed_in() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    let user_id = account.user_id.clone();
+    let held = std::sync::Arc::new(account);
+    let _window = std::sync::Arc::clone(&held);
+    let refused = cera_core::core::OpenAccount::sign_out_alone(held, Duration::from_millis(200)).await;
+    assert!(refused.is_err());
+    assert!(fake.requests("DELETE", "/auth/v4").await.is_empty(), "nothing was ended at Proton");
+    assert_eq!(core.account_ids().await.expect("the accounts"), std::slice::from_ref(&user_id));
+    drop(_window);
+    core.open_account(&user_id, false).await.expect("opens again from its session");
+}
+
+/// An account Proton signed out is taken off this computer (its requests are counted in `guard.rs`), and one still
+/// signed in is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_proton_signed_out_can_be_forgotten() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    let user_id = account.user_id.clone();
+    assert!(core.forget_account(&user_id).await.is_err(), "it still has a session");
+    let mut signed_out = core.signed_out();
+    let refused = |status: u16, code: u32| ResponseTemplate::new(status).set_body_json(json!({ "Code": code }));
+    Mock::given(method("GET")).and(path("/api/core/v6/events/0")).respond_with(refused(401, 401)).with_priority(1).mount(fake.server()).await;
+    Mock::given(method("POST")).and(path("/api/auth/v4/refresh")).respond_with(refused(422, 10013)).with_priority(1).mount(fake.server()).await;
+    let _ = account.catch_up(Duration::from_secs(10)).await;
+    tokio::time::timeout(Duration::from_secs(10), signed_out.next()).await.expect("told in time");
+    drop(account);
+    core.forget_account(&user_id).await.expect("forgotten");
+    assert_eq!(core.account_ids().await.expect("the accounts"), Vec::<String>::new());
+    assert_eq!(paths_naming(fake.folder(), &user_id), Vec::<std::path::PathBuf>::new());
+}

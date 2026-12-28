@@ -57,7 +57,9 @@ user context per account), so this costs Cera little.
   never a copy of it, and is Cera's own code above the SDK.
 - **Which account a thing belongs to is a label,** Vox Nubis's design: nothing while there is one account; with two or
   more, a short text label ("Work") beside the row, optionally tinted, in the row, the header, the composer and
-  notifications.
+  notifications. The person's names and tints are Cera's own, kept on this computer in `account-names.json`, one entry
+  per Proton user ID (`cera_core::account_names`), never at Proton: a view of an account Proton keeps, so nothing is lost
+  if the file is. The label is the name, else the primary address.
 - **Sending picks the account and address** from the person's choice or the thread being answered, never by guessing.
 
 ## Signing in
@@ -129,7 +131,13 @@ the CAPTCHA is on Proton's page in the browser and needs nothing.
 
 **Signing out**, as the person asks, removes the account: its sessions end at Proton, its database and caches leave
 the disk, and it leaves the list (`OpenAccount::sign_out`, the SDK's `delete_account`). Only an account Proton signs
-out stays listed (decided 2026-12-25: what the person ends should leave nothing behind).
+out stays listed (decided 2026-12-25: what the person ends should leave nothing behind). The windows hold the account
+through an `Arc`, and its stores must close before its files go, so the model takes the account out of its list and
+tells the windows first, and `OpenAccount::sign_out_alone` waits (ten seconds at most) for the last holder to let go
+before signing out; when one holds on, nothing is signed out, the error says so, and the account opens again from its
+session. An account Proton had signed out, which has no session to end, is taken off the computer by
+`Core::forget_account` (its record, files and caches; the SDK makes a session of its own to do it, four requests, in
+`guard.rs`). Preferences, Accounts asks first, with no default button.
 
 **A session Proton ends** (a password or key change elsewhere, a revoked session) leaves the account in Cera, marked
 signed out, with Sign In Again, which runs the browser flow for that account. The SDK stops the account's work and
@@ -139,7 +147,10 @@ be a lost device. `Core::signed_out` tells the windows as it happens, so a runni
 (a banner over the other accounts' mail, or the sign-in page when no account is left), and `OpenAccount::catch_up`
 answers `Problem::SignedOut` rather than waiting out its time. A sign-in that fails leaves each account as it was: a new one removed, a signed-out one still signed out,
 a signed-in one with its own session. Signing in on Proton's page to an account that is signed in already changes
-nothing; the window shows that account (`SignInError::AlreadySignedIn`).
+nothing; the window says so, naming the account, and shows it (`SignInError::AlreadySignedIn`). The wait for the
+person is cancellable (`SignIn::wait_unless_cancelled`: Cancel, Back, the page closing), so the asking stops within the
+moment and nothing waits on for an account nobody adds; a window's wait ends after nine minutes (`SIGN_IN_ENDS`, the
+length of Proton's request), asking every `POLL_INTERVAL` (three seconds, as Proton's own desktop apps do).
 
 **What is kept, and where:** the SDK encrypts each account's tokens and key passphrase with one app-wide session key
 and stores them in its own `account.db`. Only that one key goes in the platform's keyring (Secret Service on Linux,
@@ -371,6 +382,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The same refused zones in an event written: an event made or changed on such a system (`Etc/UTC`) was written with `TZID=Etc/UTC`, and a zone with no name (a fixed offset) failed to write at all | Each end's zone is written as the one Proton keeps for it, at the same moment (`edit::kept_zone`: `Etc/UTC` as UTC, `Etc/GMT-1` as Paris), a nameless one in UTC; the popover and form compare zones by Proton's names, so `Etc/UTC` and UTC are not "another zone" (tested against the fake) |
 | The SDK keeps no calendar settings (`calendar/v1/user-settings`), so Show Week Numbers and the default calendar would be asked at each look | Asked as the web calendar asks and kept with the list of calendars (`calendar_settings`); a change writes the web calendar's request, keeps Proton's answer, and a value the account has already asks nothing; the same for a calendar's `Display` (tested: one read for two looks, no request for a value so already) |
 | The SDK's `CalendarBootstrap` drops a calendar's `CalendarSettings` (default event length and notifications), and the SDK has no request that writes a calendar's name, colour, description or settings | Read from the bootstrap's answer as the web calendar reads it (`calendar_details`, one request, kept as the list is and re-kept from Proton's answer to a write); written with the web calendar's own requests (`PUT calendar/v1/{id}/members/{member}` for name, colour and description, `PUT calendar/v1/{id}/settings` for length and notifications), only for what differs, so a Save that changes nothing asks nothing (`change_calendar`; tested in `tests/core/guard.rs`) |
+| The SDK keeps an address's `Signature` (its drafts read it from the store) but has no request to change it, and a change written beside it would leave the store, and the next draft, on the old signature until the event loop told of it | `OpenAccount::set_address_signature` writes the web app's `PUT core/v4/addresses/{id}` with the address's display name and the signature, as `updateAddress` does, keeps the signature and name in the stored address at once, and asks nothing for a signature the address has already; `address_signatures` reads the store with no request (`signatures.rs`, `guard.rs`: `SIGNATURE`). Proton keeps a signature as HTML: Cera edits plain lines only and shows anything richer as it is, to be edited on Proton's page |
 | The SDK keeps the account's `WeekStart` (`UserSettings`) but has no request to change it, and a change written beside it would leave its store stale until the next poll | `set_week_start` writes the web app's `PUT core/v4/settings/weekstart`, keeps Proton's answer in the SDK's store as `set_usage_diagnostics` does, and asks nothing for the day the account has already (tested: one request, then none) |
 | An event made while a change waits (offline, or while the SDK's network monitor says the server cannot be reached) goes by an ID of Cera's own, which Proton's replaces once it is sent: a window holding the first ID lost the event | `event_id_now` gives the ID an event goes by now; the window looks its popover's event up by it (seen on the GNOME VM, 2026-12-27) |
 | The SDK's RSVP answer (`RsvpEvent::answer`) answers again whatever the event holds, mailing the organizer each time, so a second press of the same answer mailed them twice | `answer_event` and `answer_invitation` give `Answered::Already` (or do nothing) for the answer the event holds, asking nothing of Proton, and the event is read again into the store after an answer, so the window shows it at once (tested) |

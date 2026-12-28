@@ -27,5 +27,6 @@ mod scale;
 mod sending;
 mod settings;
 mod sign_in;
+mod signatures;
 mod threads;
 mod views;

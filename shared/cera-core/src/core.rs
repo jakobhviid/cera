@@ -142,6 +142,25 @@ impl OpenAccount {
         }
         Ok(())
     }
+
+    /// [`Self::sign_out`] for an account the windows hold through an `Arc`: waits, up to `wait`, for every other
+    /// holder to let go (the windows are told first, and drop the account as they redraw), since the account's stores
+    /// must close before its files go. When one holds on, nothing is signed out and the error says so; either way the
+    /// caller's hold is gone, so the app opens the account again from its session when this fails.
+    pub async fn sign_out_alone(account: Arc<Self>, wait: Duration) -> Result<(), crate::mail::MailError> {
+        let started = tokio::time::Instant::now();
+        let mut account = account;
+        loop {
+            match Arc::try_unwrap(account) {
+                Ok(alone) => return alone.sign_out().await,
+                Err(_) if started.elapsed() >= wait => {
+                    return Err(crate::mail::MailError::Sdk("the account is still in use by a window".to_owned()));
+                }
+                Err(shared) => account = shared,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }
 
 /// The accounts signed out while Cera runs ([`Core::signed_out`]): the SDK's own stream of ended sessions, which it
@@ -379,6 +398,20 @@ impl Core {
                 address: account.primary_addr,
             })
             .collect())
+    }
+
+    /// Takes an account that Proton signed out off this computer (a kept account with no session, which cannot be
+    /// signed out the usual way): its record, its files and its caches. Nothing is asked of Proton, which has ended
+    /// the session. An account with a session is refused: [`OpenAccount::sign_out`] ends it at Proton first.
+    pub async fn forget_account(&self, user_id: &str) -> Result<(), CoreError> {
+        if !self.session_ids(user_id).await?.is_empty() {
+            return Err(CoreError::Sdk(format!("the account {user_id} is signed in: sign it out instead")));
+        }
+        self.mail.delete_account(UserId::from(user_id.to_owned())).await.map_err(|error| CoreError::Sdk(error.to_string()))?;
+        for folder in [self.paths.data.join("accounts"), self.paths.cache.join("core"), self.paths.cache.join("mail")] {
+            remove_named(&folder, user_id);
+        }
+        Ok(())
     }
 
     /// Opens a kept account from its session: the SDK's `MailUserContext`, started as the SDK starts an account

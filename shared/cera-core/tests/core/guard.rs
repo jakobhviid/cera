@@ -3022,3 +3022,53 @@ async fn reporting_phishing_and_not_spam_keep_to_their_budget() {
     let marked = settled_count(&fake).await;
     within("a message marked not spam", &NOT_SPAM, marked - before, 0);
 }
+
+/// An address's signature: read from the store, so Preferences' account page asks Proton nothing; written, one request
+/// (the web app's `PUT core/v4/addresses/{id}`), and the same signature written again, none.
+const SIGNATURE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_signature_read_and_written_keeps_to_its_budget() {
+    use mail_common::test_utils::message_body::TEST_USER_ADDRESS_ID;
+    let fake = FakeProton::new().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/core/v4/addresses/{TEST_USER_ADDRESS_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    for _ in 0..5 {
+        account.address_signatures().await.expect("read");
+    }
+    assert_eq!(settled_count(&fake).await, before, "reading the signatures asks Proton nothing");
+    account.set_address_signature(TEST_USER_ADDRESS_ID, "Jane").await.expect("written");
+    let written = settled_count(&fake).await;
+    account.set_address_signature(TEST_USER_ADDRESS_ID, "Jane").await.expect("written again");
+    let again = settled_count(&fake).await - written;
+    within("An address's signature", &SIGNATURE, written - before, again);
+}
+
+/// An account Proton signed out, forgotten: the SDK makes a session of its own to remove the account (the sessions
+/// call, the ping and the feature flags, twice), and asks nothing of the account's mail, calendar or contacts, and
+/// ends no session (Proton has).
+const ACCOUNT_FORGOTTEN: Budget = Budget { first: 4, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_out_account_forgotten_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    let user_id = account.user_id.clone();
+    let mut signed_out = core.signed_out();
+    let refused = |status: u16, code: u32| ResponseTemplate::new(status).set_body_json(json!({ "Code": code }));
+    Mock::given(method("GET")).and(path("/api/core/v6/events/0")).respond_with(refused(401, 401)).with_priority(1).mount(fake.server()).await;
+    Mock::given(method("POST")).and(path("/api/auth/v4/refresh")).respond_with(refused(422, 10013)).with_priority(1).mount(fake.server()).await;
+    let _ = account.catch_up(WAIT).await;
+    tokio::time::timeout(WAIT, signed_out.next()).await.expect("told in time");
+    drop(account);
+    let before = settled_count(&fake).await;
+    core.forget_account(&user_id).await.expect("forgotten");
+    let asked = settled_count(&fake).await - before;
+    within("An account forgotten", &ACCOUNT_FORGOTTEN, asked, 0);
+    assert!(fake.requests("DELETE", "/auth/v4").await.is_empty(), "no session was ended: Proton had ended it");
+}

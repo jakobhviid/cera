@@ -180,6 +180,30 @@ async fn gives_up_when_nobody_signs_in() {
     assert!(matches!(result, Err(SignInError::TimedOut)), "{result:?}");
 }
 
+/// Cancel on the waiting page: the asking stops at once (no request after it), nothing is kept, and the sign-in says
+/// it was cancelled, so a person who signs in on the page afterwards finds nothing of Cera's waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_stops_the_asking_and_keeps_nothing() {
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let sign_in = core.begin_sign_in().await.unwrap();
+    fork_pending(&server, 1_000).await;
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    let waiting = {
+        let cancel = Arc::clone(&cancel);
+        tokio::spawn(async move { sign_in.wait_unless_cancelled(Duration::from_millis(50), Duration::from_secs(60), &cancel).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cancel.notify_one();
+    let result = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("ends at once").unwrap();
+    assert_eq!(result, Err(SignInError::Cancelled));
+    let asked = server.received_requests().await.unwrap().len();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(server.received_requests().await.unwrap().len(), asked, "nothing is asked after Cancel");
+    assert_eq!(core.account_ids().await.unwrap(), Vec::<String>::new());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_poll_interval_changes_while_open() {
     let server = mock_proton().await;

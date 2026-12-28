@@ -17,6 +17,7 @@ use mail_core_api::services::proton::UserId;
 use mail_core_common::db::account::CoreSession;
 use mail_stash::orm::Model as _;
 use regex::Regex;
+use tokio::sync::Notify;
 use url::{Url, form_urlencoded};
 
 /// Proton's page for signing a desktop app in from the browser.
@@ -66,6 +67,8 @@ pub enum SignInError {
     AlreadySignedIn(String),
     #[error("nobody signed in on Proton's page in time")]
     TimedOut,
+    #[error("the sign-in was cancelled")]
+    Cancelled,
 }
 
 /// Proton's codes for a client it will not serve: an app version it does not know (5002) or no longer supports
@@ -100,6 +103,11 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 /// How long a sign-in waits for the person: Proton keeps a fork for 9 minutes and renews it up to 27.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(27 * 60);
+
+/// How long a window's sign-in waits before it says "The sign-in request ended." (DESIGN.md, "Sign-in and accounts"):
+/// the nine minutes Proton keeps a fork. Cera does not renew it, so the page the person has open stops working at
+/// the same time, and a new code is one button away.
+pub const SIGN_IN_ENDS: Duration = Duration::from_secs(9 * 60);
 
 /// A sign-in under way: the code to show, the page to open, and the wait for the person to sign in there. Dropping it
 /// stops the wait.
@@ -162,8 +170,14 @@ impl SignIn {
     ///
     /// Signing in to an account that is signed in already gives [`SignInError::AlreadySignedIn`], and the account
     /// keeps the session it had: the window shows that account instead.
-    pub async fn wait(mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
-        match self.poll(every, timeout).await {
+    pub async fn wait(self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
+        self.wait_unless_cancelled(every, timeout, &Notify::new()).await
+    }
+
+    /// [`Self::wait`], ended at once with [`SignInError::Cancelled`] when `cancel` is notified (a Cancel button): the
+    /// asking stops within the moment, and what a sign-in that had begun left is removed as for any failed one.
+    pub async fn wait_unless_cancelled(mut self, every: Duration, timeout: Duration, cancel: &Notify) -> Result<SignedIn, SignInError> {
+        match self.poll(every, timeout, cancel).await {
             Ok(signed_in) if self.before.sessions.contains_key(&signed_in.user_id) => {
                 self.put_back(&signed_in.user_id).await;
                 Err(SignInError::AlreadySignedIn(signed_in.user_id))
@@ -176,7 +190,7 @@ impl SignIn {
         }
     }
 
-    async fn poll(&mut self, every: Duration, timeout: Duration) -> Result<SignedIn, SignInError> {
+    async fn poll(&mut self, every: Duration, timeout: Duration, cancel: &Notify) -> Result<SignedIn, SignInError> {
         let started = tokio::time::Instant::now();
         loop {
             // The SDK replaces an account's session as it pulls the fork, so what it replaced is read just before;
@@ -198,7 +212,10 @@ impl SignIn {
             if started.elapsed() + every > timeout {
                 return Err(SignInError::TimedOut);
             }
-            tokio::time::sleep(every).await;
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                () = cancel.notified() => return Err(SignInError::Cancelled),
+            }
         }
     }
 

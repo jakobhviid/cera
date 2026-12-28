@@ -9,6 +9,8 @@ pub const NOTICE: &str = "Cera is an independent, unofficial project. It is not 
 sponsored by Proton AG. \"Proton\", \"Proton Mail\" and \"Proton Calendar\" are used only to describe the service \
 this software works with, and remain the marks of their owner.";
 
+pub mod account_names;
+pub mod account_pages;
 pub mod actions;
 pub mod agents;
 pub mod api;
@@ -54,6 +56,7 @@ pub mod settings_rows;
 pub mod shortcuts;
 pub mod snoozing;
 pub mod sign_in;
+pub mod signatures;
 mod stores;
 pub mod threads;
 pub mod tray;
