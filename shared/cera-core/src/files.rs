@@ -221,7 +221,7 @@ impl OpenAccount {
 
 #[cfg(test)]
 mod tests {
-    use super::{cards, free_name, safe_name};
+    use super::{cards, clear_staging, free_name, safe_name};
     use crate::bodies::MessageFile;
 
     #[test]
@@ -234,6 +234,24 @@ mod tests {
     }
 
     #[test]
+    fn safe_names_cover_empty_names_controls_unicode_and_length() {
+        assert_eq!(safe_name(""), "Attachment");
+        assert_eq!(safe_name(".."), "Attachment");
+        assert_eq!(safe_name("..."), "Attachment");
+        assert_eq!(safe_name("  ..  "), "Attachment");
+        assert_eq!(safe_name("  .hidden  "), "hidden");
+        assert_eq!(safe_name("a/b\\c\n d"), "a_b_c_ d");
+        assert_eq!(safe_name("a\nb\tc"), "a_b_c");
+        assert_eq!(safe_name("æøå 💡.pdf"), "æøå 💡.pdf");
+
+        let long = safe_name(&"x".repeat(250));
+        assert_eq!(long, "x".repeat(200));
+        let unicode = safe_name(&"💡".repeat(201));
+        assert_eq!(unicode.chars().count(), 200);
+        assert!(unicode.chars().all(|character| character == '💡'));
+    }
+
+    #[test]
     fn a_taken_name_gets_a_number_before_its_extension() {
         let folder = tempfile::tempdir().expect("a folder");
         assert_eq!(free_name(folder.path(), "a.pdf"), folder.path().join("a.pdf"));
@@ -243,6 +261,59 @@ mod tests {
         assert_eq!(free_name(folder.path(), "a.pdf"), folder.path().join("a 3.pdf"));
         std::fs::write(folder.path().join("notes"), b"x").expect("a file");
         assert_eq!(free_name(folder.path(), "notes"), folder.path().join("notes 2"));
+    }
+
+    #[test]
+    fn clashing_safe_names_keep_their_extensions_and_existing_bytes() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let first = free_name(folder.path(), "a/b.tar.gz");
+        assert_eq!(first, folder.path().join("a_b.tar.gz"));
+        std::fs::write(&first, b"first").expect("the first file");
+
+        let second = free_name(folder.path(), "a\\b.tar.gz");
+        assert_eq!(second, folder.path().join("a_b.tar 2.gz"));
+        std::fs::write(&second, b"second").expect("the second file");
+        assert_eq!(free_name(folder.path(), "a/b.tar.gz"), folder.path().join("a_b.tar 3.gz"));
+        assert_eq!(std::fs::read(&first).expect("the first file"), b"first");
+        assert_eq!(std::fs::read(&second).expect("the second file"), b"second");
+
+        assert_eq!(free_name(folder.path(), "README"), folder.path().join("README"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_folders_and_files_are_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use super::{private_folder, write_private};
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let staging = folder.path().join("nested").join("drag");
+        private_folder(&staging).expect("a staging folder");
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+        private_folder(&staging).expect("a private staging folder");
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&staging), 0o700);
+
+        let path = staging.join("report.pdf");
+        write_private(&path, b"first").expect("a private file");
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(std::fs::read(&path).expect("the file"), b"first");
+        write_private(&path, b"x").expect("a shorter file");
+        assert_eq!(std::fs::read(&path).expect("the file"), b"x");
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn clearing_staging_removes_the_folder_and_ignores_a_missing_one() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let staging = folder.path().join("drag");
+        std::fs::create_dir(&staging).expect("a staging folder");
+        std::fs::write(staging.join("file"), b"data").expect("a file");
+        clear_staging(&staging);
+        assert!(!staging.exists());
+        clear_staging(&staging);
+        assert!(!staging.exists());
     }
 
     #[test]

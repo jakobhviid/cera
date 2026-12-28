@@ -168,3 +168,54 @@ async fn the_headers_and_the_original_are_read_from_the_body() {
     assert!(original.contains("See attached."), "{original}");
     assert_eq!(file_requests(&fake).await, 0, "the original fetches no file");
 }
+
+/// Show Headers returns Proton's block unchanged, including its order, folded lines and repeated names. Show Original
+/// keeps the decrypted body byte for byte as text, rather than the cleaned form used by the reading pane.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stored_headers_and_original_keep_their_order_folds_and_repeats() {
+    let headers = concat!(
+        "Received: from mail.example.com\n",
+        "\tby proton.me\n",
+        "From: Anna <anna@example.com>\n",
+        "X-Tag: first\n",
+        "X-Tag: second\n",
+        "Subject: Budget"
+    );
+    let body = "<p>Keep <script>alert('x')</script> & æøå 💡</p>\n  trailing space  \n";
+    let mut message = crate::bodies::message_with(body);
+    message.body.header = headers.to_owned();
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    account.open(id, Showing::default()).await.expect("opened");
+
+    assert_eq!(account.message_headers(id).await.expect("headers"), headers);
+    let original = account.message_original(id).await.expect("the original");
+    assert_eq!(original, format!("{headers}\n\n{body}"));
+    assert_eq!(file_requests(&fake).await, 0, "the original fetches no file");
+}
+
+/// A message dragged out as a file gets the .eml extension from its type, and its staging folder and file stay private.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_staged_as_an_eml_has_its_extension_and_private_modes() {
+    let mut message = crate::bodies::message_with("<p>See attached.</p>");
+    message.metadata.subject = "Budget / 2027".to_owned();
+    let fake = crate::bodies::inbox_holding(&message, |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let outer = tempfile::tempdir().expect("a folder");
+    let staging = outer.path().join("drag");
+    let staged = account.stage_message_eml(id, &staging).await.expect("staged");
+    assert_eq!(staged.file_name().and_then(|name| name.to_str()), Some("Budget _ 2027.eml"));
+    let eml = std::fs::read(&staged).expect("the eml");
+    assert!(String::from_utf8_lossy(&eml).contains("MIME-Version: 1.0"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&staging), 0o700);
+        assert_eq!(mode(staged.parent().expect("its folder")), 0o700);
+        assert_eq!(mode(&staged), 0o600);
+    }
+}
