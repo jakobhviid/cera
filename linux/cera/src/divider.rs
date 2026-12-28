@@ -1,8 +1,9 @@
-//! The divider between the Mail list and the reading pane (DESIGN.md, "Layout"): `AdwNavigationSplitView` has no
-//! handle of its own, so a thin one lies over the list's trailing edge and sets the list's width by pinning the split
-//! view's minimum and maximum sidebar width to it. The width is the person's (380 until dragged, 320 to 560, never so
-//! wide that the pane keeps under 420), kept in Cera's settings across runs, one for the window. It is not a
-//! fraction: the window growing or shrinking changes the reading pane alone.
+//! The divider between a window's list and the pane beside it, Mail's list and reading pane and Contacts' list and
+//! card (DESIGN.md, "Layout"): `AdwNavigationSplitView` has no handle of its own, so a thin one lies over the list's
+//! trailing edge and sets the list's width by pinning the split view's minimum and maximum sidebar width to it. The
+//! width is the person's (the window kind's own until dragged, within its column's limits, never so wide that the pane
+//! keeps under its least: `cera_core::windows::Column`), kept in `windows.json` across runs, one for each window. It
+//! is not a fraction: the window growing or shrinking changes the pane alone.
 //!
 //! A drag, Left and Right (16, with Shift 64) and a double click (back to 380) move it; it is a separator to a screen
 //! reader, with its value. It is hidden while the split view is folded to one pane.
@@ -11,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::preferences::{LIST_WIDTH, MAX_LIST_WIDTH, MIN_LIST_WIDTH, list_width_in};
+use cera_core::windows::{Column, Kind};
 use gtk::gdk;
 
 /// How wide the handle's hit area is, over the 1 pixel separator.
@@ -21,6 +22,8 @@ const STEP: i32 = 16;
 const BIG_STEP: i32 = 64;
 
 struct State {
+    kind: Kind,
+    column: Column,
     split: adw::NavigationSplitView,
     handle: gtk::Box,
     /// What the person chose, kept in the settings.
@@ -32,7 +35,7 @@ struct State {
 impl State {
     /// Pins the list to `chosen` within what the window leaves it, and tells a screen reader.
     fn apply(&self, chosen: i32) {
-        let width = list_width_in(chosen, self.split.width());
+        let width = self.column.width_in(chosen, self.split.width());
         self.shown.set(width);
         let (min, max) = (f64::from(width), f64::from(width));
         // Growing: the maximum first, so the minimum is never above it.
@@ -45,22 +48,25 @@ impl State {
         }
         self.handle.update_property(&[
             gtk::accessible::Property::ValueNow(f64::from(width)),
-            gtk::accessible::Property::ValueMin(f64::from(MIN_LIST_WIDTH)),
-            gtk::accessible::Property::ValueMax(f64::from(MAX_LIST_WIDTH)),
+            gtk::accessible::Property::ValueMin(f64::from(self.column.min)),
+            gtk::accessible::Property::ValueMax(f64::from(self.column.max)),
         ]);
     }
 
     /// Moves it to `chosen` and keeps that as the choice.
     fn set(&self, chosen: i32) {
-        let chosen = chosen.clamp(i32::from(MIN_LIST_WIDTH), i32::from(MAX_LIST_WIDTH));
+        let chosen = chosen.clamp(i32::from(self.column.min), i32::from(self.column.max));
         self.chosen.set(chosen);
         self.apply(chosen);
-        crate::settings::change(|kept| kept.list_width = chosen as u16);
+        crate::window_state::keep_list_width(self.kind, chosen as u16);
     }
 }
 
 /// The split view with its handle over the list's trailing edge; put this where the split view was.
-pub fn install(split: &adw::NavigationSplitView) -> gtk::Overlay {
+///
+/// `kind`'s window must be one with a list column (`Kind::column`): Mail and Contacts.
+pub fn install(split: &adw::NavigationSplitView, kind: Kind) -> gtk::Overlay {
+    let column = kind.column().expect("a window with a list column");
     let handle = gtk::Box::builder()
         .width_request(HIT)
         .focusable(true)
@@ -74,8 +80,8 @@ pub fn install(split: &adw::NavigationSplitView) -> gtk::Overlay {
     handle.set_tooltip_text(Some("Drag to change the list's width; double-click to reset"));
     split.set_sidebar_width_unit(adw::LengthUnit::Px);
 
-    let chosen = i32::from(crate::settings::get().list_width);
-    let state = Rc::new(State { split: split.clone(), handle: handle.clone(), chosen: Cell::new(chosen), shown: Cell::new(chosen) });
+    let chosen = i32::from(crate::window_state::get().list_width(kind).unwrap_or(column.default));
+    let state = Rc::new(State { kind, column, split: split.clone(), handle: handle.clone(), chosen: Cell::new(chosen), shown: Cell::new(chosen) });
     state.apply(chosen);
 
     let overlay = gtk::Overlay::builder().child(split).build();
@@ -151,7 +157,7 @@ pub fn install(split: &adw::NavigationSplitView) -> gtk::Overlay {
         click.connect_pressed(move |gesture, presses, _, _| {
             if presses == 2 {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                state.set(i32::from(LIST_WIDTH));
+                state.set(i32::from(state.column.default));
             }
         });
     }
@@ -174,4 +180,32 @@ pub fn install(split: &adw::NavigationSplitView) -> gtk::Overlay {
     }
     handle.add_controller(keys);
     overlay
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A width is kept per window within its column's limits, whatever is asked of the divider, and a window with no
+    /// room for it shows the least; the choice itself stays for when there is room.
+    #[test]
+    fn a_width_is_kept_per_window_within_its_columns_limits() {
+        crate::gtk_test::run("a_width_is_kept_per_window_within_its_columns_limits", || {
+            let (contacts, mail) = (Kind::Contacts.column().unwrap(), Kind::Mail.column().unwrap());
+            let split = adw::NavigationSplitView::new();
+            let framed = install(&split, Kind::Contacts);
+            assert_eq!(split.min_sidebar_width(), f64::from(contacts.min), "no room yet: the least");
+            drop(framed);
+
+            let state = State { kind: Kind::Contacts, column: contacts, split: split.clone(), handle: gtk::Box::new(gtk::Orientation::Vertical, 0), chosen: Cell::new(0), shown: Cell::new(0) };
+            state.set(5000);
+            assert_eq!(crate::window_state::get().list_width(Kind::Contacts), Some(contacts.max), "dragged too far: the most");
+            assert_eq!(state.chosen.get(), i32::from(contacts.max), "the choice is the most, though a small window shows less");
+            state.set(10);
+            assert_eq!(crate::window_state::get().list_width(Kind::Contacts), Some(contacts.min));
+            state.set(400);
+            assert_eq!(crate::window_state::get().list_width(Kind::Contacts), Some(400));
+            assert_eq!(crate::window_state::get().list_width(Kind::Mail), Some(mail.default), "Mail's own is not moved");
+        });
+    }
 }

@@ -2506,9 +2506,9 @@ impl MailWindow {
         }));
         self.clear_reading();
 
-        // The list's width is the person's, kept (`crate::divider`), not a fraction; the places are 200 to 260 wide.
+        // The list's width is the person's, kept per window (`crate::divider`), not a fraction; the places are 200 to 260 wide.
         let split = adw::NavigationSplitView::builder().sidebar(&content).content(&reading).build();
-        let framed = crate::divider::install(&split);
+        let framed = crate::divider::install(&split, cera_core::windows::Kind::Mail);
         let overlay = adw::OverlaySplitView::builder()
             .sidebar(&sidebar_toolbar)
             .content(&framed)

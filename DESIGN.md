@@ -274,9 +274,10 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
   area over the 1 pixel separator, the `col-resize` cursor), not a `GtkPaned`: it pins the split view's minimum and
   maximum sidebar width to the list's width, so the breakpoints and the one tree stay and nobody "fixes" the divider
   by changing the widget (maintainer, 2026-12-28, review-mail-list.md, E2). **The list is 380 wide until the person
-  drags it, 320 to 560, and never so wide that the reading pane keeps under 420** (`cera_core::preferences::list_width_in`);
+  drags it, 320 to 560, and never so wide that the reading pane keeps under 420** (`cera_core::windows::Column`);
   in a window too small for both the list holds 320 and the pane takes the rest. The window growing or shrinking
-  changes the pane alone. The width is kept across runs in Cera's settings, one for the window, not per place. A
+  changes the pane alone. The width is kept across runs in `windows.json` with the window's size, one for the window
+  kind, not per place. A
   drag, Left and Right on the focused handle (16, with Shift 64) and a double click (back to 380) move it; it is a
   separator to a screen reader, with its value. It is hidden while the split view shows one pane. **On the Mac** the
   three-column `NavigationSplitView` is resizable by the system; the width is remembered across runs the same way
@@ -1546,7 +1547,13 @@ invitation card in Mail and the notification. Answering one from outside Proton 
 **What it takes from whom.** Contacts.app on the Mac, GNOME Contacts on GNOME; Cardhop's pasted-text entry and
 actions on each detail; a short history from the mail and calendar Cera holds, never a relationship manager.
 
-**Layout:** groups sidebar, list, card.
+**Layout:** groups sidebar, list, card. **The list's edge is dragged as Mail's is** (the same handle, `divider.rs`): the
+list is 320 wide until the person drags it, 260 to 480, and never so wide that the card keeps under 380; in a window too
+small for both the list holds 260. **The groups hide and show with F9**, the toggle in the list's header and Go To's
+Hide Sidebar and Show Sidebar (only while there is a sidebar); a hidden sidebar stays hidden when the groups come again
+(a second account, a first group) and across runs. Both are kept in `windows.json` with the window's size
+(`cera_core::windows::Layout`), one for the window, not per place; a window made narrow, where the groups overlay and
+the list and card are pages, keeps what the person chose for the wide one. Flatpak impact: none (the data folder).
 - **Sidebar:** All Contacts (merged), then per account (headings with two or more accounts) its **Groups**, each with
   its colour. On a free plan the account's Groups heading shows dimmed with one line, "Contact groups need a paid
   Proton plan", and nothing more. A contact dropped on a group joins it. **Cards dragged between accounts (built

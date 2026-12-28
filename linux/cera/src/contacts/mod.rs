@@ -240,6 +240,8 @@ pub struct Inner {
     edit_next: Cell<bool>,
     /// The store is being filled by the window, not the person.
     quiet: Cell<bool>,
+    /// The window itself is showing or hiding the groups (a fold, the groups appearing), which is not the person's choice.
+    placing: Cell<bool>,
     /// Counts the card reads, so an older one's answer is dropped.
     /// Which read of the card is the latest (`Reads`): an answer or a fetch of an older one is dropped.
     reads: cera_core::contacts::Reads,
@@ -400,7 +402,7 @@ impl ContactsWindow {
             window,
             toasts,
             split: adw::OverlaySplitView::builder().min_sidebar_width(200.0).max_sidebar_width(280.0).show_sidebar(false).build(),
-            nav: adw::NavigationSplitView::builder().min_sidebar_width(260.0).max_sidebar_width(380.0).build(),
+            nav: adw::NavigationSplitView::builder().build(),
             list_page: adw::NavigationPage::builder().title("Contacts").tag("list").build(),
             card_page: adw::NavigationPage::builder().title("Contact").tag("card").build(),
             title: adw::WindowTitle::new("Contacts", ""),
@@ -453,6 +455,7 @@ impl ContactsWindow {
             restoring: RefCell::new(restored),
             edit_next: Cell::new(false),
             quiet: Cell::new(false),
+            placing: Cell::new(false),
             reads: cera_core::contacts::Reads::default(),
             watching: RefCell::default(),
             ring_pending: Cell::new(false),
@@ -515,6 +518,15 @@ impl ContactsWindow {
                 }
             });
             inner.split.bind_property("show-sidebar", &inner.toggle, "active").bidirectional().sync_create().build();
+            // The groups shown or hidden by the person (the toggle, F9, Go To) are kept for the next start; the window's
+            // own placing of them, and the overlay of a narrow window, are not.
+            let this = self.clone();
+            inner.split.connect_show_sidebar_notify(move |split| {
+                let inner = this.inner();
+                if !inner.placing.get() && inner.has_sidebar.get() && !split.is_collapsed() {
+                    crate::window_state::keep_sidebar(cera_core::windows::Kind::Contacts, split.shows_sidebar());
+                }
+            });
         }
 
         // The list: a header with the sidebar toggle, Add and the title, the search field, and the contacts.
@@ -617,13 +629,14 @@ impl ContactsWindow {
         inner.split.connect_collapsed_notify(move |split| {
             let inner = this.inner();
             if split.is_collapsed() {
-                split.set_show_sidebar(false);
+                this.place_sidebar(false);
             } else if inner.has_sidebar.get() {
-                split.set_show_sidebar(true);
+                this.place_sidebar_as_kept();
             }
         });
 
-        inner.split.set_content(Some(&inner.nav));
+        // The list's edge is the person's to drag, as Mail's is, and kept per window.
+        inner.split.set_content(Some(&crate::divider::install(&inner.nav, cera_core::windows::Kind::Contacts)));
         inner.toasts.set_child(Some(&inner.split));
 
         // Narrow: the groups over the list at most 860sp, one pane at a time at most 560sp (DESIGN.md).
@@ -743,6 +756,19 @@ impl ContactsWindow {
             });
             inner.view.add_controller(keys);
         }
+    }
+
+    /// Shows or hides the groups as the window decides, which is not the person's choice and is not kept.
+    fn place_sidebar(&self, shown: bool) {
+        let inner = self.inner();
+        inner.placing.set(true);
+        inner.split.set_show_sidebar(shown);
+        inner.placing.set(false);
+    }
+
+    /// Shows the groups, or hides them, as the person last left them (`windows.json`; shown until hidden).
+    fn place_sidebar_as_kept(&self) {
+        self.place_sidebar(crate::window_state::get().layout(cera_core::windows::Kind::Contacts).sidebar);
     }
 
     /// The main menu is above the sidebar; with none, the list's header holds it. The list header keeps the window
@@ -1073,13 +1099,14 @@ impl ContactsWindow {
                 }
             }
         }
-        inner.has_sidebar.set(has_sidebar);
+        let had_sidebar = inner.has_sidebar.replace(has_sidebar);
         inner.toggle.set_visible(has_sidebar);
         self.place_chrome(has_sidebar);
         if !has_sidebar {
-            inner.split.set_show_sidebar(false);
-        } else if !inner.split.is_collapsed() && !inner.split.shows_sidebar() && inner.pending.borrow().is_none() && inner.selected.borrow().is_none() {
-            inner.split.set_show_sidebar(true);
+            self.place_sidebar(false);
+        } else if !had_sidebar && !inner.split.is_collapsed() {
+            // The groups appear (the first reading, or a second account or a first group): as the person last left them.
+            self.place_sidebar_as_kept();
         }
         self.update_groups();
         self.resolve_pending();
@@ -1251,7 +1278,7 @@ impl ContactsWindow {
             this.keep_place();
             // A group chosen from the sidebar when the list is a page of its own shows the list.
             if this.inner().split.is_collapsed() {
-                this.inner().split.set_show_sidebar(false);
+                this.place_sidebar(false);
             }
         });
     }
@@ -2239,6 +2266,41 @@ mod tests {
             assert_eq!(window.inner().groups.selected_row().map(|row| row.widget_name().to_string()).as_deref(), Some("all"));
         });
     }
+    /// The groups hidden by the person stay hidden when the groups come again (a second account, a first group, the
+    /// window made wide again), and shown when they were; what the window itself does with them is never kept.
+    #[test]
+    fn the_groups_hidden_by_the_person_stay_hidden() {
+        crate::gtk_test::run("the_groups_hidden_by_the_person_stay_hidden", || {
+            use cera_core::windows::Kind;
+            let window = quiet_window("hidden-groups");
+            let inner = window.inner();
+            inner.has_sidebar.set(true);
+            crate::window_state::keep_sidebar(Kind::Contacts, true);
+            window.place_sidebar_as_kept();
+            assert!(inner.split.shows_sidebar(), "shown until hidden");
+
+            // The person hides them (F9, the toggle or Go To go through this property).
+            inner.split.set_show_sidebar(false);
+            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar, "kept");
+            // The groups gone and back, as the contacts are read again with the first group made: still hidden.
+            inner.has_sidebar.set(false);
+            window.place_sidebar(false);
+            inner.has_sidebar.set(true);
+            window.place_sidebar_as_kept();
+            assert!(!inner.split.shows_sidebar(), "hidden stays hidden");
+            assert!(!crate::window_state::get().layout(Kind::Contacts).sidebar, "the window's own placing keeps nothing");
+
+            // Shown again by the person.
+            inner.split.set_show_sidebar(true);
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar);
+            // Folded to a narrow window the groups go, and what the person chose is not lost by that.
+            window.place_sidebar(false);
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar);
+            // Mail's layout is not Contacts'.
+            assert!(crate::window_state::get().layout(Kind::Mail).sidebar);
+        });
+    }
+
     fn quiet_window(name: &str) -> ContactsWindow {
         let app = adw::Application::builder().application_id(format!("dk.hviid.cera.test.contacts.{name}")).build();
         let _ = app.register(gio::Cancellable::NONE);

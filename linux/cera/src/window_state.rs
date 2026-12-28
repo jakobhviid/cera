@@ -106,6 +106,16 @@ pub fn keep_contacts(place: cera_core::windows::ContactsPlace) {
     change_place(|windows| windows.set_contacts(Some(place)));
 }
 
+/// The person showed or hid the sidebar of `kind`'s window.
+pub fn keep_sidebar(kind: Kind, shown: bool) {
+    change(|windows| windows.set_sidebar(kind, shown));
+}
+
+/// The person dragged the list of `kind`'s window to `width` (within its divider's limits).
+pub fn keep_list_width(kind: Kind, width: u16) {
+    change(|windows| windows.set_list_width(kind, width));
+}
+
 /// A window of `kind` opened (shown) or closed, which is what the next plain start opens again.
 pub fn opened(kind: Kind, open: bool) {
     change(|windows| windows.set_open(kind, open));

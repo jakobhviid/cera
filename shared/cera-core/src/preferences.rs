@@ -234,27 +234,6 @@ impl Density {
     }
 }
 
-/// The list's width in logical pixels (the divider's): 380 until the person drags it, never under 320 nor over 560.
-pub const LIST_WIDTH: u16 = 380;
-pub const MIN_LIST_WIDTH: u16 = 320;
-pub const MAX_LIST_WIDTH: u16 = 560;
-
-/// The least the reading pane keeps beside the list, so a wide list never crowds the message out.
-pub const MIN_PANE_WIDTH: i32 = 420;
-
-/// The width the list takes when the person chose `chosen` and the list and the reading pane have `available` between
-/// them: the choice within 320 and 560, and never so wide that the pane keeps less than [`MIN_PANE_WIDTH`]; when the
-/// window is too small for both, the list holds 320 and the pane takes the rest. The choice itself is not changed by a
-/// small window: it comes back when the window grows.
-pub fn list_width_in(chosen: i32, available: i32) -> i32 {
-    let (least, most) = (i32::from(MIN_LIST_WIDTH), i32::from(MAX_LIST_WIDTH));
-    chosen.clamp(least, (available - MIN_PANE_WIDTH).clamp(least, most))
-}
-
-const fn default_list_width() -> u16 {
-    LIST_WIDTH
-}
-
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
 pub const ZOOM_STEPS: &[i32] = &[50, 67, 80, 90, 100, 110, 120, 133, 150, 170, 200, 240, 300];
 pub const MIN_MESSAGE_ZOOM: i32 = 50;
@@ -325,9 +304,6 @@ pub struct Preferences {
     /// The Mail list's rows: Comfortable or Compact (Preferences, Mail: List Density).
     #[serde(default)]
     pub list_density: Density,
-    /// The width the divider keeps the list at, in logical pixels, one for the window ([`LIST_WIDTH`] until dragged).
-    #[serde(default = "default_list_width")]
-    pub list_width: u16,
     /// Buttons at a row's top right while the pointer is on it (Preferences, Mail: Hover Actions), and which: up to
     /// three of `crate::hover::HoverAction::ALL`, shown in its one order.
     #[serde(default = "on")]
@@ -415,7 +391,6 @@ impl Default for Preferences {
             day_starts: DAY_STARTS,
             day_ends: DAY_ENDS,
             list_density: Density::default(),
-            list_width: LIST_WIDTH,
             hover_actions: true,
             hover_choice: HoverActions::default(),
             message_zoom: DEFAULT_MESSAGE_ZOOM,
@@ -461,7 +436,6 @@ impl Preferences {
             day_starts: field(&kept, "dayStarts", defaults.day_starts),
             day_ends: field(&kept, "dayEnds", defaults.day_ends),
             list_density: field(&kept, "listDensity", defaults.list_density),
-            list_width: field(&kept, "listWidth", defaults.list_width).clamp(MIN_LIST_WIDTH, MAX_LIST_WIDTH),
             hover_actions: field(&kept, "hoverActions", defaults.hover_actions),
             hover_choice: field(&kept, "hoverChoice", defaults.hover_choice),
             message_zoom: field(&kept, "messageZoom", defaults.message_zoom)
@@ -547,28 +521,13 @@ mod tests {
         assert!(!defaults.open_at_login && !defaults.told_login, "Cera opens at login only when asked, and has not yet asked");
         assert!(defaults.notify_reminders && defaults.notify_invitations, "reminders and invitations notify");
         assert_eq!(defaults.list_density, Density::Comfortable, "the relaxed list is the default (maintainer, 2026-12-28)");
-        assert_eq!(defaults.list_width, 380);
         assert!(defaults.hover_actions, "hover actions on");
         assert_eq!(defaults.hover_choice.chosen(), [HoverAction::Read, HoverAction::Archive, HoverAction::Trash]);
     }
 
-    /// The list keeps what was chosen between 320 and 560, leaves the pane 420, and holds 320 in a small window.
+    /// The density is read by its words.
     #[test]
-    fn the_list_never_crowds_the_pane_out() {
-        assert_eq!(list_width_in(380, 1000), 380);
-        assert_eq!(list_width_in(560, 1020), 560);
-        assert_eq!(list_width_in(560, 800), 380, "the pane keeps 420");
-        assert_eq!(list_width_in(560, 700), 320, "too small for both: the list holds 320");
-        assert_eq!(list_width_in(100, 1500), 320);
-        assert_eq!(list_width_in(900, 1900), 560);
-    }
-
-    /// The list's width is read back within what the divider allows, and the density by its words.
-    #[test]
-    fn the_lists_width_and_density_are_read_within_their_limits() {
-        assert_eq!(Preferences::from_json(br#"{"listWidth": 100}"#).list_width, MIN_LIST_WIDTH);
-        assert_eq!(Preferences::from_json(br#"{"listWidth": 5000}"#).list_width, MAX_LIST_WIDTH);
-        assert_eq!(Preferences::from_json(br#"{"listWidth": 400}"#).list_width, 400);
+    fn the_lists_density_is_read_by_its_words() {
         assert_eq!(Preferences::from_json(br#"{"listDensity": "compact"}"#).list_density, Density::Compact);
         assert_eq!(Preferences::from_json(br#"{"listDensity": "huge"}"#).list_density, Density::Comfortable);
         let read = Preferences::from_json(br#"{"hoverChoice": ["spam", "trash", "archive", "read"]}"#);
@@ -608,7 +567,6 @@ mod tests {
             day_starts: 9,
             day_ends: 17,
             list_density: Density::Compact,
-            list_width: 450,
             hover_actions: false,
             hover_choice: HoverActions::default().with(HoverAction::Read, false).with(HoverAction::Snooze, true),
             message_zoom: 130,

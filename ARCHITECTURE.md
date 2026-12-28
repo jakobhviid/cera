@@ -49,8 +49,10 @@ under); they are not separate apps.
 
 **Where the windows are kept (GNOME).** `cera_core::windows` holds `windows.json` in the app's folder: per window kind
 (Mail, Calendar, Contacts, Viewer) its last size and whether it was maximized, and the set of kinds open at the last
-quit, and the place inside each of the three (Mail's sidebar row and the message shown, the Calendar's view and day,
-Contacts' group and contact). It is the person's, not an account's: an account comes into it only as the user ID that
+quit, the place inside each of the three (Mail's sidebar row and the message shown, the Calendar's view and day,
+Contacts' group and contact), and each window's layout (`Layout`: whether the sidebar shows, as Contacts' groups
+hide with F9, and the list's width, which Mail's and Contacts' dividers keep within the limits of the kind's `Column`;
+a width outside them in a file is brought inside). It is the person's, not an account's: an account comes into it only as the user ID that
 a kept place is keyed by (`kept_key` and `key_from_kept` turn a sidebar row's account position into the key and back,
 so a place of an account no longer open falls back to the first place, never to another account's), it holds no mail,
 event or contact content (a message is its store ID, a contact its name and first address, which survive Proton's
@@ -701,8 +703,8 @@ opened, a week never fetched) pretends to work.
 Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may keep itself"):
 - **Cera's own** (`cera_core::preferences`): how this computer's windows behave, each a view of mail Proton keeps
   (the conversation's order, what is selected after a move, when a message opened is marked read, the bodies'
-  colours, the Reply button's default, replying in a window, asking before links; the list's density and width, and
-  which hover actions show, at most three: `Density`, `list_width_in`, `cera_core::hover`, which also decides which
+  colours, the Reply button's default, replying in a window, asking before links; the list's density, and
+  which hover actions show, at most three: `Density`, `cera_core::hover`, which also decides which
   buttons apply to a row, so the window only draws them), and whether the Calendar window's
   checks follow Proton (Show and Hide Calendars on Every Device, off). One file, `settings.json` in the
   app's data folder, read once per process and written whole beside itself, then renamed into place; a value that

@@ -53,6 +53,15 @@ impl Kind {
         }
     }
 
+    /// The list column the divider widens in a window of this kind: Mail's message list and Contacts' contacts.
+    pub fn column(self) -> Option<Column> {
+        match self {
+            Kind::Mail => Some(Column { default: 380, min: 320, max: 560, pane_min: 420 }),
+            Kind::Contacts => Some(Column { default: 320, min: 260, max: 480, pane_min: 380 }),
+            Kind::Calendar | Kind::Viewer => None,
+        }
+    }
+
     /// Whether a window of this kind is opened again at the next start: the three windows are; a message opened to be
     /// read, which there may be several of, is not.
     pub fn reopens(self) -> bool {
@@ -93,6 +102,54 @@ impl Frame {
     }
 }
 
+/// A window's list column, the one the divider widens (DESIGN.md, "Layout"): where it starts, the least and the most
+/// it is, and the least the pane beside it keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub default: u16,
+    pub min: u16,
+    pub max: u16,
+    /// The least the reading pane or the card keeps beside the list, so a wide list never crowds it out.
+    pub pane_min: i32,
+}
+
+impl Column {
+    /// The width the list takes when the person chose `chosen` and the list and the pane have `available` between
+    /// them: the choice within the column's limits, and never so wide that the pane keeps less than `pane_min`; when
+    /// the window is too small for both, the list holds its least and the pane takes the rest. The choice itself is not
+    /// changed by a small window: it comes back when the window grows.
+    pub fn width_in(self, chosen: i32, available: i32) -> i32 {
+        let (least, most) = (i32::from(self.min), i32::from(self.max));
+        chosen.clamp(least, (available - self.pane_min).clamp(least, most))
+    }
+
+    fn clamped(self, width: u16) -> u16 {
+        width.clamp(self.min, self.max)
+    }
+}
+
+/// What the person set out in one window, kept beside its size: whether the sidebar shows and how wide the list is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Layout {
+    /// The sidebar shows (until it is hidden).
+    #[serde(default = "shown")]
+    pub sidebar: bool,
+    /// The list's width in logical pixels, as dragged; none until dragged.
+    #[serde(default)]
+    pub list_width: Option<u16>,
+}
+
+const fn shown() -> bool {
+    true
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout { sidebar: true, list_width: None }
+    }
+}
+
 /// What is kept of the windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Windows {
@@ -104,6 +161,9 @@ pub struct Windows {
     /// Where the person was inside each of the three windows.
     #[serde(default)]
     inside: Inside,
+    /// How each window was laid out: the sidebar shown or hidden, the list's width.
+    #[serde(default)]
+    layouts: BTreeMap<Kind, Layout>,
 }
 
 /// Where the person was inside each window. Each part is read alone: one that cannot be read is dropped, the rest kept.
@@ -228,7 +288,18 @@ impl Windows {
                 contacts: inside.get("contacts").and_then(|part| serde_json::from_value(part.clone()).ok()),
             })
             .unwrap_or_default();
-        let mut windows = Windows { frames, open: Vec::new(), inside };
+        let layouts: BTreeMap<String, serde_json::Value> = kept.get("layouts").and_then(|layouts| serde_json::from_value(layouts.clone()).ok()).unwrap_or_default();
+        let layouts = layouts
+            .into_iter()
+            .filter_map(|(kind, layout)| {
+                let kind = serde_json::from_value::<Kind>(serde_json::Value::String(kind)).ok()?;
+                let mut layout = serde_json::from_value::<Layout>(layout).ok()?;
+                // A width a hand or a newer Cera wrote outside what the divider allows is brought inside it.
+                layout.list_width = layout.list_width.zip(kind.column()).map(|(width, column)| column.clamped(width));
+                Some((kind, layout))
+            })
+            .collect();
+        let mut windows = Windows { frames, open: Vec::new(), inside, layouts };
         for kind in open.into_iter().filter_map(|kind| serde_json::from_value::<Kind>(kind).ok()) {
             windows.set_open(kind, true);
         }
@@ -263,6 +334,32 @@ impl Windows {
         let frame = if maximized { Frame { maximized, ..before } } else { Frame { width, height, maximized } };
         if frame.usable() {
             self.frames.insert(kind, frame);
+        }
+    }
+
+    /// How the window of `kind` is laid out: the person's choices, or the defaults (the sidebar shown, the list at its
+    /// own width).
+    pub fn layout(&self, kind: Kind) -> Layout {
+        self.layouts.get(&kind).copied().unwrap_or_default()
+    }
+
+    /// The width the person gave the list of `kind`'s window, within what its divider allows; the column's own until
+    /// dragged, and none for a window with no such list.
+    pub fn list_width(&self, kind: Kind) -> Option<u16> {
+        let column = kind.column()?;
+        Some(self.layout(kind).list_width.map_or(column.default, |width| column.clamped(width)))
+    }
+
+    /// The person showed or hid the sidebar of `kind`'s window.
+    pub fn set_sidebar(&mut self, kind: Kind, shown: bool) {
+        self.layouts.entry(kind).or_default().sidebar = shown;
+    }
+
+    /// The person dragged the list of `kind`'s window to `width`, which is kept within its column's limits; nothing
+    /// for a window with no such list.
+    pub fn set_list_width(&mut self, kind: Kind, width: u16) {
+        if let Some(column) = kind.column() {
+            self.layouts.entry(kind).or_default().list_width = Some(column.clamped(width));
         }
     }
 
@@ -373,6 +470,54 @@ mod tests {
         assert_eq!(read.frame(Kind::Mail), Frame { width: 800, height: 600, maximized: false });
         assert_eq!(read.frame(Kind::Calendar), Frame::default_of(Kind::Calendar), "a size under the minimum is dropped");
         assert_eq!(read.open(), [Kind::Calendar], "a window kind from a newer Cera is dropped");
+    }
+
+    /// The list keeps what was chosen within its column's limits, leaves the pane its least, and holds its own least in a
+    /// window too small for both.
+    #[test]
+    fn a_list_never_crowds_its_pane_out() {
+        let mail = Kind::Mail.column().unwrap();
+        assert_eq!(mail.width_in(380, 1000), 380);
+        assert_eq!(mail.width_in(560, 1020), 560);
+        assert_eq!(mail.width_in(560, 800), 380, "the pane keeps 420");
+        assert_eq!(mail.width_in(560, 700), 320, "too small for both: the list holds 320");
+        assert_eq!(mail.width_in(100, 1500), 320);
+        assert_eq!(mail.width_in(900, 1900), 560);
+        let contacts = Kind::Contacts.column().unwrap();
+        assert_eq!(contacts.width_in(480, 800), 420, "the card keeps 380");
+        assert_eq!(contacts.width_in(100, 800), 260);
+        assert_eq!(contacts.width_in(300, 500), 260, "too small for both: the list holds 260");
+        assert!(Kind::Calendar.column().is_none() && Kind::Viewer.column().is_none());
+    }
+
+    /// A sidebar hidden stays hidden, and a list width dragged stays, after the file is written and read back; each
+    /// window has its own, and a width outside the limits is brought inside them.
+    #[test]
+    fn the_layout_of_each_window_is_kept_and_a_width_stays_in_its_limits() {
+        let mut windows = Windows::default();
+        assert!(windows.layout(Kind::Contacts).sidebar, "shown until hidden");
+        assert_eq!(windows.list_width(Kind::Mail), Some(380));
+        assert_eq!(windows.list_width(Kind::Contacts), Some(320));
+        assert_eq!(windows.list_width(Kind::Calendar), None);
+        windows.set_sidebar(Kind::Contacts, false);
+        windows.set_list_width(Kind::Mail, 9999);
+        windows.set_list_width(Kind::Contacts, 10);
+        windows.set_list_width(Kind::Calendar, 400);
+        assert_eq!(windows.list_width(Kind::Mail), Some(560));
+        assert_eq!(windows.list_width(Kind::Contacts), Some(260));
+        assert_eq!(windows.list_width(Kind::Calendar), None, "no list there");
+        windows.set_list_width(Kind::Mail, 450);
+        let read = Windows::from_json(&serde_json::to_vec(&windows).unwrap());
+        assert_eq!(read, windows);
+        assert!(!read.layout(Kind::Contacts).sidebar, "hidden stays hidden");
+        assert!(read.layout(Kind::Mail).sidebar, "Mail's was never hidden");
+        assert_eq!(read.list_width(Kind::Mail), Some(450));
+        let edited = br#"{"layouts":{"mail":{"listWidth":50000},"contacts":{"sidebar":false,"listWidth":3},"fax":{"sidebar":false},"calendar":"junk"}}"#;
+        let read = Windows::from_json(edited);
+        assert_eq!(read.list_width(Kind::Mail), Some(560));
+        assert_eq!(read.list_width(Kind::Contacts), Some(260));
+        assert!(!read.layout(Kind::Contacts).sidebar);
+        assert!(read.layout(Kind::Calendar).sidebar, "a part that cannot be read is dropped");
     }
 
     #[test]
