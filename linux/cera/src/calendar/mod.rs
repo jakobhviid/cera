@@ -886,12 +886,32 @@ impl CalendarWindow {
             import.connect_activate(move |_, key| {
                 let key = key.and_then(|key| key.get::<String>()).unwrap_or_default();
                 match key.split_once('/') {
-                    Some((user, calendar)) => import::show(&this, user, Some(calendar)),
-                    None => import::show(&this, "", None),
+                    Some((user, calendar)) => import::show(&this, user, Some(calendar), None),
+                    None => import::show(&this, "", None, None),
                 }
             });
         }
         self.inner().window.add_action(&import);
+        // An `.ics` dropped on the grid or a calendar row (`import::take_drops`): the row's key, or none, and the file;
+        // no file when what was dropped was not an `.ics`.
+        let import_file = gio::SimpleAction::new("import-file", Some(&<(String, String)>::static_variant_type()));
+        {
+            let this = self.clone();
+            import_file.connect_activate(move |_, value| {
+                let Some((key, uri)) = value.and_then(|value| value.get::<(String, String)>()) else { return };
+                if uri.is_empty() {
+                    this.toast("Only an .ics file can be imported: Proton's events carry no attachments");
+                    return;
+                }
+                let file = gio::File::for_uri(&uri);
+                match key.split_once('/') {
+                    Some((user, calendar)) => import::show(&this, user, Some(calendar), Some(file)),
+                    None => import::show(&this, "", None, Some(file)),
+                }
+            });
+        }
+        self.inner().window.add_action(&import_file);
+        import::take_drops(&self.inner().host, String::new());
         // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
         let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
         {

@@ -339,8 +339,12 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
         line.append(&image);
     }
     let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
-    // An event dragged onto the row finds its calendar by the name (`drag::calendar_at`).
+    // An event dragged onto the row finds its calendar by the name (`drag::calendar_at`); an `.ics` dropped on it is
+    // imported into it, when the person may write to it.
     row.set_widget_name(&format!("{}{key}", super::drag::CALENDAR_ROW));
+    if calendar.writable {
+        super::import::take_drops(&row, key.clone());
+    }
     row.set_tooltip_text(Some(ROW_TOOLTIP));
     let spoken = match &mark {
         Some((_, words)) => format!("{}, {group}, {words}", calendar.name),

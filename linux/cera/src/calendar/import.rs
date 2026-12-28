@@ -13,7 +13,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::calendar::{CalendarInfo, IMPORT_ABOUT, ImportFile, ImportProgress};
 use cera_core::core::OpenAccount;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use super::CalendarWindow;
 use crate::tasks;
@@ -36,9 +36,10 @@ struct Chosen {
 }
 
 /// Opens Import… for the calendar `calendar_id` of the account `user_id`, or with no calendar chosen yet (the main
-/// menu's) for the first the person may write to. Only calendars the person may write to are offered, as the web
-/// calendar offers them; the others' events are Proton's to keep.
-pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>) {
+/// menu's, a drop on the grid) for the first the person may write to, and with `file` read at once when one was
+/// dropped. Only calendars the person may write to are offered, as the web calendar offers them; the others' events
+/// are Proton's to keep.
+pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>, file: Option<gio::File>) {
     let several = window.accounts().len() > 1;
     let targets: Vec<Target> = window
         .accounts()
@@ -144,6 +145,9 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>) {
             }
         });
     }
+    if let Some(file) = file {
+        load(file, &dialog, Rc::clone(&read));
+    }
     let window_ = window.clone();
     dialog.connect_response(None, move |_, response| {
         if response != "import" {
@@ -169,18 +173,44 @@ fn pick(button: &gtk::Button, dialog: &adw::AlertDialog, read: Rc<dyn Fn(String,
     let parent = button.root().and_downcast::<gtk::Window>();
     let weak = dialog.downgrade();
     chooser.open(parent.as_ref(), gio::Cancellable::NONE, move |picked| {
-        let Ok(file) = picked else { return };
-        let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let weak = weak.clone();
-        file.load_bytes_async(gio::Cancellable::NONE, move |loaded| match loaded {
-            Ok((bytes, _)) => read(name, bytes),
-            Err(error) => {
-                if let Some(dialog) = weak.upgrade() {
-                    dialog.set_body(&format!("An error occurred reading your file \"{name}\". {}", error.message()));
-                }
-            }
-        });
+        let (Ok(file), Some(dialog)) = (picked, weak.upgrade()) else { return };
+        load(file, &dialog, Rc::clone(&read));
     });
+}
+
+/// The file's bytes, then read.
+fn load(file: gio::File, dialog: &adw::AlertDialog, read: Rc<dyn Fn(String, glib::Bytes)>) {
+    let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let weak = dialog.downgrade();
+    file.load_bytes_async(gio::Cancellable::NONE, move |loaded| match loaded {
+        Ok((bytes, _)) => read(name, bytes),
+        Err(error) => {
+            if let Some(dialog) = weak.upgrade() {
+                dialog.set_body(&format!("An error occurred reading your file \"{name}\". {}", error.message()));
+            }
+        }
+    });
+}
+
+/// Takes an `.ics` dropped onto `widget`, the grid (`key` empty: Import… asks the calendar, the drop point ignored as
+/// events keep their times) or a calendar row the person may write to (`key` naming it: imported there, the count
+/// first), as `docs/design/drag-and-drop.md` has it. Cera's own drag (an event's `.ics` dragged out) is not taken
+/// back. Other files are refused with the reason: Proton's events carry no attachments.
+pub(super) fn take_drops(widget: &impl IsA<gtk::Widget>, key: String) {
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    target.connect_accept(|_, drop| drop.drag().is_none() && drop.formats().contains_type(gdk::FileList::static_type()));
+    target.connect_drop(move |target, value, _, _| {
+        let Ok(files) = value.get::<gdk::FileList>() else { return false };
+        let ics = files.files().into_iter().find(|file| {
+            file.basename().is_some_and(|name| name.to_string_lossy().to_lowercase().ends_with(".ics"))
+        });
+        let uri = ics.as_ref().map(|file| file.uri().to_string()).unwrap_or_default();
+        if let Some(widget) = target.widget() {
+            let _ = WidgetExt::activate_action(&widget, "win.import-file", Some(&(key.clone(), uri).to_variant()));
+        }
+        ics.is_some()
+    });
+    widget.add_controller(target);
 }
 
 /// What a file read holds, before anything is added (DESIGN.md: "shows how many events it holds").

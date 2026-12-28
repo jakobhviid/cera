@@ -1243,8 +1243,11 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   summary ("Events successfully imported. The imported events will now appear in your calendar.", or what failed,
   each named). Cancel stops it, sending nothing more; what Proton took stays, as in the web calendar. An event keeps
   only what Proton keeps (no attendees or organizer, its reminders when the file publishes, the calendar's own for
-  invitations), and a calendar hidden at Proton is shown there once anything was added. Not yet: an `.ics` dropped
-  on the grid or a calendar row, or opened from Files.
+  invitations), and a calendar hidden at Proton is shown there once anything was added. An `.ics` dropped on a
+  calendar row the person may write to opens it for that calendar, the count first; dropped on the grid, for the
+  first such calendar, Import to: offering the others (the drop point is ignored: events keep their times); another
+  file is refused, "Only an .ics file can be imported: Proton's events carry no attachments". Cera's own drag out
+  (an event's `.ics`) is not taken back. Not yet: an `.ics` opened from Files (Cera as the default app for it).
 - **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
   (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
   account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's
