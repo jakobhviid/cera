@@ -63,9 +63,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
 
 **Found on the VM (2026-12-28), left:** a sent message moved to Trash stays listed in Sent (to check against the web
 app, whose Sent drops it, and fix); an invitee cannot remove a cancelled invitation's copy from their calendar in
-Cera (the web app's Delete on a cancelled event; Calendar, beside 1E's invitations); the GNOME VM's keyring locked
-itself during a long run, and Cera then could not read an account's calendars ("No user secret found") nor start:
-the lab skill's unlock step, and the app saying the keyring is locked instead of failing.
+Cera (the web app's Delete on a cancelled event; Calendar, beside 1E's invitations); when the keyring is locked (as the
+lab VM's was, before `run-in-session.sh -d` unlocked it), Cera cannot read an account's calendars ("No user secret
+found") nor start: the app should say the keyring is locked and ask to unlock it, instead of failing.
 
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.

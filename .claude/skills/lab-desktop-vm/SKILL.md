@@ -119,6 +119,8 @@ Sign Out of a lab account.
   `run-in-session.sh -d env CERA_WEBKIT_GPU=on /opt/cera/cera` (`env` puts any variable before a command).
 - **The first synthetic click can be dropped:** look before assuming it landed, and click again.
 - **The keyring is unlocked by hand** in session.sh (no login unlocks it); its password is the VM's own throwaway.
+  A daemon started again later begins locked (Cera then says "No user secret found"), so `run-in-session.sh -d`
+  unlocks the login collection first whenever it reads as locked.
 - **`input.sh` runs as root in the VM** and reaches the session itself: use `lab/gnome-vm/input.sh`, not
   `run-in-session.sh /opt/exp/input.sh`.
 - **The app is single-instance:** a second start activates the first. `deploy.sh` stops the running one first.
