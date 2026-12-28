@@ -198,6 +198,15 @@ async fn cancelling_stops_the_asking_and_keeps_nothing() {
     cancel.notify_one();
     let result = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("ends at once").unwrap();
     assert_eq!(result, Err(SignInError::Cancelled));
+    // Its pace is the interval's: in 300 ms at 50 ms, a handful of questions to the fork, never one per loop turn.
+    let forks = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().contains("/auth/v4/sessions/forks/"))
+        .count();
+    assert!((2..=9).contains(&forks), "{forks} questions to the fork in 300 ms at 50 ms");
     let asked = server.received_requests().await.unwrap().len();
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(server.received_requests().await.unwrap().len(), asked, "nothing is asked after Cancel");
