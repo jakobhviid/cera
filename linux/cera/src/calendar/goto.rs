@@ -1,8 +1,9 @@
 //! Events in Go To, from every window (DESIGN.md, "What Go To is for, and its rules", rule 3): each event found by its
 //! title, one row per event with its next occurrence (or its last, when all are past), its time and calendar under
-//! it, and "›": Enter opens its actions, the event at the top, then Open (the Calendar window at the event, its
-//! popover open), Join Meeting when it has a link, and for an invitation Accept, Maybe and Decline (each but the
-//! answer given) and Show Invitation in Mail.
+//! it, and "›": Enter opens its actions, the event at the top: the core's one list (`cera_core::one_list::event_actions`:
+//! Open, the Calendar window at the event with its popover; Join Meeting; the answers; Show Invitation in Mail; Show
+//! Message; Email Attendees…; Duplicate), then the people on it, each opening their actions in place. A person's
+//! Events lists the events found with them.
 //!
 //! What is searched is gathered before the list opens (rule 7): the events the Calendar window last read, and the
 //! weeks around today in every shown calendar, read in the background when Go To opens (from the store; Proton asked
@@ -16,7 +17,8 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use cera_calendar::view::event_of;
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
-use cera_core::goto::{EventFacts, Row, event_actions, event_row};
+use cera_core::goto::{Row, event_row};
+use cera_core::one_list::{self, EventFacts, Here, event_actions, event_people};
 use cera_core::invitations::Answer;
 use gtk::gio;
 use jiff::ToSpan as _;
@@ -186,61 +188,126 @@ pub fn event_rows() -> Vec<Row> {
     found.iter().map(|(key, found)| event_row(key, &found.title, &found.when, &found.calendar)).collect()
 }
 
-/// An event's actions (rule 3), the event at the top: Open, and Join Meeting when it has a link.
+/// What `found`'s actions are decided over.
+fn facts_of(found: &Found) -> EventFacts {
+    EventFacts {
+        link: found.link.is_some(),
+        invited: found.invited,
+        cancelled: found.cancelled,
+        can_change: found.can_change,
+        attendees: super::with_mail::has_others(&found.item),
+        from_message: super::with_mail::from_message(&found.item),
+    }
+}
+
+/// The people on `found`: its organiser and attendees, each opening their actions in place.
+fn people_of(found: &Found) -> Vec<Row> {
+    let occurrence = &found.item.occurrence;
+    let organiser = occurrence.organizer.as_ref().map(|person| (person.name.as_deref().unwrap_or_default(), person.email.as_str()));
+    let attendees: Vec<(&str, &str)> =
+        occurrence.attendees.iter().map(|attendee| (attendee.person.name.as_deref().unwrap_or_default(), attendee.person.email.as_str())).collect();
+    // The organiser of an event the person was not invited to is the person; the account's primary address is left
+    // out of the attendees.
+    let organiser = organiser.filter(|_| occurrence.invited.is_some());
+    let own: Vec<String> = crate::application::mail()
+        .map(|mail| mail.opened().into_iter().filter(|(account, _)| account.user_id == found.user_id).filter_map(|(account, _)| account.address).collect())
+        .unwrap_or_default();
+    event_people(organiser, &attendees, &own)
+}
+
+/// Whether `address` is on `found`, as organiser or attendee.
+fn is_on(found: &Found, address: &str) -> bool {
+    let occurrence = &found.item.occurrence;
+    let address = address.trim();
+    occurrence.organizer.as_ref().is_some_and(|person| person.email.eq_ignore_ascii_case(address))
+        || occurrence.attendees.iter().any(|attendee| attendee.person.email.eq_ignore_ascii_case(address))
+}
+
+/// The events found with `address` on them, soonest first, each opening its actions (a person's Events).
+pub fn events_with(address: &str) -> Vec<Row> {
+    let mut found: Vec<(String, Found)> =
+        FOUND.with(|found| found.borrow().iter().filter(|(_, found)| is_on(found, address)).map(|(key, found)| (key.clone(), found.clone())).collect());
+    found.sort_by_key(|(_, found)| found.start);
+    found.iter().map(|(key, found)| event_row(key, &found.title, &found.when, &found.calendar)).collect()
+}
+
+/// How many events found have `address` on them.
+pub fn count_with(address: &str) -> usize {
+    FOUND.with(|found| found.borrow().values().filter(|found| is_on(found, address)).count())
+}
+
+/// The event in view's rows at the top of the Calendar window's Go To (`cera_core::one_list::in_view`): its actions with
+/// the window's keys (it is the event selected, which they act on), then the people on it.
+pub fn in_view_rows(item: &Item) -> Vec<Row> {
+    let found = found_of(item);
+    let mut rows = one_list::keyed(event_actions(facts_of(&found)), Here::Calendar, cera_core::commands::Platform::Linux);
+    rows.extend(people_of(&found));
+    one_list::in_view(rows, Some(&found.title))
+}
+
+/// What an action of the event in view does: on `item`, the event selected.
+pub fn act_on_item(item: &Item, id: &str, learned: &Rc<Learned>) -> Option<Level> {
+    act(&found_of(item), id, None, learned)
+}
+
+/// An event's actions (rule 3), the event at the top: the core's one list, then the people on it, from every window.
 pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
     let found = FOUND.with(|found| found.borrow().get(key).cloned())?;
     let header = (found.title.clone(), format!("{} · {}", found.when, found.calendar));
+    let mut rows = event_actions(facts_of(&found));
+    rows.extend(people_of(&found));
+    let learned_too = Rc::clone(learned);
     Some(Level {
         title: found.title.clone(),
         placeholder: format!("Actions for {}", found.title),
         header: Some(header),
-        rows: event_actions(EventFacts {
-            link: found.link.is_some(),
-            invited: found.invited,
-            cancelled: found.cancelled,
-            can_change: found.can_change,
-            attendees: super::with_mail::has_others(&found.item),
-            from_message: super::with_mail::from_message(&found.item),
-        }),
+        rows,
         before: Before::All,
         create: None,
         reads: None,
         search: None,
         suggest: false,
         learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| {
-            match row.id.as_str() {
-                "act:open-event" => open(&found),
-                "act:accept" => answer(&found, Answer::Yes),
-                "act:maybe" => answer(&found, Answer::Maybe),
-                "act:decline" => answer(&found, Answer::No),
-                "act:duplicate" => duplicate(&found),
-                "act:show-message" => {
-                    if let Some(open) = account(&found.user_id) {
-                        super::with_mail::show_message(open, &found.item);
-                    }
-                }
-                "act:email-attendees" => {
-                    if let Some(open) = account(&found.user_id) {
-                        super::with_mail::email_attendees(open, &found.item);
-                    }
-                }
-                "act:show-invitation" => {
-                    if let Some(open) = account(&found.user_id) {
-                        super::answers::show_in_mail(open, found.user_id.clone(), found.calendar_info.id.clone(), found.event_id.clone(), found.organizer.clone());
-                    }
-                }
-                "act:join" => {
-                    if let Some(link) = &found.link {
-                        let parent = gio::Application::default().and_downcast::<gtk::Application>().and_then(|app| app.active_window());
-                        gtk::UriLauncher::new(link).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
-                    }
-                }
-                _ => {}
-            }
-            None
-        }),
+        act: Rc::new(move |row, _| act(&found, &row.id, Some(&row.title), &learned_too)),
     })
+}
+
+/// What a row of an event's actions does; a person on it (`title` their name) opens their actions in place.
+fn act(found: &Found, id: &str, title: Option<&str>, learned: &Rc<Learned>) -> Option<Level> {
+    if let Some(address) = one_list::person_address(id) {
+        let known = crate::one_list::person(title.unwrap_or_default(), address, Some(&found.user_id));
+        return Some(crate::one_list::person_level(known, learned));
+    }
+    match id {
+        "act:open-event" => open(found),
+        "act:accept" => answer(found, Answer::Yes),
+        "act:maybe" => answer(found, Answer::Maybe),
+        "act:decline" => answer(found, Answer::No),
+        "act:duplicate" => duplicate(found),
+        "act:show-message" => {
+            if let Some(open) = account(&found.user_id) {
+                super::with_mail::show_message(open, &found.item);
+            }
+        }
+        "act:email-attendees" => {
+            if let Some(open) = account(&found.user_id) {
+                super::with_mail::email_attendees(open, &found.item);
+            }
+        }
+        "act:show-invitation" => {
+            if let Some(open) = account(&found.user_id) {
+                super::answers::show_in_mail(open, found.user_id.clone(), found.calendar_info.id.clone(), found.event_id.clone(), found.organizer.clone());
+            }
+        }
+        "act:join" => {
+            if let Some(link) = &found.link {
+                let parent = gio::Application::default().and_downcast::<gtk::Application>().and_then(|app| app.active_window());
+                gtk::UriLauncher::new(link).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
+            }
+        }
+        _ => {}
+    }
+    None
 }
 
 /// The open account of `user_id`.

@@ -32,6 +32,7 @@ mod message_mode;
 mod model;
 mod next_event;
 mod notifications;
+mod one_list;
 mod pickers;
 mod person_popover;
 mod pictures;

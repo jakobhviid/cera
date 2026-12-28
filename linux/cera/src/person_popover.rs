@@ -1,8 +1,10 @@
 //! The person popover on a name (DESIGN.md, "Moving between the windows", 1): the sender and recipients in a message's
 //! head, and an event's attendees and organiser in the Calendar window's popover and form. A click, or Enter or Space
-//! with the name focused, opens the person's actions, the core's own (`cera_core::goto::person_actions`) so Go To's
-//! list and every popover agree in rows and order: Show Mail, New Message, Show Contact and Edit Contact for a contact
-//! or Add to Contacts… for a person who is not, New Event With…, Copy Address. Whether the person is a contact is read
+//! with the name focused, opens the person's actions, the core's one list (`cera_core::one_list::person_actions`) so
+//! Go To's list and every popover agree in rows, titles and order: Show Mail, New Message, Show Contact and Edit Contact
+//! for a contact or Add to Contacts… for a person who is not, New Event With…, Events "›" where events with them were
+//! found, Copy Address. A popover cannot hold a level: Events opens Go To at the events with them, the person's
+//! actions behind it, so Escape goes back to those. Whether the person is a contact is read
 //! without asking Proton: in Mail from the contacts the window already holds, elsewhere from the open accounts' stores
 //! as the popover opens. Its rows act on Enter or a click, no modifier changing what Enter does (DESIGN.md, "What Go To
 //! is for, and its rules", 1), and Escape closes it with the focus back.
@@ -18,7 +20,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
-use cera_core::goto::{Window, person_actions};
+use cera_core::one_list::{PersonFacts, person_actions};
 
 use crate::calendar::CalendarWindow;
 use crate::mail_window::MailWindow;
@@ -169,6 +171,18 @@ fn act(host: &Host, button: &gtk::Button, id: &str, person: &Person) {
         }
         Host::Elsewhere(elsewhere) => elsewhere,
     };
+    if id == "act:events-with" {
+        // Go To at the events with them, over the window the name is in, the person's actions behind it.
+        let learned = crate::goto::Learned::open("goto.json");
+        let known = crate::one_list::person(name, address, user_id.as_deref());
+        if let Some(events) = crate::one_list::act_on_person(&known, id, &learned)
+            && let Some(window) = button.root().and_downcast::<gtk::Window>()
+        {
+            let person = crate::one_list::person_level(known, &learned);
+            crate::goto::GoTo::new().open_levels(&window, vec![person, events], "");
+        }
+        return;
+    }
     if id == "act:copy-address" {
         button.clipboard().set_text(address);
         (elsewhere.toast)("Address copied");
@@ -191,6 +205,11 @@ fn act(host: &Host, button: &gtk::Button, id: &str, person: &Person) {
     }
 }
 
+/// What the person's actions are decided over: an address, whether they are a contact, the events found with them.
+fn facts(address: &str, in_contacts: bool) -> PersonFacts {
+    PersonFacts { has_address: true, in_contacts, events: crate::calendar::goto::count_with(address) }
+}
+
 fn popover(person: &Person, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
     let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(6).margin_end(6).margin_bottom(6).build();
@@ -208,8 +227,15 @@ fn popover(person: &Person, in_contacts: bool, act: impl Fn(&str) + 'static) -> 
     list.update_property(&[gtk::accessible::Property::Label("Actions")]);
     let popover = gtk::Popover::builder().child(&content).build();
     // The same rows as Mail's whichever window the name is in (Go To's rule 3).
-    for row in person_actions(Window::Mail, in_contacts) {
-        let line = gtk::ListBoxRow::builder().child(&gtk::Label::builder().label(&row.title).xalign(0.0).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build()).build();
+    for row in person_actions(facts(&person.address, in_contacts)) {
+        let content = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        content.append(&gtk::Label::builder().label(&row.title).xalign(0.0).hexpand(true).build());
+        // Rule 2's "›", as GNOME draws it: Enter opens a list (Go To, at that list).
+        if row.opens {
+            content.append(&gtk::Image::builder().icon_name("go-next-symbolic").css_classes(["dimmed"]).build());
+        }
+        let line = gtk::ListBoxRow::builder().child(&content).build();
+        line.update_property(&[gtk::accessible::Property::Label(&row.spoken(None))]);
         line.set_widget_name(&row.id);
         list.append(&line);
     }
@@ -268,7 +294,7 @@ mod tests {
                 let window = gtk::Window::builder().child(&anchor).build();
                 popover.set_parent(&anchor);
                 let (list, ids) = rows_of(&popover);
-                let core: Vec<String> = person_actions(Window::Mail, in_contacts).into_iter().map(|row| row.id).collect();
+                let core: Vec<String> = person_actions(facts("anna@example.com", in_contacts)).into_iter().map(|row| row.id).collect();
                 assert_eq!(ids, core);
                 assert_eq!(list.selected_row().map(|row| row.index()), Some(0), "Enter acts on the first row");
                 let last = list.row_at_index(i32::try_from(ids.len()).expect("a few rows") - 1).expect("a last row");

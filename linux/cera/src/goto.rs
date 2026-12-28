@@ -1,7 +1,7 @@
 //! Go To on GNOME, and the one list every picker is (DESIGN.md, "What Go To is for, and its rules"; Vox Nubis's
 //! `docs/palette.md`, section 2). An `AdwDialog` with a search field over a `GtkListView`; what it shows is a stack of
-//! [`Level`]s: Go To's own list (Ctrl+K, or a letter typed in the list), Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), a
-//! person's actions. A row whose Enter opens a list ("›") puts that list in the same place; Escape, Backspace in the
+//! [`Level`]s: Go To's own list (Ctrl+K, or a letter typed in the list; the same in every window, `crate::one_list`),
+//! Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), a person's or an event's actions. A row whose Enter opens a list ("›") puts that list in the same place; Escape, Backspace in the
 //! empty field or the back button go back a level, and at the top Escape closes, the focus going back where it was.
 //!
 //! **The test** for every list here: from what is on the screen, can the person tell exactly what Enter will do,
@@ -71,8 +71,6 @@ impl Learned {
 /// What shows before anything is typed.
 #[derive(Clone, Copy)]
 pub enum Before {
-    /// Go To's: the places, those used most lately first, at most this many.
-    Places(usize),
     /// A picker's or a person's: every row, those used most lately first.
     All,
     /// The Contacts window's: the rows whose IDs start with one of these, those used most lately first, then in the
@@ -266,10 +264,19 @@ impl Open {
     fn rows(&self, text: &str) -> Vec<Shown> {
         let level = &self.level;
         let query = Query::parse(text);
+        let in_view = |id: &str| self.index.get(id).is_some_and(|&at| level.rows[at].in_view);
         let hits: Vec<Hit> = level.learned.with(|store| {
             let ranker = Ranker::new(store, SystemTime::now());
-            match (query.is_empty(), level.before) {
-                (false, _) => ranker.rank(&query, &self.candidates),
+            // The thing in view's few first, before anything is typed (`cera_core::one_list`); typed, its rows come
+            // first within their match's tier.
+            let first: Vec<Hit> = if query.is_empty() {
+                let near: Vec<Candidate> = self.candidates.iter().filter(|candidate| in_view(candidate.id())).cloned().collect();
+                ranker.initial(&near, cera_core::one_list::IN_VIEW_FIRST)
+            } else {
+                Vec::new()
+            };
+            let rest = match (query.is_empty(), level.before) {
+                (false, _) => cera_core::one_list::context_first(ranker.rank(&query, &self.candidates), in_view),
                 (true, Before::All) => ranker.initial(&self.candidates, usize::MAX),
                 (true, Before::With(prefixes, limit)) => {
                     let shown: Vec<Candidate> = self
@@ -280,16 +287,9 @@ impl Open {
                         .collect();
                     ranker.initial(&shown, limit)
                 }
-                (true, Before::Places(limit)) => {
-                    let places: Vec<Candidate> = self
-                        .candidates
-                        .iter()
-                        .filter(|candidate| candidate.id().starts_with("place:"))
-                        .cloned()
-                        .collect();
-                    ranker.initial(&places, limit)
-                }
-            }
+            };
+            let shown: Vec<String> = first.iter().map(|hit| hit.id().to_owned()).collect();
+            first.into_iter().chain(rest.into_iter().filter(|hit| !shown.iter().any(|id| id == hit.id()))).collect()
         });
         let mut shown: Vec<Shown> = hits
             .iter()
@@ -370,6 +370,15 @@ impl GoTo {
 
     /// Opens `level` over `parent` with `text` typed; what was shown before closes.
     pub fn open(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, level: Level, text: &str) {
+        self.open_levels(parent, vec![level], text);
+    }
+
+    /// Opens `levels` over `parent`, the last shown and Escape going back through the others, with `text` typed: a
+    /// popover's row that opens a list (a person's Events) opens Go To at that list, the person's actions behind it.
+    pub fn open_levels(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, levels: Vec<Level>, text: &str) {
+        if levels.is_empty() {
+            return;
+        }
         self.close();
         let list = RowList::new("Results");
         let entry = gtk::SearchEntry::builder().hexpand(true).build();
@@ -402,7 +411,7 @@ impl GoTo {
         toolbar.set_content(Some(list.widget()));
         let dialog = adw::Dialog::builder().content_width(560).content_height(440).child(&toolbar).build();
 
-        let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(vec![Open::new(level)]));
+        let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(levels.into_iter().map(Open::new).collect()));
         let fill = {
             let (levels, list) = (Rc::clone(&levels), list.clone());
             move |text: &str| list.set(levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default())

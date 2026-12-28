@@ -1,21 +1,19 @@
-//! Go To over the Contacts window (DESIGN.md, "What Go To is for, and its rules"): every contact of every account as a
-//! row (a person has no one act people want most, so Enter opens their actions, Show Contact first as the window's
-//! own), the window's commands from the core's table, and the settings. What is searched is the list the window holds
-//! (rule 7: gathered as the list opens).
+//! Go To over the Contacts window (DESIGN.md, "What Go To is for, and its rules", "One list, everywhere"): the one list
+//! every window shows (`crate::one_list`), the contact selected first (a person's actions, with the window's keys:
+//! everything but Show Contact, since it is shown), everyone known as people whose Enter opens their actions, and the
+//! window's own commands from the core's table. What is searched is the list the window holds (rule 7: gathered as the
+//! list opens), its contacts standing in for the store's last read.
 
 use std::rc::Rc;
 
-use adw::prelude::*;
-
 use cera_core::commands::Platform;
 use cera_core::contacts_commands::Context;
-use cera_core::goto::{Row, contact_actions, contact_row};
+use cera_core::goto::Row;
+use cera_core::one_list::{self, Here};
 
 use super::ContactsWindow;
-use crate::goto::{Before, Level};
-
-/// What shows before anything is typed: the commands and contacts used most lately.
-const FIRST: &[&str] = &["cmd:", "contact:"];
+use crate::goto::Level;
+use crate::one_list::Known;
 
 pub(super) fn open(window: &ContactsWindow, text: &str) {
     let inner = window.inner();
@@ -42,53 +40,73 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
         order: inner.order.get(),
         style: inner.style.get(),
     };
-    let mut rows = cera_core::contacts_commands::rows(Platform::Linux, &context);
     let style = inner.style.get();
-    rows.extend(
-        inner.entries.borrow().iter().map(|entry| contact_row(&entry.key(), &entry.title(style), &entry.emails, entry.whose.as_deref())),
-    );
-    rows.extend(cera_core::settings_rows::goto_rows(Platform::Linux));
+    let contacts: Vec<Known> = inner
+        .entries
+        .borrow()
+        .iter()
+        .flat_map(|entry| {
+            let known = |address: Option<String>| Known {
+                name: entry.title(style),
+                address,
+                card: Some(entry.key()),
+                whose: entry.whose.clone(),
+                user_id: Some(entry.user_id.clone()),
+            };
+            if entry.emails.is_empty() { vec![known(None)] } else { entry.emails.iter().map(|email| known(Some(email.clone()))).collect() }
+        })
+        .collect();
+    crate::one_list::seen_contacts(contacts);
+    let mut parts = crate::one_list::gather(Here::Contacts);
+    // The contact in view: a person's actions, the card's own key on Edit Contact; Show Contact is what is shown.
+    if let Some(entry) = selected.as_ref().filter(|_| chosen.len() <= 1) {
+        let known = in_view_person(window, entry);
+        let rows = one_list::keyed(one_list::person_actions(crate::one_list::facts_of(&known)), Here::Contacts, Platform::Linux)
+            .into_iter()
+            .filter(|row| row.id != "act:show-contact")
+            .collect();
+        parts.in_view = one_list::in_view(rows, Some(&known.name));
+    }
+    parts.commands = cera_core::contacts_commands::rows(Platform::Linux, &context);
     let this = window.clone();
-    let level = Level {
-        title: "Go To".to_owned(),
-        placeholder: "Go to a contact, a command or a setting".to_owned(),
-        header: None,
-        rows,
-        reads: None,
-        before: Before::With(FIRST, 12),
-        create: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(&inner.learned),
-        act: Rc::new(move |row, _| picked(&this, row)),
-    };
+    let level = crate::one_list::top_level(Here::Contacts, parts, &inner.learned, Rc::new(move |row, typed| picked(&this, row, typed)));
     inner.goto.open(&inner.window, level, text);
 }
 
-/// What Enter on a row does: a contact opens their actions; a command does itself.
-fn picked(window: &ContactsWindow, row: &Row) -> Option<Level> {
+/// The contact selected, as a person: its first address the one its actions act on, as the card's buttons do.
+fn in_view_person(window: &ContactsWindow, entry: &cera_core::contacts::Entry) -> Known {
+    Known {
+        name: entry.title(window.inner().style.get()),
+        address: entry.address(None),
+        card: Some(entry.key()),
+        whose: entry.whose.clone(),
+        user_id: Some(entry.user_id.clone()),
+    }
+}
+
+/// What Enter on a row does: a person or an event opens their actions; a command does itself; an action of the
+/// contact in view acts on it.
+fn picked(window: &ContactsWindow, row: &Row, typed: &str) -> Option<Level> {
     let inner = window.inner();
+    match crate::one_list::picked(Here::Contacts, row, typed, &inner.learned) {
+        crate::one_list::Picked::Level(level) => return Some(*level),
+        crate::one_list::Picked::Done => return None,
+        crate::one_list::Picked::Not => {}
+    }
     let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
     match kind {
-        "contact" => {
-            // The rows are the contacts as they were when Go To opened: one deleted elsewhere since says so.
-            let level = contact_level(window, rest);
-            if level.is_none() {
-                window.toast("That contact was deleted");
+        "act" => {
+            let entry = window.selected_entry()?;
+            let known = in_view_person(window, &entry);
+            match rest {
+                // On the contact's addresses as the list has them: nothing is selected, read or fetched.
+                "edit-contact" => window.edit_key(&entry.key()),
+                "new-message" => window.write_to_entry(&entry, None),
+                "show-mail" => window.show_mail_of(&entry, None),
+                "copy-address" => window.copy_address_of(&entry, None),
+                "new-event-with" => window.new_event_with_entry(&entry, None),
+                _ => return crate::one_list::act_on_person(&known, &row.id, &inner.learned),
             }
-            return level;
-        }
-        "set" => {
-            if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                let _ = inner.window.application().map(|app| app.activate_action("mail", None));
-                if let Some(mail) = crate::application::mail() {
-                    crate::preferences::show_row(&mail, id);
-                }
-            }
-        }
-        "cmd" if rest == "mail-window" || rest == "calendar-window" => {
-            let window_name = rest.trim_end_matches("-window");
-            let _ = inner.window.application().map(|app| app.activate_action(window_name, None));
         }
         "cmd" => {
             let _ = gtk::prelude::WidgetExt::activate_action(&inner.window, &format!("win.{rest}"), None);
@@ -96,43 +114,4 @@ fn picked(window: &ContactsWindow, row: &Row) -> Option<Level> {
         _ => {}
     }
     None
-}
-
-/// A contact's actions (rule 3), the contact at the top: Show Contact, then New Message, Show Mail and Copy Address
-/// for their addresses.
-fn contact_level(window: &ContactsWindow, key: &str) -> Option<Level> {
-    let entry = window.entry(key)?;
-    let inner = window.inner();
-    let name = entry.title(inner.style.get());
-    let header = (name.clone(), entry.emails.first().cloned().unwrap_or_else(|| entry.whose.clone().unwrap_or_default()));
-    let this = window.clone();
-    let shown = entry.clone();
-    Some(Level {
-        title: name.clone(),
-        placeholder: format!("Actions for {name}"),
-        header: Some(header),
-        rows: contact_actions(&entry.emails),
-        reads: None,
-        before: Before::All,
-        create: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(&inner.learned),
-        act: Rc::new(move |row, _| {
-            // `act:new-message` for the one address, `act:new-message:a@b` for one of several.
-            let mut parts = row.id.splitn(3, ':');
-            let (_, action, address) = (parts.next(), parts.next().unwrap_or_default(), parts.next());
-            match action {
-                "show-contact" => this.show_key(&shown.key()),
-                "edit-contact" => this.edit_key(&shown.key()),
-                // On the contact's addresses as the list has them: nothing is selected, read or fetched.
-                "new-message" => this.write_to_entry(&shown, address),
-                "show-mail" => this.show_mail_of(&shown, address),
-                "copy-address" => this.copy_address_of(&shown, address),
-                "new-event-with" => this.new_event_with_entry(&shown, address),
-                _ => {}
-            }
-            None
-        }),
-    })
 }

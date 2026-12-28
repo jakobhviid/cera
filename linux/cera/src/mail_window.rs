@@ -19,7 +19,8 @@ use crate::composer::{Composer, ReplyKey};
 use cera_core::sending::Reply;
 use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
-use crate::goto::{Before, GoTo, Learned, Level};
+use crate::goto::{GoTo, Learned, Level};
+use crate::one_list;
 use crate::pickers;
 use crate::message_list::{MessageList, Source, key_of};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
@@ -32,7 +33,8 @@ use crate::triage::{Undo, Verb};
 use crate::{sender, sign_in, snooze, tasks, triage};
 use cera_core::actions::Act;
 use cera_core::commands::{self, COMMANDS, Context, Platform};
-use cera_core::goto::{Row, Window, label_rows, move_rows, person_actions, person_row, place_row};
+use cera_core::goto::{Row, label_rows, move_rows, place_row};
+use cera_core::one_list::Here;
 use cera_core::pickers::fold_name;
 use cera_core::places::{Kind, Places};
 use cera_core::threads::Stored;
@@ -723,12 +725,10 @@ impl MailWindow {
             pending.push_str(text);
             return;
         }
-        // A viewer's Go To is its message's: no people to read, no events to find.
-        if !self.is_viewer() {
-            self.read_people();
-            if let Some(model) = self.model.borrow().clone() {
-                crate::calendar::goto::refresh(&model);
-            }
+        // Everyone known and the events, read from the store for the next opening (a viewer's Go To is the same list).
+        self.read_people();
+        if let Some(model) = self.model.borrow().clone() {
+            crate::calendar::goto::refresh(&model);
         }
         let Some(selection) = triage::selection(self) else {
             let level = self.go_to_level(None);
@@ -794,11 +794,12 @@ impl MailWindow {
         self.triage_follows(&rows);
     }
 
-    /// Go To's own list (DESIGN.md, "What Go To is for, and its rules"): the places, the people, and with rows
-    /// selected the moves and labels for them, then the commands that apply; the last row searches mail.
+    /// Go To's own list (DESIGN.md, "What Go To is for, and its rules", "One list, everywhere"): the one list every
+    /// window shows (`crate::one_list`), with the message in view first (its actions in the one order, and its sender,
+    /// whose actions open in place), and with rows selected the moves and labels for them; the last row searches mail.
     fn go_to_level(&self, selection: Option<triage::Selection>) -> Level {
         let viewer = self.is_viewer();
-        let places = if viewer { Vec::new() } else { self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default() };
+        let here = if viewer { Here::Viewer } else { Here::Mail };
         let rows = self.selected_rows();
         let context = self.command_context(&rows);
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
@@ -822,71 +823,61 @@ impl MailWindow {
             }
             None => (Vec::new(), Vec::new()),
         };
-        let place_rows = places.iter().map(|place| {
-            let row = place_row(&place.key, &place.title, place.kind, place.subtitle.as_deref());
-            if twins.contains(&fold_name(&place.title)) { row.rank_offset(1) } else { row }
-        });
-        let people = self.people.borrow().iter().chain(self.senders.borrow().iter()).map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
-        let mut all: Vec<Row> = place_rows.collect();
+        let mut parts = one_list::gather(here);
         if !viewer {
-            all.extend(people);
-            // Events by title, from every window (rule 3), each opening its actions.
-            all.extend(crate::calendar::goto::event_rows());
+            parts.places = self
+                .place_rows()
+                .into_iter()
+                .map(|row| if row.name.as_deref().is_some_and(|name| twins.contains(&fold_name(name))) { row.rank_offset(1) } else { row })
+                .collect();
         }
-        all.extend(move_rows(&moves, Platform::Linux, &pickers::account_names(self)));
-        all.extend(labels);
-        all.extend(commands::rows(Platform::Linux, &context));
-        // The settings, found by name; Enter opens Preferences at the row (DESIGN.md, "Go To and the keyboard"). A viewer
-        // has only its message's rows, so the settings are in the Mail window's Go To.
-        if !viewer {
-            all.extend(cera_core::settings_rows::goto_rows(Platform::Linux));
+        // The message in view: its actions, and its sender.
+        let mut near = cera_core::one_list::message_actions(Platform::Linux, &context);
+        if let [one] = rows.as_slice()
+            && let Some(sender) = cera_core::one_list::sender_row(&one.row.from_name, &one.row.from)
+        {
+            near.push(sender);
         }
-        let search_key = cera_core::commands::definition("search-messages").and_then(|definition| definition.key(Platform::Linux));
+        parts.in_view = cera_core::one_list::in_view(near, None);
+        parts.verbs = move_rows(&moves, Platform::Linux, &pickers::account_names(self));
+        parts.verbs.extend(labels);
+        parts.commands = commands::rows(Platform::Linux, &context);
         let this = self.clone();
         let read = selection.filter(|selection| selection.labels.is_some());
-        Level {
-            title: "Go To".to_owned(),
-            placeholder: if viewer {
-                "Do something with this message".to_owned()
-            } else {
-                "Go to a mailbox, a person, a command or a setting".to_owned()
-            },
-            header: None,
-            rows: all,
-            // A viewer has no places: what is done to its message shows first, and the folders and labels by typing.
-            before: if viewer { Before::With(&["cmd:"], 12) } else { Before::Places(12) },
-            create: None,
-            reads: None,
-            search: Some(search_key),
-            suggest: false,
-            learned: Rc::clone(&self.goto_learned),
-            act: Rc::new(move |row, typed| this.picked(row, typed, read.as_ref())),
+        one_list::top_level(here, parts, &self.goto_learned, Rc::new(move |row, typed| this.picked(row, typed, read.as_ref())))
+    }
+
+    /// The window's places as Go To's rows ("Go to Inbox"), `whose` under one of several accounts'.
+    pub fn place_rows(&self) -> Vec<Row> {
+        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
+        places.iter().map(|place| place_row(&place.key, &place.title, place.kind, place.subtitle.as_deref())).collect()
+    }
+
+    /// Goes to the place `key` (Go To's "Go to Inbox", from any window), its list focused.
+    pub fn go_to_place(&self, key: &str) {
+        let Some(sidebar) = self.sidebar.borrow().clone() else { return };
+        let current = self.selected.borrow().clone();
+        match current {
+            // The sidebar says nothing of a row chosen again: its list opens anew from here (search results give
+            // their place back).
+            Some(selected) if selected.key == key => self.open_list(&selected, true),
+            _ => sidebar.choose(key),
         }
+        self.with_list(MessageList::focus);
     }
 
     /// What Enter on Go To's row does: for a row that opens a list, the list. `read` is the selection Go To opened
     /// over, its labels read, for Label As….
     fn picked(&self, row: &Row, typed: &str, read: Option<&triage::Selection>) -> Option<Level> {
+        let here = if self.is_viewer() { Here::Viewer } else { Here::Mail };
+        match one_list::picked(here, row, typed, &self.goto_learned) {
+            one_list::Picked::Level(level) => return Some(*level),
+            one_list::Picked::Done => return None,
+            one_list::Picked::Not => {}
+        }
         let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
         match kind {
-            "place" => {
-                let sidebar = self.sidebar.borrow().clone()?;
-                let current = self.selected.borrow().clone();
-                match current {
-                    // The sidebar says nothing of a row chosen again: its list opens anew from here (search results
-                    // give their place back).
-                    Some(selected) if selected.key == rest => self.open_list(&selected, true),
-                    _ => sidebar.choose(rest),
-                }
-                self.with_list(MessageList::focus);
-            }
-            "person" => return Some(self.person_level(&row.title, rest)),
-            "event" => return crate::calendar::goto::event_level(rest, &self.goto_learned),
-            "set" => {
-                if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                    crate::preferences::show_row(self, id);
-                }
-            }
+            "place" => self.go_to_place(rest),
             "move" => pickers::move_by_key(self, rest),
             "add" | "remove" => pickers::label_by_row(self, &row.id),
             "cmd" => match rest {
@@ -901,58 +892,24 @@ impl MailWindow {
                     let _ = WidgetExt::activate_action(&self.window, &full_action(name), None);
                 }
             },
-            _ => self.search_for(typed.trim()),
+            _ => {}
         }
         None
     }
 
-    /// A person's actions (rule 3), with the person at the top: Show Mail, New Message, Show Contact and Edit Contact (or
-    /// Add to Contacts…), Copy Address.
-    fn person_level(&self, name: &str, address: &str) -> Level {
-        let this = self.clone();
-        let address = address.to_owned();
-        // A person in the contacts can be shown and edited; one who is not can be added.
-        let in_contacts = self.is_contact(&address);
-        let shown_name = name.to_owned();
-        let header = (name.to_owned(), address.clone());
-        Level {
-            title: name.to_owned(),
-            placeholder: format!("Actions for {name}"),
-            header: Some(header),
-            rows: person_actions(Window::Mail, in_contacts),
-            before: Before::All,
-            create: None,
-            reads: None,
-            search: None,
-            suggest: false,
-            learned: Rc::clone(&self.goto_learned),
-            act: Rc::new(move |row, _| {
-                this.person_act(&row.id, &shown_name, &address, None);
-                None
-            }),
-        }
-    }
-
-    /// Whether `address` is one of the contacts of an open account, as the window already holds them (no request).
+    /// Whether `address` is one of the contacts of an open account, as last read from the store (no request).
     pub fn is_contact(&self, address: &str) -> bool {
-        self.people.borrow().iter().any(|(_, known)| known.eq_ignore_ascii_case(address.trim()))
+        one_list::is_contact(address)
     }
 
-    /// What a row of a person's actions does (`cera_core::goto::person_actions`), from Go To's list and from the person
-    /// popover alike. `user_id` is the account a new contact is made in first, when the person was met in one.
+    /// What a row of a person's actions does (`cera_core::one_list::person_actions`), from Go To's list and from the
+    /// person popover alike. `user_id` is the account a new contact is made in first, when the person was met in one.
+    /// Events opens Go To at the events with them, the person's actions behind it.
     pub fn person_act(&self, id: &str, name: &str, address: &str, user_id: Option<&str>) {
-        match id {
-            "act:show-mail" => self.search_for(address),
-            "act:new-message" => self.new_message_to(address),
-            "act:show-contact" => crate::contacts::show_address(address),
-            "act:edit-contact" => crate::contacts::edit_address(address),
-            "act:add-contact" => crate::contacts::add_person(if name.contains('@') { "" } else { name }, address, user_id),
-            "act:new-event-with" => crate::calendar::with_mail::new_event_with(user_id.map(str::to_owned), name.to_owned(), address.to_owned()),
-            "act:copy-address" => {
-                self.window.clipboard().set_text(address);
-                self.toast("Address copied");
-            }
-            _ => {}
+        let known = one_list::person(name, address, user_id);
+        if let Some(level) = one_list::act_on_person(&known, id, &self.goto_learned) {
+            let person = one_list::person_level(known, &self.goto_learned);
+            self.goto.open_levels(&self.window, vec![person, level], "");
         }
     }
 
@@ -988,32 +945,15 @@ impl MailWindow {
     }
 
     /// Reads the open accounts' contacts, and the senders of the mail on this computer who are none, for Go To, in the
-    /// background; the next opening finds them. A read of the store: no request.
+    /// background (`crate::one_list::refresh`); the next opening finds them. A read of the store: no request.
     fn read_people(&self) {
-        let accounts: Vec<Arc<OpenAccount>> = self.opened.borrow().iter().map(|(_, open)| Arc::clone(open)).collect();
+        let accounts = self.opened.borrow().clone();
         let (people, senders) = (Rc::clone(&self.people), Rc::clone(&self.senders));
-        tasks::run(
-            async move {
-                let mut found = Vec::new();
-                let mut others = Vec::new();
-                for account in accounts {
-                    for contact in account.contacts().await.unwrap_or_default() {
-                        found.extend(contact.emails.into_iter().map(|email| (contact.name.clone(), email)));
-                    }
-                    others.extend(account.gather(None).await.map(|gathered| gathered.people).unwrap_or_default());
-                }
-                found.sort();
-                found.dedup();
-                others.retain(|(_, address)| !found.iter().any(|(_, known)| known.eq_ignore_ascii_case(address)));
-                others.sort();
-                others.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
-                (found, others)
-            },
-            move |(found, others)| {
-                people.replace(found);
-                senders.replace(others);
-            },
-        );
+        one_list::refresh(accounts, move |known| {
+            let pair = |known: &one_list::Known| known.address.clone().map(|address| (known.name.clone(), address));
+            people.replace(known.iter().filter(|known| known.card.is_some()).filter_map(pair).collect());
+            senders.replace(known.iter().filter(|known| known.card.is_none()).filter_map(pair).collect());
+        });
     }
 
     /// Where a search looks now (DESIGN.md, "Search"): every mailbox of every open account, or with the narrow scope
@@ -1696,11 +1636,6 @@ impl MailWindow {
     /// New Message: from the account whose mailbox shows, or the first account when they are merged.
     fn new_message(&self) {
         self.new_message_to_all(&[]);
-    }
-
-    /// New Message to `address`, from the account New Message uses (a person's New Message in Go To).
-    fn new_message_to(&self, address: &str) {
-        self.new_message_to_all(&[address.to_owned()]);
     }
 
     /// New Message to `address` from the account `user_id` (a contact's own), else as New Message chooses.

@@ -1,0 +1,368 @@
+//! Go To's one list on GNOME (`cera_core::one_list`; DESIGN.md, "What Go To is for, and its rules", "One list,
+//! everywhere"): what every window gathers alike (the places, everyone known, the events, the calendars, the app's
+//! commands, the settings), a person's actions and what they do from any window, and what Enter does on the rows every
+//! window shares. The Mail window, a viewer, the Calendar and the Contacts window add the thing in view and their own
+//! commands, and the core puts the list together, so Go To is the same list in each.
+//!
+//! What is searched is read from the store as Go To opens (rule 7: the next opening finds what a read brings), never
+//! from Proton: the contacts and the senders of the mail on this computer, and the events the Calendar read.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::commands::Platform;
+use cera_core::core::OpenAccount;
+use cera_core::goto::Row;
+use cera_core::one_list::{self, Here, Parts, PersonFacts};
+use gtk::{gdk, gio};
+
+use crate::goto::{Before, Learned, Level};
+
+/// What shows before anything is typed, in every window: the rows used most lately, of any kind, then in the list's
+/// order (the places first on a first run), at most this many; the thing in view's few come before them.
+pub const BEFORE: Before = Before::With(&["place:", "calendar-", "person:", "contact:", "event:", "cmd:", "set:"], 12);
+
+/// Someone Go To knows: a contact's address (or a card without one), or a sender who is no contact.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    pub name: String,
+    pub address: Option<String>,
+    /// The contact's card (`Entry::key`), for a contact.
+    pub card: Option<String>,
+    /// The account's label, when several are open.
+    pub whose: Option<String>,
+    /// The account the person was met in: where a new card is made, and New Message writes from.
+    pub user_id: Option<String>,
+}
+
+impl Known {
+    fn is_contact(&self) -> bool {
+        self.card.is_some()
+    }
+}
+
+thread_local! {
+    static PEOPLE: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Reads everyone known from the open accounts' stores in the background (no request): every contact, one row per
+/// address, and the senders of the mail on this computer who are none. The next opening of Go To finds them; `then`
+/// is told them too.
+pub fn refresh(accounts: Vec<(cera_core::core::Account, Arc<OpenAccount>)>, then: impl FnOnce(&[Known]) + 'static) {
+    let several = accounts.len() > 1;
+    let labelled: Vec<(String, Option<String>, Arc<OpenAccount>)> = accounts
+        .into_iter()
+        .map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(&account)), open))
+        .collect();
+    crate::tasks::run(
+        async move {
+            let mut contacts: Vec<Known> = Vec::new();
+            let mut senders: Vec<Known> = Vec::new();
+            for (user_id, whose, account) in labelled {
+                for contact in account.contacts().await.unwrap_or_default() {
+                    let card = format!("{user_id}/{}", contact.id);
+                    let known = |address: Option<String>| Known {
+                        name: contact.name.clone(),
+                        address,
+                        card: Some(card.clone()),
+                        whose: whose.clone(),
+                        user_id: Some(user_id.clone()),
+                    };
+                    if contact.emails.is_empty() {
+                        contacts.push(known(None));
+                    }
+                    contacts.extend(contact.emails.iter().map(|email| known(Some(email.clone()))));
+                }
+                for (name, address) in account.gather(None).await.map(|gathered| gathered.people).unwrap_or_default() {
+                    senders.push(Known { name, address: Some(address), card: None, whose: whose.clone(), user_id: Some(user_id.clone()) });
+                }
+            }
+            sort_people(contacts, senders)
+        },
+        move |people: Vec<Known>| {
+            PEOPLE.with(|kept| kept.replace(people.clone()));
+            then(&people);
+        },
+    );
+}
+
+/// The contacts first, by name, then the senders who are no contact, each address once.
+fn sort_people(mut contacts: Vec<Known>, mut senders: Vec<Known>) -> Vec<Known> {
+    let folded = |known: &Known| known.address.as_deref().map(str::to_lowercase);
+    contacts.sort_by(|left, right| left.name.cmp(&right.name).then_with(|| left.address.cmp(&right.address)));
+    contacts.dedup_by(|a, b| a.card == b.card && folded(a) == folded(b));
+    senders.retain(|sender| !contacts.iter().any(|contact| folded(contact) == folded(sender)));
+    senders.sort_by(|left, right| left.name.cmp(&right.name).then_with(|| folded(left).cmp(&folded(right))));
+    senders.dedup_by(|a, b| folded(a) == folded(b));
+    contacts.extend(senders);
+    contacts
+}
+
+/// The Contacts window's own list, fresher than the store's last read: its contacts stand in for the contacts known.
+pub fn seen_contacts(contacts: Vec<Known>) {
+    PEOPLE.with(|kept| {
+        let senders: Vec<Known> = kept.borrow().iter().filter(|known| !known.is_contact()).cloned().collect();
+        kept.replace(sort_people(contacts, senders));
+    });
+}
+
+/// Everyone known, as Go To's rows.
+pub fn people_rows() -> Vec<Row> {
+    PEOPLE.with(|kept| {
+        kept.borrow()
+            .iter()
+            .map(|known| one_list::person_row(&known.name, known.address.as_deref(), known.card.as_deref(), known.whose.as_deref()))
+            .collect()
+    })
+}
+
+/// Whether `address` is a contact's, as last read.
+pub fn is_contact(address: &str) -> bool {
+    let address = address.trim();
+    PEOPLE.with(|kept| kept.borrow().iter().any(|known| known.is_contact() && known.address.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(address))))
+}
+
+/// The person a `person:` or `contact:` row is, as last read; one met elsewhere (an attendee, a sender not read yet)
+/// by the row's name and address.
+fn known_of(row: &Row) -> Option<Known> {
+    let (kind, rest) = row.id.split_once(':')?;
+    let found = PEOPLE.with(|kept| {
+        kept.borrow()
+            .iter()
+            .find(|known| match kind {
+                "person" => known.address.as_deref().is_some_and(|address| address.eq_ignore_ascii_case(rest)),
+                _ => known.card.as_deref() == Some(rest),
+            })
+            .cloned()
+    });
+    match (found, kind) {
+        (Some(known), _) => Some(known),
+        (None, "person") if !rest.is_empty() => Some(Known { name: row.title.clone(), address: Some(rest.to_owned()), ..Known::default() }),
+        _ => None,
+    }
+}
+
+/// A person known by address, as last read, or as met (`name`, `address`, in the account `user_id`).
+pub fn person(name: &str, address: &str, user_id: Option<&str>) -> Known {
+    let found = PEOPLE.with(|kept| {
+        kept.borrow().iter().find(|known| known.is_contact() && known.address.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(address.trim()))).cloned()
+    });
+    found.unwrap_or_else(|| Known { name: name.to_owned(), address: Some(address.trim().to_owned()), user_id: user_id.map(str::to_owned), ..Known::default() })
+}
+
+/// What a person's actions are decided over, as last read.
+pub fn facts_of(known: &Known) -> PersonFacts {
+    let address = known.address.as_deref();
+    PersonFacts {
+        has_address: address.is_some(),
+        in_contacts: known.is_contact() || address.is_some_and(is_contact),
+        events: address.map_or(0, crate::calendar::goto::count_with),
+    }
+}
+
+/// A person's actions (rule 3), the person at the top: the core's one list, the same from every window.
+pub fn person_level(known: Known, learned: &Rc<Learned>) -> Level {
+    let name = if known.name.trim().is_empty() { known.address.clone().unwrap_or_else(|| "No Name".to_owned()) } else { known.name.clone() };
+    let header = (name.clone(), known.address.clone().or_else(|| known.whose.clone()).unwrap_or_default());
+    let rows = one_list::person_actions(facts_of(&known));
+    let learned_too = Rc::clone(learned);
+    Level {
+        title: name.clone(),
+        placeholder: format!("Actions for {name}"),
+        header: Some(header),
+        rows,
+        before: Before::All,
+        create: None,
+        reads: None,
+        search: None,
+        suggest: false,
+        learned: Rc::clone(learned),
+        act: Rc::new(move |row, _| act_on_person(&known, &row.id, &learned_too)),
+    }
+}
+
+/// What a row of a person's actions does, from any window: through the application, the window it needs coming
+/// forward. Events opens the events with them in place.
+pub fn act_on_person(known: &Known, id: &str, learned: &Rc<Learned>) -> Option<Level> {
+    let name = known.name.clone();
+    let address = known.address.clone().unwrap_or_default();
+    let user_id = known.user_id.clone();
+    match id {
+        "act:show-mail" => crate::application::in_mail(move |mail| mail.search_for(&address)),
+        "act:new-message" => crate::application::in_mail(move |mail| mail.new_message_to_from(user_id.as_deref().unwrap_or_default(), &address)),
+        "act:show-contact" => match &known.card {
+            Some(card) => with_contacts(card, false),
+            None => crate::contacts::show_address(&address),
+        },
+        "act:edit-contact" => match &known.card {
+            Some(card) => with_contacts(card, true),
+            None => crate::contacts::edit_address(&address),
+        },
+        "act:add-contact" => crate::contacts::add_person(if name.contains('@') { "" } else { &name }, &address, user_id.as_deref()),
+        "act:new-event-with" => crate::calendar::with_mail::new_event_with(user_id, name, address),
+        "act:copy-address" => {
+            if let Some(display) = gdk::Display::default() {
+                display.clipboard().set_text(&address);
+            }
+            crate::application::toast_in_front("Address copied");
+        }
+        "act:events-with" => return Some(events_level(&name, &address, learned)),
+        _ => {}
+    }
+    None
+}
+
+/// Shows (or edits) the card `card` in the Contacts window, raised.
+fn with_contacts(card: &str, edit: bool) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("contacts", None);
+    }
+    if let Some(window) = crate::contacts::open_window() {
+        if edit { window.edit_key(card) } else { window.show_key(card) }
+    }
+}
+
+/// The events with a person (as organiser or attendee) that Go To found, each opening its actions.
+fn events_level(name: &str, address: &str, learned: &Rc<Learned>) -> Level {
+    let learned_too = Rc::clone(learned);
+    let shown = if name.trim().is_empty() { address } else { name };
+    Level {
+        title: format!("Events With {shown}"),
+        placeholder: format!("Events with {shown}"),
+        header: Some((shown.to_owned(), "Events".to_owned())),
+        rows: crate::calendar::goto::events_with(address),
+        before: Before::All,
+        create: None,
+        reads: None,
+        search: None,
+        suggest: false,
+        learned: Rc::clone(learned),
+        act: Rc::new(move |row, _| row.id.strip_prefix("event:").and_then(|key| crate::calendar::goto::event_level(key, &learned_too))),
+    }
+}
+
+/// What every window gathers alike: the places (the Mail window's, unless it is the Mail window, which adds its own),
+/// everyone known, the events, the calendars (the Calendar window's), the settings.
+pub fn gather(here: Here) -> Parts {
+    let places = match here {
+        Here::Mail => Vec::new(),
+        _ => crate::application::mail().map(|mail| mail.place_rows()).unwrap_or_default(),
+    };
+    let calendars = match here {
+        Here::Calendar => Vec::new(),
+        _ => crate::calendar::open_window().map(|window| cera_core::goto::calendar_rows(&window.calendar_places())).unwrap_or_default(),
+    };
+    Parts {
+        places,
+        people: people_rows(),
+        events: crate::calendar::goto::event_rows(),
+        calendars,
+        settings: cera_core::settings_rows::goto_rows(Platform::Linux),
+        ..Parts::default()
+    }
+}
+
+/// The list's top level in `here`, from `parts`: the core's one list, with the search row last and what shows first.
+pub fn top_level(here: Here, parts: Parts, learned: &Rc<Learned>, act: crate::goto::Act) -> Level {
+    let search_key = one_list::key_in(here, "search-messages", Platform::Linux);
+    Level {
+        title: "Go To".to_owned(),
+        placeholder: "Go to a place, a person, an event, a command or a setting".to_owned(),
+        header: None,
+        rows: one_list::list(here, Platform::Linux, parts),
+        before: BEFORE,
+        create: None,
+        reads: None,
+        search: Some(search_key),
+        suggest: false,
+        learned: Rc::clone(learned),
+        act,
+    }
+}
+
+/// What Enter on one of the rows every window shares does.
+pub enum Picked {
+    /// It opens this list in place.
+    Level(Box<Level>),
+    /// Done.
+    Done,
+    /// Not one of them: the window's own.
+    Not,
+}
+
+/// Enter on a row every window shares, from `here`: a person or an event opens its actions, a place, a calendar, a
+/// setting, the app's commands and the search row act through the window they need.
+pub fn picked(here: Here, row: &Row, typed: &str, learned: &Rc<Learned>) -> Picked {
+    let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
+    match kind {
+        "person" | "contact" => match known_of(row) {
+            Some(known) => Picked::Level(Box::new(person_level(known, learned))),
+            None => Picked::Done,
+        },
+        "event" => match crate::calendar::goto::event_level(rest, learned) {
+            Some(level) => Picked::Level(Box::new(level)),
+            None => Picked::Done,
+        },
+        "cmd" if one_list::is_app_command(rest) => {
+            let action = match rest {
+                "mail-window" => "mail",
+                "calendar-window" => "calendar",
+                "contacts-window" => "contacts",
+                name => name,
+            };
+            if let Some(app) = gio::Application::default() {
+                app.activate_action(action, None);
+            }
+            Picked::Done
+        }
+        "set" => {
+            if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
+                if let Some(app) = gio::Application::default() {
+                    app.activate_action("mail", None);
+                }
+                if let Some(mail) = crate::application::mail() {
+                    crate::preferences::show_row(&mail, id);
+                }
+            }
+            Picked::Done
+        }
+        "search" => {
+            let words = typed.trim().to_owned();
+            crate::application::in_mail(move |mail| mail.search_for(&words));
+            Picked::Done
+        }
+        "place" if here != Here::Mail => {
+            let key = rest.to_owned();
+            crate::application::in_mail(move |mail| mail.go_to_place(&key));
+            Picked::Done
+        }
+        _ if kind.starts_with("calendar-") && here != Here::Calendar => {
+            let id = row.id.clone();
+            crate::application::in_calendar(move |calendar| calendar.calendar_row_picked(&id));
+            Picked::Done
+        }
+        _ => Picked::Not,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(name: &str, address: Option<&str>, card: Option<&str>) -> Known {
+        Known { name: name.to_owned(), address: address.map(str::to_owned), card: card.map(str::to_owned), ..Known::default() }
+    }
+
+    /// Contacts come first, one row per address; a sender who is a contact shows once, as the contact.
+    #[test]
+    fn everyone_known_is_one_list_of_people() {
+        let people = sort_people(
+            vec![known("Peter", Some("p@x.org"), Some("u/1")), known("Anna", Some("a@x.org"), Some("u/2")), known("Anna", Some("a2@x.org"), Some("u/2"))],
+            vec![known("Bob", Some("b@x.org"), None), known("A", Some("A@x.org"), None), known("Bob", Some("B@x.org"), None)],
+        );
+        let shown: Vec<(&str, Option<&str>)> = people.iter().map(|known| (known.name.as_str(), known.address.as_deref())).collect();
+        assert_eq!(shown, [("Anna", Some("a2@x.org")), ("Anna", Some("a@x.org")), ("Peter", Some("p@x.org")), ("Bob", Some("b@x.org"))]);
+    }
+}

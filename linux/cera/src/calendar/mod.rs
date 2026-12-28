@@ -45,12 +45,13 @@ use cera_calendar::view::{Period, View, event_of, mini_month};
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
 use cera_core::calendar::{Background, CalendarInfo, CalendarSettings, EventOccurrence, Follower, HeldBack, Wants};
 use cera_core::core::{Account, OpenAccount};
+use cera_core::one_list::Here;
 use cera_core::views::live::Held;
 use gtk::{gio, glib};
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
-use crate::goto::{Before, GoTo, Learned, Level};
+use crate::goto::{GoTo, Learned, Level};
 use crate::model::{Model, label};
 use crate::tasks;
 
@@ -1983,8 +1984,9 @@ impl CalendarWindow {
         self.inner().zone()
     }
 
-    /// Go To over the window (DESIGN.md, "What Go To is for, and its rules"): the calendars, shown or hidden; the
-    /// events found by title, each opening its actions; the commands that apply.
+    /// Go To over the window (DESIGN.md, "What Go To is for, and its rules", "One list, everywhere"): the one list every
+    /// window shows (`crate::one_list`), the event selected first (its actions, with the window's keys, and the people
+    /// on it), the calendars, shown or hidden, and the window's own commands that apply.
     pub fn go_to(&self, text: &str) {
         if !text.is_empty() && self.inner().goto.type_in(text) {
             return;
@@ -1993,22 +1995,9 @@ impl CalendarWindow {
         if let Some(model) = inner.model.borrow().clone() {
             goto::refresh(&model);
         }
-        let shown = inner.shown.borrow();
-        let several = inner.accounts.borrow().len() > 1;
-        let places: Vec<cera_core::goto::CalendarPlace> = inner
-            .accounts
-            .borrow()
-            .iter()
-            .flat_map(|calendars| {
-                calendars.calendars.iter().map(|calendar| cera_core::goto::CalendarPlace {
-                    key: format!("{}/{}", calendars.account.user_id, calendar.id),
-                    name: calendar.name.clone(),
-                    whose: several.then(|| label(&calendars.account)),
-                    shown: shown.shows(&calendars.account.user_id, calendar, everywhere()),
-                })
-            })
-            .collect();
-        drop(shown);
+        let accounts = inner.accounts.borrow().iter().map(|calendars| (calendars.account.clone(), Arc::clone(&calendars.open))).collect();
+        crate::one_list::refresh(accounts, |_| {});
+        let places = self.calendar_places();
         let any_selected = inner.selected.borrow().clone().and_then(|key| self.item(&key));
         let invited = any_selected
             .as_ref()
@@ -2034,31 +2023,52 @@ impl CalendarWindow {
             may_make_booking_page: booking::may_make(),
             hours: self.has_hours().then(|| crate::settings::get().calendar_hours),
         };
-        let mut rows = cera_core::goto::calendar_rows(&places);
-        rows.extend(goto::event_rows());
-        rows.extend(cera_core::calendar_commands::rows(cera_core::commands::Platform::Linux, &context));
-        rows.extend(cera_core::settings_rows::goto_rows(cera_core::commands::Platform::Linux));
+        let mut parts = crate::one_list::gather(Here::Calendar);
+        parts.calendars = cera_core::goto::calendar_rows(&places);
+        // The event in view: its one list, with the window's keys, and the people on it.
+        parts.in_view = inner.selected.borrow().clone().and_then(|key| self.item(&key)).map(|item| goto::in_view_rows(&item)).unwrap_or_default();
+        parts.commands = cera_core::calendar_commands::rows(cera_core::commands::Platform::Linux, &context);
         let this = self.clone();
-        let level = Level {
-            title: "Go To".to_owned(),
-            placeholder: "Go to a calendar, an event, a command or a setting".to_owned(),
-            header: None,
-            rows,
-            before: Before::Places(12),
-            create: None,
-            reads: Some({
-                let window = self.clone();
-                Rc::new(move |text: &str| quick::go_to_row(&window, text)) as crate::goto::Reads
-            }),
-            search: None,
-            suggest: false,
-            learned: Rc::clone(&inner.learned),
-            act: Rc::new(move |row, typed| this.picked(row, typed)),
-        };
+        let mut level = crate::one_list::top_level(Here::Calendar, parts, &inner.learned, Rc::new(move |row, typed| this.picked(row, typed)));
+        level.reads = Some({
+            let window = self.clone();
+            Rc::new(move |text: &str| quick::go_to_row(&window, text)) as crate::goto::Reads
+        });
         inner.goto.open(&inner.window, level, text);
     }
 
+    /// The calendars of every account, shown or hidden, as Go To offers them.
+    pub fn calendar_places(&self) -> Vec<cera_core::goto::CalendarPlace> {
+        let inner = self.inner();
+        let shown = inner.shown.borrow();
+        let several = inner.accounts.borrow().len() > 1;
+        inner
+            .accounts
+            .borrow()
+            .iter()
+            .flat_map(|calendars| {
+                calendars.calendars.iter().map(|calendar| cera_core::goto::CalendarPlace {
+                    key: format!("{}/{}", calendars.account.user_id, calendar.id),
+                    name: calendar.name.clone(),
+                    whose: several.then(|| label(&calendars.account)),
+                    shown: shown.shows(&calendars.account.user_id, calendar, everywhere()),
+                })
+            })
+            .collect()
+    }
+
+    /// A calendar's row of Go To picked in another window ("Hide Work"): done here.
+    pub fn calendar_row_picked(&self, id: &str) {
+        let row = cera_core::goto::Row::new(id, cera_core::goto::RowKind::Calendar, "");
+        self.picked(&row, "");
+    }
+
     fn picked(&self, row: &cera_core::goto::Row, typed: &str) -> Option<Level> {
+        match crate::one_list::picked(Here::Calendar, row, typed, &self.inner().learned) {
+            crate::one_list::Picked::Level(level) => return Some(*level),
+            crate::one_list::Picked::Done => return None,
+            crate::one_list::Picked::Not => {}
+        }
         let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
         let calendar = || rest.split_once('/').map(|(user, calendar)| (user.to_owned(), calendar.to_owned()));
         match kind {
@@ -2077,21 +2087,13 @@ impl CalendarWindow {
                     properties::show(self, &user, &calendar);
                 }
             }
-            "event" => return goto::event_level(rest, &self.inner().learned),
-            "set" => {
-                if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                    let _ = self.inner().window.application().map(|app| app.activate_action("mail", None));
-                    if let Some(mail) = crate::application::mail() {
-                        crate::preferences::show_row(&mail, id);
-                    }
-                }
+            // The event in view's actions, on the event selected.
+            "act" => {
+                let item = self.inner().selected.borrow().clone().and_then(|key| self.item(&key))?;
+                return goto::act_on_item(&item, &row.id, &self.inner().learned);
             }
             // New Event “…”: the line typed, read again as the row said it was, made.
             "new" => quick::make_from_go_to(self, typed),
-            "cmd" if rest == "mail-window" || rest == "contacts-window" => {
-                let window = rest.trim_end_matches("-window");
-                let _ = self.inner().window.application().map(|app| app.activate_action(window, None));
-            }
             "cmd" => {
                 let _ = WidgetExt::activate_action(&self.inner().window, &format!("win.{rest}"), None);
             }

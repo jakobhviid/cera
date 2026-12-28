@@ -1778,7 +1778,7 @@ impl ContactsWindow {
         }
     }
 
-    fn new_event_with_entry(&self, entry: &Entry, asked: Option<&str>) {
+    pub(super) fn new_event_with_entry(&self, entry: &Entry, asked: Option<&str>) {
         let Some(address) = entry.address(asked) else { return };
         let name = entry.title(self.inner().style.get());
         crate::calendar::with_mail::new_event_with(Some(entry.user_id.clone()), name, address);
@@ -1793,19 +1793,19 @@ impl ContactsWindow {
 
     /// The three below act on the entry the list holds, from its addresses alone: nothing is selected, read or
     /// fetched for them (Go To's actions on a contact, DESIGN.md, "What Go To is for, and its rules").
-    fn copy_address_of(&self, entry: &Entry, asked: Option<&str>) {
+    pub(super) fn copy_address_of(&self, entry: &Entry, asked: Option<&str>) {
         if let Some(address) = entry.address(asked) {
             self.inner().window.clipboard().set_text(&address);
             self.toast("Address copied");
         }
     }
 
-    fn write_to_entry(&self, entry: &Entry, asked: Option<&str>) {
+    pub(super) fn write_to_entry(&self, entry: &Entry, asked: Option<&str>) {
         let Some(address) = entry.address(asked) else { return };
         self.with_mail(|mail| mail.new_message_to_from(&entry.user_id, &address));
     }
 
-    fn show_mail_of(&self, entry: &Entry, asked: Option<&str>) {
+    pub(super) fn show_mail_of(&self, entry: &Entry, asked: Option<&str>) {
         let Some(address) = entry.address(asked) else { return };
         self.with_mail(|mail| {
             mail.search_for(&address);
