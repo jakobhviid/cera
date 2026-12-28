@@ -137,6 +137,8 @@ pub struct MailWindow {
     selecting_was: Rc<RefCell<Option<(String, String)>>>,
     /// Searches look in the place the list showed, not every mailbox: the scope last chosen, for the window's life.
     narrow: Rc<Cell<bool>>,
+    /// The window itself is showing or hiding the places (a fold, a new split), which is not the person's choice.
+    placing: Rc<Cell<bool>>,
     /// The scope's switch is being set by the window, not the person.
     scope_quiet: Rc<Cell<bool>>,
     /// Each mailbox's filter and order.
@@ -293,6 +295,7 @@ impl MailWindow {
             selected: Rc::default(),
             searching: Rc::default(),
             narrow: Rc::default(),
+            placing: Rc::default(),
             scope_quiet: Rc::default(),
             selecting: Rc::default(),
             selecting_was: Rc::default(),
@@ -413,6 +416,34 @@ impl MailWindow {
         let key = (listed, shown.id, shown.conversation);
         self.restored_row.set(Some(key));
         self.with_list(|list| list.select_when_listed(key));
+    }
+
+    /// The places shown or hidden by the person (F9, the toggle, Go To) are kept for the next start; the window's own
+    /// placing of them, and the overlay of a narrow window, are not.
+    fn keep_sidebar_of(&self, overlay: &adw::OverlaySplitView) {
+        let this = self.clone();
+        overlay.connect_show_sidebar_notify(move |overlay| {
+            if !this.placing.get() && !overlay.is_collapsed() && !this.is_viewer() {
+                crate::window_state::keep_sidebar(cera_core::windows::Kind::Mail, overlay.shows_sidebar());
+            }
+        });
+        let this = self.clone();
+        overlay.connect_collapsed_notify(move |_| this.place_sidebar_as_kept());
+    }
+
+    /// Shows or hides the places as the window decides, which is not the person's choice and is not kept.
+    fn place_sidebar(&self, shown: bool) {
+        if let Some(overlay) = self.overlay.borrow().clone() {
+            self.placing.set(true);
+            overlay.set_show_sidebar(shown);
+            self.placing.set(false);
+        }
+    }
+
+    /// The places as the person last left them (`windows.json`; shown until hidden); closed where they overlay.
+    fn place_sidebar_as_kept(&self) {
+        let collapsed = self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.is_collapsed());
+        self.place_sidebar(!collapsed && crate::window_state::get().layout(cera_core::windows::Kind::Mail).sidebar);
     }
 
     fn fold(&self, folded: Folded) {
@@ -594,6 +625,12 @@ impl MailWindow {
         plain("show-shortcuts", |this| {
             crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Mail);
         });
+        // F9: hides and shows the folders (Go To's Hide Sidebar and Show Sidebar); kept for the next start.
+        plain("sidebar", |this| {
+            if let Some(overlay) = &*this.overlay.borrow() {
+                overlay.set_show_sidebar(!overlay.shows_sidebar());
+            }
+        });
         // Ctrl+Shift+K: the search field, with what Go To had typed when it was open (rule 11).
         plain("search", |this| {
             let handed = this.goto.hand_off();
@@ -763,6 +800,7 @@ impl MailWindow {
             threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
             unsubscribable: self.unsubscribable.get().is_some(),
             viewer: self.is_viewer(),
+            sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
         }
     }
 
@@ -2519,6 +2557,7 @@ impl MailWindow {
         overlay.bind_property("show-sidebar", &show_places, "active").bidirectional().sync_create().build();
         overlay.bind_property("collapsed", &show_places, "visible").sync_create().build();
         self.overlay.replace(Some(overlay.clone()));
+        self.keep_sidebar_of(&overlay);
         // Back to the list on a narrow window lets the row go: tapping the same row again opens it again, as a selected
         // row tapped once more would not.
         {
@@ -2534,6 +2573,7 @@ impl MailWindow {
         }
         self.split.replace(Some(split));
         self.fold(self.folded.get());
+        self.place_sidebar_as_kept();
         self.toasts.set_child(Some(&overlay));
     }
 }
@@ -2550,6 +2590,7 @@ fn action_of(name: &str) -> &str {
         "mark-read" | "mark-unread" => "read",
         "unstar" => "star",
         "search-messages" | "search-field" => "search",
+        "hide-sidebar" | "show-sidebar" => "sidebar",
         other => other,
     }
 }
@@ -2683,6 +2724,49 @@ mod tests {
         assert_eq!(signed_out_words("Jane", 2, 2), "Jane was signed out; its 2 messages were closed, and their drafts are in Drafts");
         assert_eq!(signed_out_words("Jane", 3, 2), "Jane was signed out; its 3 messages were closed, and 2 drafts are in Drafts");
         assert_eq!(signed_out_words("Jane", 2, 0), "Jane was signed out; its 2 messages were closed");
+    }
+
+    /// The folders hidden by the person stay hidden when the window is made again (a split built anew, the window wide
+    /// again after a fold), and what the window does with them itself is never kept.
+    #[test]
+    fn the_folders_hidden_by_the_person_stay_hidden() {
+        crate::gtk_test::run("the_folders_hidden_by_the_person_stay_hidden", || {
+            use cera_core::windows::Kind;
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.mail.sidebar").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = MailWindow::new(&app);
+            let overlay = adw::OverlaySplitView::builder().build();
+            window.overlay.replace(Some(overlay.clone()));
+            window.keep_sidebar_of(&overlay);
+            crate::window_state::keep_sidebar(Kind::Mail, true);
+            window.place_sidebar_as_kept();
+            assert!(overlay.shows_sidebar(), "shown until hidden");
+            assert!(commands::definition("hide-sidebar").is_some_and(|definition| (definition.applies)(&window.command_context(&[]))));
+
+            // The person hides them: F9 is this action.
+            gio::prelude::ActionGroupExt::activate_action(&window.window, "sidebar", None);
+            assert!(!overlay.shows_sidebar());
+            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar, "kept");
+            assert!(commands::definition("show-sidebar").is_some_and(|definition| (definition.applies)(&window.command_context(&[]))), "Go To offers Show Sidebar");
+            // A split made anew, or the window made wide again: still hidden.
+            let anew = adw::OverlaySplitView::builder().build();
+            window.overlay.replace(Some(anew.clone()));
+            window.keep_sidebar_of(&anew);
+            window.place_sidebar_as_kept();
+            assert!(!anew.shows_sidebar(), "hidden stays hidden");
+            // Folded, the places go and nothing is kept; unfolded they are as the person left them.
+            anew.set_collapsed(true);
+            assert!(!anew.shows_sidebar());
+            assert!(!crate::window_state::get().layout(Kind::Mail).sidebar);
+            anew.set_collapsed(false);
+            assert!(!anew.shows_sidebar());
+            gio::prelude::ActionGroupExt::activate_action(&window.window, "sidebar", None);
+            assert!(anew.shows_sidebar() && crate::window_state::get().layout(Kind::Mail).sidebar, "shown again by the person");
+            anew.set_collapsed(true);
+            anew.set_collapsed(false);
+            assert!(anew.shows_sidebar(), "a fold does not lose what the person chose");
+            assert!(crate::window_state::get().layout(Kind::Contacts).sidebar, "Contacts' layout is its own");
+        });
     }
 
     /// Runs the main loop for `time`.

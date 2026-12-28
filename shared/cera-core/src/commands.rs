@@ -51,6 +51,8 @@ pub struct Context {
     /// The window is a viewer: one message in a window of its own, with no list, so Go To there offers only what can
     /// be done to that message ([`VIEWER_COMMANDS`]).
     pub viewer: bool,
+    /// The folders sidebar shows (it is hidden and shown with F9, and kept per window).
+    pub sidebar: bool,
 }
 
 impl Context {
@@ -515,6 +517,20 @@ pub const COMMANDS: &[Definition] = &[
         ..command("filter", "Filter and Sort…", listing)
     },
     Definition {
+        aliases: "mailboxes, folders, places",
+        linux: &["F9"],
+        mac: Some("⌃⌘S"),
+        places: &[HeaderBar, Key],
+        ..command("hide-sidebar", "Hide Sidebar", |context| context.sidebar)
+    },
+    Definition {
+        aliases: "show mailboxes, show folders",
+        linux: &["F9"],
+        mac: Some("⌃⌘S"),
+        places: &[HeaderBar, Key],
+        ..command("show-sidebar", "Show Sidebar", |context| !context.sidebar)
+    },
+    Definition {
         places: &[Menu],
         ..command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread)
     },
@@ -762,7 +778,7 @@ mod tests {
                 unsubscribable: true,
                 ..inbox(3, 3, 0)
             },
-            Context { can_undo: true, conversation: true, dark: true, ..inbox(3, 0, 3) },
+            Context { can_undo: true, conversation: true, dark: true, sidebar: true, ..inbox(3, 0, 3) },
             Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, ..inbox(3, 3, 3) },
             Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
         ];
@@ -844,6 +860,21 @@ mod tests {
         assert_eq!(keys("mark-all-read"), Some("<Control><Alt><Shift>c"));
         assert_eq!(keys("empty-spam"), Some("<Control><Alt>j"));
         assert_eq!(keys("new-folder"), Some("<Control><Shift>n"));
+    }
+
+    /// F9 hides and shows the folders: Go To offers the one that applies, in Contacts' words, with the key; no other
+    /// command takes F9.
+    #[test]
+    fn the_sidebar_is_hidden_and_shown_by_one_key_in_contacts_words() {
+        let at = |sidebar| shown(&Context { sidebar, ..Context::default() });
+        let hide = at(true);
+        assert_eq!(row(&hide, "Hide Sidebar").expect("hide").key.as_deref(), Some("F9"));
+        assert!(row(&hide, "Show Sidebar").is_none());
+        let show = at(false);
+        assert_eq!(row(&show, "Show Sidebar").expect("show").key.as_deref(), Some("F9"));
+        assert!(row(&show, "Hide Sidebar").is_none());
+        assert_eq!(COMMANDS.iter().filter(|definition| definition.linux.contains(&"F9")).count(), 2, "the two ways of one key");
+        assert!(!in_viewer("hide-sidebar") && !in_viewer("show-sidebar"), "a viewer has no sidebar");
     }
 
     #[test]
