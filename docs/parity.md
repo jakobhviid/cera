@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 108 | 0 |
+| Built | 109 | 0 |
 | Partly | 48 | 0 |
-| Designed | 51 | 181 |
+| Designed | 50 | 181 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 220 rows, 143 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 45 of them differ **on purpose** too), 1 **not planned**, 48 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 21 are the same on both. No gaps.
+Of the 220 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 45 of them differ **on purpose** too), 1 **not planned**, 48 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 20 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -227,7 +227,7 @@ Of the 220 rows, 143 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | New Event from Message…, Show Message, Email Attendees… | Built | Designed | not yet: the Mac (M3). On GNOME New Event from Message… in the conversation's menu and Go To opens the full form unsaved (the subject without Re: as title, a time to come read from it, sender, To and Cc invited, a line naming the message in the notes); Show Message and Email Attendees… in the event's popover and Go To list, Email Attendees… also in the form; all from the store, Proton asked only on Save or Send |
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |
 | Share a calendar: people and links, in Proton's words | Designed | Designed | on purpose: a dialog on GNOME; a sheet on the Mac |
-| New calendar, subscribe by URL, holidays | Designed | Designed | |
+| New calendar, subscribe by URL, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the main menu's Add Calendar and Go To, New Calendar… (Ctrl+Shift+N) with the web calendar's defaults, Subscribe to Calendar… (Ctrl+Alt+S; an address and a colour, Proton checking the address first and naming the calendar), Add Holidays… from Proton's directory (the time zone's country first); removing a subscription goes to Proton's page, as it needs the password |
 | Delete a calendar on Proton's page | Designed | Designed | |
 | Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |
 | Import and export `.ics` (a basic) | Designed | Designed | |

@@ -202,8 +202,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the form | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid | unverified |
 | Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
-| New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key | unverified |
-| Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified |
+| New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key. Add Holidays… has none (the main menu's Add Calendar, Go To) | GNOME built (2026-12-28) |
+| Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified; GNOME built (2026-12-28) |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea | GNOME verified |
 | Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified; GNOME on the VM (2026-12-27) |
 | Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger | verified |

@@ -23,6 +23,7 @@ use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, sdk};
 
 mod background;
+mod adding;
 mod changes;
 mod day;
 mod draft;
@@ -38,6 +39,7 @@ pub mod shown;
 mod store;
 mod user_settings;
 mod warm;
+pub use adding::{HolidaysCalendar, holidays_in_language, holidays_of_country, subscription_refusal, suggested_holidays};
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
@@ -106,6 +108,8 @@ pub(crate) struct KeptList {
     list: tokio::sync::Mutex<Option<(Instant, Vec<CalendarInfo>)>>,
     /// The person's calendar settings at Proton, or Proton's refusal of them, kept as the list is (`user_settings`).
     settings: tokio::sync::Mutex<Option<(Instant, Result<CalendarSettings, crate::problem::Problem>)>>,
+    /// Proton's directory of holiday calendars, kept as the list is (`adding`).
+    holidays: tokio::sync::Mutex<Option<(Instant, Vec<HolidaysCalendar>)>>,
     /// Each calendar's own settings (its default event length and reminders), kept as the list is (`own_settings`).
     details: tokio::sync::Mutex<HashMap<String, (Instant, CalendarDetails)>>,
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),

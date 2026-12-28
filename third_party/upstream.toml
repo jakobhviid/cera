@@ -368,6 +368,33 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/adding.rs"
+source = "webclients"
+how = "ported"
+# A new calendar with the web calendar's defaults, a subscription checked by Proton first, and a holiday calendar
+# joined from Proton's directory (its passphrase's session key encrypted to the address, the passphrase signed), each
+# refused first at the plan's number of calendars, as the web calendar refuses it.
+paths = [
+    "packages/calendar-settings/hooks/useGetCalendarActions.ts",
+    "packages/calendar-settings/calendarModal/personalCalendarModal/calendarModalState.ts",
+    "packages/calendar-settings/calendarModal/subscribedCalendarModal/useSubscribeCalendarForm.ts",
+    "packages/calendar-settings/calendarModal/subscribedCalendarModal/SubscribedCalendarModal.tsx",
+    "packages/calendar/subscribe/helpers.ts",
+    "packages/shared/lib/interfaces/calendar/Subscription.ts",
+    "packages/calendar-settings/calendarModal/holidaysCalendarModal/joinHolidaysCalendar.ts",
+    "packages/calendar-settings/calendarModal/holidaysCalendarModal/HolidaysCalendarModalWithDirectory.tsx",
+    "packages/calendar-settings/calendarModal/holidaysCalendarModal/useHolidaysCalendarSelection.ts",
+    "packages/calendar/holidaysCalendar/holidaysCalendar.ts",
+    "packages/calendar/crypto/keys/setupHolidaysCalendarHelper.ts",
+    "packages/calendar/holidaysDirectory/index.ts",
+    "packages/calendar/alarms/notificationDefaults.ts",
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/i18n/helper.ts",
+    "packages/calendar/calendarLimits.ts",
+    "packages/shared/lib/calendar/constants.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/edit.rs"
 source = "webclients"
 how = "ported"

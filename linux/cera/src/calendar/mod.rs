@@ -14,6 +14,7 @@ mod edit;
 mod form;
 pub mod goto;
 mod invitations;
+pub mod manage;
 mod marks;
 mod meet;
 mod placeholder;
@@ -455,6 +456,11 @@ impl CalendarWindow {
         menu.append_section(None, &finding);
         let calendars = gio::Menu::new();
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
+        let adding = gio::Menu::new();
+        adding.append(Some("New Calendar…"), Some("win.new-calendar"));
+        adding.append(Some("Subscribe to Calendar…"), Some("win.subscribe-calendar"));
+        adding.append(Some("Add Holidays…"), Some("win.add-holidays"));
+        calendars.append_submenu(Some("Add Calendar"), &adding);
         menu.append_section(None, &calendars);
         let about = gio::Menu::new();
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
@@ -778,6 +784,9 @@ impl CalendarWindow {
             split.set_show_sidebar(!split.shows_sidebar());
         });
         plain("show-all-calendars", |this| this.show_all_calendars());
+        plain("new-calendar", manage::new_calendar);
+        plain("subscribe-calendar", |this| manage::subscribe(this, None));
+        plain("add-holidays", manage::add_holidays);
         plain("about", |this| crate::mail_window::about(this.window()));
         plain("show-shortcuts", |this| {
             crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Calendar);

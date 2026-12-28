@@ -78,6 +78,16 @@ usage:
   cera-dev create-calendar <account> [<name> <colour>]
                                 makes a calendar (#rrggbb), or without a name the account's first
                                 one as Proton's web calendar makes it; prints its ID
+  cera-dev new-calendar <account> <name> <colour>
+                                makes a calendar as New Calendar… does (its defaults, the default
+                                calendar for one with none); prints its ID
+  cera-dev subscribe <account> <url>
+                                subscribes to a calendar's address, as Subscribe to Calendar… does
+  cera-dev holidays <account>   how many holiday calendars Proton lists, and the system zone's
+  cera-dev add-holidays <account> <directory id>
+                                joins one of Proton's holiday calendars
+  cera-dev remove-holidays <account> <calendar>
+                                removes a holiday calendar (Proton asks no password for it)
   cera-dev week <account> [<from> <days>]
                                 this week's occurrences in every calendar, in the local zone,
                                 or those of <days> days from the day <from>, each calendar caught up first
@@ -289,6 +299,11 @@ fn command(args: &[&str]) -> ExitCode {
         ["show-calendar", account, calendar, "off"] => run(show_calendar(account, calendar, false)),
         ["create-calendar", account] => run(create_calendar(account, None)),
         ["create-calendar", account, name, colour] => run(create_calendar(account, Some((name, colour)))),
+        ["new-calendar", account, name, colour] => run(new_calendar(account, name, colour)),
+        ["subscribe", account, url] => run(subscribe(account, url)),
+        ["holidays", account] => run(holidays(account, None)),
+        ["add-holidays", account, calendar] => run(holidays(account, Some(calendar))),
+        ["remove-holidays", account, calendar] => run(remove_holidays(account, calendar)),
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
@@ -1235,6 +1250,47 @@ async fn create_calendar(which: &str, named: Option<(&str, &str)>) -> Result<(),
     };
     println!("{}", made.map_err(|error| error.to_string())?);
     Ok(())
+}
+
+async fn new_calendar(which: &str, name: &str, colour: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    println!("{}", account.new_calendar(name, colour, "").await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn subscribe(which: &str, url: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let colour = cera_core::calendar::CALENDAR_COLOURS[10];
+    println!("{}", account.subscribe_calendar(url, colour).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+/// Proton's holiday calendars (how many, and the one the system's zone suggests), or one joined by its directory ID.
+async fn holidays(which: &str, join: Option<&str>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let directory = account.holidays_directory().await.map_err(|error| error.to_string())?;
+    let Some(id) = join else {
+        let zone = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+        let suggested = cera_core::calendar::suggested_holidays(&directory, &zone, &["en_US".to_owned()]);
+        for calendar in &directory {
+            println!("{}  {} ({}, {})", calendar.calendar_id, calendar.country, calendar.language, calendar.country_code);
+        }
+        println!("{} holiday calendars; for {zone}: {:?}", directory.len(), suggested.map(|calendar| &calendar.country));
+        return Ok(());
+    };
+    let found = directory.iter().find(|calendar| calendar.calendar_id == id).ok_or("no such holiday calendar")?;
+    let colour = cera_core::calendar::CALENDAR_COLOURS[13];
+    println!("{}", account.add_holidays(found, colour, &[], false).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn remove_holidays(which: &str, calendar: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.remove_holidays(calendar).await.map_err(|error| error.to_string())
 }
 
 async fn show_event(which: &str, calendar: &str, event: &str) -> Result<(), String> {

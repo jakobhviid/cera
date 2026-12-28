@@ -313,6 +313,27 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| (context.hidden > 0).then(|| "Show All Calendars".to_owned()),
     },
     Definition {
+        name: "new-calendar",
+        aliases: &["add calendar", "create calendar"],
+        linux: &["<Control><Shift>n"],
+        mac: Some("⇧⌘N"),
+        title: |_| plain("New Calendar…"),
+    },
+    Definition {
+        name: "subscribe-calendar",
+        aliases: &["add calendar from url", "webcal", "ics address", "feed"],
+        linux: &["<Control><Alt>s"],
+        mac: Some("⌥⌘S"),
+        title: |_| plain("Subscribe to Calendar…"),
+    },
+    Definition {
+        name: "add-holidays",
+        aliases: &["public holidays", "bank holidays", "holiday calendar"],
+        linux: &[],
+        mac: None,
+        title: |_| plain("Add Holidays…"),
+    },
+    Definition {
         name: "mail-window",
         aliases: &["inbox", "messages"],
         linux: &["<Control><Alt>1"],

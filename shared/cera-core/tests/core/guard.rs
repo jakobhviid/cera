@@ -4007,3 +4007,72 @@ async fn the_desktops_search_asks_proton_nothing() {
     let again = settled_count(&fake).await - before - first;
     within("the desktop's search", &DESKTOP_SEARCHED, first, again);
 }
+
+/// New Calendar…: the person's calendar settings and list (each kept, so asked once), the calendar, its key, its
+/// defaults, and the default calendar for a person with none; then the list once again, which the new calendar changed.
+const CALENDAR_MADE: Budget = Budget { first: 6, again: 1 };
+/// Subscribe to Calendar…: Proton's check of the address, the calendar, its key and its defaults; an address Proton
+/// refuses is the check alone, and an account at its plan's limit asks nothing.
+const SUBSCRIBED: Budget = Budget { first: 4, again: 1 };
+/// Add Holidays…: the directory once (kept, so opening the dialog again asks nothing), then the list and the join.
+const HOLIDAYS_ADDED: Budget = Budget { first: 3, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_made_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    crate::managing::making(&fake, "cal-new", crate::managing::listed(&[]), crate::managing::calendar_settings(None)).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    account.new_calendar("Lab", "#0A77A6", "").await.expect("made");
+    let made = settled_count(&fake).await;
+    account.calendars().await.expect("listed");
+    account.calendars().await.expect("kept");
+    let again = settled_count(&fake).await;
+    within("a calendar made", &CALENDAR_MADE, made - before, again - made);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    crate::managing::making(&fake, "cal-feed", crate::managing::listed(&[]), crate::managing::calendar_settings(Some("first"))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/calendar/v1/subscription/validate"))
+        .respond_with(|request: &wiremock::Request| {
+            let asked: Value = request.body_json().expect("JSON");
+            let result = if asked["URL"] == "https://example.org/broken.ics" { 2 } else { 0 };
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "ValidationResult": { "Result": result } }))
+        })
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    // The window that opens the dialog has the list already, which the plan's limit is read from.
+    account.calendars().await.expect("listed");
+    let before = settled_count(&fake).await;
+    account.subscribe_calendar("https://example.org/lab.ics", "#0A77A6").await.expect("made");
+    let made = settled_count(&fake).await;
+    // The window lists the calendars again after one is made.
+    account.calendars().await.expect("listed");
+    let listed = settled_count(&fake).await;
+    account.subscribe_calendar("https://example.org/broken.ics", "#0A77A6").await.expect_err("refused");
+    let refused = settled_count(&fake).await;
+    within("a subscription", &SUBSCRIBED, made - before, refused - listed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn holidays_added_keep_to_their_budget() {
+    let fake = FakeProton::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(crate::managing::listed(&[])))
+        .mount(fake.server())
+        .await;
+    crate::managing::directory(&fake, &[3u8; 32]).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let directory = account.holidays_directory().await.expect("read");
+    account.add_holidays(&directory[0], "#3CBB3A", &[], false).await.expect("joined");
+    let added = settled_count(&fake).await;
+    account.holidays_directory().await.expect("kept");
+    let again = settled_count(&fake).await;
+    within("holidays added", &HOLIDAYS_ADDED, added - before, again - added);
+}

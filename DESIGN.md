@@ -1187,8 +1187,23 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   owner and, for a shared one, what the person may do with it.
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
   and **Links** (Full view or Limited view, Copy Link, Delete Link).
-- **New Calendar…, Subscribe to Calendar…** (a URL, name, colour; read-only; says how often Proton fetches it),
-  **Add Holidays…** (country, language, colour, reminders).
+- **New Calendar…, Subscribe to Calendar…** (a URL and a colour; read-only), **Add Holidays…** (country, language,
+  colour, reminders). **Built on GNOME (2026-12-28):** the main menu's Add Calendar submenu and Go To hold all three,
+  each an `AdwDialog` with an Account row when more than one account is open (the chosen calendar's account first).
+  New Calendar… (Ctrl+Shift+N) asks a name, a description and one of Proton's twenty colours (a random one chosen,
+  as the web calendar chooses), and makes it with the web calendar's defaults (30-minute events, a notification 15
+  minutes before a timed event and at 9:00 the day before an all-day one), the account's default calendar if it had
+  none. Subscribe to Calendar… (Ctrl+Alt+S) asks the address and a colour, no name: Proton names the calendar by its
+  address, then as the calendar names itself once fetched. Proton checks the address first, and one it will not
+  fetch is refused in the web calendar's words under the field, with nothing made. Add Holidays… lists Proton's
+  holiday calendars by country, the one for the time zone chosen ("Based on your time zone"; with none, no country
+  until the person chooses one), a Language row
+  when the country has more than one, a colour and the all-day notifications (none to start, as the web calendar
+  starts them); a country already added says "You already added this holidays calendar". An account at its plan's
+  limit (three calendars of every kind on a free plan, 25 on a paid one, one place kept for a calendar of one's own)
+  says so in the web calendar's words above the fields as the dialog opens, and its action waits. Removing a holiday
+  calendar needs no password, but a subscription's or one's own calendar's removal does, so those go to Proton's
+  page (Delete Calendar…).
 - **Booking pages** (Proton's paid scheduling; important to the maintainer, **the first step after the basics**):
   the account's booking pages listed in the calendar menu with Copy Booking Link, and Insert ▸ Booking Link in the
   composer; booked meetings arrive as events with their Proton Meet link and say "Booked through your booking page";

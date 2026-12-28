@@ -1,0 +1,21 @@
+{
+  "Calendars": [
+    {
+      "CalendarID": "string",
+      "Country": "string",
+      "CountryCode": "string",
+      "Hidden": "boolean",
+      "Language": "string",
+      "LanguageCode": "string",
+      "Passphrase": "string",
+      "SessionKey": {
+        "Algorithm": "string",
+        "Key": "string"
+      },
+      "Timezones": [
+        "string"
+      ]
+    }
+  ],
+  "Code": "number"
+}

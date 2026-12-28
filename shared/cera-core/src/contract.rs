@@ -156,8 +156,8 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (eleven reads at most: Proton's SRP modulus, a page of the
-    /// contacts' cards, and the nine one look at a calendar makes) and gives each answer's shape and whether Cera
+    /// Makes each request Cera builds itself once (twelve reads at most: Proton's SRP modulus, a page of the
+    /// contacts' cards, the holiday directory, and the nine one look at a calendar makes) and gives each answer's shape and whether Cera
     /// read it; with `writes`, an event made and deleted in the first calendar too, and a Proton Meet link made,
     /// checked and deleted with an event a month ahead (`check_meet_link`). For lab accounts only (AGENTS.md).
     pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
@@ -174,6 +174,11 @@ impl OpenAccount {
         let calendar_settings = self.calendar_get("/calendar/v1/user-settings").await?;
         let read = reads::<crate::calendar::CalendarUserSettingsAnswer>(&calendar_settings);
         probes.push(probe("calendar-user-settings", "GET calendar/v1/user-settings", &calendar_settings, read));
+
+        // Proton's directory of holiday calendars, as Add Holidays… reads it (`calendar::adding`).
+        let directory = self.answer("/calendar/v1/directory", &[("Type", "2")]).await?;
+        let read = reads::<Vec<crate::calendar::HolidaysCalendar>>(&directory["Calendars"]);
+        probes.push(probe("calendar-holidays-directory", "GET calendar/v1/directory?Type=2", &directory, read));
 
         // The contacts' cards, fifty to a page, as the fill asks for them (`contacts::fill`).
         let page = self.answer("/contacts/v4/contacts/export", &[("Page", "0"), ("PageSize", "50")]).await?;

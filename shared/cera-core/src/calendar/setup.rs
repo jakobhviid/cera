@@ -33,6 +33,13 @@ pub const CALENDAR_COLOURS: [&str; 20] = [
 impl OpenAccount {
     /// Makes a calendar named `name` in `colour` (`#rrggbb`) for the person's first address, and gives its ID.
     pub async fn create_calendar(&self, name: &str, colour: &str) -> Result<String, MailError> {
+        self.make_calendar(json!({ "Name": name, "Color": colour, "Description": "", "Display": 1 })).await
+    }
+
+    /// Makes a calendar of `fields` (its name, colour, description, display, and a subscription's URL) for the
+    /// person's first address, and gives its key to Proton, as the web calendar's `handleCreateCalendar` does. A
+    /// calendar whose key Proton refuses is taken back. Gives its ID.
+    pub(super) async fn make_calendar(&self, mut fields: Value) -> Result<String, MailError> {
         let address_id = {
             let tether = self.context().user_stash().connection();
             let addresses = Address::all_send_enabled(&tether).await.map_err(sdk)?;
@@ -44,11 +51,10 @@ impl OpenAccount {
         // The list kept is out of date once Proton has the new one.
         self.forget_calendars().await;
         let made = self
-            .calendar_send(
-                Method::POST,
-                "/calendar/v1",
-                json!({ "Name": name, "Color": colour, "Description": "", "Display": 1, "AddressID": address_id.to_string() }),
-            )
+            .calendar_send(Method::POST, "/calendar/v1", {
+                fields["AddressID"] = json!(address_id.to_string());
+                fields
+            })
             .await?;
         let id = made["Calendar"]["ID"]
             .as_str()
@@ -82,7 +88,7 @@ impl OpenAccount {
     }
 
     /// One request Cera builds to Proton's calendar, and its answer.
-    async fn calendar_send(&self, method: Method, path: &str, body: Value) -> Result<Value, MailError> {
+    pub(super) async fn calendar_send(&self, method: Method, path: &str, body: Value) -> Result<Value, MailError> {
         let mut request = HttpReq::new(method, path);
         if !body.is_null() {
             request = request.body_json(body).map_err(sdk)?;

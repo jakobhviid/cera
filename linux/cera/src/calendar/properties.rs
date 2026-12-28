@@ -41,7 +41,7 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
 }
 
 /// A row of reminders: a group of rows, each its choice and kind, and Add Notification.
-fn reminders(title: &str, current: &[Reminder], all_day: bool) -> (adw::PreferencesGroup, Rc<RefCell<Vec<ReminderRow>>>) {
+pub(super) fn reminders(title: &str, current: &[Reminder], all_day: bool) -> (adw::PreferencesGroup, Rc<RefCell<Vec<ReminderRow>>>) {
     let group = adw::PreferencesGroup::builder().title(title).build();
     let rows: Rc<RefCell<Vec<ReminderRow>>> = Rc::default();
     for reminder in current {
@@ -65,12 +65,12 @@ fn reminders(title: &str, current: &[Reminder], all_day: bool) -> (adw::Preferen
     (group, rows)
 }
 
-fn shown(rows: &Rc<RefCell<Vec<ReminderRow>>>) -> Vec<Reminder> {
+pub(super) fn shown(rows: &Rc<RefCell<Vec<ReminderRow>>>) -> Vec<Reminder> {
     rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect()
 }
 
 /// Proton's colours as a row of dots, the calendar's own marked; one chosen is kept in `chosen`.
-fn swatches(current: &str, chosen: &Rc<RefCell<String>>) -> gtk::FlowBox {
+pub(super) fn swatches(current: &str, chosen: &Rc<RefCell<String>>) -> gtk::FlowBox {
     let flow = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .max_children_per_line(10)
