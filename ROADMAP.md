@@ -73,6 +73,24 @@ mail back as found afterwards (`cera-dev threads <account>` marks unread with `*
 unread <id>`), so the next round starts from the same 23 unread conversations (Jane's 9 and John's 14, every one
 unread), no folders or labels, and Archive, Spam and Trash empty.
 
+## For the maintainer to check live, with the beta
+
+The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
+but never run against Proton itself. The maintainer checks them on their own paid account with a beta once the waves
+are done (maintainer, 2026-12-28). An agent adds a line here whenever a feature can only be checked that way, and takes
+it off once it is checked.
+
+- **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
+  and revoked.
+- **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
+- **Contact groups** (4B, when built): joining and leaving a group.
+- **Mail from outside Proton:** Report Phishing and Unsubscribe on a real message (1B; a report goes to Proton for
+  good), a phishing verdict's notice, remote content blocked and loaded, the lock line on outside mail.
+- **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
+  applied to the event.
+- **Hide-My-Email** (3C), if it is built: an alias made from From.
+- **Content search on a large mailbox** (2E and the index by default): the fill's pace, Pause, a word in every message.
+
 ## Priority: following Proton's changes, the API's part
 
 `cera-upstream` reports what changed in Proton's code by the part of Cera that uses it (`third_party/README.md`).
