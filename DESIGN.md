@@ -2189,7 +2189,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
-| AI Agents | The family's MCP page, off until switched on; which accounts an agent sees (not yet: the page has the one switch, and says the server is not built yet) |
+| AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
@@ -2221,10 +2221,17 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at
   quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises the
   window last used; Cera's own); **Appearance** holds App Icon ("The icon", built
-  2026-12-28; the page is left out of a Flatpak, where all of it would be hidden); **AI Agents** holds one switch,
-  Allow AI Agents (Cera's own, off until switched on), under a line saying that Cera's server for agents is not built
-  yet, so that with the switch on nothing is served and nothing leaves the computer; the server, its tools and which
-  accounts an agent sees follow with the MCP package (ROADMAP.md, "Cera for AI agents"). Each row's second line says
+  2026-12-28; the page is left out of a Flatpak, where all of it would be hidden); **AI Agents** (built 2026-12-28)
+  holds, in Access, Allow AI Agents (Cera's own, off until switched on), under a line saying what an agent may do
+  there (read the chosen accounts' mail, calendars and contacts as Cera holds them, and look at Cera's windows;
+  nothing sent, moved, deleted or changed; nothing listening on the network). Turned on, Cera serves agents at once
+  (ARCHITECTURE.md, "Cera for AI agents"), and two groups show under it: **Accounts an Agent Sees**, a plain switch
+  per signed-in account by its label, all off at first (the orchestrator's choice, 2026-12-28, pending the
+  maintainer: an account's mail is not handed to an agent until the person says so for that account), with a line
+  that a picture of Cera's windows is offered only while every account is on; and **Connecting an Agent**, the
+  command an agent starts (`cera --mcp`, the Flatpak's `flatpak run dev.hviid.Cera --mcp`, a build of one's own its
+  own path), selectable, with a Copy button, and Agents Connected, the count as agents come and go. Turned off, the
+  groups hide and every agent's connection ends. An account signed out and in again starts unseen. Each row's second line says
   what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default

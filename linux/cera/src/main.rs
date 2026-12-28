@@ -24,6 +24,7 @@ mod invitation_card;
 mod keys;
 mod krunner;
 mod mail_window;
+mod mcp;
 mod list_row;
 mod login;
 mod message_list;
@@ -68,6 +69,11 @@ fn main() -> glib::ExitCode {
     }
     // `cera --restart-for-update`, from the Homebrew cask's postflight after an upgrade: asks a running Cera over D-Bus to
     // restart as this version, and ends; nothing running, nothing started. Before GTK, so it needs no display.
+    // `cera --mcp`, the stdio server an AI agent starts (ARCHITECTURE.md, "Cera for AI agents"): it passes lines to the
+    // running Cera's socket and needs no display.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        return mcp::serve_stdio();
+    }
     if std::env::args().skip(1).any(|argument| argument == "--restart-for-update") {
         return restart::ask_running(&restart::program());
     }

@@ -193,7 +193,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
                 Page::Notifications => notifications_page(mail, &accounts),
                 Page::Privacy => privacy_page(mail, &accounts),
                 Page::Appearance => appearance::page(),
-                Page::Agents => agents::page(),
+                Page::Agents => agents::page(&accounts),
             };
             (page, made)
         })

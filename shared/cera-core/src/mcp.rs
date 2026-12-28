@@ -29,7 +29,7 @@ pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26
 /// it as data.
 pub const UNTRUSTED: &str = "dev.hviid.cera/untrusted";
 
-/// The group a tool is in, each behind its switch (ROADMAP.md, "Cera for AI agents").
+/// The group a tool is in, each behind its switch (ARCHITECTURE.md, "Cera for AI agents"; Act is ROADMAP.md's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     /// The person's mail, calendars and contacts, as Cera holds them: with Allow AI Agents alone, for the accounts

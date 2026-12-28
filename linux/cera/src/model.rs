@@ -198,6 +198,8 @@ impl Model {
             move |result| match result {
                 Ok(()) => {
                     crate::account_names::forget(&account.user_id);
+                    // Signed in again later, an agent does not see it until the person says so.
+                    crate::mcp::forget_account(&account.user_id);
                     // Its copies in the system's calendar go with its mail (DESIGN.md).
                     crate::system_calendar::signed_out(&account.user_id);
                     model.know();

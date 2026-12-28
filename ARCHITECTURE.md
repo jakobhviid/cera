@@ -600,7 +600,8 @@ opened, a week never fetched) pretends to work.
 
 - **One list of commands in the core:** each command's ID, the key its words have (each platform words it), its keys
   on GNOME and on the Mac (`docs/shortcuts.md`), and when it applies (what is selected, which window). Go To, the
-  menus, the shortcuts window and the MCP server all read it, so none drifts from another, as in Vox Nubis. The table
+  menus and the shortcuts window all read it, so none drifts from another, as in Vox Nubis; the AI agents' acting
+  tools are to read it too, once built (ROADMAP.md, "Cera for AI agents (MCP)"). The table
   records each command's places outside Go To, and the `every_command_has_a_place_outside_go_to` test enforces it.
 - **Go To's engine is a copy of Vox Nubis's `quickpick`** (folding, matching, ranking, the registry, the store of
   recent picks), kept as its own crate in `shared/quickpick` with its tests, its MIT notice, and the Vox Nubis
@@ -1711,6 +1712,72 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   Count (the Inbox's, all mail's, none) and Colour Icon are choices between values the one reading holds
   (`Reading::unread` and `unread_all`), so neither asks Proton for more.
 
+## Cera for AI agents
+
+An AI agent the person runs (Claude Code, or any client of the Model Context Protocol) can read the mail, calendars
+and contacts of the accounts the person chose, as Cera holds them, and look at Cera itself: what its windows show and
+a picture of one (DESIGN.md, "Settings and Preferences", AI Agents). It is Verso's design (Verso's ARCHITECTURE.md,
+"Verso for AI agents"), widened as Vox Nubis's (its ARCHITECTURE.md, "Vox Nubis for AI agents"): our own code. It is
+also how our own agents check the windows where synthetic input and screenshots are unreliable (Wayland, the Mac's
+rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; acting for the person is ROADMAP.md's.
+- **All of it in the core, but the windows** (`cera_core::mcp`): the protocol (JSON-RPC 2.0, one request a line,
+  the revisions 2024-11-05 to 2025-11-25, `initialize`, `ping`, `tools/list`, `tools/call`), the tools' table
+  (`TOOLS`: names, descriptions, arguments, group, cost), the Read group's answers (`mcp::read`), the Interface
+  group's state shape (`mcp::state`), the socket server on the core's runtime (`mcp::server`) and the stdio pump
+  (`mcp::pump`). So both platforms offer the same tools under the same names and answer in one shape; a platform
+  gives only what it knows through `mcp::server::Host`: the open accounts an agent sees, and its windows (GNOME's
+  `linux/cera/src/mcp.rs`; the Mac's through the bridge, M3). Unlike Verso, whose server is each platform's, the
+  server is the core's, so the whole conversation is tested end to end on the fake Proton (`tests/core/mcp.rs`).
+- **The app serves, and `cera --mcp` passes lines:** while Allow AI Agents is on (`aiAgents`), the running app (on
+  Linux the application's primary instance) listens on a Unix socket of its own, and `cera --mcp` is the stdio
+  server an agent starts: before the toolkit starts, it passes the agent's lines to the socket and the app's back.
+  Where nothing serves and the switch is on, it starts Cera with no window (`--background`, as at a login) and waits
+  for the socket; with the switch off it says where to turn it on; in a Flatpak it asks for Cera to be opened, since
+  a Cera it started would run in the command's own sandbox and end with it. The agent's process holds no account and
+  no state. The switch's change starts or stops the server at once (`settings::change`), and stopping ends every
+  agent's connection.
+  - **Where the socket is:** on Linux `$XDG_RUNTIME_DIR/cera/mcp.sock` (`cera-dev-build` for a build of one's own,
+    so a Dev build never answers for an installed Cera), the folder 0700 and the socket 0600; in the Flatpak
+    `$XDG_RUNTIME_DIR/app/dev.hviid.Cera/mcp.sock`, which every instance of the app's sandbox shares
+    (`cera_linux::paths::mcp_socket`). A connection whose peer is another user (`SO_PEERCRED`, `getpeereid` on the
+    Mac) is closed unanswered. A socket left by a Cera that ended is taken over; one another Cera serves is not.
+  - **Not chosen: a port on the loopback,** which every local process and user reach, so it would need a token, and
+    on the Mac the sandbox's network server entitlement. Nothing listens on the network.
+- **An agent never makes Cera noisier** (PRINCIPLES.md, 13; AGENTS.md: never more requests than the person's own
+  use). Every tool answers from what Cera already holds: the store (the places, a place's messages, the senders and
+  subjects the search field gathers and the content index, the contacts, the calendars as last listed and the events
+  the store holds, `OpenAccount::held_period`) and the windows. Two may need Proton, as a person's click would:
+  `read_message` for a message whose text the store lacks (asked as the SDK's prefetch asks, the body alone, never its
+  files or pictures, `Message::prefetch_message_body`) and `read_contact` for a card not fetched. Each spends its
+  tool's cost in clicks (`Tool::clicks`, one: opening a message, opening a contact) from the agents' budget for that
+  account first (`cera_core::agents::Gate`, `Budget::default()`: a very active person, the maintainer's numbers of 2026-12-25,
+  bursts of 30 clicks, 20 a minute after, about three hours of that a day); spent, the call is refused with when to try again, asking nothing, never queued. Offline, it is refused at
+  once. The budget is one for the run, so turning the switch off and on does not refill it. The person's own use
+  never draws on it. Request budgets (`tests/core/guard.rs`): every tool on what is held asks nothing, however often;
+  a message's text not held is one request, once; an agent held back asks nothing.
+- **Which accounts an agent sees:** a switch per account under Allow AI Agents, all off at first, kept by account
+  in `ai-agents.json` in the data folder (`mcp::accounts::AgentAccounts`), apart from `settings.json`, whose
+  settings speak of no account (the orchestrator's choice, 2026-12-28, pending the maintainer). An account signed
+  out is forgotten there, so one signed in again starts unseen. The core reads the choice at each call, so a switch
+  turned off refuses the next call of an agent already connected. A tool that names an account the agent does not see
+  is answered as for one Cera does not have, so an agent cannot tell them apart; `get_state` counts the others and
+  names none. A picture of a window (`screenshot`) is offered only while every open account is one the agent sees,
+  since a merged list or a window shows any of them (`Needs::EveryAccount`): left out of the list, refused when
+  called.
+- **Untrusted content:** mail, events and contacts are other people's words, a path for prompt injection once an
+  agent reads them. Every Read answer says so first, in a text item, and carries `_meta`
+  `dev.hviid.cera/untrusted: true`; the server's instructions say the same. No tool in this group changes anything:
+  every one is marked read-only to the client (`readOnlyHint`), reading a message leaves it unread, and nothing is
+  sent, moved, deleted or marked. Nothing an agent reads is logged: a call is logged by its tool's name alone.
+- **The Interface group:** `get_state` answers Cera's version, build and platform, the accounts seen (each online or
+  not) and how many others are open, and every window shown with its size, which is in front, and what it shows
+  (Mail's place and its message where its account is seen, whether it searches; the Calendar's view, days and day).
+  `screenshot` is GTK's own drawing of one window into a PNG at its size in points (the Mac's will be
+  ScreenCaptureKit's of the app's own windows, as Verso's); nothing else on the screen is in it. Moving about in the
+  windows (going to a place, opening a message) waits on ROADMAP.md: it would start the window's own fetches.
+- **Flatpak impact:** none beyond the socket's place, the app's own runtime folder, which `flatpak run
+  dev.hviid.Cera --mcp` reaches from its own sandbox; no permission is added, as nothing listens on the network.
+
 ## Linux
 
 The GNOME app is two crates, as Vox Nubis's: `linux/cera-linux`, what the app needs from Linux without GTK (the
@@ -1961,8 +2028,7 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 - **Window at Launch, Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Window at Launch
   (`launchWindow`: mail, calendar or contacts) and Allow AI Agents (`aiAgents`, off) are Cera's own, in
   `settings.json`, and ask Proton nothing; the first is read where a start with no window asked for opens one
-  (`application.rs`, the activation), the second is only kept, since the MCP server that honours it is its own package
-  (ROADMAP.md, "Cera for AI agents"). An account's plan and storage (`cera_core::plan`) are read from the SDK's store
+  (`application.rs`, the activation), the second starts and stops the server for AI agents ("Cera for AI agents"). An account's plan and storage (`cera_core::plan`) are read from the SDK's store
   (`context().user()`: paid Mail plan, used and maximum space), so showing them asks Proton nothing, checked by
   `tests/core/guard.rs`; the plan's name is a request of Proton's payments service and is not made. **Flatpak impact:**
   none for any of the three (the file sits in the app's data folder; no request, no permission).

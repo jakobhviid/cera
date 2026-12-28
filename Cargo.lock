@@ -621,6 +621,7 @@ name = "cera"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "cera-calendar",
  "cera-core",
  "cera-linux",
@@ -665,6 +666,7 @@ dependencies = [
  "idna",
  "jiff",
  "kuchikiki",
+ "libc",
  "libsqlite3-sys",
  "mail-account-api",
  "mail-action-queue",

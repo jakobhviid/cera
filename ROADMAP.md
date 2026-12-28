@@ -462,43 +462,32 @@ attachments are cleared when the core opens and closes.
 
 ## Cera for AI agents (MCP)
 
-Wanted by the maintainer (2026-12-25): Cera serves AI agents from the start of the apps, **off until switched on** in
-Settings and Preferences. The design is Verso's (`verso_core::mcp`; Verso's ARCHITECTURE.md, "Verso for AI agents"),
-widened as Vox Nubis plans (its ROADMAP.md, "Vox Nubis for AI agents"): the running app serves on a Unix socket of its
-own, `cera --mcp` is the stdio server an agent starts, and the tools' table lives in `cera-core`, so both apps offer
-the same tools.
-- **An agent never makes Cera noisier.** Read tools answer from what Cera already holds (the SDK's store, Cera's
-  views). A tool that needs Proton (a thread not fetched yet, a search the store cannot answer, a send) spends from an
-  agents' budget per account in `cera-core`'s gate, small and fixed; spent, it refuses and says when to try again,
-  never queues. The person's own use is never held back by an agent's.
-- **Tools in groups, each behind its switch,** as Vox Nubis's: Read (with the main switch), Act (off; each send,
-  move or delete confirmed in the app, since an agent that reads mail and can send is a path for prompt injection),
-  Interface (Cera's state and a picture of its window, so agents can check Cera itself).
-- **When:** the gate in M1; the server and Interface with M2's first window (it makes checking the windows easier);
-  Read with M2's Mail window; Act after.
-- **For checking Cera itself:** agents check the windows through Interface (state as data, Cera's own picture of its
-  window, moving about with answers once the window has settled) rather than synthetic input and screenshots, which
-  Wayland and the Mac's rules over SSH make unreliable. Test builds run against the lab accounts with MCP on, no
-  switch to flip; the gate's budget holds for them too.
-- **The budget is a very active person,** counted in clicks (the maintainer, 2026-12-25): an agent may do what a
-  person working fast in the window could, and each tool call costs the clicks it stands for, with the requests that
-  click makes in the app (opening a thread, a page of search, one move of many messages). Answering from what Cera
-  holds costs nothing, as scrolling a list does. Proposed numbers, per account: bursts of 30 clicks, 20 a minute
-  after that (about 1,200 an hour), and a day's ceiling of about three hours of that pace, so an agent cannot keep it
-  up every hour. Proton's own limits (`429`, `Retry-After`) always come first. To calibrate in M1: the requests each
-  click makes, measured in the lab with the web app and with Cera. The gate done (2026-12-26):
-  `cera_core::agents::Gate` with those numbers as `Budget::default()`, per account, a refusal saying when to try
-  again and spending nothing, a call larger than a burst refused outright; unit-tested on a given clock (an hour of
-  trying every second gets about 1,200 clicks). Left: each tool's cost in clicks, from the calibration.
-- To decide: which accounts an agent sees (recommended: chosen per account, all off at first); whether calendar and
-  contacts come with mail's first tools (recommended: each with its window).
-- **What the page and its switch give the server package** (GNOME, built 2026-12-28): Preferences, AI Agents holds one
-  switch, Allow AI Agents (`Preferences::ai_agents`, `aiAgents` in `settings.json`, off), found by Go To, and a line
-  saying the server is not built; nothing reads the switch yet. The server package: starts (or stops) the server on the
-  switch's change (`settings::change` tells `crate::icons` and the others the same way); takes the choice of accounts
-  an agent sees (a per-account row under the switch, shown only while it is on, all off at first, once decided above);
-  keeps each tool's cost in clicks (`cera_core::agents::Gate` exists, unwired); removes the page's "not built yet" line
-  and the settings row's "through the server built for it" wording; and adds the Mac's AI Agents tab.
+Wanted by the maintainer (2026-12-25): Cera serves AI agents, **off until switched on**, the design Verso's widened as
+Vox Nubis's. **Built on GNOME (2026-12-28, package 6F):** the server in the running app on a socket of the user's
+own, `cera --mcp`, the tools' table in the core, the Read group (mail, calendars and contacts from the store, the
+agents' budget spent only where Proton must be asked), the Interface group (Cera's state as data and a picture of a
+window), Preferences, AI Agents with a switch per account; ARCHITECTURE.md, "Cera for AI agents", has the design and
+DESIGN.md the page. Left:
+- **To confirm with the maintainer** (decided by the orchestrator, 2026-12-28, reversible): which accounts an agent
+  sees is chosen per account, a switch each under Allow AI Agents, all off at first; mail, calendar and contacts
+  tools all came together, since all three windows exist; a picture of a window is offered only while every open
+  account is seen.
+- **Act** (its own switch, off by default): send, move, delete and the rest, each confirmed in the app before it goes,
+  since an agent that reads mail and can send is a path for prompt injection (Vox Nubis's design: a confirmation per
+  act, its own limits, an activity list). Its tools read the core's command table (`cera_core::commands`), as Go To
+  and the menus do.
+- **Interface, moving about:** going to a place, opening a message or a day, answering once the window has settled
+  (Verso's `navigate`, `open_photo`), for checking the windows without synthetic input. Each start of a window's own
+  fetch counts as the person's click would, through the same gate.
+- **Read, what is left:** a search the store cannot answer asked of Proton (one click a page, through the gate); a
+  whole conversation in one call; each tool's cost in clicks calibrated in the lab against the web app's requests for
+  the same step, and the budget's own numbers (`Budget::default()`, a first choice) with them.
+- **The Mac:** Settings' AI Agents tab with the same rows; the core's server started through the bridge, its socket in
+  the App Group container (0600, `getpeereid`); the Interface group's windows (`AgentTools`, as Verso's) and
+  ScreenCaptureKit's picture of the app's own windows.
+- **To check on the VM:** a real MCP client over `cera --mcp` against the running app with a lab account seen,
+  reading the inbox's subjects; `cera --mcp` starting Cera with no window; the picture of the Mail window; the
+  Flatpak's socket shared between its sandboxes.
 
 ## GNOME: the work in packages (planned 2026-12-27, maintainer asked for related work built together)
 
@@ -572,7 +561,7 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 | 4B | **Contacts, groups and merging** | Built on GNOME (2026-12-28): Add to Group… and Merge… for several; duplicates found and merged by the web app's rules, the banner and Look for Duplicates…; New Group…, Rename…, Delete Group… and a contact dropped on a group; the card's Encryption section (keys pinned and removed, Encrypt, Sign, PGP scheme, Import Key…) and Signed; the person popover on the Calendar's attendees and organiser; a contact dragged to a composer, the form's Attendees, the grid or New Message. Left: groups on a paid plan checked live (the beta's list); the person popover on search rows and on tokens; the signed mail's key offered for pinning; words while a contact drag is refused | `contacts/mod.rs`, `card.rs`, `person_popover.rs`, `composer/recipients.rs` (drop), `calendar/form.rs` (drop, a line), core `contacts.rs`, `groups.rs` | merge is a create and delete in Proton's API (SDK's contacts-common has both); pinning keys needs the card's key fields | yes | Opus (merge rules, key pinning, crypto) |
 | 4C | **Booking pages** | Built on GNOME (2026-12-28): booking pages listed under the calendars with Copy Booking Link, made, edited and deleted in their dialog, booked events marked; Insert ▸ Booking Link in the composer; Join Meeting's Ctrl+J and Go To row (DESIGN.md, "Booking pages"; ARCHITECTURE.md, "Booking pages"). Left: the live checks on a paid plan (above, "For the maintainer to check live"); a page's recorded shape from a paid account (`calendar-booking-page.json` is written from WebClients' types); Join on a reminder's notification seen on the VM; the Mac | new `calendar/booking.rs`, `calendar/sidebar.rs`, `calendar/views.rs` (a mark), `composer/mod.rs` (one line), core new `booking.rs` | yes, all of it: the SDK has nothing; port from WebClients (`packages/calendar`, find the booking API and its encryption first; record in `upstream.toml`) | yes | Opus |
 | 4D | **The Flatpak** | Built (2026-12-28): `linux/flatpak/` (the manifest, the vendored source, the build in a container), `ci/release.sh build` making the bundle beside the tarball in one manifest; the Background portal's leave, its status line and Open at Login through it, the first close's notice naming Background Apps, a staged drag out through the FileTransfer portal, Preferences' word on GNOME's search; the Homebrew cask's desktop search with no step of the person's. Seen in the Flatpak on the lab VM: signing in, the three windows, the tray, notifications, the search provider, Open at Login, `--background`, Background Apps and the file chooser. Left: a drag out to another app from the Flatpak; a real login start from the portal's entry; KDE Plasma in the Flatpak (the tray, notifications). App Icon and its Appearance page are hidden in the Flatpak (built with 4E, 2026-12-28; not yet seen in the bundle) | `linux/flatpak/`, `background.rs`, `cera-linux/src/portal.rs` | none | yes (install and run the Flatpak in a VM) | Opus (sandbox permissions, portal behaviour) |
-| 4E | **Preferences, the pages waiting** | Built (2026-12-28; checked on the GNOME VM with both lab accounts, a Dev build): **Appearance** (App Icon in the Light Style, App Icon in the Dark Style and Seal Wax, `preferences/appearance.rs`, `cera_core::app_icon`, `cera_linux::app_icon`, `icons.rs`: sixteen choices a style with each look drawn beside its name, the launcher entry's `Icon` written and written again when the desktop's style turns, the window's, About's and the sign-in page's icon following; the page left out of a Flatpak); **the Dev build's own icon** (the same looks with a blue seal, sixteen `dev.hviid.Cera.Dev-*.svg` from `draw.py`); **AI Agents** (`preferences/agents.rs`: the one switch, off, kept, with a line that the server is not built); **Window at Launch** (General, Launch); an account's **Plan and Storage** (read from the SDK's store, no request, `cera_core::plan`, budget test in `guard.rs`). The Colour Icon and the colour tray icons were built earlier (2026-12-27). Left: **Categories** (Proton's `MailCategoryView`, read already in `Reading`) waits for the Inbox's switcher, a switch with nothing to show in Cera yet; **Lock When the Screen Locks** is to decide; **Show Events in the System Calendar** is 5D's, built on GNOME; **Time zones per event** is the event form's. No other plain Proton setting of the web app's is left that DESIGN.md lists. Not seen: the dash and app grid in a Flatpak, the KDE panel's change at once (the Plasma VM), the Seal Wax row on a release build (the VM runs the Dev build, where it is dimmed) | `preferences/appearance.rs`, `preferences/agents.rs`, `icons.rs`, `cera-linux/src/app_icon.rs`, `shared/cera-core/src/app_icon.rs`, `plan.rs`, `linux/packaging/icons/` | none | yes (the Seal Wax row and a release build's launcher entry on the Plasma VM) | Sonnet (done); the MCP server is its own Opus package (below, "Cera for AI agents (MCP)": what it needs) |
+| 4E | **Preferences, the pages waiting** | Built (2026-12-28; checked on the GNOME VM with both lab accounts, a Dev build): **Appearance** (App Icon in the Light Style, App Icon in the Dark Style and Seal Wax, `preferences/appearance.rs`, `cera_core::app_icon`, `cera_linux::app_icon`, `icons.rs`: sixteen choices a style with each look drawn beside its name, the launcher entry's `Icon` written and written again when the desktop's style turns, the window's, About's and the sign-in page's icon following; the page left out of a Flatpak); **the Dev build's own icon** (the same looks with a blue seal, sixteen `dev.hviid.Cera.Dev-*.svg` from `draw.py`); **AI Agents** (`preferences/agents.rs`: the switch, off; its accounts and the server since, 6F); **Window at Launch** (General, Launch); an account's **Plan and Storage** (read from the SDK's store, no request, `cera_core::plan`, budget test in `guard.rs`). The Colour Icon and the colour tray icons were built earlier (2026-12-27). Left: **Categories** (Proton's `MailCategoryView`, read already in `Reading`) waits for the Inbox's switcher, a switch with nothing to show in Cera yet; **Lock When the Screen Locks** is to decide; **Show Events in the System Calendar** is 5D's, built on GNOME; **Time zones per event** is the event form's. No other plain Proton setting of the web app's is left that DESIGN.md lists. Not seen: the dash and app grid in a Flatpak, the KDE panel's change at once (the Plasma VM), the Seal Wax row on a release build (the VM runs the Dev build, where it is dimmed) | `preferences/appearance.rs`, `preferences/agents.rs`, `icons.rs`, `cera-linux/src/app_icon.rs`, `shared/cera-core/src/app_icon.rs`, `plan.rs`, `linux/packaging/icons/` | none | yes (the Seal Wax row and a release build's launcher entry on the Plasma VM) | Sonnet (done); the MCP server was its own package, 6F (built) |
 
 ### Wave 5: the long tail (5 packages)
 
@@ -606,7 +595,7 @@ alongside, before any Mac code.
 | 6A | **Go To, one list** across every window and thing, context first, things leading to each other (running) | Opus |
 | 6B | **App Icon for all three launchers**, Rounded Tablet among the looks (the sheet approved 2026-12-28; running) | Opus |
 | 6C | **Sender logos on a plate** when they would vanish on their ground (running) | Sonnet |
-| 6F | **Cera for AI agents (MCP)**, below, in the core | Opus |
+| 6F | **Cera for AI agents (MCP)**: built (2026-12-28: the server, `cera --mcp`, the Read and Interface groups, Preferences, AI Agents); what is left is below, "Cera for AI agents (MCP)" | Opus |
 | 6G | **A local CalDAV and CardDAV server** on loopback: Cera's own small DAV layer from the RFCs (RustiCal as the reference for clients), on the store; a generated username and password per account, copyable and found again in Preferences | Opus, with a security review |
 | 6H | **Calendars from the system** into an account (5E's later part: 2C's import, a mark, a record, an ICS backup, the recurring-event conflict rules first) | Opus |
 | 6I | **The tray**, a design review then the build (one click shows what matters; new mail at a glance); lower priority | Opus, then Sonnet |
@@ -936,7 +925,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   dark style; Reply All as the default and Reply in a New Window (no draft left on closing it empty); Back to the List
   after Archive (then Ctrl+Z); Ask Before Opening Links Always; Forget…; Go To's "sender images" opening the row. Seen
   only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
-  (Appearance and AI Agents are built since; the MCP server is not), an
+  (Appearance and AI Agents are built since, with the MCP server), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
   the local index, the Mac.
 - **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,
@@ -1012,8 +1001,8 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   one out), the
   composer, the event loop's pace from the windows (`Core::poll_interval_for`), translations as Vox Nubis's (`po/`),
   the desktop entry and metainfo, the app's own icons embedded as Vox Nubis's (Adwaita has no inbox icon, so the
-  Inbox shows `mail-unread-symbolic` for now; the app icon is under "Priority: the app icon"), and the MCP server
-  with Interface.
+  Inbox shows `mail-unread-symbolic` for now; the app icon is under "Priority: the app icon"); the MCP server's
+  moving about in the windows ("Cera for AI agents (MCP)").
 
 - Import and export with the basics: contacts as vCard, events as ICS, through the file chooser (ARCHITECTURE.md,
   "The system's calendars and contacts"), on both apps.

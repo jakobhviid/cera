@@ -307,6 +307,7 @@ pub fn run() -> glib::ExitCode {
         crate::window_state::flush();
         crate::attachments::clear_staging();
         crate::notifications::withdraw_all(None);
+        crate::mcp::shut_down();
     });
     app.connect_startup(|app| {
         quit_on_signals();
@@ -353,6 +354,8 @@ pub fn run() -> glib::ExitCode {
         crate::search_provider::register(app);
         // KDE Plasma's KRunner, the same rows, beside it.
         crate::krunner::register(app);
+        // The server for AI agents while Allow AI Agents is on; it reads the accounts once the core is open.
+        crate::mcp::follow();
     });
     let mail = gio::ActionEntry::builder("mail")
         .activate({
@@ -731,6 +734,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         crate::system_calendar::start(&model);
                         crate::calendar::keep_current(&model);
                         crate::search_provider::start(&model);
+                        crate::mcp::start(&model);
                         crate::content_search::fill(&model);
                         crate::states::learn_auto_replies(&model);
                     });
@@ -740,6 +744,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                     crate::system_calendar::start(&model);
                     crate::calendar::keep_current(&model);
                     crate::search_provider::start(&model);
+                    crate::mcp::start(&model);
                     // The content index's fill, for each account with Search Message Content on, after the first looks.
                     crate::content_search::start(&model);
                     let calendar = held.calendar.borrow().clone();

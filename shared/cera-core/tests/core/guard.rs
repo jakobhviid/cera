@@ -5672,7 +5672,7 @@ async fn contacts_from_the_system_announced_keep_to_the_web_apps_count() {
     assert_eq!(account.contacts().await.expect("the list").iter().filter(|row| row.name.starts_with("Test Person")).count(), 3, "each kept once");
 }
 
-/// An AI agent's tools on what Cera holds (`cera_core::mcp::read`; ROADMAP.md, "Cera for AI agents": an agent never
+/// An AI agent's tools on what Cera holds (`cera_core::mcp::read`; ARCHITECTURE.md, "Cera for AI agents": an agent never
 /// makes Cera noisier): the accounts, the places, a place's messages, a search, a message whose text is held, the
 /// contacts, the calendars and their events, each read from the store alone: nothing, however often.
 const AGENT_READ_HELD: Budget = Budget { first: 0, again: 0 };

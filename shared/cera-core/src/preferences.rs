@@ -386,8 +386,9 @@ pub struct Preferences {
     /// The seal's wax in every look (Preferences, Appearance: Seal Wax).
     #[serde(default)]
     pub seal_wax: Wax,
-    /// Cera serves AI agents (Preferences, AI Agents): off until switched on (ROADMAP.md, "Cera for AI agents"). The
-    /// server that honours it is its own work; the switch is kept here so that it is ready.
+    /// Cera serves AI agents (Preferences, AI Agents): off until switched on (ARCHITECTURE.md, "Cera for AI agents").
+    /// On, the running app serves the core's MCP server (`crate::mcp::server`); which accounts an agent sees is kept
+    /// apart, by account (`crate::mcp::accounts`).
     #[serde(default)]
     pub ai_agents: bool,
 }

@@ -333,7 +333,7 @@ async fn search_messages(named: &[&Seen], arguments: &Value) -> Read {
                 rows.push((matched.row, "text"));
             }
         }
-        rows.sort_by(|(one, _), (other, _)| other.time.cmp(&one.time));
+        rows.sort_by_key(|(row, _)| std::cmp::Reverse(row.time));
         rows.truncate(limit);
         let held = texts_held(seen, &rows.iter().map(|(row, _)| row.id).collect::<Vec<_>>()).await?;
         for (row, matched) in rows {
@@ -343,7 +343,7 @@ async fn search_messages(named: &[&Seen], arguments: &Value) -> Read {
             found.push((i64::try_from(row.time).unwrap_or(i64::MAX), value));
         }
     }
-    found.sort_by(|(one, _), (other, _)| other.cmp(one));
+    found.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
     found.truncate(limit);
     Ok(Ok(json!({
         "words": words,

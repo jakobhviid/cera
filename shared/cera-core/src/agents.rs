@@ -1,4 +1,4 @@
-//! The agents' budget (ROADMAP.md, "Cera for AI agents"): an agent may do what a person working fast in the window
+//! The agents' budget (ARCHITECTURE.md, "Cera for AI agents"): an agent may do what a person working fast in the window
 //! could, per account. Each tool call that needs Proton costs the clicks it stands for (opening a thread, a page of
 //! search, one move of many messages); answering from what Cera holds costs nothing. Spent, a call is refused with
 //! when to try again, never queued. The person's own use never draws on it, and Proton's own limits (`429`,

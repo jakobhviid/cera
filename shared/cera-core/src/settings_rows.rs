@@ -493,7 +493,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::SealWax, Page::Appearance, APP_ICON, "Seal Wax", Owner::Cera)
     },
     SettingRow {
-        meaning: "Off until switched on; lets an AI agent on this computer reach Cera through the server built for it",
+        meaning: "Off until switched on; lets an AI agent on this computer read the accounts chosen under it, and look at Cera's windows",
         keywords: "mcp, assistant, llm",
         ..row(SettingId::AiAgents, Page::Agents, ACCESS, "Allow AI Agents", Owner::Cera)
     },
