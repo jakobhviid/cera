@@ -1056,7 +1056,10 @@ dragging mail in.
   is read-only"; an event with attendees, or an invitation, goes to no other account, where it would have a second
   organiser). Dragged past the window's edge it becomes a system drag that gives its `.ics` (a repeating one whole,
   named by its title) to Files or another app, and its words as text ("Design review, Friday 2 January, 14:00 to
-  15:00, Room 4"), read from the store as the drag begins and written only when the drop asks. Held a second at the grid's side, over ‹ › or over a
+  15:00, Room 4"), read from the store as the drag begins and written only when the drop asks. Checked on the GNOME
+  VM with lab accounts A and B (2026-12-28): the top edge, a drop on A's other calendar (moved) and on B's (copied),
+  Repeat's Custom… (Tuesdays and Wednesdays until a date) and Undo of All Future Events joining the series back, at 2
+  to 4 requests a minute per account; the drag out of the window is not yet seen there. Held a second at the grid's side, over ‹ › or over a
   day of the mini month, a drag springs to the next period or that day and goes on; the hours scroll near their edge;
   Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
   calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
@@ -1349,7 +1352,8 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    strip of the person's own day from two hours before to two after, within the day: their events in their
    calendars' colours, the invitation outlined over them, those overlapping it outlined in red and named under it
    ("Overlaps “Design review”", else "Nothing else in your calendar then"), read from the store only, so a day the
-   store has not filled shows no strip (built 2026-12-28). A cancellation still in the calendar offers Remove from
+   store has not filled shows no strip (built 2026-12-28, seen on the GNOME VM with an invitation and a cancellation
+   between the lab accounts). A cancellation still in the calendar offers Remove from
    Calendar, which takes it out (with a series' changed occurrences) and mails no one, as the web mail app does; the
    button gives way to "Removed from your calendar". Left: the calendar chosen, and Update Calendar, which waits for
    a port of the web app's write of an update into the person's copy (the SDK's invitations answer only; Proton

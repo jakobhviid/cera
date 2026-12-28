@@ -25,6 +25,15 @@ const WEEK: [Weekday; 7] =
 /// Opens Custom… over `parent` for an event starting on `start`, from `custom`; `done` is given the rule chosen,
 /// `cancelled` is called when the person leaves it as it was.
 pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled: impl Fn() + 'static) {
+    let (dialog, interval) = build(start, custom, done, cancelled);
+    dialog.present(Some(parent));
+    glib::idle_add_local_once(move || {
+        interval.grab_focus();
+    });
+}
+
+/// The dialog [`show`] presents, and its first field.
+fn build(start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled: impl Fn() + 'static) -> (adw::Dialog, gtk::SpinButton) {
     let chosen = Rc::new(RefCell::new(custom.clone()));
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
@@ -44,9 +53,15 @@ pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: i
     every.add_suffix(&units);
     group.add(&every);
 
-    // A week's days.
-    let days_row = adw::ActionRow::builder().title("On").build();
-    let days_box = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).css_classes(["linked"]).build();
+    // A week's days, the seven toggles across a row of their own (a title beside them was squeezed to a letter a line,
+    // seen on the GNOME VM, 2026-12-28).
+    let days_box = gtk::Box::builder().spacing(4).homogeneous(true).hexpand(true).css_classes(["linked"]).build();
+    days_box.update_property(&[gtk::accessible::Property::Label("On these days")]);
+    let days_row = gtk::ListBoxRow::builder().activatable(false).selectable(false).child(&days_box).build();
+    days_box.set_margin_top(8);
+    days_box.set_margin_bottom(8);
+    days_box.set_margin_start(12);
+    days_box.set_margin_end(12);
     let mut toggles = Vec::new();
     for day in WEEK {
         let name = weekday_name(day);
@@ -60,7 +75,6 @@ pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: i
         days_box.append(&toggle);
         toggles.push((day, toggle));
     }
-    days_row.add_suffix(&days_box);
     group.add(&days_row);
 
     // A month's day: those that apply to the start.
@@ -97,7 +111,9 @@ pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: i
             }
         })
     };
-    show_date(&until_button, *until_day.borrow());
+    // The day copied out first: showing it may select it in the button's calendar, whose callback sets it.
+    let first_until = *until_day.borrow();
+    show_date(&until_button, first_until);
     until_row.add_suffix(&until_button);
     match custom.ends {
         Ends::Never => ends.set_selected(0),
@@ -146,7 +162,8 @@ pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: i
             monthly.set_visible(frequency == Frequency::Monthly);
             times.set_visible(matches!(custom.ends, Ends::After(_)));
             until_row.set_visible(matches!(custom.ends, Ends::On(_)));
-            show_date(&until_button, *until_day.borrow());
+            let until = *until_day.borrow();
+            show_date(&until_button, until);
             words.set_label(&custom.words(start));
             chosen.replace(custom);
         })
@@ -209,13 +226,32 @@ pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: i
         }
     });
     dialog.set_default_widget(Some(&save));
-    dialog.present(Some(parent));
-    glib::idle_add_local_once(move || {
-        interval.grab_focus();
-    });
+    (dialog, interval)
 }
 
 fn capitalised(word: &str) -> String {
     let mut letters = word.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Opening Custom… shows the Ends date in its button's calendar, whose own callback sets that date: it must not
+    /// find the date still borrowed (a panic seen on the GNOME VM, 2026-12-28), whichever way the rule ends.
+    #[test]
+    fn custom_repeat_opens_for_every_ending() {
+        crate::gtk_test::run("custom_repeat_opens_for_every_ending", || {
+            let start = jiff::civil::date(2027, 2, 2);
+            for ends in [Ends::Never, Ends::After(5), Ends::On(jiff::civil::date(2027, 6, 1))] {
+                let custom = Custom { ends, ..Custom::new(start) };
+                let given = Rc::new(RefCell::new(None));
+                let keep = Rc::clone(&given);
+                let (dialog, _) = build(start, custom.clone(), move |chosen| *keep.borrow_mut() = Some(chosen), || {});
+                assert_eq!(dialog.title(), "Custom Repeat");
+                assert!(given.borrow().is_none(), "nothing given before Done");
+            }
+        });
+    }
 }

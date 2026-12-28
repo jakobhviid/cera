@@ -62,10 +62,15 @@ pub(super) fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
 pub(super) fn show_date(button: &gtk::MenuButton, date: Date) {
     button.set_label(&date.strftime("%a %-d %b %Y").to_string());
     button.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B %Y").to_string())]);
+    // Selecting a day runs the button's own callback: only a day not already shown is selected, so showing what was
+    // chosen does not choose it again.
     if let Some(calendar) = button.popover().and_then(|popover| popover.child()).and_downcast::<gtk::Calendar>()
         && let Ok(day) = glib::DateTime::from_local(i32::from(date.year()), i32::from(date.month()), i32::from(date.day()), 12, 0, 0.0)
     {
-        calendar.select_day(&day);
+        let shown = calendar.date();
+        if (shown.year(), shown.month(), shown.day_of_month()) != (day.year(), day.month(), day.day_of_month()) {
+            calendar.select_day(&day);
+        }
     }
 }
 
