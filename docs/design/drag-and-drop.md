@@ -110,7 +110,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | Contact, group or address text onto To, Cc, Bcc | A token at the drop point (a group as Proton's group token) | none | A contact with no address: "Anna has no email address" | Typing with completion; Contacts' New Message |
 | A token between To, Cc and Bcc | Moves it; to another composer, copies it (another container) | ⌥, Ctrl: copies | Onto its own field: no drop | Token menu: Move to To, Cc, Bcc (built on GNOME, 2026-12-27) |
 | A contact onto the text | Attaches the card's `.vcf` (Mail's) | none | | Contacts' Export…, then attach |
-| An event onto the composer | Its details as text at the drop point (or at the end), its `.ics` attached | none | | Email Event… *new*, in the event's menu |
+| An event onto the composer | Its details as text at the drop point (or at the end), its `.ics` attached (built on GNOME, 2026-12-28, into a composer window or an inline reply; the hover says "Add its details and attach the event") | none | | Email Event… *new*, in the event's menu |
 | An event onto To, Cc or Bcc | Its invitees as tokens | none | No invitees | Email Attendees… |
 | A message onto the composer | Attached as `.eml` (`message/rfc822`), several as several, a conversation each of its messages | none | A draft | Forward as Attachment (built on GNOME, 2026-12-27); the drop built on GNOME 2026-12-28, into an inline reply or a composer window (a dialog composer takes no drag from behind it) |
 | An attachment card from a message | Attached (the file) | none | Over the limits | Forward |
@@ -188,8 +188,15 @@ Facts and their sources are in section 12; anything not read there is marked unv
   for an event with attendees or an invitation; the row lit, its tooltip saying what the drop does or why not), and a
   drag past the window's edge, which becomes a system drag (`gdk::Drag`) giving the event's `.ics` as a file and its
   words as text, written only when the drop asks (a `GdkContentProvider` of Cera's, the file in the runtime folder).
-  Not yet: Shift onto another account (refused, it is never a move) does nothing different from a plain drop, the
-  view control's spring, and the drag image's line naming the calendar.
+  Since 2026-12-28 (5B): Shift onto another account is refused, in the row's tooltip and the toast; the row's words
+  are the core's (`cera_core::drag::event_onto`) and are announced when they change; Ctrl within the grid or onto a
+  calendar of the same account copies; held over the view control a drag springs to the view under it, and a drag
+  held over a day of the mini month, ‹ › or the grid's side springs again each second it stays; a drag let go off the
+  grid (over ‹ ›, the view control, the toolbar) lands nowhere and the event stays; text from another app dropped on
+  the grid makes an event through quick entry's parser (a time in the words) or a titled new event at the drop time;
+  a moved, copied or resized event is announced. A card dragged from Contacts springs the Calendar window's ‹ ›, view
+  control and mini month the same way. Copied into another account is a plain make there (the web app's create), undone with Undo.
+  Not yet: the drag image's line naming the calendar.
 - **Copy on GNOME is Ctrl, not Alt** as DESIGN.md has it: Files and the compositors copy with Ctrl, Mutter gives
   Alt to Ask, and Alt with a drag moves the window on several desktops (Xfce; Plasma before 6; GNOME when its
   window modifier is set to Alt).
@@ -199,12 +206,20 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | Drag | Does | Modifiers | Refused when | Key or menu |
 |---|---|---|---|---|
 | Cards onto a group (same account) | Join it, keeping their other groups | ⌘, Shift while a group is shown: moves them from it | Free plan: "Contact groups need a paid Proton plan"; another account's group | Add to Group… |
-| Cards onto another account's heading or group | Copied as new cards there (Contacts.app copies between accounts) | ⌘, Shift: refused (never a move) | | Copy to Account ▸ *new* |
+| Cards onto another account's heading or group | Copied as new cards there (Contacts.app copies between accounts) | ⌘, Shift: refused (never a move) | Free plan, onto a group: "Contact groups need a paid Proton plan" | Copy to Account ▸ *new* |
 | A picture onto the card's photo | Sets the photo, cropped, kept at Proton | | Not a picture | Choose Photo… |
 | An `.asc` onto the card or its Encryption section | Import Key…, showing the fingerprint and its addresses before pinning | | The key names none of the card's addresses: says so and offers to pin anyway | Import Key… |
 | Cards onto a composer, New Message, the grid | Section 4 | | | New Message, New Event With… |
 | A card's field value dragged out | Its text | | | Copy on the row |
 
+- **Built on GNOME (2026-12-28):** each account's heading in the sidebar (when several are signed in) and each of
+  its groups take cards: dropped on a group of the same account they join it (and announce it); onto another
+  account's heading or group they are copied there, one request for up to ten cards as the web app's import asks,
+  the cards read from the store so the source account is asked for nothing it already holds, and the group joined in
+  one more request. Shift is refused with its reason on the drag's card; Undo deletes the copies by their Proton
+  ids. The words are the core's (`cera_core::drag::cards_onto`). A row dragged gives a card with the first name and
+  a count. `.vcf` files dropped on a heading or a group import there, the count asked first, a group's members added
+  after; other files are refused while they hover, the reason in a toast kept up until they leave.
 - A copy to another account is a new card that Proton keeps, undone by deleting it; duplicates are then found as
   DESIGN.md's Look for Duplicates finds them, within that account.
 - Removing from a group is Delete in a group's list (Contacts.app's Remove from List); no drag removes.
@@ -286,7 +301,8 @@ in the Mail window, the card's New Message and Go To do it.
   (unverified for the custom grid).
 - **A drop is announced** in the words of its toast or passing line ("Moved 3 messages to Receipts"; "Event moved
   to Friday 14:00"), through `gtk_accessible_announce` (GTK 4.14) and the Mac's announcement notification. A
-  refusal is announced with its reason.
+  refusal is announced with its reason. Built on GNOME for Mail, Calendar (a moved, copied or resized event, a drop
+  on a calendar, a file refused) and Contacts (cards joined or copied, a file refused); not yet tried with Orca.
 - **Nothing by colour alone:** a highlight is an outline, an insertion line has width, and the reason is words.
 - **Keyboard moves in the grid** announce the new time as each key moves the event.
 
@@ -302,7 +318,8 @@ within Cera, COPY to other apps (Vox Nubis's `DragAction::COPY` for files out), 
 **KDE Plasma.** KWin picks Copy with Ctrl and Move with Shift and has no Ask modifier; Dolphin asks Move, Copy or
 Link itself on a drop, offering only what Cera allows (Copy). Breeze draws the cursors.
 
-**Flatpak.** No extra permission. In: Files and other portal-aware apps offer `application/vnd.portal.filetransfer`,
+**Flatpak.** No extra permission (Calendar's and Contacts' drops, the spring and the copies change none: they use the
+same drag and the same portals as Mail's). In: Files and other portal-aware apps offer `application/vnd.portal.filetransfer`,
 which GTK reads into document-portal paths valid for the session; Cera reads them at once (uploads, parses) and
 keeps no path. Out: GTK registers the staged file with the FileTransfer portal when the receiver asks, so the file
 must exist then (hence the waiting provider). The exported desktop file forwards files dropped on a launcher
@@ -362,12 +379,12 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Spring-loading of folders, the sidebar, Calendar's views and periods | Partly | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
 | Drag images with a count | Partly | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
 | Message onto another account: refused, a copy once import exists | Built | Designed | |
-| Cards and events onto another account: copied, never moved | Partly | Designed | not yet: built on GNOME for events (onto a calendar in the sidebar, 2026-12-28); cards; the Mac (M3) |
+| Cards and events onto another account: copied, never moved | Built | Designed | not yet: the Mac (M3). Built on GNOME 2026-12-28: events onto a calendar in the sidebar, cards onto an account's heading or group |
 | Folders nested and reordered by drag, Favorites by drag | Partly | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
-| Message into a composer attached as `.eml`; event as details and `.ics` | Partly | Designed | |
-| Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month; the view control and the Mac later |
-| Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
+| Message into a composer attached as `.eml`; event as details and `.ics` | Built | Designed | not yet: the Mac (M3) |
+| Calendar spring-loading over the views, ‹ ›, mini month, edges | Built | Designed | not yet: the Mac (M3) |
+| Calendar copy-drag | Built | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
 | Drag out written only when asked; staging | Built | Designed | on purpose: a waiting content provider and a file in the runtime folder on GNOME; a file promise on the Mac. Built on GNOME for an attachment card and a message's head |
 | Expiring messages kept from drag out | Built (unchecked) | Designed | on GNOME for a card and a head; the toast says to use Save… |

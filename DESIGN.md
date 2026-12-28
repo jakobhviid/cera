@@ -1131,7 +1131,11 @@ dragging mail in.
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or
   Ctrl (GNOME) to copy (Alt is Mutter's Ask and moves windows on some desktops); dragging to the grid's edge, ‹ ›,
-  the view control or a mini-month day springs there; a repeating event with invitees asks both questions in one
+  the view control or a mini-month day springs there (after a second, again each second it stays; let go over ‹ ›
+  or the view control, the event stays where it was); an event dropped on another account's calendar in the sidebar is
+  **copied** there (never moved; Shift is refused with the reason in the row's tooltip and a toast); text dropped
+  from another app makes an event at the drop time; an event dragged into a composer adds its details to the text and
+  attaches its `.ics`; each drop is announced to a screen reader (built 2026-12-28; Flatpak impact: none); a repeating event with invitees asks both questions in one
   alert; Copy and Paste of events, and Return on an empty slot to make one; keys move a selected event by 15 minutes or a day (Calendar.app's ⌃⌥-arrows; GNOME's keys
   **unverified** as free, see the shortcuts table). Each change goes through the core at once.
 - **New Event** opens a one-line field: "Lunch with Anna Friday 12:30 at Café Noir", parsed by the core into title,
@@ -1403,7 +1407,12 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 **Layout:** groups sidebar, list, card.
 - **Sidebar:** All Contacts (merged), then per account (headings with two or more accounts) its **Groups**, each with
   its colour. On a free plan the account's Groups heading shows dimmed with one line, "Contact groups need a paid
-  Proton plan", and nothing more. A contact dropped on a group joins it.
+  Proton plan", and nothing more. A contact dropped on a group joins it. **Cards dragged between accounts (built
+  2026-12-28):** each account's heading (shown with several accounts) takes cards, and so does each of its groups: onto
+  another account's heading or group they are **copied** there (a copy, never a move: the original is untouched;
+  Shift is refused with the reason on the drag's card), as the web app's import makes them, ten to a request, then
+  joined to the group in one more; Undo deletes the copies. A `.vcf` dropped on a heading or a group imports there,
+  asking the count first. Flatpak impact: none.
 - **List:** avatar, name, the account label when merged; letter headings; sort by first name or surname, name
   order First Last or Last, First. Several selected: Add to Group…, Export…, Merge…, Delete….
 - **Card:** picture, name, organisation; actions New Message, New Event (with this person invited), Copy Address;
