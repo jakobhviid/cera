@@ -708,8 +708,8 @@ A window of its own (Apple Mail, Geary), several at once; a reply inline uses th
 document model in the native text view (`GtkTextView`, `NSTextView`), with the system's spelling.
 - **Fields:** From (every address and alias of every account, grouped by account, the default first; shown always
   when merged, else only with more than one address; "Create Hide-My-Email Address…" at its foot if the SDK offers
-  it: it does not, Proton makes one through Proton Pass, so it is not built (ROADMAP.md, "To decide with the
-  maintainer")), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
+  it: it does not, Proton makes one through Proton Pass, so it waits until the SDK can (the maintainer, 2026-12-28:
+  no link to Pass in its place)), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
   with two or more ("New Message, Work"), for the overview; the header shows the subject alone.
 - **Recipients** as tokens completed from Contacts across accounts, groups and recent recipients; each shows
   Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
