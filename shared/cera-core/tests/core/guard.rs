@@ -3338,3 +3338,27 @@ async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
     assert_eq!(made + changed, saves, "each save the pace allowed was one request, none more");
     assert!(saves >= 4, "typing on for over a minute is kept in Proton on the way: {saves} saves");
 }
+
+/// What the Contacts window reads of an account: its contacts, groups and plan, from the store.
+async fn address_book_read(account: &cera_core::core::OpenAccount) -> usize {
+    let rows = account.contacts().await.expect("the contacts");
+    account.contact_groups().await.expect("the groups");
+    account.can_edit_contact_groups().await.expect("the plan");
+    rows.len()
+}
+
+/// The Contacts window's read of two accounts at once, each its own store, as the window reads after a start; and a
+/// ring of one read again alone: nothing asked of either.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_address_books_read_at_once_ask_nothing() {
+    let (jane, john) = (crate::contacts::many_contacts(30).await, crate::contacts::many_contacts(40).await);
+    let ((_jane_core, jane_account), (_john_core, john_account)) = tokio::join!(jane.sign_in(), john.sign_in());
+    let before = (settled_count(&jane).await, settled_count(&john).await);
+    let (jane_rows, john_rows) = tokio::join!(address_book_read(&jane_account), address_book_read(&john_account));
+    assert_eq!((jane_rows, john_rows), (30, 40));
+    let after = (settled_count(&jane).await, settled_count(&john).await);
+    address_book_read(&john_account).await;
+    let again = (settled_count(&jane).await - after.0, settled_count(&john).await - after.1);
+    within("Jane's address book read at once with John's", &CONTACTS_LOOK, after.0 - before.0, again.0);
+    within("John's address book read at once with Jane's", &CONTACTS_LOOK, after.1 - before.1, again.1);
+}

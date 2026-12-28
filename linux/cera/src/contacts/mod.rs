@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::contacts::{CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
+use cera_core::contacts::{Book, CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gdk, gio, glib};
 
@@ -185,7 +185,7 @@ pub struct Inner {
     model: RefCell<Option<Rc<Model>>>,
     held: RefCell<Vec<Held>>,
     /// Every contact of every account, in the accounts' order, before the filter and the search.
-    entries: RefCell<Vec<Entry>>,
+    entries: RefCell<Book>,
     order: Cell<Order>,
     style: Cell<Style>,
     filter: RefCell<Filter>,
@@ -225,6 +225,8 @@ pub struct Inner {
     reads: cera_core::contacts::Reads,
     watching: RefCell<Vec<tokio::task::AbortHandle>>,
     ring_pending: Cell<bool>,
+    /// The accounts whose stores rang since the list was last read: only they are read again.
+    rung: RefCell<HashSet<String>>,
     has_sidebar: Cell<bool>,
     goto: Rc<GoTo>,
     learned: Rc<Learned>,
@@ -398,6 +400,7 @@ impl ContactsWindow {
             reads: cera_core::contacts::Reads::default(),
             watching: RefCell::default(),
             ring_pending: Cell::new(false),
+            rung: RefCell::default(),
             has_sidebar: Cell::new(false),
             goto: GoTo::new(),
             learned: Learned::open("goto.json"),
@@ -819,7 +822,7 @@ impl ContactsWindow {
         self.stop_following();
         self.say_line(false);
         inner.held.replace(Vec::new());
-        inner.entries.replace(Vec::new());
+        inner.entries.replace(Book::default());
         inner.objects.replace(HashMap::new());
         inner.chosen.replace(Vec::new());
         inner.selected.replace(None);
@@ -868,6 +871,13 @@ impl ContactsWindow {
 
     /// Reads every account's contacts and groups from the store (no request to Proton), then lists them.
     fn read(&self) {
+        self.read_rung(None);
+    }
+
+    /// Reads from the store (no request to Proton) the contacts and groups of the accounts in `rung`, or of every
+    /// account, the others kept as last read; the accounts at once, each its own store (review-contacts-robustness.md,
+    /// step 10). The list is folded and sorted here, off the window's thread, then listed.
+    fn read_rung(&self, rung: Option<HashSet<String>>) {
         let Some(model) = self.inner().model.borrow().clone() else { return };
         let accounts = model.open_accounts();
         let this = self.clone();
@@ -876,34 +886,58 @@ impl ContactsWindow {
             Filter::All => None,
         };
         let follow = self.inner().followed.borrow().clone();
+        let mut kept: HashMap<String, (Vec<ContactRow>, Vec<ContactGroupRow>, bool)> = match &rung {
+            Some(_) => self.inner().held.borrow().iter().map(|held| (held.account.user_id.clone(), (held.rows.clone(), held.groups.clone(), held.paid))).collect(),
+            None => HashMap::new(),
+        };
         tasks::run(
             async move {
+                let reads = accounts.into_iter().map(|(account, open)| {
+                    let again = rung.as_ref().is_none_or(|rung| rung.contains(&account.user_id));
+                    let kept = kept.remove(&account.user_id).filter(|_| !again);
+                    let (group, follow) = (group.clone(), follow.clone());
+                    async move {
+                        let (rows, groups, paid) = match kept {
+                            Some(kept) => kept,
+                            None => (
+                                open.contacts().await.unwrap_or_default(),
+                                open.contact_groups().await.unwrap_or_default(),
+                                open.can_edit_contact_groups().await.unwrap_or(false),
+                            ),
+                        };
+                        let mut members = None;
+                        if let Some((user_id, id)) = &group
+                            && *user_id == account.user_id
+                        {
+                            members = open.contact_group_members(id).await.ok().map(|ids| ids.into_iter().collect::<HashSet<u64>>());
+                        }
+                        // Where the contact shown stands now: from the store, so a deletion elsewhere is told from
+                        // Proton's refresh, which numbers every contact anew.
+                        let mut standing = None;
+                        if let Some(followed) = follow.filter(|followed| followed.user_id == account.user_id) {
+                            let now = open.contact_standing(followed.id, &followed.remote_id).await;
+                            standing = Some((followed, now));
+                        }
+                        (Held { account, open, rows, groups, paid }, members, standing)
+                    }
+                });
                 let mut held = Vec::new();
-                let mut members = None;
-                let mut standing = None;
-                for (account, open) in accounts {
-                    let rows = open.contacts().await.unwrap_or_default();
-                    let groups = open.contact_groups().await.unwrap_or_default();
-                    let paid = open.can_edit_contact_groups().await.unwrap_or(false);
-                    if let Some((user_id, id)) = &group
-                        && *user_id == account.user_id
-                    {
-                        members = open.contact_group_members(id).await.ok().map(|ids| ids.into_iter().collect::<HashSet<u64>>());
-                    }
-                    // Where the contact shown stands now: from the store, so a deletion elsewhere is told from Proton's
-                    // refresh, which numbers every contact anew.
-                    if let Some(followed) = follow.as_ref().filter(|followed| followed.user_id == account.user_id) {
-                        standing = Some((followed.clone(), open.contact_standing(followed.id, &followed.remote_id).await));
-                    }
-                    held.push(Held { account, open, rows, groups, paid });
+                let (mut members, mut standing) = (None, None);
+                for (one, its_members, its_standing) in futures::future::join_all(reads).await {
+                    held.push(one);
+                    members = members.or(its_members);
+                    standing = standing.or(its_standing);
                 }
-                (held, members, standing)
+                let sources: Vec<Source> =
+                    held.iter().map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone() }).collect();
+                let book = Book::new(cera_core::contacts::merge(&sources));
+                (held, book, members, standing)
             },
-            move |(held, members, standing)| this.loaded(held, members, standing),
+            move |(held, book, members, standing)| this.loaded(held, book, members, standing),
         );
     }
 
-    fn loaded(&self, held: Vec<Held>, members: Option<HashSet<u64>>, standing: Option<(Followed, Standing)>) {
+    fn loaded(&self, held: Vec<Held>, book: Book, members: Option<HashSet<u64>>, standing: Option<(Followed, Standing)>) {
         let inner = self.inner();
         // The contact shown, deleted or numbered anew elsewhere (only if it is still the one followed: the person may
         // have moved on while the store was read).
@@ -927,9 +961,7 @@ impl ContactsWindow {
         };
         // Each picture kept is shown as it is and checked once, when its row is next bound: the store may have a new one.
         PHOTOS.with(|photos| photos.borrow_mut().values_mut().for_each(|photo| photo.fresh = false));
-        let sources: Vec<Source> =
-            held.iter().map(|held| Source { user_id: held.account.user_id.clone(), label: label(&held.account), rows: held.rows.clone() }).collect();
-        inner.entries.replace(cera_core::contacts::merge(&sources));
+        inner.entries.replace(book);
         let groups = held.iter().any(|held| !held.groups.is_empty());
         let has_sidebar = held.len() > 1 || groups;
         inner.held.replace(held);
@@ -1110,13 +1142,11 @@ impl ContactsWindow {
     /// Draws the list again from the entries, the filter and the search, keeping the selection where it still is.
     fn refresh(&self) {
         let inner = self.inner();
-        let all = inner.entries.borrow().clone();
-        let entries: Vec<Entry> = match &*inner.filter.borrow() {
-            Filter::All => all,
-            Filter::Group { user_id, members, .. } => all.into_iter().filter(|entry| entry.user_id == *user_id && members.contains(&entry.id)).collect(),
-        };
         let query = inner.search.text().to_string();
-        let sections = cera_core::contacts::sections(&entries, inner.order.get(), &query);
+        let sections = inner.entries.borrow().sections(inner.order.get(), &query, |entry| match &*inner.filter.borrow() {
+            Filter::All => true,
+            Filter::Group { user_id, members, .. } => entry.user_id == *user_id && members.contains(&entry.id),
+        });
         let style = inner.style.get();
         // The objects of the list, by key: one that is drawn the same keeps its object (and so its row, its picture
         // and the view's place), and only what was added, removed or changed is spliced into the store.
@@ -1355,7 +1385,7 @@ impl ContactsWindow {
 
     /// The contact `key` as the window has it.
     fn entry(&self, key: &str) -> Option<Entry> {
-        self.inner().entries.borrow().iter().find(|entry| entry.key() == key).cloned()
+        self.inner().entries.borrow().get(key).cloned()
     }
 
     /// The card read for the contact selected, and for no other: a card of another account's contact with the same
@@ -1823,6 +1853,7 @@ impl ContactsWindow {
     /// Reads the contacts again whenever an account's contacts change (a poll, a change), a moment after the last
     /// ring, so a burst reads once.
     fn watch(&self, open: Arc<OpenAccount>) {
+        let user_id = open.user_id.clone();
         let (sender, receiver) = async_channel::unbounded::<()>();
         let task = tasks::runtime().spawn(async move {
             let Ok(mut watch) = open.watch_contacts().await else { return };
@@ -1839,12 +1870,14 @@ impl ContactsWindow {
             while receiver.recv().await.is_ok() {
                 let Some(inner) = weak.upgrade() else { break };
                 let this = ContactsWindow(inner);
+                this.inner().rung.borrow_mut().insert(user_id.clone());
                 if this.inner().ring_pending.replace(true) {
                     continue;
                 }
                 glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
                     this.inner().ring_pending.set(false);
-                    this.read();
+                    let rung = this.inner().rung.take();
+                    this.read_rung(Some(rung));
                 });
             }
         });
@@ -1937,14 +1970,14 @@ mod tests {
             let _ = app.register(gio::Cancellable::NONE);
             let window = ContactsWindow::new(&app);
             let inner = window.inner();
-            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl"), contact("u", 3, "Eve")]);
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl"), contact("u", 3, "Eve")].into());
             window.refresh();
             let before: Vec<(String, glib::BoxedAnyObject)> = (0..3).map(|at| item_at(&window, at)).collect();
             assert_eq!(before.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["u/1", "u/2", "u/3"]);
 
             // Carl selected; Bo made, which moves Carl and Eve down; Eve renamed.
             window.choose(vec!["u/2".to_owned()]);
-            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 4, "Bo"), contact("u", 2, "Carl"), contact("u", 3, "Evelyn")]);
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 4, "Bo"), contact("u", 2, "Carl"), contact("u", 3, "Evelyn")].into());
             window.refresh();
             let after: Vec<(String, glib::BoxedAnyObject)> = (0..4).map(|at| item_at(&window, at)).collect();
             assert_eq!(after.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["u/1", "u/4", "u/2", "u/3"], "in order");
@@ -2009,7 +2042,7 @@ mod tests {
         crate::gtk_test::run("a_contact_deleted_elsewhere_is_said_on_the_card_with_the_way_back", || {
             let window = quiet_window("gone");
             let inner = window.inner();
-            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")]);
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")].into());
             window.refresh();
             window.choose(vec!["u/1".to_owned()]);
             inner.followed.replace(Some(followed(1)));
@@ -2018,7 +2051,7 @@ mod tests {
             assert_eq!(inner.selected.borrow().as_deref(), Some("u/1"));
 
             // The store rang without Anna: the window lets go of her, and says so.
-            inner.entries.replace(vec![contact("u", 2, "Carl")]);
+            inner.entries.replace(vec![contact("u", 2, "Carl")].into());
             let name = window.deleted_elsewhere(&followed(1));
             assert_eq!(name.as_deref(), Some("Anna"), "named as the list called her");
             assert!(inner.followed.borrow().is_none());
@@ -2042,7 +2075,7 @@ mod tests {
         crate::gtk_test::run("a_contact_numbered_anew_by_protons_refresh_is_followed_to_its_new_id", || {
             let window = quiet_window("renumbered");
             let inner = window.inner();
-            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")]);
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")].into());
             window.refresh();
             window.choose(vec!["u/1".to_owned()]);
             inner.followed.replace(Some(followed(1)));
@@ -2053,7 +2086,7 @@ mod tests {
             inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 2, fields: Box::default() }, at: std::time::Instant::now() });
 
             window.renumbered(&followed(1), 7);
-            inner.entries.replace(vec![contact("u", 7, "Anna"), contact("u", 8, "Carl")]);
+            inner.entries.replace(vec![contact("u", 7, "Anna"), contact("u", 8, "Carl")].into());
             window.refresh();
             assert_eq!(inner.selected.borrow().as_deref(), Some("u/7"));
             assert_eq!(*inner.chosen.borrow(), ["u/7"]);
@@ -2135,14 +2168,14 @@ mod tests {
         crate::gtk_test::run("a_group_with_no_contacts_says_so", || {
             let window = quiet_window("empty-group");
             let inner = window.inner();
-            inner.entries.replace(vec![contact("u", 1, "Anna")]);
+            inner.entries.replace(vec![contact("u", 1, "Anna")].into());
             window.refresh();
             assert_eq!(page_of(&window), None, "a list, not the empty page");
             inner.filter.replace(Filter::Group { user_id: "u".to_owned(), id: "g".to_owned(), members: HashSet::new() });
             window.refresh();
             assert_eq!(page_of(&window).as_deref(), Some("No Contacts in This Group"));
             inner.filter.replace(Filter::All);
-            inner.entries.replace(Vec::new());
+            inner.entries.replace(Book::default());
             window.refresh();
             assert_eq!(page_of(&window).as_deref(), Some("No Contacts"));
         });

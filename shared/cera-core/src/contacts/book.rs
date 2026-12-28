@@ -176,26 +176,100 @@ pub fn found(entry: &Entry, query: &str) -> bool {
 }
 
 /// The list as the window shows it: `entries` that `query` finds, sorted by `order`, under their letter headings, a
-/// heading with no letter ("#") last.
+/// heading with no letter ("#") last. A window keeps a [`Book`] instead, which folds and sorts once per read.
 pub fn sections(entries: &[Entry], order: Order, query: &str) -> Vec<Section> {
-    type Found<'a> = (&'a Entry, (bool, Vec<u32>), String);
-    let mut found: Vec<Found> = entries
-        .iter()
-        .filter(|entry| self::found(entry, query))
-        .map(|entry| {
-            let text = entry.sort_text(order);
-            (entry, collation(&text), entry.heading(order))
-        })
-        .collect();
-    found.sort_by(|(a, a_key, _), (b, b_key, _)| a_key.cmp(b_key).then_with(|| a.user_id.cmp(&b.user_id)).then(a.id.cmp(&b.id)));
-    let mut sections: Vec<Section> = Vec::new();
-    for (entry, _, heading) in found {
-        match sections.last_mut() {
-            Some(last) if last.heading == heading => last.entries.push(entry.clone()),
-            _ => sections.push(Section { heading, entries: vec![entry.clone()] }),
-        }
+    Book::new(entries.to_vec()).sections(order, query, |_| true)
+}
+
+/// One order of a book: each entry's place in `entries`, sorted, with its heading.
+type Sorted = Vec<(usize, String)>;
+
+/// The merged list made ready to show (review-contacts-robustness.md, R8): each contact's name and addresses folded
+/// once, and the list sorted once in each order the first time it is asked, so a keystroke only filters the folded
+/// text; and each contact found by its key at once. Made from a read of the store, off the window's thread.
+#[derive(Debug, Default)]
+pub struct Book {
+    entries: Vec<Entry>,
+    /// Each entry's name and addresses folded, as what is typed is folded.
+    haystacks: Vec<String>,
+    by_first_name: std::sync::OnceLock<Sorted>,
+    by_surname: std::sync::OnceLock<Sorted>,
+    keys: std::collections::HashMap<String, usize>,
+}
+
+impl Book {
+    pub fn new(entries: Vec<Entry>) -> Self {
+        let haystacks = entries
+            .iter()
+            .map(|entry| {
+                let mut haystack = fold::fold(&entry.name).as_string();
+                for email in &entry.emails {
+                    haystack.push(' ');
+                    haystack.push_str(&fold::fold(email).as_string());
+                }
+                haystack
+            })
+            .collect();
+        let keys = entries.iter().enumerate().map(|(at, entry)| (entry.key(), at)).collect();
+        Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys }
     }
-    sections
+
+    /// The contact with the key `key` ([`Entry::key`]).
+    pub fn get(&self, key: &str) -> Option<&Entry> {
+        self.keys.get(key).map(|at| &self.entries[*at])
+    }
+
+    fn sorted(&self, order: Order) -> &Sorted {
+        let cell = match order {
+            Order::FirstName => &self.by_first_name,
+            Order::Surname => &self.by_surname,
+        };
+        cell.get_or_init(|| {
+            let mut keyed: Vec<(usize, (bool, Vec<u32>), String)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(at, entry)| (at, collation(&entry.sort_text(order)), entry.heading(order)))
+                .collect();
+            keyed.sort_by(|(a, a_key, _), (b, b_key, _)| {
+                let (a, b) = (&self.entries[*a], &self.entries[*b]);
+                a_key.cmp(b_key).then_with(|| a.user_id.cmp(&b.user_id)).then(a.id.cmp(&b.id))
+            });
+            keyed.into_iter().map(|(at, _, heading)| (at, heading)).collect()
+        })
+    }
+
+    /// The contacts `keep` keeps that `query` finds ([`found`]), sorted by `order`, under their letter headings, a
+    /// heading with no letter ("#") last.
+    pub fn sections(&self, order: Order, query: &str, keep: impl Fn(&Entry) -> bool) -> Vec<Section> {
+        let words: Vec<String> = query.split_whitespace().map(|word| fold::fold(word).as_string()).collect();
+        let mut sections: Vec<Section> = Vec::new();
+        for (at, heading) in self.sorted(order) {
+            let entry = &self.entries[*at];
+            if !keep(entry) || !words.iter().all(|word| self.haystacks[*at].contains(word.as_str())) {
+                continue;
+            }
+            match sections.last_mut() {
+                Some(last) if last.heading == *heading => last.entries.push(entry.clone()),
+                _ => sections.push(Section { heading: heading.clone(), entries: vec![entry.clone()] }),
+            }
+        }
+        sections
+    }
+}
+
+impl From<Vec<Entry>> for Book {
+    fn from(entries: Vec<Entry>) -> Self {
+        Self::new(entries)
+    }
+}
+
+impl std::ops::Deref for Book {
+    type Target = [Entry];
+
+    fn deref(&self) -> &[Entry] {
+        &self.entries
+    }
 }
 
 /// The contact with the address `address` (compared as mail compares: case aside), the first in the list's order.

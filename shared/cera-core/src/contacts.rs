@@ -21,7 +21,7 @@ mod groups;
 mod picture;
 mod read;
 mod vcard;
-pub use book::{ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
+pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::{ContactFields, UndoStanding};
 pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use follow::{NOT_THERE, Standing, is_gone};
@@ -234,8 +234,48 @@ impl Birthday {
 }
 
 impl OpenAccount {
-    /// The account's contacts, by name, as the store has them: no request to Proton.
+    /// The account's contacts, by name, as the store has them: no request to Proton. One query of the store, joining
+    /// the contacts not deleted with their addresses in the SDK's order of them (`display_order`), as the SDK's list
+    /// gives them; the SDK's own list (`Contact::contact_list`) makes three queries a contact, about a second for
+    /// 20,000 in a debug build, on every ring (review-contacts-robustness.md, P1; ARCHITECTURE.md, "Using the SDK").
     pub async fn contacts(&self) -> Result<Vec<ContactRow>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let mut rows: Vec<ContactRow> = tether
+            .do_query(
+                "SELECT contacts.local_id, contacts.name, contact_emails.email FROM contacts \
+                 LEFT JOIN contact_emails ON contact_emails.local_contact_id = contacts.local_id \
+                 WHERE contacts.deleted = 0 \
+                 ORDER BY contacts.local_id, contact_emails.display_order, contact_emails.local_id",
+                Vec::new(),
+                |mut found| {
+                    let mut rows: Vec<ContactRow> = Vec::new();
+                    while let Ok(Some(row)) = found.next() {
+                        let (Ok(id), Ok(name), Ok(email)) =
+                            (row.get::<_, i64>(0), row.get::<_, String>(1), row.get::<_, Option<String>>(2))
+                        else {
+                            continue;
+                        };
+                        let id = id.unsigned_abs();
+                        if rows.last().is_none_or(|last| last.id != id) {
+                            rows.push(ContactRow { id, name, emails: Vec::new() });
+                        }
+                        if let (Some(email), Some(last)) = (email, rows.last_mut()) {
+                            last.emails.push(email);
+                        }
+                    }
+                    rows
+                },
+            )
+            .await
+            .map_err(sdk)?;
+        rows.sort_by_cached_key(|row| (row.name.to_lowercase(), row.id));
+        Ok(rows)
+    }
+
+    /// The account's contacts as the SDK's own list gives them ([`OpenAccount::contacts`] before it was one query):
+    /// kept so a test can hold the one query to it.
+    #[doc(hidden)]
+    pub async fn contacts_as_the_sdk_lists_them(&self) -> Result<Vec<ContactRow>, MailError> {
         let tether = self.context().user_stash().connection();
         let grouped = Contact::contact_list(&tether).await.map_err(sdk)?;
         let mut rows: Vec<ContactRow> = grouped

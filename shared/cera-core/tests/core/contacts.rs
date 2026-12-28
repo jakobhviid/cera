@@ -541,17 +541,27 @@ pub(crate) async fn many_contacts(count: usize) -> FakeProton {
 /// An account with 2,500 contacts and 3,000 addresses, served in pages of 1,000. The unpaged mocks made by
 /// `FakeProton::with` are satisfied by the test's one-item probes; the sync itself uses these paged mocks.
 pub(crate) async fn large_contacts() -> FakeProton {
+    contacts_in_pages(2500, 3000).await
+}
+
+/// An account with `count` contacts and `addresses` addresses (each contact's own, the rest a second address of the
+/// first contacts), synced in Proton's pages of 1000. Names are varied as a real list's are: first names and surnames
+/// drawn from a few dozen, Danish letters and accents among them.
+pub(crate) async fn contacts_in_pages(count: usize, addresses: usize) -> FakeProton {
+    const FIRST: [&str; 12] = ["Anna", "Bo", "Søren", "Åse", "Éric", "Mette", "Lars", "Ida", "Ægir", "Zoe", "Mads", "Karen"];
+    const LAST: [&str; 10] = ["Berg", "Christensen", "Dahl", "Ørsted", "Hansen", "Jensen", "Nielsen", "Pedersen", "Adler", "Møller"];
+    let name = |n: usize| format!("{} {} {n}", FIRST[n % FIRST.len()], LAST[(n / FIRST.len()) % LAST.len()]);
     let mut params = message_body_test_params();
-    let id = |n: usize| format!("c-{n:04}");
-    let contacts: Vec<Value> = (0..2500)
-        .map(|n| json!({ "ID": id(n), "Name": format!("Person {n}"), "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }))
+    let id = |n: usize| format!("c-{n:05}");
+    let contacts: Vec<Value> = (0..count)
+        .map(|n| json!({ "ID": id(n), "Name": name(n), "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }))
         .collect();
-    let emails: Vec<Value> = (0..3000)
+    let emails: Vec<Value> = (0..addresses)
         .map(|n| {
             let address = format!("person{n}@example.com");
             json!({
-                "ID": format!("e-{n:04}"), "ContactID": id(n % 2500), "Email": address, "CanonicalEmail": address,
-                "Name": format!("Person {}", n % 2500), "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+                "ID": format!("e-{n:05}"), "ContactID": id(n % count), "Email": address, "CanonicalEmail": address,
+                "Name": name(n % count), "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1 + n / count,
             })
         })
         .collect();
@@ -598,6 +608,23 @@ pub(crate) async fn large_contacts() -> FakeProton {
         .mount(fake.server())
         .await;
     fake
+}
+
+/// The list is one query of the store (review-contacts-robustness.md, P1), and gives what the SDK's own list gives:
+/// every contact not deleted, each with its addresses in their order, a second address after the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_query_gives_what_the_sdks_list_gives() {
+    let fake = large_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    account.reaches("/contacts/v4/contacts", &[("Page", "0"), ("PageSize", "1")]).await.expect("the contacts probe");
+    account.reaches("/contacts/v4/contacts/emails", &[("Page", "0"), ("PageSize", "1")]).await.expect("the addresses probe");
+    let ours = account.contacts().await.expect("the contacts");
+    let sdks = account.contacts_as_the_sdk_lists_them().await.expect("the SDK's list");
+    assert_eq!(ours.len(), 2500);
+    assert_eq!(ours, sdks);
+    let two = ours.iter().find(|row| row.emails.len() == 2).expect("a contact with two addresses");
+    let number = |email: &str| -> usize { email.trim_start_matches("person").trim_end_matches("@example.com").parse().expect("a number") };
+    assert_eq!(number(&two.emails[1]), number(&two.emails[0]) + 2500, "the first address first: {two:?}");
 }
 
 /// Proton's export: the page asked for of every contact, cards and all.

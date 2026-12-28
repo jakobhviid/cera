@@ -177,3 +177,85 @@ async fn a_large_mailbox_is_measured() {
         by_subject.stored_cost()
     );
 }
+
+/// A large address book (review-contacts-robustness.md, P1 and R8): `count` contacts synced from the fake, the
+/// SDK's unpaged mocks met, and the list read once from the store.
+async fn address_book(count: usize) -> (FakeProton, cera_core::core::Core, OpenAccount) {
+    let fake = crate::contacts::contacts_in_pages(count, count + count / 5).await;
+    let (core, account) = fake.sign_in().await;
+    // The SDK's default, unpaged mocks expect one request each.
+    account.reaches("/contacts/v4/contacts", &[("Page", "0"), ("PageSize", "1")]).await.expect("the contacts probe");
+    account.reaches("/contacts/v4/contacts/emails", &[("Page", "0"), ("PageSize", "1")]).await.expect("the addresses probe");
+    (fake, core, account)
+}
+
+/// What is typed into the Contacts window's search, a letter at a time.
+const TYPED: [&str; 8] = ["", "s", "sø", "sør", "søre", "søren", "søren b", "søren be"];
+
+/// Twenty thousand contacts: the window's read of the list is one query of the store, and each keystroke of its
+/// search filters what was folded and sorted once, each within a bound (a debug build, on a loaded machine: the
+/// bounds are some times what is measured). No request to Proton is made by any of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_thousand_contacts_read_and_search_within_their_bounds() {
+    use cera_core::contacts::{Book, Order, Source, merge};
+    let (fake, _core, account) = address_book(20_000).await;
+    let asked = fake.settled_count().await;
+    let started = Instant::now();
+    let rows = account.contacts().await.expect("the contacts");
+    let read = started.elapsed();
+    assert_eq!(rows.len(), 20_000);
+    let started = Instant::now();
+    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows }]));
+    let made = started.elapsed();
+    // The first keystroke in an order sorts it; the rest only filter.
+    let started = Instant::now();
+    let all = book.sections(Order::FirstName, "", |_| true);
+    let sorted = started.elapsed();
+    assert_eq!(all.iter().map(|section| section.entries.len()).sum::<usize>(), 20_000);
+    let started = Instant::now();
+    let mut found = 0;
+    for query in &TYPED[1..] {
+        found = book.sections(Order::FirstName, query, |_| true).iter().map(|section| section.entries.len()).sum::<usize>();
+    }
+    let keystroke = started.elapsed() / (TYPED.len() - 1) as u32;
+    eprintln!("MEASURE 20000 contacts: read {read:?}, book made {made:?}, sorted {sorted:?}, a keystroke {keystroke:?}");
+    assert!(found > 0, "Søren Berg is found");
+    assert!(read < Duration::from_millis(600), "the read took {read:?}");
+    assert!(made + sorted < Duration::from_millis(1500), "folding and sorting took {:?}", made + sorted);
+    assert!(keystroke < Duration::from_millis(60), "a keystroke took {keystroke:?}");
+    assert_eq!(fake.settled_count().await, asked, "reading and searching asked Proton");
+}
+
+/// Measured on a large address book (`CERA_SCALE=20000 cargo test --test core scale -- --ignored --nocapture`,
+/// review-contacts-robustness.md, P1 and R8): the window's read of the list from the store, the SDK's own list for
+/// comparison, and the search as a word is typed, a letter at a time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, slow at 20 000"]
+async fn a_large_address_book_is_measured() {
+    use cera_core::contacts::{Book, Order, Source, merge};
+    let count: usize = std::env::var("CERA_SCALE").ok().and_then(|n| n.parse().ok()).unwrap_or(5_000);
+    let started = Instant::now();
+    let (_fake, _core, account) = address_book(count).await;
+    eprintln!("MEASURE {count} contacts synced in {:?}", started.elapsed());
+    for _ in 0..3 {
+        let started = Instant::now();
+        let rows = account.contacts().await.expect("the contacts");
+        eprintln!("MEASURE read of {} contacts: {:?}", rows.len(), started.elapsed());
+        let started = Instant::now();
+        let rows = account.contacts_as_the_sdk_lists_them().await.expect("the contacts");
+        eprintln!("MEASURE the SDK's list of {} contacts: {:?}", rows.len(), started.elapsed());
+    }
+    let rows = account.contacts().await.expect("the contacts");
+    let started = Instant::now();
+    let book = Book::new(merge(&[Source { user_id: "a".into(), label: "a".into(), rows }]));
+    eprintln!("MEASURE book made: {:?}", started.elapsed());
+    let started = Instant::now();
+    book.sections(Order::FirstName, "", |_| true);
+    eprintln!("MEASURE sorted: {:?}", started.elapsed());
+    let started = Instant::now();
+    let mut shown = 0;
+    for query in TYPED {
+        shown = book.sections(Order::FirstName, query, |_| true).iter().map(|section| section.entries.len()).sum::<usize>();
+    }
+    eprintln!("MEASURE sections per keystroke: {:?} (the last found {shown})", started.elapsed() / TYPED.len() as u32);
+}
