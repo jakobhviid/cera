@@ -102,14 +102,10 @@ fn sender_key(row: &MessageRow) -> String {
     if name.is_empty() { row.from.to_lowercase() } else { name.to_lowercase() }
 }
 
-/// A subject as sorted: "Re:", "Fwd:" and their kin left out, however many, in lower case.
+/// A subject as sorted: "Re:", "Fwd:" and their kin left out as an event's title leaves them out
+/// ([`crate::calendar::title_of_subject`]), in lower case.
 pub fn subject_key(subject: &str) -> String {
-    const PREFIXES: [&str; 8] = ["re:", "fw:", "fwd:", "sv:", "vs:", "aw:", "wg:", "tr:"];
-    let mut rest = subject.trim().to_lowercase();
-    while let Some(prefix) = PREFIXES.iter().find(|prefix| rest.starts_with(**prefix)) {
-        rest = rest[prefix.len()..].trim_start().to_owned();
-    }
-    rest
+    crate::calendar::title_of_subject(subject).to_lowercase()
 }
 
 /// The account's own addresses, every one it has (enabled or not), as Proton compares them
