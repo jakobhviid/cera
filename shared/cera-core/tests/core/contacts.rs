@@ -226,8 +226,9 @@ async fn a_contact_is_made_and_changed() {
     assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
 }
 
-/// Proton's answer to a batch of contacts made (`POST contacts/v4/contacts` with several): each card set made a contact
-/// whole, as the web app's own answer carries it, except a contact named "Refused", which Proton does not take.
+/// Proton's answer to a batch of contacts made (`POST contacts/v4/contacts` with several): each card set made a contact,
+/// answered as Proton answers (its metadata and addresses, no cards), except a contact named "Refused", which Proton
+/// does not take.
 pub(crate) struct Batch;
 
 impl wiremock::Respond for Batch {
@@ -242,14 +243,31 @@ pub(crate) fn batch_answer(body: &Value) -> Value {
     json!({ "Code": 1001, "Responses": responses })
 }
 
-/// Proton's answer for one contact of a batch (`Batch`): made whole, or refused when it is named "Refused".
+/// Proton's answer for one contact of a batch (`Batch`), as Proton answers (the web app's `AddContactsApiResponse`):
+/// the contact's metadata and each address as the web app's `ContactEmail` has it, without the cards, so the SDK cannot
+/// read it as a whole contact; or refused when it is named "Refused".
 fn batch_item(index: usize, contact: &Value) -> Value {
+    let Some(mut answer) = made_whole(contact) else {
+        return json!({ "Index": index, "Response": { "Code": 2501, "Error": "Contact is not allowed" } });
+    };
+    answer.as_object_mut().expect("a contact").remove("Cards");
+    for email in answer["ContactEmails"].as_array_mut().expect("addresses") {
+        let email = email.as_object_mut().expect("an address");
+        email.remove("CanonicalEmail");
+        email.remove("IsProton");
+    }
+    json!({ "Index": index, "Response": { "Code": 1000, "Contact": answer } })
+}
+
+/// The contact Proton makes of one card set, whole as `GET contacts/v4/contacts/{id}` serves it (its cards, and each
+/// address as the SDK reads it), or `None` for one named "Refused", which Proton does not take.
+fn made_whole(contact: &Value) -> Option<Value> {
     let cards = contact["Cards"].clone();
     let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
     let text = signed["Data"].as_str().expect("text").to_owned();
     let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
     if name == "Refused" {
-        return json!({ "Index": index, "Response": { "Code": 2501, "Error": "Contact is not allowed" } });
+        return None;
     }
     let uid = text.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim().to_owned();
     let id = format!("c-{uid}");
@@ -263,10 +281,10 @@ fn batch_item(index: usize, contact: &Value) -> Value {
             "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n + 1,
         }))
         .collect();
-    json!({ "Index": index, "Response": { "Code": 1000, "Contact": {
+    Some(json!({
         "ID": id, "Name": name, "UID": uid, "Size": 1, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [],
         "ContactEmails": emails, "Cards": cards,
-    } } })
+    }))
 }
 
 /// What Proton does after contacts are made (`POST contacts/v4/contacts`, answered by `Batch`): its next poll of the
@@ -282,10 +300,8 @@ pub(crate) async fn announce_made(server: &MockServer) -> Vec<String> {
             continue;
         }
         let body: Value = request.body_json().expect("JSON");
-        for (index, contact) in body["Contacts"].as_array().expect("contacts").iter().enumerate() {
-            let item = batch_item(index, contact);
-            if item["Response"]["Code"] == 1000 {
-                let contact = item["Response"]["Contact"].clone();
+        for contact in body["Contacts"].as_array().expect("contacts") {
+            if let Some(contact) = made_whole(contact) {
                 made.push((contact["ID"].as_str().expect("an ID").to_owned(), contact));
             }
         }

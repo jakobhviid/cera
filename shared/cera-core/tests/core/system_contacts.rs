@@ -79,13 +79,20 @@ pub(crate) struct Keeps {
 
 impl wiremock::Respond for Keeps {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
-        let body = crate::contacts::batch_answer(&request.body_json().expect("JSON"));
+        let sent: Value = request.body_json().expect("JSON");
+        let body = crate::contacts::batch_answer(&sent);
         let mut made = self.made.lock().expect("the contacts");
         for item in body["Responses"].as_array().into_iter().flatten() {
-            let contact = &item["Response"]["Contact"];
-            if let Some(id) = contact["ID"].as_str() {
-                made.insert(id.to_owned(), contact.clone());
+            let mut contact = item["Response"]["Contact"].clone();
+            let Some(id) = contact["ID"].as_str().map(str::to_owned) else { continue };
+            // Proton's own copy has the cards sent, as a fetch gives them.
+            let at = item["Index"].as_u64().and_then(|at| usize::try_from(at).ok()).unwrap_or_default();
+            contact["Cards"] = sent["Contacts"][at]["Cards"].clone();
+            for email in contact["ContactEmails"].as_array_mut().into_iter().flatten() {
+                email["CanonicalEmail"] = email["Email"].clone();
+                email["IsProton"] = json!(0);
             }
+            made.insert(id, contact);
         }
         ResponseTemplate::new(200).set_body_json(body)
     }

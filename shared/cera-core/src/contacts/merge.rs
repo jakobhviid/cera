@@ -337,8 +337,11 @@ impl OpenAccount {
     /// One request of merged contacts, its answer kept, then the contacts merged into them deleted in one more.
     async fn merge_batch(&self, chunk: &[Ready], merged: &mut Merged) -> Result<(), MailError> {
         let mut contacts = Vec::new();
+        let mut sent = Vec::new();
         for set in chunk {
-            contacts.push(json!({ "Cards": self.sealed(&set.properties).await? }));
+            let cards = Value::Array(self.sealed(&set.properties).await?);
+            contacts.push(json!({ "Cards": cards }));
+            sent.push(cards);
         }
         // Groups are applied from the cards' CATEGORIES only where a card has them (the web app sends those apart, with
         // `Labels: 1`; a batch of both is sent as the cards with groups are).
@@ -360,7 +363,7 @@ impl OpenAccount {
                     let first_kept = contact["ID"].as_str() == Some(set.remotes[0].as_str());
                     gone.extend(set.ids.iter().skip(usize::from(first_kept)));
                     merged.removed += set.ids.len() - 1;
-                    made.push(contact);
+                    made.push((contact, sent[item.index].clone()));
                 }
                 (code, _) => merged.failed.push((
                     set.name.clone(),

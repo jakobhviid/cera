@@ -809,8 +809,11 @@ impl OpenAccount {
     /// One request of a sync: `chunk` made or put in place, each kept in the store from Proton's answer and noted.
     async fn sync_batch(&self, book: &str, chunk: &[Write], synced: &mut Synced) -> Result<(), MailError> {
         let mut contacts = Vec::new();
+        let mut sent = Vec::new();
         for write in chunk {
-            contacts.push(json!({ "Cards": self.sealed(&write.properties).await? }));
+            let cards = Value::Array(self.sealed(&write.properties).await?);
+            contacts.push(json!({ "Cards": cards }));
+            sent.push(cards);
         }
         let labels = u8::from(chunk.iter().any(|write| write.properties.iter().any(|property| property.name == "CATEGORIES")));
         let request = HttpReq::new(Method::POST, "/contacts/v4/contacts")
@@ -822,7 +825,8 @@ impl OpenAccount {
         let mut made = Vec::new();
         let mut noted = Vec::new();
         for item in answer["Responses"].as_array().into_iter().flatten() {
-            let Some(write) = item["Index"].as_u64().and_then(|at| chunk.get(usize::try_from(at).ok()?)) else { continue };
+            let Some(at) = item["Index"].as_u64().and_then(|at| usize::try_from(at).ok()).filter(|at| *at < chunk.len()) else { continue };
+            let write = &chunk[at];
             let response = &item["Response"];
             let code = response["Code"].as_u64().unwrap_or_default();
             let contact = &response["Contact"];
@@ -843,7 +847,7 @@ impl OpenAccount {
                         synced.changed += 1;
                     }
                     noted.push(Kept { remote_id: Some(remote.to_owned()), ..kept });
-                    made.push(contact.clone());
+                    made.push((contact.clone(), sent[at].clone()));
                 }
                 _ => {
                     let why = match response["Error"].as_str() {

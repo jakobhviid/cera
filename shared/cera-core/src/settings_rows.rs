@@ -409,7 +409,7 @@ pub const ROWS: &[SettingRow] = &[
     },
     SettingRow {
         meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
-        keywords: "sync, address book, evolution, gnome contacts, icloud, google contacts, carddav, import",
+        keywords: "gnome contacts, carddav, icloud",
         platforms: LINUX,
         ..row(SettingId::SystemContacts, Page::Accounts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
     },

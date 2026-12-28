@@ -414,10 +414,13 @@ impl OpenAccount {
     async fn import_batch(&self, chunk: &[ImportCard], first: usize, imported: &mut Imported) -> Result<(), MailError> {
         self.needs_the_line()?;
         let mut contacts = Vec::new();
+        let mut sent = Vec::new();
         for card in chunk {
             let mut properties = vec![Property::text(None, "UID", &format!("cera-{}", super::edit::uuid()))];
             properties.extend(card.properties.iter().cloned());
-            contacts.push(json!({ "Cards": self.sealed(&properties).await? }));
+            let cards = Value::Array(self.sealed(&properties).await?);
+            contacts.push(json!({ "Cards": cards }));
+            sent.push(cards);
         }
         let request = HttpReq::new(Method::POST, "/contacts/v4/contacts")
             .body_json(json!({ "Contacts": contacts, "Overwrite": 0, "Labels": 0 }))
@@ -431,7 +434,7 @@ impl OpenAccount {
             let skipped = |why: String| Skipped { position: first + item.index + 1, name: card.name.clone(), why };
             let answer = item.response;
             match (answer.code, answer.contact) {
-                (1000, Some(contact)) => kept.push(contact),
+                (1000, Some(contact)) => kept.push((contact, sent[item.index].clone())),
                 (1000, None) => imported.failed.push(skipped("Proton made it but did not say so".to_owned())),
                 (code, _) => imported.failed.push(skipped(match answer.error {
                     Some(error) if !error.is_empty() => error,
@@ -444,14 +447,15 @@ impl OpenAccount {
         Ok(())
     }
 
-    /// Keeps contacts Proton has just made in the store, from its answer: no request. An answer that is not a whole
-    /// contact is fetched instead, one request each (the way a single contact made is kept).
-    pub(super) async fn keep_made(&self, made: Vec<Value>, imported: &mut Imported) -> Result<Vec<u64>, MailError> {
+    /// Keeps contacts Proton has just made in the store, from its answer and the cards sent: no request. An answer that
+    /// cannot be made a whole contact is fetched instead, one request each (the way a single contact made is kept).
+    pub(super) async fn keep_made(&self, made: Vec<(Value, Value)>, imported: &mut Imported) -> Result<Vec<u64>, MailError> {
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
         let mut whole: Vec<Contact> = Vec::new();
         let mut odd: Vec<String> = Vec::new();
-        for contact in made {
+        for (contact, cards) in made {
+            let contact = with_cards_sent(contact, cards);
             match serde_json::from_value::<ContactFull>(contact.clone()) {
                 Ok(full) => whole.push(full.into()),
                 Err(_) => match contact["ID"].as_str() {
@@ -479,6 +483,46 @@ impl OpenAccount {
         }
         Ok(ids)
     }
+}
+
+/// Proton's answer to `POST contacts/v4/contacts` made a whole contact as the SDK keeps one: the answer is the contact's
+/// metadata (the web app's `ContactMetadata`), without its cards, so the cards are those sent, which Proton keeps as they
+/// were sent; an address the answer lists without what the SDK reads of it (its canonical form, whether it is Proton's)
+/// takes what the SDK would until the contact's event brings Proton's own (ARCHITECTURE.md, "Using the SDK").
+fn with_cards_sent(mut contact: Value, cards: Value) -> Value {
+    let Some(fields) = contact.as_object_mut() else { return contact };
+    if fields.get("Cards").is_none_or(Value::is_null) {
+        fields.insert("Cards".to_owned(), cards);
+    }
+    for key in ["LabelIDs", "ContactEmails"] {
+        if fields.get(key).is_none_or(Value::is_null) {
+            fields.insert(key.to_owned(), json!([]));
+        }
+    }
+    let id = fields.get("ID").cloned().unwrap_or(Value::Null);
+    if let Some(Value::Array(emails)) = fields.get_mut("ContactEmails") {
+        for (at, email) in emails.iter_mut().enumerate() {
+            let Some(email) = email.as_object_mut() else { continue };
+            let address = email.get("Email").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let defaults = [
+                ("CanonicalEmail", json!(address.to_lowercase())),
+                ("ContactID", id.clone()),
+                ("Type", json!([])),
+                ("Defaults", json!(1)),
+                ("IsProton", json!(0)),
+                ("LabelIDs", json!([])),
+                ("LastUsedTime", json!(0)),
+                ("Name", json!("")),
+                ("Order", json!(at + 1)),
+            ];
+            for (key, value) in defaults {
+                if email.get(key).is_none_or(Value::is_null) {
+                    email.insert(key.to_owned(), value);
+                }
+            }
+        }
+    }
+    contact
 }
 
 #[derive(Deserialize)]
