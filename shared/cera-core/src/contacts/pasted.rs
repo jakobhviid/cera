@@ -76,7 +76,11 @@ pub fn parse_pasted(text: &str) -> ContactFields {
     // used is taken out (none).
     let mut at = 1;
     while at < plain.len() {
-        if let Some((postal_code, city)) = plain[at].as_deref().and_then(postal_and_town) {
+        // "1600 Pennsylvania Ave NW" above "Washington, DC 20500" is the street, not a postal line.
+        let street_above_us_town = plain.get(at + 1).cloned().flatten().is_some_and(|next| us_town(&next).is_some());
+        if !street_above_us_town
+            && let Some((postal_code, city)) = plain[at].as_deref().and_then(postal_and_town)
+        {
             let mut address = PostalAddress { postal_code, city, ..PostalAddress::default() };
             plain[at] = None;
             if at > 1
@@ -257,12 +261,37 @@ fn birthday_after(tokens: &[&str]) -> Option<(Birthday, usize)> {
 
 /// "5000 Odense C" as a postal code and a town: four or five digits, then words.
 fn postal_and_town(line: &str) -> Option<(String, String)> {
+    if let Some(found) = us_town(line) {
+        return Some(found);
+    }
     let (code, town) = line.split_once(' ')?;
-    let digits = code.len() == 4 || code.len() == 5;
+    let digits = (code.len() == 4 || code.len() == 5) && code.bytes().all(|b| b.is_ascii_digit());
+    let mut town = town.trim();
+    let mut code = code.to_owned();
+    // The Netherlands: four digits and two capital letters, "1012 AB Amsterdam".
+    if code.len() == 4
+        && let Some((letters, rest)) = town.split_once(' ')
+        && letters.len() == 2
+        && letters.bytes().all(|b| b.is_ascii_uppercase())
+        && !rest.trim().is_empty()
+    {
+        code = format!("{code} {letters}");
+        town = rest.trim();
+    }
+    // A town begins with a capital letter, which leaves out "2026 was a good year" and the like.
+    (digits && town.chars().next().is_some_and(char::is_uppercase) && !town.chars().any(|c| c.is_ascii_digit()))
+        .then(|| (code, town.to_owned()))
+}
+
+/// The United States' town line, "Washington, DC 20500": the town with its state, and the ZIP code.
+fn us_town(line: &str) -> Option<(String, String)> {
+    let (town, rest) = line.rsplit_once(',')?;
+    let (state, zip) = rest.trim().split_once(' ')?;
+    let zip_ok = zip.len() == 5 && zip.bytes().all(|b| b.is_ascii_digit())
+        || zip.len() == 10 && zip.as_bytes()[5] == b'-' && zip.bytes().enumerate().all(|(at, b)| at == 5 || b.is_ascii_digit());
     let town = town.trim();
-    (digits && code.bytes().all(|b| b.is_ascii_digit()) && !town.is_empty() && town.chars().next().is_some_and(char::is_alphabetic)
-        && !town.chars().any(|c| c.is_ascii_digit()))
-    .then(|| (code.to_owned(), town.to_owned()))
+    (state.len() == 2 && state.bytes().all(|b| b.is_ascii_uppercase()) && zip_ok && town.chars().next().is_some_and(char::is_uppercase))
+        .then(|| (zip.to_owned(), format!("{town}, {state}")))
 }
 
 /// "Berg, Anna" turned to "Anna Berg"; a comma after more than that (or after a two-word name) ends the name and the
@@ -398,5 +427,133 @@ mod tests {
         let fields = parse_pasted("Ægir Ølsen å@example.com");
         assert_eq!(fields.name, "Ægir Ølsen");
         assert_eq!(fields.emails, ["å@example.com"]);
+    }
+
+    #[test]
+    fn danish_address_with_country_is_read() {
+        let fields = parse_pasted("Anna Berg\nVestergade 12\n5000 Odense C\nDenmark");
+        assert_eq!(
+            fields.addresses,
+            [PostalAddress {
+                street: "Vestergade 12".to_owned(),
+                postal_code: "5000".to_owned(),
+                city: "Odense C".to_owned(),
+                region: String::new(),
+                country: "Denmark".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn danish_address_on_one_line_is_read() {
+        let fields = parse_pasted("Anna Berg\nVestergade 12, 5000 Odense C");
+        assert_eq!(fields.addresses.len(), 1);
+        let address = &fields.addresses[0];
+        assert_eq!(address.street, "Vestergade 12");
+        assert_eq!(address.postal_code, "5000");
+        assert_eq!(address.city, "Odense C");
+    }
+
+    #[test]
+    fn danish_letters_in_town_names_are_read() {
+        let aarhus = parse_pasted("Anna Berg\nVestergade 12\n8000 Århus C");
+        assert_eq!(aarhus.addresses.len(), 1);
+        assert_eq!(aarhus.addresses[0].postal_code, "8000");
+        assert_eq!(aarhus.addresses[0].city, "Århus C");
+
+        let copenhagen = parse_pasted("Anna Berg\nVestergade 12\n2100 København Ø");
+        assert_eq!(copenhagen.addresses.len(), 1);
+        assert_eq!(copenhagen.addresses[0].postal_code, "2100");
+        assert_eq!(copenhagen.addresses[0].city, "København Ø");
+    }
+
+    #[test]
+    fn german_address_is_read() {
+        let fields = parse_pasted("Anna Berg\nHauptstraße 5\n10115 Berlin\nDeutschland");
+        assert_eq!(fields.addresses.len(), 1);
+        let address = &fields.addresses[0];
+        assert_eq!(address.street, "Hauptstraße 5");
+        assert_eq!(address.postal_code, "10115");
+        assert_eq!(address.city, "Berlin");
+        assert_eq!(address.country, "Deutschland");
+    }
+
+    #[test]
+    fn two_addresses_in_one_block_are_read() {
+        let fields = parse_pasted(
+            "Anna Berg\nVestergade 12\n5000 Odense C\nDenmark\nHauptstraße 5\n10115 Berlin\nDeutschland",
+        );
+        assert_eq!(
+            fields.addresses,
+            [
+                PostalAddress {
+                    street: "Vestergade 12".to_owned(),
+                    postal_code: "5000".to_owned(),
+                    city: "Odense C".to_owned(),
+                    region: String::new(),
+                    country: "Denmark".to_owned()
+                },
+                PostalAddress {
+                    street: "Hauptstraße 5".to_owned(),
+                    postal_code: "10115".to_owned(),
+                    city: "Berlin".to_owned(),
+                    region: String::new(),
+                    country: "Deutschland".to_owned()
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lowercase_town_does_not_lose_contact_details() {
+        let fields = parse_pasted("Anna Berg\n1234 abc\nanna@example.com\n+45 12 34 56 78");
+        assert!(fields.addresses.is_empty(), "{:?}", fields.addresses);
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.phones, ["+45 12 34 56 78"]);
+    }
+
+    #[test]
+    fn a_year_followed_by_words_does_not_lose_contact_details() {
+        let fields = parse_pasted("Anna Berg\n2026 was a good year\nanna@example.com\n+45 12 34 56 78");
+        assert!(fields.addresses.is_empty(), "{:?}", fields.addresses);
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.phones, ["+45 12 34 56 78"]);
+    }
+
+    #[test]
+    fn phone_numbers_and_years_on_their_own_lines_are_not_addresses() {
+        let fields = parse_pasted("Anna Berg\n+45 12 34 56 78\n2026");
+        assert!(fields.addresses.is_empty());
+        assert_eq!(fields.phones, ["+45 12 34 56 78"]);
+    }
+
+    #[test]
+    fn uk_address_does_not_lose_contact_details() {
+        let fields = parse_pasted(
+            "Anna Berg\n10 Downing Street\nLondon SW1A 2AA\nanna@example.com\n+44 20 7946 0958",
+        );
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.phones, ["+44 20 7946 0958"]);
+    }
+
+    #[test]
+    fn us_address_does_not_lose_contact_details() {
+        let fields = parse_pasted(
+            "Anna Berg\n1600 Pennsylvania Ave NW\nWashington, DC 20500\nanna@example.com\n+1 202 555 0123",
+        );
+        assert_eq!(fields.addresses.len(), 1, "{:?}", fields.addresses);
+        let address = &fields.addresses[0];
+        assert_eq!((address.street.as_str(), address.postal_code.as_str(), address.city.as_str()), ("1600 Pennsylvania Ave NW", "20500", "Washington, DC"));
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.phones, ["+1 202 555 0123"]);
+    }
+
+    #[test]
+    fn dutch_address_does_not_lose_contact_details() {
+        let fields = parse_pasted("Anna Berg\n1012 AB Amsterdam\nanna@example.com\n+31 20 123 4567");
+        assert_eq!(fields.addresses.len(), 1, "{:?}", fields.addresses);
+        assert_eq!((fields.addresses[0].postal_code.as_str(), fields.addresses[0].city.as_str()), ("1012 AB", "Amsterdam"));
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.phones, ["+31 20 123 4567"]);
     }
 }
