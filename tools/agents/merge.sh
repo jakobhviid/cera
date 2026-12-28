@@ -11,7 +11,8 @@
 # Pushing develop is the maintainer's standing permission; main, tags and releases never come from here.
 set -u
 MAIN=${CERA_MAIN:-/var/home/jakob/developer/Private/cera}
-LOCK=${CERA_GATE_LOCK:-$HOME/scratch/cera-away/gate.lock}
+# Merges one at a time under their own lock; the gate takes a free gate slot (tools/agents/gate.sh).
+LOCK=$HOME/scratch/cera-away/merge.lock
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$(dirname "$LOCK")"
 
@@ -44,8 +45,7 @@ merge_one() {
             [ -n "$(git diff --name-only --diff-filter=U)" ] || { git rebase --abort; echo "MERGE-REFUSED: the rebase of $BR stopped for another reason"; return 2; }
         done
     fi
-    # The gate, without taking the lock again (this process holds it).
-    if ! "$HERE/gate.sh" "$W" --held; then echo "MERGE-REFUSED: the gate failed"; return 3; fi
+    if ! "$HERE/gate.sh" "$W"; then echo "MERGE-REFUSED: the gate failed"; return 3; fi
     cd "$MAIN" || return 1
     [ "$(git branch --show-current)" = develop ] || { echo "MERGE-REFUSED: the main checkout is not on develop"; return 4; }
     git merge -q --ff-only "$BR" || { echo "MERGE-REFUSED: develop cannot fast-forward to $BR"; return 5; }

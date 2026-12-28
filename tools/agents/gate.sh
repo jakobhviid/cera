@@ -4,7 +4,7 @@
 # unseen). Prints `GATING <dir> at <commit> on <branch>` first and `GATE-GREEN` last, only when every step passed.
 #
 #   tools/agents/gate.sh [worktree] [--held]   # default: the current directory's checkout; --held: the caller holds
-#                                              # the lock already (tools/agents/merge.sh)
+#                                              # slot 1's lock already (an older script's way)
 #
 # One gate at a time on this machine: several at once exhaust the toolbox's task limit (EAGAIN) and wedge each other.
 # Never hold the lock for a loop of your own; build once under it, then run the built test binary without it.
@@ -12,12 +12,31 @@ set -u
 DIR=.; HELD=
 for a in "$@"; do case $a in --held) HELD=1 ;; *) DIR=$a ;; esac; done
 W=$(cd "$DIR" && git rev-parse --show-toplevel) || exit 1
-LOCK=${CERA_GATE_LOCK:-$HOME/scratch/cera-away/gate.lock}
-if [ -n "$HELD" ]; then RUN=(); else mkdir -p "$(dirname "$LOCK")"; RUN=(flock "$LOCK"); fi
+# Two gate slots, each its own toolbox (the task limit is per container), so two gates run at once: slot 1 is the
+# toolbox `cera` under gate.lock (the lock every older script takes), slot 2 the toolbox `cera-2`, a clone of it
+# (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`), under gate-2.lock.
+DIRL=$HOME/scratch/cera-away
+mkdir -p "$DIRL"
+slot_lock() { [ "$1" = 1 ] && echo "${CERA_GATE_LOCK:-$DIRL/gate.lock}" || echo "$DIRL/gate-$1.lock"; }
+slot_box() { [ "$1" = 1 ] && echo cera || echo "cera-$1"; }
+SLOTS=1
+toolbox list --containers 2>/dev/null | grep -qw cera-2 && SLOTS=2
+TB=cera
+if [ -z "$HELD" ]; then
+    got=
+    while [ -z "$got" ]; do
+        for i in $(seq 1 "$SLOTS"); do
+            exec 9>"$(slot_lock "$i")"
+            if flock -n 9; then got=$i; TB=$(slot_box "$i"); break; fi
+            exec 9>&-
+        done
+        [ -n "$got" ] || sleep 15
+    done
+fi
 cd "$W" || exit 1
-echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current)"
+echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current) (toolbox $TB)"
 NAME=$(basename "$W")
-"${RUN[@]}" toolbox run -c cera bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
+toolbox run -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
