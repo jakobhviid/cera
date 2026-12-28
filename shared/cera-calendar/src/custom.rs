@@ -135,6 +135,7 @@ impl Custom {
     pub fn from_rule(rule: &str, start: Date, zone: &TimeZone) -> Option<Self> {
         let mut custom = Self::new(start);
         let (mut by_day, mut by_set_pos, mut count, mut until) = (None, None, None, None);
+        let (mut by_month_day, mut by_month) = (false, false);
         let mut frequency = None;
         for part in rule.trim().split(';').filter(|part| !part.is_empty()) {
             let (name, value) = part.split_once('=')?;
@@ -147,12 +148,21 @@ impl Custom {
                 "UNTIL" => until = Some(until_day(value, zone)?),
                 "WKST" => {}
                 // A month's day or a year's month is the start's, as the web calendar writes none.
-                "BYMONTHDAY" if value.parse::<i8>().ok() == Some(start.day()) => {}
-                "BYMONTH" if value.parse::<i8>().ok() == Some(start.month()) => {}
+                "BYMONTHDAY" if value.parse::<i8>().ok() == Some(start.day()) => by_month_day = true,
+                "BYMONTH" if value.parse::<i8>().ok() == Some(start.month()) => by_month = true,
                 _ => return None,
             }
         }
         custom.frequency = frequency?;
+        // The start supplies these parts where the web calendar writes them. Elsewhere they are beyond the form.
+        let unsupported_date_part = match custom.frequency {
+            Frequency::Daily | Frequency::Weekly => by_month || by_month_day,
+            Frequency::Monthly => by_month || (by_month_day && by_day.is_some()),
+            Frequency::Yearly => by_month_day && !by_month,
+        };
+        if unsupported_date_part || (by_set_pos.is_some() && custom.frequency != Frequency::Monthly) {
+            return None;
+        }
         if custom.interval > custom.frequency.interval_max() {
             return None;
         }
@@ -174,6 +184,7 @@ impl Custom {
                 // `2TU`, or `TU` with BYSETPOS=2, the start's weekday and its place.
                 let (place, name) = match day.find(|letter: char| letter.is_ascii_alphabetic()) {
                     Some(0) => (by_set_pos?, day.as_str()),
+                    Some(_) if by_set_pos.is_some() => return None,
                     Some(at) => (day[..at].parse::<i8>().ok()?, &day[at..]),
                     None => return None,
                 };
@@ -357,10 +368,35 @@ fn listed(names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recurrence::{Moment, Recurrence};
     use jiff::civil::date;
+    use mail_ical::VCalendar;
 
     fn copenhagen() -> TimeZone {
         TimeZone::get("Europe/Copenhagen").expect("a zone")
+    }
+
+    fn all_day_occurrences(custom: &Custom, start: Date) -> Vec<Date> {
+        let zone = TimeZone::UTC;
+        let rule = custom.rule(start, true, &zone);
+        let end = start.tomorrow().expect("the next day");
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:r\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{}\r\nDTEND;VALUE=DATE:{}\r\nRRULE:{rule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            start.strftime("%Y%m%d"),
+            end.strftime("%Y%m%d")
+        );
+        let event = VCalendar::from_bytes(ics.as_bytes()).expect("a calendar").cal.events.remove(0);
+        Recurrence::new(&event, &zone)
+            .expect("a recurrence")
+            .first(10)
+            .expect("occurrences")
+            .into_iter()
+            .map(|occurrence| match occurrence.moment {
+                Moment::Day(day) => day,
+                Moment::At(_) => panic!("an all-day occurrence"),
+            })
+            .collect()
     }
 
     #[test]
@@ -450,6 +486,204 @@ mod tests {
                     assert!(crate::rules::supported(&read, until), "{rule}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_custom_choice_survives_a_rule_round_trip() {
+        let zone = copenhagen();
+        let monday = date(2027, 2, 1);
+        let tuesday = date(2027, 2, 9);
+        let last_friday = date(2027, 2, 26);
+        let leap = date(2024, 2, 29);
+        let thirty_first = date(2024, 1, 31);
+        let cases = [
+            (
+                Custom { frequency: Frequency::Daily, interval: 3, ends: Ends::After(5), ..Custom::new(monday) },
+                monday,
+                false,
+                "FREQ=DAILY;INTERVAL=3;COUNT=5",
+            ),
+            (
+                Custom {
+                    frequency: Frequency::Weekly,
+                    interval: 2,
+                    days: vec![Weekday::Monday, Weekday::Wednesday, Weekday::Friday],
+                    ..Custom::new(monday)
+                },
+                monday,
+                false,
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR",
+            ),
+            (
+                Custom { frequency: Frequency::Monthly, interval: 2, monthly: MonthlyOn::Date, ..Custom::new(thirty_first) },
+                thirty_first,
+                true,
+                "FREQ=MONTHLY;INTERVAL=2",
+            ),
+            (
+                Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::Weekday, ends: Ends::After(10), ..Custom::new(tuesday) },
+                tuesday,
+                false,
+                "FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2;COUNT=10",
+            ),
+            (
+                Custom {
+                    frequency: Frequency::Monthly,
+                    monthly: MonthlyOn::LastWeekday,
+                    ends: Ends::On(date(2027, 3, 31)),
+                    ..Custom::new(last_friday)
+                },
+                last_friday,
+                true,
+                "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1;UNTIL=20270331",
+            ),
+            (
+                Custom { frequency: Frequency::Yearly, ends: Ends::After(3), ..Custom::new(leap) },
+                leap,
+                true,
+                "FREQ=YEARLY;COUNT=3",
+            ),
+            (
+                Custom { frequency: Frequency::Daily, ends: Ends::On(date(2027, 2, 10)), ..Custom::new(monday) },
+                monday,
+                false,
+                "FREQ=DAILY;UNTIL=20270210T225959Z",
+            ),
+        ];
+        for (custom, start, all_day, expected) in cases {
+            let rule = custom.rule(start, all_day, &zone);
+            assert_eq!(rule, expected);
+            let read = Custom::from_rule(&rule, start, &zone).unwrap_or_else(|| panic!("{rule} read"));
+            assert_eq!(read, custom, "{rule} read to the same choice");
+            assert_eq!(read.rule(start, all_day, &zone), rule, "{rule} stable");
+        }
+
+        let explicit_date = Custom::from_rule("FREQ=MONTHLY;BYMONTHDAY=31", thirty_first, &zone).expect("the start's date");
+        assert_eq!(explicit_date.monthly, MonthlyOn::Date);
+        assert_eq!(explicit_date.rule(thirty_first, true, &zone), "FREQ=MONTHLY");
+        let explicit_leap = Custom::from_rule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", leap, &zone).expect("the leap day");
+        assert_eq!(explicit_leap.frequency, Frequency::Yearly);
+        assert_eq!(explicit_leap.rule(leap, true, &zone), "FREQ=YEARLY");
+    }
+
+    #[test]
+    fn web_fixture_rules_read_back_to_the_same_custom_choice() {
+        let zone = TimeZone::UTC;
+        // Exact RRULE values from WebClients packages/calendar/tests/vcal.spec.ts:76, 106, 143, 150, 166 and 173.
+        // RRULE part order is insignificant; these are Cera's canonical orders.
+        for (rule, start, all_day, canonical) in [
+            ("FREQ=DAILY;COUNT=10;INTERVAL=3", date(2019, 7, 19), false, "FREQ=DAILY;INTERVAL=3;COUNT=10"),
+            (
+                "FREQ=WEEKLY;COUNT=10;INTERVAL=3;BYDAY=WE,TH",
+                date(2019, 7, 19),
+                false,
+                "FREQ=WEEKLY;INTERVAL=3;BYDAY=WE,TH,FR;COUNT=10",
+            ),
+            (
+                "FREQ=MONTHLY;COUNT=4;BYSETPOS=2;BYDAY=TU",
+                date(2019, 7, 9),
+                false,
+                "FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2;COUNT=4",
+            ),
+            (
+                "FREQ=MONTHLY;BYSETPOS=-1;BYDAY=MO;UNTIL=20200130",
+                date(2020, 1, 27),
+                true,
+                "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1;UNTIL=20200130",
+            ),
+            (
+                "FREQ=YEARLY;COUNT=4;BYMONTH=7;BYMONTHDAY=25",
+                date(2019, 7, 25),
+                false,
+                "FREQ=YEARLY;COUNT=4",
+            ),
+            (
+                "FREQ=YEARLY;INTERVAL=2;UNTIL=20200130",
+                date(2019, 7, 19),
+                true,
+                "FREQ=YEARLY;INTERVAL=2;UNTIL=20200130",
+            ),
+        ] {
+            let custom = Custom::from_rule(rule, start, &zone).unwrap_or_else(|| panic!("{rule} read"));
+            let written = custom.rule(start, all_day, &zone);
+            assert_eq!(written, canonical);
+            let reread = Custom::from_rule(&written, start, &zone).expect("the canonical rule");
+            assert_eq!(reread, custom, "{rule}");
+        }
+    }
+
+    #[test]
+    fn short_months_and_leap_days_keep_their_calendar_meaning() {
+        let zone = TimeZone::UTC;
+        let thirty_first = date(2024, 1, 31);
+        let monthly = Custom { frequency: Frequency::Monthly, ends: Ends::After(4), ..Custom::new(thirty_first) };
+        assert_eq!(monthly.rule(thirty_first, true, &zone), "FREQ=MONTHLY;COUNT=4");
+        assert_eq!(
+            all_day_occurrences(&monthly, thirty_first),
+            [date(2024, 1, 31), date(2024, 3, 31), date(2024, 5, 31), date(2024, 7, 31)],
+            "February and April have no 31st"
+        );
+
+        let leap = date(2024, 2, 29);
+        let yearly = Custom { frequency: Frequency::Yearly, ends: Ends::After(3), ..Custom::new(leap) };
+        assert_eq!(yearly.rule(leap, true, &zone), "FREQ=YEARLY;COUNT=3");
+        assert_eq!(
+            all_day_occurrences(&yearly, leap),
+            [date(2024, 2, 29), date(2028, 2, 29), date(2032, 2, 29)],
+            "only leap years have a 29th of February"
+        );
+    }
+
+    #[test]
+    fn rules_outside_custom_are_not_mangled() {
+        let zone = copenhagen();
+        let tuesday = date(2027, 2, 9);
+        // The first group is from WebClients packages/calendar/tests/rrule/rrule.spec.js:355 to 358 and 383 to 390.
+        // The others combine supported and unsupported parts, which must not be silently dropped either.
+        let mut accepted = Vec::new();
+        for (rule, start) in [
+            ("FREQ=DAILY;BYHOUR=9,11;BYMINUTE=30", tuesday),
+            ("FREQ=WEEKLY;BYMONTH=1,2,3;BYHOUR=9", tuesday),
+            ("FREQ=MONTHLY;BYMONTHDAY=8,9,10,-1", tuesday),
+            ("FREQ=YEARLY;BYWEEKNO=50;BYMONTH=12", tuesday),
+            ("FREQ=MONTHLY;BYDAY=1SU,2MO", date(2027, 2, 7)),
+            ("FREQ=MONTHLY;BYDAY=-2WE", date(2027, 2, 10)),
+            ("FREQ=MONTHLY;BYDAY=5TH", date(2027, 4, 29)),
+            ("FREQ=MONTHLY;BYDAY=FR", date(2027, 2, 26)),
+            ("FREQ=MONTHLY;BYDAY=FR;BYSETPOS=5", date(2027, 4, 30)),
+            ("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=-2", tuesday),
+            ("FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=10,13,14", tuesday),
+            ("FREQ=MONTHLY;INTERVAL=1;BYSETPOS=1;BYDAY=SU,MO,TU,WE,TH,FR,SA", date(2027, 2, 7)),
+            ("FREQ=DAILY;BYSETPOS=1", tuesday),
+            ("FREQ=WEEKLY;BYSETPOS=1", date(2027, 2, 1)),
+            ("FREQ=WEEKLY;BYDAY=MO;BYSETPOS=1", date(2027, 2, 1)),
+            ("FREQ=WEEKLY;BYMONTHDAY=1", date(2027, 2, 1)),
+            ("FREQ=WEEKLY;BYMONTH=2", date(2027, 2, 1)),
+            ("FREQ=DAILY;BYMONTH=2", tuesday),
+            ("FREQ=DAILY;BYMONTHDAY=9", tuesday),
+            ("FREQ=YEARLY;BYMONTHDAY=29", date(2024, 2, 29)),
+            ("FREQ=MONTHLY;BYMONTH=2;BYDAY=TU;BYSETPOS=2", tuesday),
+            ("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2;BYMONTHDAY=9", tuesday),
+            ("FREQ=MONTHLY;BYDAY=2TU;BYSETPOS=3", tuesday),
+        ] {
+            if Custom::from_rule(rule, start, &zone).is_some() {
+                accepted.push(rule);
+            }
+        }
+        assert!(accepted.is_empty(), "rules outside Custom were read: {accepted:?}");
+    }
+
+    #[test]
+    fn week_start_is_accepted_without_inventing_a_custom_choice() {
+        let zone = copenhagen();
+        let monday = date(2027, 2, 1);
+        let plain = Custom::from_rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", monday, &zone).expect("the weekly rule");
+        for week_start in ["MO", "SU"] {
+            let rule = format!("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST={week_start}");
+            let read = Custom::from_rule(&rule, monday, &zone).expect("WKST is accepted");
+            assert_eq!(read, plain, "{week_start} does not change the Custom choice");
+            assert_eq!(read.rule(monday, false, &zone), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE");
         }
     }
 }
