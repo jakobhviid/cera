@@ -1282,7 +1282,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   Group; on a free plan both are dimmed with "Contact groups need a paid Proton plan" beside them (not tried live: the
   lab accounts are free). An edit, a new contact and a group change are each taken back by Ctrl+Z or the toast's Undo
   (an edit by writing the card as it was, so a change made elsewhere meanwhile stays; a new contact by deleting it),
-  and each shows in the list at once, since the core keeps the store current. Left for the next parts: Add
+  and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's parts and each address's and number's type, a card's pictures from the web, Add
   Field…, New Group, Recent Mail and Upcoming Events, the Encryption section, duplicates, Add to Group… for several
   and groups as Go To rows. Photos, import and export, drags and New Contact from pasted text are built
   (the next point).
