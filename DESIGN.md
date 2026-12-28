@@ -2054,9 +2054,15 @@ Ctrl+Z and the toast's Undo as any triage:
   and the next row is selected. The last row is "New Label “…”", made and added.
 - **A selection spanning accounts** (decided by the coordinator, 2026-12-26, for the maintainer to confirm): folders
   and labels are offered merged by name, as the sidebar merges places, a name compared without case; each account's
-  rows go to its own folder or label of that name. A name only some of the accounts have is offered only when every
-  selected row's account has it. New Folder and New Label make it in each account the selection touches, using an
-  account's own of that name where it has one, in the same colour in each.
+  rows go to its own folder or label of that name, never across accounts. A name any selected row's account has is
+  offered, and where an account lacks it, the move makes it there first (the maintainer, 2026-12-28: accounts mostly
+  share one structure, so a missing folder is an outlier, made plain and not warned of): the row stays "Move to
+  Receipts" and its end, dim, says "new in Work" (the accounts named in their tints; a nested one with its path, "new
+  in Work: Shopping/Receipts", made level by level). Label As… is the same. Where an account is at its plan's limit
+  the row is dimmed with Proton's words ("Work is at its folder limit") and Enter does nothing, so Enter never does
+  half a move. Undo takes the move back and leaves a folder made, as Proton's web app does. New Folder and New Label
+  make it in each account the selection touches, using an account's own of that name where it has one, in the same
+  colour in each.
 - **In Go To,** with rows selected, typing a folder's name offers "Move to Receipts" before "Go to Receipts", and a
   label's name "Label As Travel" or "Remove Label Travel" (rule 5).
 

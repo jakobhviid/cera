@@ -1112,9 +1112,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
   Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
-- A selection spanning accounts in Move to… and Label As… (decided by the coordinator 2026-12-26 and built; DESIGN.md,
-  "Go To and the keyboard"): places merged by name without case, a name offered only when every account of the
-  selection has it, New Folder and New Label made in each account. To confirm, or change.
+- A selection spanning accounts in Move to… and Label As… (the maintainer, 2026-12-28; DESIGN.md, "Go To and the
+  keyboard"): a name any selected account has is offered, made first where an account lacks it, the row saying "new
+  in Work". To build with 4A (today only names every account has are offered).
 - Request Read Receipt in the composer (DESIGN.md, "The composer"): Proton's SDK saves every draft with no flags, so
   it needs a patch (a receipt flag carried on the draft into its save, read back from the message's flags as a draft
   opens; about three SDK files and the save's queued form). The maintainer's choice (2026-12-28): Cera carries the
