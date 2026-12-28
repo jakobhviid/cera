@@ -1,10 +1,11 @@
 //! Search in the Calendar window (DESIGN.md, "The Calendar window", Search; `docs/shortcuts.md`, Ctrl+F): a search bar
 //! under the header whose finds, a list grouped by day, take the grid's place until Escape gives the grid back. The
-//! finds are the events the store already holds (`OpenAccount::loaded_occurrences`: the weeks that have been looked at,
-//! with **no request to Proton**, so typing never costs one), of the calendars shown, matched by title, place and notes
+//! finds are the events the store already holds (`OpenAccount::loaded_occurrences`: every event of a calendar once it
+//! is filled whole, else the weeks that have been looked at, with **no request to Proton**, so typing never costs
+//! one), of the calendars shown, matched by title, place and notes
 //! (`cera_calendar::search`) and laid out in days, from today on first, then the days before, nearest first. A find,
 //! chosen by Return on the first or a click, shows the event in the grid with its popover open. The list says which
-//! weeks were searched, and that Proton cannot search events on its server (they are sealed, so the web calendar
+//! events were searched (all, or how far the fill has come), and that Proton cannot search events on its server (they are sealed, so the web calendar
 //! searches a copy it keeps on the computer too).
 
 use std::cell::{Cell, RefCell};
@@ -13,6 +14,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::search::{Days, Query, by_day};
 use cera_calendar::view::event_of;
+use cera_core::calendar::Filled;
 use gtk::glib;
 use jiff::Zoned;
 use jiff::civil::Date;
@@ -28,6 +30,8 @@ const LIMIT: usize = 200;
 struct Loaded {
     items: Vec<Item>,
     span: Option<(Zoned, Zoned)>,
+    /// How much of the shown calendars the store holds (`cera_core::calendar::Filled`).
+    filled: Filled,
 }
 
 struct State {
@@ -153,6 +157,7 @@ pub fn load(window: &CalendarWindow) {
             let show_declined = crate::settings::get().show_declined;
             let mut items = Vec::new();
             let mut span: Option<(Zoned, Zoned)> = None;
+            let mut filled = Filled { whole: true, ..Filled::default() };
             for (calendars, visible, loaded) in read {
                 let loaded = match loaded {
                     Ok(loaded) => loaded,
@@ -161,6 +166,7 @@ pub fn load(window: &CalendarWindow) {
                         continue;
                     }
                 };
+                filled = filled.and(loaded.filled);
                 if let Some((from, to)) = loaded.span {
                     span = Some(match span {
                         Some((first, last)) => (if from.timestamp() < first.timestamp() { from } else { first }, if to.timestamp() > last.timestamp() { to } else { last }),
@@ -183,7 +189,7 @@ pub fn load(window: &CalendarWindow) {
                 }
             }
             items.sort_by_key(|item| (item.laid.start, item.laid.end));
-            state.loaded.replace(Some(Loaded { items, span }));
+            state.loaded.replace(Some(Loaded { items, span, filled }));
             show(&window);
         },
     );
@@ -285,16 +291,20 @@ fn day_name(date: Date, today: Date) -> String {
     }
 }
 
-/// What was searched, and what was not (DESIGN.md, Search): the weeks already looked at, as Proton cannot search events.
+/// What was searched, and what was not (DESIGN.md, Search): every event once the shown calendars are whole, else how
+/// far the fill has come, else the weeks already looked at; Proton cannot search events on its server.
 fn scope_note(loaded: &Loaded) -> String {
-    const PROTON: &str = "Proton cannot search calendar events on its server, as they are encrypted, so weeks you have not looked at are not searched.";
+    const PROTON: &str = "Proton cannot search calendar events on its server, as they are encrypted.";
+    if let Some(says) = loaded.filled.says() {
+        return format!("{says} {PROTON}");
+    }
     match &loaded.span {
         Some((from, to)) => {
             let (from, to) = (from.strftime("%B %Y").to_string(), to.strftime("%B %Y").to_string());
             let weeks = if from == to { from } else { format!("{from} to {to}") };
-            format!("Searching the weeks already loaded, {weeks}. {PROTON}")
+            format!("Searching the weeks already loaded, {weeks}, while every event is brought onto this computer. {PROTON}")
         }
-        None => format!("No weeks are loaded yet: look at some and they are searched. {PROTON}"),
+        None => format!("No weeks are loaded yet, and every event is being brought onto this computer. {PROTON}"),
     }
 }
 

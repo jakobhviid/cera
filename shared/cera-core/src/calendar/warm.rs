@@ -102,7 +102,7 @@ impl OpenAccount {
     /// Asks Proton for the first part of `from` to `to` the store lacks of the calendar, if any, and keeps it; says
     /// whether it asked. The calendar's lock is held for the part alone, so a window reading meanwhile waits at most
     /// for it, and finds it kept.
-    async fn fill_part(&self, calendar_id: &str, from: &jiff::Zoned, to: &jiff::Zoned) -> Result<bool, MailError> {
+    pub(super) async fn fill_part(&self, calendar_id: &str, from: &jiff::Zoned, to: &jiff::Zoned) -> Result<bool, MailError> {
         let lock = self.range_locks().of(calendar_id);
         let _reading = lock.lock().await;
         let mut tether = self.context().user_stash().connection();

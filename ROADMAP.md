@@ -1157,9 +1157,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
   Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
-- **Calendars filled whole by default** (the maintainer, 2026-12-28; DESIGN.md, Calendar's search): every event of
-  every shown calendar fetched once, paced, nearest weeks first, after the first look, with its request-budget test;
-  the search's note then says it searches every event. Caching step 3 widened to the whole calendar.
 - A selection spanning accounts in Move to… and Label As… (the maintainer, 2026-12-28; DESIGN.md, "Go To and the
   keyboard"): a name any selected account has is offered, made first where an account lacks it, the row saying "new
   in Work". To build with 4A (today only names every account has are offered).

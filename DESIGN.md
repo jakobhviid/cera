@@ -1084,17 +1084,22 @@ dragging mail in.
   its time, place, calendar and invitation state. Return on the first find, or a click on any, closes the search and
   shows the event in the grid with its popover open (in Year, in Week, which has events to open); the arrow down from
   the field reaches the list. At most 200 finds are listed, the next ones first, and the rest counted. **What is
-  searched is what the store holds,** the weeks already looked at (a store holds only the ranges a view asked for), and
-  the list says so at its foot: "Searching the weeks already loaded, March 2026 to May 2027", or that none are loaded
-  yet. Typing, opening the search and every change at Proton read the store only and cost Proton nothing
-  (`OpenAccount::loaded_occurrences`, tested to ask nothing). **There is no "Search Proton" row, because Proton
-  cannot search events on its server** (found 2026-12-27 in the SDK's calendar API, which has no query for text, and in
-  WebClients: its calendar search is encrypted search, which downloads every event of every calendar through the
-  paginated listing, decrypts them and indexes them in the browser, `applications/calendar/.../encryptedSearch`; the
-  server sees only ranges, never words); the list's foot says so. The maintainer's answer (2026-12-28): no "Search Every Week"
-  button; every shown calendar is filled whole by default, every event once (about a request per hundred events),
-  paced, nearest weeks first, as the mail index is, held back offline, metered or on Power Saver, and kept current by
-  the change log; the search then covers every event. Not built yet (ROADMAP.md).
+  searched is what the store holds,** which is every event of every shown calendar (built 2026-12-28): each calendar
+  is filled whole in the background after the first look (ARCHITECTURE.md, "Filled whole"), and the list's foot says
+  so in the window's own words, "Searching every event on this computer. Proton cannot search calendar events on its
+  server, as they are encrypted." While a fill runs the search shows what is there and never waits for the rest: the
+  foot says how far it has come, "Searching 640 of 900 events on this computer so far, the rest still coming.", and
+  before a calendar's events are counted, the weeks already loaded ("Searching the weeks already loaded, March 2026 to
+  May 2027, while every event is brought onto this computer."). Typing, opening the search and every change at Proton
+  read the store only and cost Proton nothing (`OpenAccount::loaded_occurrences`, tested to ask nothing). **There is no
+  "Search Proton" row, because Proton cannot search events on its server** (found 2026-12-27 in the SDK's calendar API,
+  which has no query for text, and in WebClients: its calendar search is encrypted search, which downloads every event
+  of every calendar through the paginated listing, decrypts them and indexes them in the browser,
+  `applications/calendar/.../encryptedSearch`; the server sees only ranges, never words). The maintainer's answer
+  (2026-12-28): no "Search Every Week" button; every shown calendar is filled whole by default, every event once
+  (fewer requests than the web calendar's search makes), paced, nearest weeks first where the events are dense, as the
+  mail index is, held back offline, metered or on Power Saver, and kept current by the change log. A calendar shown
+  later starts its own fill.
 
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or

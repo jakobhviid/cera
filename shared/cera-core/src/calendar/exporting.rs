@@ -299,7 +299,7 @@ impl OpenAccount {
         Ok(Exported { ics, file_name: file_name(&calendar.name, jiff::Zoned::now().date()), exported, total, failed })
     }
 
-    async fn calendar_query(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, MailError> {
+    pub(crate) async fn calendar_query(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, MailError> {
         let request = crate::api::get(path, query).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         response.ok().map_err(sdk)?.into_body_json().map_err(sdk)

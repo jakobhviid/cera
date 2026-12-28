@@ -44,6 +44,12 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
             )
             .await?;
             tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_whole (calendar_id TEXT PRIMARY KEY, total INTEGER NOT NULL, \
+                 whole INTEGER NOT NULL)",
+                vec![],
+            )
+            .await?;
+            tx.execute(
                 "CREATE TABLE IF NOT EXISTS cera_calendar_alarms (calendar_id TEXT NOT NULL, alarm_id TEXT NOT NULL, \
                  event_id TEXT NOT NULL, fires INTEGER NOT NULL, event_start INTEGER, alarm_trigger TEXT NOT NULL, \
                  PRIMARY KEY (calendar_id, alarm_id))",
@@ -355,7 +361,14 @@ pub(crate) async fn forget_calendar(tether: &mut Tether, calendar_id: &str) -> R
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             for table in
-                ["cera_calendar_events", "cera_calendar_ranges", "cera_calendar_since", "cera_calendar_alarms", "cera_calendar_alarm_windows"]
+                [
+                "cera_calendar_events",
+                "cera_calendar_ranges",
+                "cera_calendar_since",
+                "cera_calendar_alarms",
+                "cera_calendar_alarm_windows",
+                "cera_calendar_whole",
+            ]
             {
                 tx.execute(format!("DELETE FROM {table} WHERE calendar_id = ?"), params(vec![Box::new(calendar.clone())]))
                     .await?;
@@ -866,4 +879,86 @@ mod tests {
         assert_eq!(gaps(&[(20, 40), (60, 80)], 0, 100), [(0, 20), (40, 60), (80, 100)]);
         assert_eq!(gaps(&[(20, 40), (60, 80)], 30, 70), [(40, 60)]);
     }
+}
+
+/// How far the fill of a whole calendar has come (`calendar::whole`): the events Proton listed at its last listing and
+/// whether every one is in the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WholeState {
+    pub total: usize,
+    pub whole: bool,
+}
+
+/// The state of `calendar_id`'s whole fill; `None` before its events were first listed.
+pub(crate) async fn whole_state(tether: &mut Tether, calendar_id: &str) -> Result<Option<WholeState>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT total, whole FROM cera_calendar_whole WHERE calendar_id = ?",
+            params(vec![Box::new(calendar_id.to_owned())]),
+            |mut rows| {
+                let row = rows.next().ok().flatten()?;
+                let (total, whole) = (row.get::<_, i64>(0).ok()?, row.get::<_, i64>(1).ok()?);
+                Some(WholeState { total: usize::try_from(total).unwrap_or_default(), whole: whole != 0 })
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
+/// Keeps the state of `calendar_id`'s whole fill.
+pub(crate) async fn keep_whole_state(tether: &mut Tether, calendar_id: &str, state: WholeState) -> Result<(), MailError> {
+    tables(tether).await?;
+    let row = (calendar_id.to_owned(), i64::try_from(state.total).unwrap_or(i64::MAX), i64::from(state.whole));
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, total, whole) = row;
+            tx.execute(
+                "INSERT INTO cera_calendar_whole (calendar_id, total, whole) VALUES (?, ?, ?) \
+                 ON CONFLICT (calendar_id) DO UPDATE SET total = excluded.total, whole = excluded.whole",
+                params(vec![Box::new(calendar), Box::new(total), Box::new(whole)]),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The IDs of every event kept whole for `calendar_id` (one held only by its times, which a change log brought, is not).
+pub(crate) async fn event_ids(tether: &mut Tether, calendar_id: &str) -> Result<std::collections::HashSet<String>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT event_id FROM cera_calendar_events WHERE calendar_id = ? AND raw IS NOT NULL",
+            params(vec![Box::new(calendar_id.to_owned())]),
+            |mut rows| {
+                let mut found = std::collections::HashSet::new();
+                while let Ok(Some(row)) = rows.next() {
+                    if let Ok(id) = row.get::<_, String>(0) {
+                        found.insert(id);
+                    }
+                }
+                found
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
+/// From the first start to the last end among the events kept for `calendar_id` (a series counting by its start),
+/// or `None` with no event kept.
+pub(crate) async fn events_span(tether: &mut Tether, calendar_id: &str) -> Result<Option<(i64, i64)>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT MIN(start), MAX(CASE WHEN end = ? THEN start ELSE end END) FROM cera_calendar_events WHERE calendar_id = ?",
+            params(vec![Box::new(OPEN_END), Box::new(calendar_id.to_owned())]),
+            |mut rows| {
+                let row = rows.next().ok().flatten()?;
+                Some((row.get::<_, i64>(0).ok()?, row.get::<_, i64>(1).ok()?))
+            },
+        )
+        .await
+        .map_err(sdk)
 }

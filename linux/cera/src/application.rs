@@ -653,10 +653,13 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                     // open by then reads for itself.
                     let (warming, warm_model) = (Rc::downgrade(&held), Rc::downgrade(&model));
                     glib::timeout_add_local_once(crate::calendar::WARM_AFTER, move || {
-                        if let (Some(held), Some(model)) = (warming.upgrade(), warm_model.upgrade())
-                            && held.calendar.borrow().is_none()
-                        {
-                            crate::calendar::warm(&model);
+                        if let (Some(held), Some(model)) = (warming.upgrade(), warm_model.upgrade()) {
+                            if held.calendar.borrow().is_none() {
+                                crate::calendar::warm(&model);
+                            } else {
+                                // A Calendar window open by then makes the first look itself; the fills go on.
+                                crate::calendar::fill(&model);
+                            }
                         }
                     });
                     // Each account's auto-reply, for its notice, after the first looks.

@@ -120,6 +120,15 @@ const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
 /// kept already), 32 a calendar at most. Filled again, after a window has read the weeks, and on a later start, it asks
 /// Proton nothing.
 const CALENDAR_FILLED: Budget = Budget { first: 64, again: 0 };
+/// The whole fill after the year's (docs/design/caching.md, step 3), two calendars: cal1 holds 900 events over eight
+/// years, found by reading its ranges outwards (four requests a 62-day range, the listing of its IDs one request), cal2
+/// twenty events far apart, fetched by ID. The web calendar's search counts the events, lists their IDs a hundred at a
+/// time at most and fetches each one: `WEB_SEARCH_900`, which cal1 alone must stay under. Filled again, on a later start
+/// and with a calendar added, it asks Proton nothing more for the calendars already whole.
+const CALENDAR_WHOLE: Budget = Budget { first: 190, again: 0 };
+/// What the web calendar's encrypted search asks to index a calendar of 900 events (`getTotalItems`, the listing at
+/// its largest page of a hundred, `getPreviousEventID` and one fetch per event): the number cal1's fill is held under.
+const WEB_SEARCH_900: usize = 1 + 9 + 1 + 900;
 /// The Calendar window's Year, one calendar: the bootstrap and change log's start, then four kinds of event per range
 /// part of the year's 365 days (six parts of 62 days at most). Looked at again, and with Month or Week of the same year
 /// after it, Proton is asked nothing.
@@ -4920,4 +4929,177 @@ async fn an_accounts_plan_and_storage_are_read_from_the_store_and_ask_nothing() 
     assert_eq!(plan, again);
     assert!(plan.max >= plan.used, "{plan:?}");
     within("an account's plan and storage", &PLAN_READ, first - before, settled_count(&fake).await - first);
+}
+
+/// A calendar of events as Proton answers for it: the ranges (`events`, the kind 0 only, as the events touching
+/// `Start` to `End`), the listing of the IDs (`events/ids`, `Limit` and `AfterID`) and each event (`events/{id}`).
+async fn calendar_holding(fake: &FakeProton, calendar: &str, events: Vec<Value>) {
+    let held = std::sync::Arc::new(events);
+    let listing = std::sync::Arc::clone(&held);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{calendar}/events")))
+        .respond_with(move |request: &wiremock::Request| {
+            let query = |name: &str| request.url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default();
+            let (start, end): (i64, i64) = (query("Start").parse().unwrap_or(0), query("End").parse().unwrap_or(0));
+            let found: Vec<&Value> = if query("Type") == "0" {
+                listing.iter().filter(|event| event["StartTime"].as_i64() <= Some(end) && event["EndTime"].as_i64() >= Some(start)).collect()
+            } else {
+                Vec::new()
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": found, "More": 0 }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let ids = std::sync::Arc::clone(&held);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{calendar}/events/ids")))
+        .respond_with(move |request: &wiremock::Request| {
+            let query = |name: &str| request.url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+            let limit: usize = query("Limit").and_then(|limit| limit.parse().ok()).unwrap_or(100);
+            let after = query("AfterID");
+            let all: Vec<&str> = ids.iter().filter_map(|event| event["ID"].as_str()).collect();
+            let from = after.and_then(|after| all.iter().position(|id| *id == after).map(|at| at + 1)).unwrap_or(0);
+            let page: Vec<&str> = all.iter().skip(from).take(limit).copied().collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "IDs": page }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let one = std::sync::Arc::clone(&held);
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"^/api/calendar/v1/{calendar}/events/[^/]+$")))
+        .respond_with(move |request: &wiremock::Request| {
+            let id = request.url.path().rsplit('/').next().unwrap_or_default().to_owned();
+            match one.iter().find(|event| event["ID"].as_str() == Some(id.as_str())) {
+                Some(event) => ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": event })),
+                None => ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "The event does not exist" })),
+            }
+        })
+        .with_priority(2)
+        .mount(fake.server())
+        .await;
+}
+
+/// `count` events of an hour, from `first_day` days from today to `last_day`, evenly, in `calendar`.
+fn spread_events(calendar: &str, count: i64, first_day: i64, last_day: i64) -> Vec<Value> {
+    let today = jiff::Timestamp::now().as_second() / 86_400 * 86_400;
+    (0..count)
+        .map(|at| {
+            let start = today + (first_day * 86_400) + at * ((last_day - first_day) * 86_400) / count;
+            json!({ "ID": format!("{calendar}-e{at:04}"), "CalendarID": calendar, "StartTime": start, "EndTime": start + 3600, "FullDay": 0,
+                "RRule": null, "UID": format!("{calendar}-{at}"), "ModifyTime": 1 })
+        })
+        .collect()
+}
+
+/// Every shown calendar filled whole, once, in no more than the web calendar's search asks for the same events; then
+/// nothing again, nothing on a later start, and a second calendar made whole after the first asks nothing for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_is_filled_whole_once_in_fewer_requests_than_the_web_calendar_asks() {
+    use cera_core::calendar::shown::Shown;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    // Eight years: five back, three ahead; and twenty events over ten years back, far apart.
+    calendar_holding(&fake, "cal1", spread_events("cal1", 900, -5 * 365, 3 * 365)).await;
+    calendar_holding(&fake, "cal2", spread_events("cal2", 20, -10 * 365, -400)).await;
+    let (core, account) = fake.sign_in().await;
+    let shown = Shown::default();
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    let none = Duration::ZERO;
+    account.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("the year");
+    let calendars = account.calendars().await.expect("the list");
+    let filled = account.calendars_filled(&calendars).await.expect("how far");
+    assert!(!filled.whole, "whole before it was filled");
+
+    // Held back: nothing is asked.
+    let before = settled_count(&fake).await;
+    let held = account.fill_calendar_whole(&shown, false, &zone, none, &|| true).await.expect("held back");
+    assert_eq!((held, settled_count(&fake).await - before), (0, 0), "a whole fill held back asked Proton");
+
+    // The first fill.
+    let ranges_before = fake.requests("GET", "/calendar/v1/cal1/events").await.len();
+    let before = settled_count(&fake).await;
+    let asked = account.fill_calendar_whole(&shown, false, &zone, none, &|| false).await.expect("filled whole");
+    let first = settled_count(&fake).await - before;
+    assert!(asked > 0);
+    let filled = account.calendars_filled(&calendars).await.expect("how far");
+    assert!(filled.whole, "not whole after its fill: {filled:?}");
+    let ranges = fake.requests("GET", "/calendar/v1/cal1/events").await.len();
+    let listings = fake.requests("GET", "/calendar/v1/cal1/events/ids").await.len();
+    let fake_ref = &fake;
+    let by_id = |calendar: &'static str| async move {
+        fake_ref
+            .server()
+            .received_requests()
+            .await
+            .expect("recorded")
+            .into_iter()
+            .filter(|request| {
+                request.url.path().contains(&format!("/calendar/v1/{calendar}/events/")) && !request.url.path().ends_with("/ids")
+            })
+            .count()
+    };
+    let (cal1_by_id, cal2_by_id) = (by_id("cal1").await, by_id("cal2").await);
+    let cal1_asked = ranges - ranges_before + listings + cal1_by_id;
+    eprintln!("cal1 filled whole in {cal1_asked} requests ({} range, {listings} listing, {cal1_by_id} by ID), the web calendar's {WEB_SEARCH_900}; cal2: {cal2_by_id} by ID", ranges - ranges_before);
+    assert_eq!(listings, 1, "the IDs of cal1 listed more than once");
+    assert!(cal1_asked < WEB_SEARCH_900, "cal1 asked {cal1_asked}, more than the web calendar's {WEB_SEARCH_900}");
+    assert!(cal2_by_id <= 20, "cal2's events fetched more than once each");
+    // No range twice.
+    let starts: Vec<String> = fake
+        .requests("GET", "/calendar/v1/cal1/events")
+        .await
+        .iter()
+        .filter_map(|request| request.url.query_pairs().find(|(key, _)| key == "Start").map(|(_, v)| v.into_owned()))
+        .collect();
+    let mut once = starts.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(starts.len(), once.len() * 4, "a range asked twice");
+
+    // Again: nothing.
+    let before = settled_count(&fake).await;
+    let again_asked = account.fill_calendar_whole(&shown, false, &zone, none, &|| false).await.expect("filled again");
+    let again = settled_count(&fake).await - before;
+    assert_eq!(again_asked, 0);
+    within("the calendar's whole fill", &CALENDAR_WHOLE, first, again);
+
+    // A later start: nothing in memory, the state kept.
+    let later = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    later.calendars().await.expect("the list, which a later start asks first as every look does");
+    let before = settled_count(&fake).await;
+    let asked = later.fill_calendar_whole(&shown, false, &zone, none, &|| false).await.expect("filled on a later start");
+    assert_eq!((asked, settled_count(&fake).await - before), (0, 0), "a later start's whole fill asked Proton");
+    let filled = later.calendars_filled(&calendars).await.expect("how far");
+    assert!(filled.whole, "{filled:?}");
+}
+
+/// A calendar shown later starts its own fill and asks nothing again for the one already whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_shown_later_is_filled_alone() {
+    use cera_core::calendar::shown::Shown;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    calendar_holding(&fake, "cal1", spread_events("cal1", 300, -3 * 365, 365)).await;
+    calendar_holding(&fake, "cal2", spread_events("cal2", 300, -3 * 365, 365)).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut shown = Shown::default();
+    shown.set(TEST_USER_ID, "cal2", false);
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    let none = Duration::ZERO;
+    account.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("the year");
+    account.fill_calendar_whole(&shown, false, &zone, none, &|| false).await.expect("the first calendar");
+    let before = fake.requests("GET", "/calendar/v1/cal1/events").await.len();
+    shown.set(TEST_USER_ID, "cal2", true);
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed again");
+    account.fill_calendar_range(&shown, false, &zone, none, &|| false).await.expect("the year of both");
+    account.fill_calendar_whole(&shown, false, &zone, none, &|| false).await.expect("both");
+    let after = fake.requests("GET", "/calendar/v1/cal1/events").await.len();
+    assert_eq!(after, before, "the second calendar's fill asked for the first again");
+    assert_eq!(fake.requests("GET", "/calendar/v1/cal1/events/ids").await.len(), 1, "the first calendar's IDs listed again");
+    let calendars = account.calendars().await.expect("the list");
+    assert!(account.calendars_filled(&calendars).await.expect("how far").whole);
 }

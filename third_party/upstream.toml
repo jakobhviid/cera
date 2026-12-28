@@ -290,6 +290,22 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/whole.rs"
+source = "webclients"
+how = "follows"
+# How the web calendar's encrypted search brings in every event of a calendar: the count, the listing of the IDs
+# (`events/ids`, `Limit` and `AfterID`, a thousand at once for the whole list, twenty to a hundred in its incremental
+# indexing), one fetch of each event (`events/{id}`), and the ranges the calendar view reads (a page of a hundred, four
+# kinds). Cera lists the same way, then reads ranges outwards while they bring in more than they cost, and fetches the
+# rest by ID, so it never asks more than the web calendar does for the same calendar.
+paths = [
+    "applications/calendar/src/app/helpers/encryptedSearch/calendarESCallbacks.tsx",
+    "applications/calendar/src/app/helpers/encryptedSearch/esUtils.ts",
+    "applications/calendar/src/app/helpers/encryptedSearch/constants.ts",
+    "packages/shared/lib/api/calendars.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/recurrence.rs"
 source = "webclients"
 how = "ported"

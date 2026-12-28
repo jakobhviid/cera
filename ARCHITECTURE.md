@@ -413,6 +413,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | *Open:* the SDK's network monitor said the server could not be reached while Mail and Calendar reads went on working (seen on the GNOME VM, 2026-12-27), so calendar changes waited for the next poll (`known_offline`) and showed "Waiting to be sent" for up to half a minute | Not found yet: which request failed and why the monitor did not come back at once |
 | `Unsubscribe` from a message is a GET to the sender's own List-Unsubscribe link from the SDK's HTTP client, then one `PUT mail/v4/messages/mark/unsubscribed`; a list with only a `mailto:` is unsupported | `OpenAccount::can_unsubscribe` asks first and the window offers the button only where it is true, so no click ends in a refusal; the GET goes to the sender and not to Proton, so it is no Proton request (Flatpak: ordinary network, nothing new) |
 | `ReportPhishing` fetches the message's body and sends it to Proton (`core/v4/reports/phishing`), and the SDK does not move the message | `OpenAccount::report_phishing` moves it to Spam first (one request) and then reports (one), two requests in all, and the window asks first and says the message goes to Proton and cannot be taken back (tested in `guard.rs`, `PHISHING_REPORTED`) |
+| The SDK has no request that lists a calendar's events or tells its span: its calendar crate lists a range, 62 days at most ("Time window is too big", 2000, seen for lab account A, 2026-12-27), and Proton's web calendar learns every event only by counting (`GET calendar/v1/{id}/events/count`), listing the IDs (`events/ids?Limit=1000&AfterID=`) and fetching each (`events/{id}`), which costs a request an event | `calendar::whole` lists the IDs once, reads ranges outwards from the year while four requests bring in four events the store lacked, and fetches the rest by ID; never more than the web calendar's count, a whole calendar asks nothing again, a stop goes on from the store (`tests/core/guard.rs`, `CALENDAR_WHOLE`; recorded in `third_party/upstream.toml`) |
 | `Ham` (Not Spam) marks each message with its own `PUT .../mark/ham`, which also allows the sender, and does not move it | `OpenAccount::not_spam` moves the messages to the Inbox (one request) and marks each (one each), and the window's toast says "Proton allows this sender from now on" (`NOT_SPAM`) |
 | `SnoozeOptions` takes the plan and week start from the user model, and the snooze action refuses a thread outside the Inbox and Snoozed, a past time (`SnoozeTimeInThePast`) and messages in single-message mode | `cera_core::snoozing` builds the times from the plan and `Plan::week_start` (Monday for the default), refuses a past time and any other place before a request, and the window offers Snooze in conversation mode only (tested: one request to snooze, one to unsnooze, none refused) |
 | `OpenAccount::system_place` knows only Inbox, Archive, Spam and Trash, so the Snoozed place was never found and an undo of a snooze failed ("no Snoozed place yet") | `OpenAccount::snoozed_place` finds the label by its remote ID `LabelId::snoozed()` (tested) |
@@ -485,7 +486,7 @@ and it gives each flow a named budget: an account opened (28 the first time, non
 first page again when reopened), a message opened (1, none again), a search typed (one question a pause), the
 calendar's first look at two calendars (36, none again), the Calendar window's first read at two calendars (12,
 none again, a step inside its six weeks included), the store's weeks around today filled at start-up (38 for two calendars,
-as the person's own first look; none after), Preferences' Proton settings (1, none
+as the person's own first look; none after), a calendar filled whole (900 events over eight years in 165 requests where the web calendar's search asks 911; none after, on a later start or with a second calendar), Preferences' Proton settings (1, none
 again) and the contacts' cards filled (one request per fifty contacts and one more, 3 for 120; none again, and no
 card or picture asks after it), a Proton Meet link made (the modulus and the meeting, and the calendar's bootstrap the
 first time: 3, then 2 a link, as the web calendar asks), a meeting renamed with its event where its key is not kept
@@ -895,12 +896,15 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **Behind an interface of its own:** Proton has a full calendar core in Rust that its mirror leaves out (about 30
   crates). If it is ever published, `cera-calendar` can be replaced by it without the apps noticing.
 - **Search reads the store and asks nothing** (`OpenAccount::loaded_occurrences`, `cera_calendar::search`): the
-  occurrences starting inside the ranges already fetched (the store's `covered` ranges joined), read as a period is but
-  with no fetch (an event kept only by its times is left out until a view reads it), filtered in the window by title,
-  place and notes. Proton cannot search events on its server: they are sealed, the listing takes only a range
+  occurrences starting inside the ranges already fetched (the store's `covered` ranges joined; for a calendar filled
+  whole, the span of every event it holds, so an event the change log brought past the range filled is searched too),
+  read as a period is but with no fetch (an event kept only by its times is left out until a view reads it), filtered
+  in the window by title, place and notes. It also says how much of the shown calendars the store holds
+  (`OpenAccount::calendars_filled`, `Filled::says`): every event once all are whole, how many of how many events
+  while a fill runs. Proton cannot search events on its server: they are sealed, the listing takes only a range
   (`calendar/v1/{id}/events` with `Start`, `End`, `Timezone`, `Type`), and Proton's web calendar searches by indexing
-  every event on the computer (WebClients' encrypted search). A search of the loaded weeks is tested to send nothing
-  (`tests/core/guard.rs`). Flatpak impact: none.
+  every event on the computer (WebClients' encrypted search), which Cera does too, once, in "Filled whole" below. A
+  search of the loaded weeks is tested to send nothing (`tests/core/guard.rs`). Flatpak impact: none.
 - **Fetched by range, not mirrored:** the weeks around what is shown, kept as a cache, and the next weeks of every
   calendar for reminders.
 - **Recurrence and time zones from the SDK:** its iCal crate expands the rule (RRULE) and its `ical-tz` has Proton's
@@ -1126,6 +1130,30 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   again. It asks no more than the person's own first look and its wider reading would, only earlier, and the window
   then asks nothing (`tests/core/guard.rs`); Flatpak impact: none (the metered state is GIO's, read through the
   network portal in a sandbox).
+- **Filled whole** (`calendar/whole.rs`, `OpenAccount::fill_calendar_whole`; the maintainer, 2026-12-28): after the
+  year, each shown calendar is brought in whole, so Calendar's search covers every event. Proton gives no span: the web
+  calendar's encrypted search counts the events (`events/count`), lists their IDs (`events/ids`, `Limit` and `AfterID`;
+  1000 at once when it lists them all, 20 to 100 in its incremental indexing) and fetches each (`events/{id}`), so it
+  asks once an event and learns where they are only by fetching them. Cera lists the IDs the same way (one request a
+  thousand events, stopping at a short page where the web calendar asks once more), keeps how many were listed, then
+  - reads the calendar's own ranges outwards from the year, nearest edge first, in both directions, one 62-day part at
+    a time (four requests, then 8 s, as the year's fill), while a part brings in at least four events the store lacked,
+    its four requests' worth (a direction whose part brings fewer ends), and only for a calendar with 64 or more events
+    left and 32 or more in its year, which a dense calendar clears and a sparse one does not;
+  - fetches what is left by ID, four at a time with the same 8 s after each four (30 a minute), as the web calendar's
+    search does, an event gone since the listing left out.
+  So it asks less than the web calendar for the same events (about a request per 4.5 events of a dense calendar, never
+  more than one per event, beyond the listing and the one part a direction ends on). When every listed event is in the
+  store the calendar's range is made one span from its first event to its last, the state is kept (`cera_calendar_whole`:
+  how many were listed, whole or not) and **the change log keeps it whole: nothing more is asked**, no listing and no
+  range, on any later start. It goes on from the store after a stop (offline, a metered connection, the request guard,
+  the first failure): the listing is asked again, a thousand events a request, and only what is missing fetched.
+  Repeating events and their exceptions are kept as the year keeps them: a series is one event, fetched with its
+  exceptions, which the range listing and the ID listing both give. A calendar shown later runs its own fill when the
+  window says so (`calendar::fill`), the whole ones asking nothing. Held back as the year is. Tested, with the web
+  calendar's count for the same events (`tests/core/guard.rs`, `CALENDAR_WHOLE`, `WEB_SEARCH_900`). Not done: an event
+  the change log brings is kept by its times and fetched by the follower or the poll, so a search finds it once that has
+  happened. Flatpak impact: none.
 - **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
   bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
   forgotten when an event does not open with them; an event once decrypted is kept while Proton's form of it is the

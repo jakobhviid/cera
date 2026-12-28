@@ -42,6 +42,7 @@ pub mod shown;
 mod store;
 mod user_settings;
 mod warm;
+mod whole;
 pub use adding::{HolidaysCalendar, holidays_in_language, holidays_of_country, subscription_refusal, suggested_holidays};
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use draft::{Draft, UNNAMED};
@@ -55,6 +56,7 @@ pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, Sh
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
+pub use whole::Filled;
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
 pub use user_settings::{CalendarSetting, CalendarSettings, default_calendar};
@@ -264,6 +266,9 @@ pub struct EventOccurrence {
 pub struct Loaded {
     pub occurrences: Vec<EventOccurrence>,
     pub span: Option<(Zoned, Zoned)>,
+    /// How much of the calendars searched is in the store: every event once they are whole, else how far the fill
+    /// has come (`calendar::whole`).
+    pub filled: Filled,
 }
 
 /// When an occurrence starts, in seconds: an all-day one at the start of its first day in `zone`.
@@ -597,7 +602,15 @@ impl OpenAccount {
         let mut span: Option<(i64, i64)> = None;
         for calendar in calendars {
             let mut tether = self.context().user_stash().connection();
-            let covered = store::covered(&mut tether, &calendar.id).await?;
+            let mut covered = store::covered(&mut tether, &calendar.id).await?;
+            // A whole calendar holds every event, so what it covers is the span of them all (an event the change log
+            // brought later may lie past the range filled), whatever the ranges fetched say.
+            if store::whole_state(&mut tether, &calendar.id).await?.is_some_and(|state| state.whole)
+                && let Some((from, to)) = store::events_span(&mut tether, &calendar.id).await?
+            {
+                let (first, last) = (covered.first().map_or(from, |range| range.0.min(from)), covered.last().map_or(to + 1, |range| range.1.max(to + 1)));
+                covered = vec![(first, last)];
+            }
             let (Some(first), Some(last)) = (covered.first().map(|range| range.0), covered.last().map(|range| range.1)) else { continue };
             span = Some(span.map_or((first, last), |(from, to)| (from.min(first), to.max(last))));
             let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|moment| moment.to_zoned(zone.clone())).map_err(sdk);
@@ -613,7 +626,8 @@ impl OpenAccount {
             Some((from, to)) => Some((moment(from)?, moment(to)?)),
             None => None,
         };
-        Ok(Loaded { occurrences: found, span })
+        let filled = self.calendars_filled(calendars).await?;
+        Ok(Loaded { occurrences: found, span, filled })
     }
 
     /// The invitations waiting for the person's answer in their own calendars among `calendars`, from `from` to
