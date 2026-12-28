@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::contacts::{Birthday, ContactCard, ContactGroupRow, ContactPicture, Entry, PostalAddress};
+use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, ContactPicture, EncryptionChange, Entry, PostalAddress, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -16,6 +16,10 @@ pub struct Actions {
     pub write_to: Rc<dyn Fn(&str)>,
     /// Puts the contact in the group (its ID) or takes it out (false).
     pub set_group: SetGroup,
+    /// Changes an address's encryption (Encrypt emails, Sign emails, PGP scheme, a key removed).
+    pub encryption: ChangeEncryption,
+    /// Import Key… for an address: the file chooser, then the key pinned.
+    pub import_key: Rc<dyn Fn(&str)>,
     /// Reads the card again from Proton, for a card that could not be fetched (the notice's Try Again).
     pub try_again: Rc<dyn Fn()>,
 }
@@ -29,15 +33,20 @@ pub struct Notice {
 
 /// Joins the group (its ID) or leaves it (false).
 pub type SetGroup = Rc<dyn Fn(&str, bool)>;
+/// An address's encryption changed: the address, and the change.
+pub type ChangeEncryption = Rc<dyn Fn(&str, EncryptionChange)>;
 
-/// The groups of the contact's account, and which of them the contact is in.
+/// What the card shows beside its own fields, all from the store: the groups of the contact's account and which of
+/// them the contact is in, and the contact's encryption.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GroupsView {
+pub struct Extras {
     /// The plan allows joining and leaving groups (Proton's web app: a paid Mail plan).
     pub paid: bool,
     pub all: Vec<ContactGroupRow>,
     /// The IDs of the groups any of the contact's addresses is in.
     pub joined: Vec<String>,
+    /// Each address's keys and preferences, and whether the card is signed; none while the store lacks the whole card.
+    pub encryption: Option<ContactEncryption>,
 }
 
 /// The card's page: an empty state, or one card.
@@ -88,9 +97,21 @@ impl Card {
     /// Several contacts selected: what can be done to them.
     pub fn show_many(&self, count: usize) {
         self.many.set_title(&format!("{count} Contacts Selected"));
-        self.many.set_description(Some("Delete removes them from Proton."));
-        let button = gtk::Button::builder().label("Delete…").action_name("win.delete-contacts").css_classes(["pill", "destructive-action"]).halign(gtk::Align::Center).build();
-        self.many.set_child(Some(&button));
+        self.many.set_description(Some("Merge makes them one contact; Delete removes them from Proton."));
+        let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(8).align(0.5).build();
+        for (label, action, class) in [
+            ("Add to Group…", "win.add-to-group", None),
+            ("Merge…", "win.merge-contacts", None),
+            ("Export…", "win.export-contacts", None),
+            ("Delete…", "win.delete-contacts", Some("destructive-action")),
+        ] {
+            let button = gtk::Button::builder().label(label).action_name(action).css_classes(["pill"]).build();
+            if let Some(class) = class {
+                button.add_css_class(class);
+            }
+            buttons.append(&button);
+        }
+        self.many.set_child(Some(&buttons));
         self.stack.set_visible_child_name("many");
         self.drawn.borrow_mut().key = None;
     }
@@ -113,6 +134,13 @@ impl Card {
         self.stack.visible_child_name().as_deref() == Some("gone")
     }
 
+    /// Draws the block `id` anew at the next show, for a switch the person flipped that Proton did not take.
+    pub fn forget(&self, id: &str) {
+        for block in self.drawn.borrow_mut().blocks.iter_mut().filter(|block| block.id == id) {
+            block.sig.clear();
+        }
+    }
+
     pub fn widget(&self) -> &gtk::Stack {
         &self.stack
     }
@@ -131,7 +159,7 @@ impl Card {
     /// what it shows is the same: drawing a card again after a change touches only the blocks that changed, so the
     /// scroll, the focus in the actions, a popover open and a selection in the notes stay. The view goes back to the
     /// top only for another contact than the one drawn.
-    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, notice: Option<&Notice>, groups: &GroupsView, actions: &Actions) {
+    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, notice: Option<&Notice>, groups: &Extras, actions: &Actions) {
         self.stack.set_visible_child_name("card");
         let key = entry.key();
         let name = card.map(|card| card.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| entry.title(cera_core::contacts::Style::FirstLast));
@@ -228,6 +256,20 @@ impl Card {
             });
         }
 
+        // Cera's sections: each address's encryption, then "Signed" at the foot for a card that verified.
+        if let Some(encryption) = card.and(groups.encryption.as_ref()) {
+            block("Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions));
+            block("Signed", encryption.signed.to_string(), &|| {
+                encryption.signed.then(|| {
+                    let signed = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).css_classes(["dimmed"]).build();
+                    signed.append(&gtk::Image::from_icon_name("emblem-ok-symbolic"));
+                    signed.append(&gtk::Label::builder().label("Signed").css_classes(["caption"]).build());
+                    signed.set_tooltip_text(Some("This contact's details were signed with your key and have not been changed since."));
+                    signed.upcast()
+                })
+            });
+        }
+
         // What is no longer drawn goes, and what is new is put in after the block before it.
         for gone in old {
             self.body.remove(&gone.widget);
@@ -276,7 +318,7 @@ fn picture_sig(picture: Option<&ContactPicture>) -> String {
 
 /// The groups the contact is in, each with Remove from Group, and Add to Group; on a plan with no contact groups
 /// the controls are dimmed with the reason beside them.
-fn groups_section(view: &GroupsView, actions: &Actions) -> Option<gtk::Widget> {
+fn groups_section(view: &Extras, actions: &Actions) -> Option<gtk::Widget> {
     let joined: Vec<&ContactGroupRow> = view.joined.iter().filter_map(|id| view.all.iter().find(|group| group.id == *id)).collect();
     let others: Vec<&ContactGroupRow> = view.all.iter().filter(|group| !view.joined.contains(&group.id)).collect();
     if joined.is_empty() && view.paid && view.all.is_empty() {
@@ -330,6 +372,103 @@ fn groups_section(view: &GroupsView, actions: &Actions) -> Option<gtk::Widget> {
         section.append(&gtk::Label::builder().label(reason).xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).build());
     }
     Some(section.upcast())
+}
+
+/// The card's Encryption section: each address as a row that opens to its keys and Proton's settings for it, in the web
+/// app's words, and Import Key… (also by dropping an `.asc` on the row).
+fn encryption_section(addresses: &[AddressEncryption], actions: &Actions) -> Option<gtk::Widget> {
+    if addresses.is_empty() {
+        return None;
+    }
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    list.update_property(&[gtk::accessible::Property::Label("Encryption")]);
+    for address in addresses {
+        list.append(&address_encryption(address, actions));
+    }
+    let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+    section.append(&heading("Encryption"));
+    section.append(&list);
+    Some(section.upcast())
+}
+
+fn address_encryption(address: &AddressEncryption, actions: &Actions) -> adw::ExpanderRow {
+    let row = adw::ExpanderRow::builder().title(glib_escape(&address.email)).subtitle(glib_escape(&address.summary())).build();
+    let icon = if address.proton || (!address.keys.is_empty() && address.encrypt != Some(false)) { "channel-secure-symbolic" } else { "channel-insecure-symbolic" };
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    let email = address.email.clone();
+    let change = |change: EncryptionChange| {
+        let (run, email) = (Rc::clone(&actions.encryption), email.clone());
+        move || run(&email, change.clone())
+    };
+    for key in &address.keys {
+        let line = adw::ActionRow::builder().title("Public key").subtitle(glib_escape(&key.fingerprint)).subtitle_selectable(true).css_classes(["property"]).build();
+        if !key.can_encrypt {
+            line.add_suffix(&gtk::Label::builder().label("Expired or revoked").css_classes(["caption", "warning"]).build());
+        }
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove Key").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        remove.update_property(&[gtk::accessible::Property::Label("Remove Key")]);
+        let run = change(EncryptionChange::RemoveKey(key.fingerprint.clone()));
+        remove.connect_clicked(move |_| run());
+        line.add_suffix(&remove);
+        row.add_row(&line);
+    }
+    if !address.proton {
+        if !address.keys.is_empty() {
+            let encrypt = adw::SwitchRow::builder().title("Encrypt emails").active(address.encrypt != Some(false)).build();
+            let (on, off) = (change(EncryptionChange::Encrypt(true)), change(EncryptionChange::Encrypt(false)));
+            encrypt.connect_active_notify(move |switch| if switch.is_active() { on() } else { off() });
+            row.add_row(&encrypt);
+        }
+        let encrypted = !address.keys.is_empty() && address.encrypt != Some(false);
+        let sign = adw::SwitchRow::builder()
+            .title("Sign emails")
+            .subtitle(if encrypted { "Emails are automatically signed" } else { "" })
+            .active(encrypted || address.sign == Some(true))
+            .sensitive(!encrypted)
+            .build();
+        let (on, off) = (change(EncryptionChange::Sign(true)), change(EncryptionChange::Sign(false)));
+        sign.connect_active_notify(move |switch| if switch.is_active() { on() } else { off() });
+        row.add_row(&sign);
+        if encrypted || address.sign == Some(true) {
+            let scheme = adw::ComboRow::builder()
+                .title("PGP scheme")
+                .model(&gtk::StringList::new(&["PGP/MIME", "PGP/Inline"]))
+                .selected(u32::from(address.scheme == Some(Scheme::Inline)))
+                .build();
+            let (mime, inline) = (change(EncryptionChange::Scheme(Scheme::Mime)), change(EncryptionChange::Scheme(Scheme::Inline)));
+            scheme.connect_selected_notify(move |combo| if combo.selected() == 1 { inline() } else { mime() });
+            row.add_row(&scheme);
+        }
+    }
+    let import = adw::ButtonRow::builder().title("Import Key…").start_icon_name("document-open-symbolic").build();
+    let (run, email_for) = (Rc::clone(&actions.import_key), email.clone());
+    import.connect_activated(move |_| run(&email_for));
+    row.add_row(&import);
+    // An `.asc` dropped on the address pins it, as Import Key… does.
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let (run, email_for) = (Rc::clone(&actions.encryption), email);
+    target.connect_drop(move |_, value, _, _| {
+        let Ok(files) = value.get::<gdk::FileList>() else { return false };
+        let Some(file) = files.files().into_iter().find(|file| file.basename().is_some_and(|name| {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            name.ends_with(".asc") || name.ends_with(".gpg") || name.ends_with(".pgp") || name.ends_with(".key")
+        })) else {
+            return false;
+        };
+        let size = file.query_info("standard::size", gtk::gio::FileQueryInfoFlags::NONE, gtk::gio::Cancellable::NONE).map(|info| info.size()).unwrap_or(0);
+        if usize::try_from(size).unwrap_or(usize::MAX) > cera_core::contacts::MAX_KEY_FILE {
+            return false;
+        }
+        match file.load_contents(gtk::gio::Cancellable::NONE) {
+            Ok((bytes, _)) => {
+                run(&email_for, EncryptionChange::PinKey(bytes.to_vec()));
+                true
+            }
+            Err(_) => false,
+        }
+    });
+    row.add_controller(target);
+    row
 }
 
 fn heading(title: &str) -> gtk::Label {
@@ -419,7 +558,14 @@ mod tests {
     }
 
     fn actions() -> Actions {
-        Actions { copy: Rc::new(|_| {}), write_to: Rc::new(|_| {}), set_group: Rc::new(|_, _| {}), try_again: Rc::new(|| {}) }
+        Actions {
+            copy: Rc::new(|_| {}),
+            write_to: Rc::new(|_| {}),
+            set_group: Rc::new(|_, _| {}),
+            encryption: Rc::new(|_, _| {}),
+            import_key: Rc::new(|_| {}),
+            try_again: Rc::new(|| {}),
+        }
     }
 
     fn children(card: &Card) -> Vec<gtk::Widget> {
@@ -442,7 +588,7 @@ mod tests {
             notes: vec!["Met at the lab".to_owned()],
                 ..ContactCard::default()
             };
-            let groups = GroupsView::default();
+            let groups = Extras::default();
             // Read: the name and addresses first.
             card.show(&entry(1), None, None, &groups, &actions());
             let placeholder = children(&card);
@@ -478,7 +624,7 @@ mod tests {
         crate::gtk_test::run("a_card_that_lacks_something_says_so_at_its_top", || {
             let card = Card::new();
             let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], whose: None };
-            let groups = GroupsView::default();
+            let groups = Extras::default();
             let notice = Notice { line: "This contact's details could not be fetched: Proton could not be reached.".to_owned(), retry: true };
             card.show(&entry, None, Some(&notice), &groups, &actions());
             let first = card.body.first_child().expect("a first block");
@@ -504,6 +650,57 @@ mod tests {
             assert!(!label(&card.body.first_child().expect("the notice")).iter().any(|text| text == "Try Again"), "no Try Again for what asking again does not mend");
             card.show(&entry, None, None, &groups, &actions());
             assert!(!card.body.first_child().expect("the head").has_css_class("card"), "the line goes with the problem");
+        });
+    }
+
+    /// The Encryption section: each address with how its mail is sent, Proton's switches only for an address outside
+    /// Proton, a switch flipped asking for the change, and "Signed" at the foot for a signed card.
+    #[test]
+    fn the_encryption_section_offers_what_each_address_can_change() {
+        crate::gtk_test::run("the_encryption_section_offers_what_each_address_can_change", || {
+            let card = Card::new();
+            let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], whose: None };
+            let read = ContactCard { id: 1, name: "Anna".to_owned(), emails: vec!["anna@proton.me".to_owned(), "anna@example.com".to_owned()], ..ContactCard::default() };
+            let outside = AddressEncryption {
+                email: "anna@example.com".to_owned(),
+                proton: false,
+                keys: vec![cera_core::contacts::PinnedKey { fingerprint: "ABCD EF01".to_owned(), can_encrypt: true }],
+                encrypt: Some(true),
+                sign: Some(true),
+                scheme: None,
+            };
+            let proton = AddressEncryption { email: "anna@proton.me".to_owned(), proton: true, keys: Vec::new(), encrypt: None, sign: None, scheme: None };
+            let extras = Extras { encryption: Some(ContactEncryption { signed: true, addresses: vec![proton, outside] }), ..Extras::default() };
+            let asked: Rc<std::cell::RefCell<Vec<(String, EncryptionChange)>>> = Rc::default();
+            let mut acts = actions();
+            let kept = Rc::clone(&asked);
+            acts.encryption = Rc::new(move |email, change| kept.borrow_mut().push((email.to_owned(), change)));
+            card.show(&entry, Some(&read), None, &extras, &acts);
+
+            let all = |widget: &gtk::Widget| -> Vec<gtk::Widget> {
+                let mut found = Vec::new();
+                let mut stack = vec![widget.clone()];
+                while let Some(next) = stack.pop() {
+                    stack.extend(std::iter::successors(next.first_child(), |child| child.next_sibling()));
+                    found.push(next);
+                }
+                found
+            };
+            let widgets = all(card.body.upcast_ref());
+            let expanders: Vec<adw::ExpanderRow> = widgets.iter().filter_map(|widget| widget.downcast_ref::<adw::ExpanderRow>().cloned()).collect();
+            assert_eq!(expanders.len(), 2, "a row for each address");
+            let proton = expanders.iter().find(|row| row.title() == "anna@proton.me").expect("the Proton address");
+            assert_eq!(proton.subtitle(), glib_escape("Uses Proton's keys"), "the subtitle is markup");
+            let switch = |title: &str| widgets.iter().filter_map(|widget| widget.downcast_ref::<adw::SwitchRow>().cloned()).filter(|switch| switch.title() == title).collect::<Vec<_>>();
+            let (encrypt, sign) = (switch("Encrypt emails"), switch("Sign emails"));
+            assert_eq!((encrypt.len(), sign.len()), (1, 1), "the switches are the outside address's alone");
+            assert!(!sign[0].is_sensitive() && sign[0].is_active(), "encrypting signs");
+            encrypt[0].set_active(false);
+            assert_eq!(asked.borrow().as_slice(), [("anna@example.com".to_owned(), EncryptionChange::Encrypt(false))]);
+            assert!(
+                widgets.iter().filter_map(|widget| widget.downcast_ref::<gtk::Label>()).any(|label| label.label() == "Signed"),
+                "a signed card says so"
+            );
         });
     }
 }

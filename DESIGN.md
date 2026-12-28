@@ -1354,7 +1354,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 - **New Contact** has a field that takes pasted text ("Anna Berg anna@example.com +45 1234 5678 Acme") and fills the
   fields, shown before saving; parsing is the core's.
 - **Photos:** drop a picture on the avatar or choose one; cropped; kept in the card at Proton.
-- **Duplicates,** within one account: Look for Duplicates… and Merge Selected.
+- **Duplicates,** within one account: Look for Duplicates… and Merge… for the contacts selected.
 - **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
   many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. Syncing with the
   system's contacts is later ("The desktop's integration").
@@ -1417,9 +1417,8 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   lab accounts are free). An edit, a new contact and a group change are each taken back by Ctrl+Z or the toast's Undo
   (an edit by writing the card as it was, so a change made elsewhere meanwhile stays; a new contact by deleting it),
   and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's parts and each address's and number's type, a card's pictures from the web, Add
-  Field…, New Group, Recent Mail and Upcoming Events, the Encryption section, duplicates, Add to Group… for several
-  and groups as Go To rows. Photos, import and export, drags and New Contact from pasted text are built
-  (the next point).
+  Field…, Recent Mail and Upcoming Events, and groups as Go To rows. Photos, import and export, drags and New Contact
+  from pasted text are built (the next point); groups, merging and the Encryption section after it.
 - **Photos, files and pasted text (GNOME, 2026-12-28).** **A photo** is set in the form: its top has the avatar as it
   will be, **Choose Photo…** and **Remove Photo**. Choose Photo… is the file chooser (the portal's in a Flatpak) for any
   picture GdkPixbuf reads, at most 40 MB (more is said, not read), then a crop: the picture with a square to move (drag,
@@ -1460,6 +1459,43 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   on the list and **New Contact from Clipboard** (the main menu, Go To) open the form with the field filled. **Flatpak
   impact:** the file chooser, the save dialog and dropped files go through the portals (`gtk::FileDialog`, the file
   transfer portal), with no `--filesystem`; a drag out is written in the app's own runtime folder, as an event's.
+- **Groups, merging and encryption (GNOME, 2026-12-28).** **Groups:** the sidebar ends each paid account's groups
+  with a **New Group…** row, also in the main menu, the sidebar's right click and Go To (Ctrl+Shift+N, the key of
+  Mail's New Folder): a dialog asks the Group Name and a colour of the web app's palette, and with two paid accounts
+  the account (the group's or the card's first); a name that is empty or another group's in the account is said
+  under it and Save waits. A group's right click has **Rename…** (the same dialog) and **Delete Group…**, which asks
+  first ("Its contacts stay, in no group") and is not taken back. **Add to Group…** (the row's menu with one or
+  several selected, the page of several, Go To) lists the account's groups with their counts, and Enter or a click
+  on one puts every address of the contacts selected in it; contacts of two accounts are refused in words, and a
+  contact dragged from the list onto a group in its own account joins it. Both make one request, naming only the
+  addresses not in the group yet; Ctrl+Z or the toast's Undo takes them out again, the same way. A free plan's
+  groups heading keeps its line, and none of these is offered there; on a paid plan they are tested against the fake
+  Proton and not tried live (the lab accounts are free). **Merging:** **Merge…** (Ctrl+Shift+L, the row's menu, the
+  page of several, Go To's "Merge 3 Contacts…") for two or more contacts of one account asks first, naming the one
+  kept ("“Anna Berg” keeps its name and gets every address, number, note and group of the others, which are then
+  deleted. This cannot be undone."). **Look for Duplicates…** (the main menu, Go To) lists each account's sets: a
+  row naming the one kept and "With" the others, a **Merge** button on each and **Merge All**; with none, "No
+  Duplicates". A banner atop All Contacts, with nothing searched and no form open, says "Possible duplicates: …" with
+  **Review…**, which opens that list (GNOME Contacts' link suggestions); it is counted from the list the window holds,
+  asking Proton nothing. Duplicates are found and merged by Proton's web app's rules (`cera_core::contacts::
+  duplicates`, `OpenAccount::merge_contacts`): the same name, or an address in common (any case), joined across a
+  set; the first in the list is kept whole, the others add the properties and values it lacks; the merged card is
+  made with the first's UID, so it replaces it, and the others are deleted. A merge shows the kept contact after,
+  and says which sets Proton refused. Within one account only, never across. **Encryption:** after Notes, each
+  address of a card the store holds whole is a row that opens, titled with the address and saying how its mail is
+  sent ("Uses Proton's keys"; "Uses Proton's keys, verified with a key you trust"; "Encrypted with a key you trust";
+  "Has a key you trust, but messages are not encrypted to it"; "No key: messages to this address are not end-to-end
+  encrypted"), a closed or open lock before it. Opened: each pinned key's fingerprint in groups of four (selectable,
+  "Expired or revoked" when it cannot encrypt) with Remove Key; for an address outside Proton, **Encrypt emails**
+  (with a key), **Sign emails** (on and dimmed, "Emails are automatically signed", while encrypting) and **PGP
+  scheme**, PGP/MIME or PGP/Inline, Proton's words and Proton's card fields (`KEY`, `X-PM-ENCRYPT`, `X-PM-SIGN`,
+  `X-PM-SCHEME`, `X-PM-MIMETYPE` in the address's group, as the web app's address settings write them); and **Import
+  Key…** (the file chooser for `.asc`, `.gpg`, `.pgp` and `.key`), or a key file dropped on the row. A pinned key
+  turns Encrypt and Sign on. Each change is written against Proton's fresh copy of the card and signed again, its
+  toast saying what it did; a key that is not one is "Invalid public key file". The SDK reads these fields when
+  sending, so a pinned key encrypts mail to that address. **"Signed"** shows at the card's foot when its signed card
+  verified with the person's key. **Flatpak impact:** Import Key… is the file chooser's portal and a dropped key the
+  file transfer portal; nothing else.
 - **Accounts and the card (GNOME, 2026-12-27).** Two accounts number their contacts alike, so a card is kept with the
   account and the contact it was read for, never the number alone: moving from one account's contact to another's
   clears the card at once, and Edit, Add to Group and Go To's Edit Contact act only on the card read for the contact

@@ -91,15 +91,18 @@ pub fn duplicates(contacts: &[ContactRow]) -> Vec<Vec<u64>> {
             }
         }
     }
-    let mut sets: Vec<(usize, Vec<u64>)> = Vec::new();
-    for at in 0..contacts.len() {
+    // Each set by its root, in the order of its first contact.
+    let mut sets: Vec<Vec<u64>> = Vec::new();
+    let mut set_of: HashMap<usize, usize> = HashMap::new();
+    for (at, contact) in contacts.iter().enumerate() {
         let top = root(&mut parent, at);
-        match sets.iter_mut().find(|(kept, _)| *kept == top) {
-            Some((_, ids)) => ids.push(contacts[at].id),
-            None => sets.push((top, vec![contacts[at].id])),
-        }
+        let index = *set_of.entry(top).or_insert_with(|| {
+            sets.push(Vec::new());
+            sets.len() - 1
+        });
+        sets[index].push(contact.id);
     }
-    sets.into_iter().map(|(_, ids)| ids).filter(|ids| ids.len() > 1).collect()
+    sets.into_iter().filter(|ids| ids.len() > 1).collect()
 }
 
 /// The `PREF` a property has (0 when none).
@@ -146,8 +149,7 @@ pub(crate) fn merge_cards(contacts: &[Vec<Property>]) -> Vec<Property> {
                 let to = match address_group.get(&address) {
                     Some(kept) => kept.clone(),
                     None if used.iter().any(|other| same_group(other, group)) => {
-                        let free = (1..).map(|n| format!("ITEM{n}")).find(|name| !used.iter().any(|other| same_group(other, name)));
-                        free
+                        (1..).map(|n| format!("ITEM{n}")).find(|name| !used.iter().any(|other| same_group(other, name)))
                     }
                     None => Some(group.clone()),
                 };

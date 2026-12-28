@@ -123,7 +123,7 @@ fn key_of<P: PGPProviderSync>(pgp: &P, property: &Property) -> Option<PinnedKey>
     let bytes = base64::engine::general_purpose::STANDARD.decode(value.trim()).ok()?;
     let key = pgp.public_key_import(bytes, DataEncoding::Bytes).ok()?;
     let now = UnixTimestamp::new(jiff::Timestamp::now().as_second().unsigned_abs());
-    Some(PinnedKey { fingerprint: shown(&key.key_fingerprint().to_string()), can_encrypt: key.can_encrypt(now) })
+    Some(PinnedKey { fingerprint: shown(key.key_fingerprint().as_ref()), can_encrypt: key.can_encrypt(now) })
 }
 
 /// The group of `email` among `properties`.
@@ -177,10 +177,10 @@ fn key_value<P: PGPProviderSync>(pgp: &P, file: &[u8]) -> Result<(String, String
     if file.len() > MAX_KEY_FILE {
         return Err(refused("The file is too large to be a key"));
     }
-    let key = pgp.public_key_import(file, DataEncoding::Auto).map_err(|_| refused("The file holds no OpenPGP key"))?;
+    let key = pgp.public_key_import(file, DataEncoding::Auto).map_err(|_| refused("Invalid public key file"))?;
     let bytes = pgp.public_key_export(&key, DataEncoding::Bytes).map_err(sdk)?;
     let value = format!("data:application/pgp-keys;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes.as_ref()));
-    Ok((value, shown(&key.key_fingerprint().to_string())))
+    Ok((value, shown(key.key_fingerprint().as_ref())))
 }
 
 fn refused(words: &str) -> MailError {
@@ -217,7 +217,7 @@ fn changed<P: PGPProviderSync>(
     };
     match change {
         EncryptionChange::PinKey(_) => {
-            let (value, fingerprint) = pinned.ok_or_else(|| refused("The file holds no OpenPGP key"))?;
+            let (value, fingerprint) = pinned.ok_or_else(|| refused("Invalid public key file"))?;
             let keys: Vec<&Property> = properties.iter().filter(|property| ours(property, "KEY")).collect();
             if keys.iter().any(|property| key_of(pgp, property).is_some_and(|key| key.fingerprint == fingerprint)) {
                 return Err(refused("That key is pinned for this address already"));
@@ -366,7 +366,7 @@ mod tests {
     fn a_file_with_no_key_is_refused_in_words() {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let error = key_value(&pgp, b"not a key").expect_err("refused");
-        assert!(error.to_string().contains("no OpenPGP key"), "{error}");
+        assert!(error.to_string().contains("Invalid public key file"), "{error}");
         assert!(key_value(&pgp, &vec![0; MAX_KEY_FILE + 1]).is_err());
     }
 }

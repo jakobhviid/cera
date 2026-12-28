@@ -14,8 +14,11 @@ mod edit;
 mod export;
 mod form;
 mod goto;
+mod groups;
 mod import;
+mod keys;
 mod line;
+mod merging;
 mod photo;
 mod share;
 
@@ -51,9 +54,9 @@ enum Fetch {
     Now,
 }
 
-/// The groups of the contact's account, which of them its addresses are in, and whether the plan has groups: all
-/// from the store.
-async fn groups_view(open: &OpenAccount, id: u64) -> card::GroupsView {
+/// The groups of the contact's account, which of them its addresses are in, whether the plan has groups, and the
+/// contact's encryption: all from the store.
+async fn extras_of(open: &OpenAccount, id: u64) -> card::Extras {
     let all = open.contact_groups().await.unwrap_or_default();
     let paid = open.can_edit_contact_groups().await.unwrap_or(false);
     let mut joined: Vec<String> = Vec::new();
@@ -64,7 +67,8 @@ async fn groups_view(open: &OpenAccount, id: u64) -> card::GroupsView {
             }
         }
     }
-    card::GroupsView { paid, all, joined }
+    let encryption = open.contact_encryption(id).await.ok().flatten();
+    card::Extras { paid, all, joined, encryption }
 }
 
 /// What a contact's row in the list holds: the contact, how the list calls it, and where it sits.
@@ -102,6 +106,8 @@ enum SideLine {
     Heading(String),
     Note(&'static str),
     Group { key: String, name: String, color: String },
+    /// "New Group…" under a paid account's groups, by the account.
+    NewGroup(String),
 }
 
 /// What the sidebar was built from, and the parts of it that change in place.
@@ -202,7 +208,7 @@ pub struct Inner {
     /// ID alone is not a key (`card_for`).
     read_card: RefCell<Option<(String, CardRead)>>,
     /// The groups of the card's account, and which the contact is in, as drawn.
-    card_groups: RefCell<card::GroupsView>,
+    card_groups: RefCell<card::Extras>,
     /// The contact selected, as the store follows it (see [`Followed`]).
     followed: RefCell<Option<Followed>>,
     /// The name of the contact that was shown and has been deleted elsewhere: the card page says so, with the way back,
@@ -216,6 +222,8 @@ pub struct Inner {
     undo_toast: RefCell<Option<adw::Toast>>,
     /// Says the account is offline (`line.rs`), and the look, every few seconds and asking nothing, that tells.
     line_banner: crate::states::NoticeBanner,
+    /// "Possible duplicates" atop All Contacts, with Review… (`merging.rs`).
+    duplicates_banner: adw::Banner,
     line_check: RefCell<Option<glib::SourceId>>,
     was_offline: Cell<bool>,
     /// The header bar's buttons of the card, which editing turns around.
@@ -283,6 +291,31 @@ fn dot_class(color: &str) -> Option<String> {
         }
     });
     Some(class)
+}
+
+/// Contacts being dragged out of the list, while the drag lasts: what a drop in Cera's own windows reads, so it knows
+/// whom it was given rather than parsing the drag's text (`docs/design/drag-and-drop.md`: internal drags carry IDs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dragged {
+    /// The account whose contacts they are, when they are all of one.
+    pub user_id: Option<String>,
+    /// The contacts, by `Entry::key`.
+    pub keys: Vec<String>,
+    /// Each contact's name and first address (those with none are left out).
+    pub people: Vec<(String, String)>,
+}
+
+thread_local! {
+    static DRAGGED: RefCell<Option<Dragged>> = const { RefCell::new(None) };
+}
+
+/// The contacts being dragged out of the Contacts window's list, if a drag of them is under way.
+pub fn dragged() -> Option<Dragged> {
+    DRAGGED.with(|dragged| dragged.borrow().clone())
+}
+
+pub(crate) fn set_dragged(dragged: Option<Dragged>) {
+    DRAGGED.with(|kept| kept.replace(dragged));
 }
 
 /// The Contacts window, while one is open.
@@ -396,6 +429,7 @@ impl ContactsWindow {
             undos: RefCell::default(),
             undo_toast: RefCell::default(),
             line_banner: line::banner(),
+            duplicates_banner: adw::Banner::builder().button_label("Review…").action_name("win.look-for-duplicates").build(),
             line_check: RefCell::default(),
             was_offline: Cell::new(false),
             buttons: edit::Buttons::new(),
@@ -480,6 +514,7 @@ impl ContactsWindow {
         search_bar.append(&inner.search);
         list_toolbar.add_top_bar(&search_bar);
         list_toolbar.add_top_bar(inner.line_banner.widget());
+        list_toolbar.add_top_bar(&inner.duplicates_banner);
         {
             let weak = Rc::downgrade(&self.0);
             inner.line_banner.follow(move || {
@@ -697,6 +732,10 @@ impl ContactsWindow {
         let finding = gio::Menu::new();
         finding.append(Some("Search Mail"), Some("win.search-messages"));
         menu.append_section(None, &finding);
+        let groups = gio::Menu::new();
+        groups.append(Some("New Group…"), Some("win.new-group"));
+        groups.append(Some("Look for Duplicates…"), Some("win.look-for-duplicates"));
+        menu.append_section(None, &groups);
         let files = gio::Menu::new();
         files.append(Some("New Contact from Clipboard"), Some("win.new-contact-from-clipboard"));
         files.append(Some("Import Contacts…"), Some("win.import-contacts"));
@@ -748,6 +787,7 @@ impl ContactsWindow {
         plain("export-contacts", |this| this.export_chosen());
         plain("share-contact", |this| this.share_chosen());
         plain("new-contact-from-clipboard", |this| this.new_contact_from_clipboard());
+        self.add_group_actions();
         plain("undo", |this| this.undo());
         plain("save-contact", |this| this.save_contact());
         plain("cancel-edit", |this| this.cancel_edit());
@@ -858,7 +898,7 @@ impl ContactsWindow {
         inner.chosen.replace(Vec::new());
         inner.selected.replace(None);
         inner.read_card.replace(None);
-        inner.card_groups.replace(card::GroupsView::default());
+        inner.card_groups.replace(card::Extras::default());
         inner.undos.replace(Vec::new());
         inner.filter.replace(Filter::All);
         inner.quiet.set(true);
@@ -1060,6 +1100,9 @@ impl ContactsWindow {
                 counts.push((key.clone(), group.members.to_string()));
                 lines.push(SideLine::Group { key, name: group.name.clone(), color: group.color.clone() });
             }
+            if held.paid {
+                lines.push(SideLine::NewGroup(held.account.user_id.clone()));
+            }
         }
         self.apply_groups(&lines, &counts);
     }
@@ -1134,8 +1177,19 @@ impl ContactsWindow {
                     line.append(&count);
                     let row = gtk::ListBoxRow::builder().child(&line).build();
                     row.set_widget_name(key);
+                    if let Some((user_id, id)) = key.strip_prefix("group:").and_then(|rest| rest.split_once('/')) {
+                        self.group_row_drops(&row, user_id, id, name);
+                    }
                     sidebar.counts.insert(key.clone(), count);
                     sidebar.rows.insert(key.clone(), row.clone());
+                    row
+                }
+                SideLine::NewGroup(user_id) => {
+                    let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
+                    line.append(&gtk::Image::from_icon_name("list-add-symbolic"));
+                    line.append(&gtk::Label::builder().label("New Group…").xalign(0.0).hexpand(true).css_classes(["dimmed"]).build());
+                    let row = gtk::ListBoxRow::builder().child(&line).selectable(false).activatable(true).build();
+                    row.set_widget_name(&format!("new-group:{user_id}"));
                     row
                 }
             };
@@ -1490,7 +1544,7 @@ impl ContactsWindow {
         self.follow(entry);
         if card_for(inner.read_card.borrow().as_ref(), &entry.key()).is_none() {
             inner.read_card.replace(None);
-            inner.card_groups.replace(card::GroupsView::default());
+            inner.card_groups.replace(card::Extras::default());
             let (this, shown) = (self.clone(), entry.clone());
             glib::timeout_add_local_once(BLINK, move || this.draw_placeholder(&shown, generation));
         }
@@ -1499,7 +1553,7 @@ impl ContactsWindow {
         tasks::run(
             async move {
                 let stored = open.stored_contact(id).await.ok().flatten();
-                let groups = groups_view(&open, id).await;
+                let groups = extras_of(&open, id).await;
                 (stored, groups)
             },
             move |(stored, groups)| {
@@ -1557,7 +1611,7 @@ impl ContactsWindow {
         tasks::run(
             async move {
                 let read = open.read_contact(id).await;
-                let groups = groups_view(&open, id).await;
+                let groups = extras_of(&open, id).await;
                 (read, groups)
             },
             move |(read, groups)| {
@@ -1595,7 +1649,7 @@ impl ContactsWindow {
     }
 
     /// The card read for `entry`, kept and shown, with the line that says what it lacks.
-    fn card_read(&self, entry: &Entry, read: CardRead, groups: card::GroupsView) {
+    fn card_read(&self, entry: &Entry, read: CardRead, groups: card::Extras) {
         let inner = self.inner();
         inner.read_card.replace(Some((entry.key(), read.clone())));
         inner.card_groups.replace(groups);
@@ -1614,7 +1668,7 @@ impl ContactsWindow {
         tasks::run(
             async move {
                 let read = open.stored_contact(id).await.ok().flatten()?;
-                Some((read, groups_view(&open, id).await))
+                Some((read, extras_of(&open, id).await))
             },
             move |read| {
                 let inner = this.inner();
@@ -1642,6 +1696,14 @@ impl ContactsWindow {
                 Rc::new(move || this.try_again())
             },
             write_to: Rc::new(move |address| write.write_to(Some(address))),
+            encryption: {
+                let this = self.clone();
+                Rc::new(move |address, change| this.change_encryption(address, change))
+            },
+            import_key: {
+                let this = self.clone();
+                Rc::new(move |address| this.import_key(address))
+            },
             set_group: {
                 let this = self.clone();
                 Rc::new(move |group, member| this.set_group(group, member))
@@ -1854,8 +1916,19 @@ impl ContactsWindow {
             menu.append(Some("Edit"), Some("win.edit-contact"));
             menu.append(Some("Share as QR Code…"), Some("win.share-contact"));
         }
-        menu.append(Some("Export…"), Some("win.export-contacts"));
-        menu.append(Some("Delete…"), Some("win.delete-contacts"));
+        let grouping = gio::Menu::new();
+        let grouped = self.grouping();
+        if grouped.can_group {
+            grouping.append(Some("Add to Group…"), Some("win.add-to-group"));
+        }
+        if grouped.mergeable {
+            grouping.append(Some("Merge…"), Some("win.merge-contacts"));
+        }
+        menu.append_section(None, &grouping);
+        let files = gio::Menu::new();
+        files.append(Some("Export…"), Some("win.export-contacts"));
+        files.append(Some("Delete…"), Some("win.delete-contacts"));
+        menu.append_section(None, &files);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(row);
         popover.set_has_arrow(false);

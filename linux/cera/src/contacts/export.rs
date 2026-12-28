@@ -147,7 +147,7 @@ fn by_account(entries: &[Entry]) -> Vec<(String, Vec<u64>)> {
 
 impl ContactsWindow {
     /// The contacts an export or a drag acts on: those selected, else, for an export, every contact there is.
-    fn entries_chosen(&self) -> Vec<Entry> {
+    pub(super) fn entries_chosen(&self) -> Vec<Entry> {
         let inner = self.inner();
         let keys = inner.chosen.borrow().clone();
         keys.iter().filter_map(|key| self.entry(key)).collect()
@@ -272,6 +272,7 @@ impl ContactsWindow {
                 source.set_icon(Some(&icon), 0, 0);
             }
         });
+        source.connect_drag_end(|_, _, _| super::set_dragged(None));
         row.add_controller(source);
     }
 
@@ -286,6 +287,12 @@ impl ContactsWindow {
             entries = vec![self.entry(key)?];
         }
         let words = entries.iter().map(line).collect::<Vec<_>>().join("\n");
+        let accounts_of: Vec<&str> = entries.iter().map(|entry| entry.user_id.as_str()).collect();
+        super::set_dragged(Some(super::Dragged {
+            user_id: accounts_of.first().filter(|first| accounts_of.iter().all(|user| user == *first)).map(|first| (*first).to_owned()),
+            keys: entries.iter().map(Entry::key).collect(),
+            people: entries.iter().filter_map(|entry| Some((entry.title(Style::FirstLast), entry.emails.first()?.clone()))).collect(),
+        }));
         let names: Vec<String> = entries.iter().map(|entry| entry.title(Style::FirstLast)).collect();
         let named: Vec<&str> = names.iter().map(String::as_str).collect();
         let name = export_file_name(&named, today());

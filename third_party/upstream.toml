@@ -199,6 +199,47 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/contacts/merge.rs"
+source = "webclients"
+how = "ported"
+# Duplicates found as the web app finds them (`extractMergeable`: the same name, or an address in common, joined) and
+# merged by its rules (`merge`: the first contact whole, the others' new properties and values added, PREF after the
+# first's), sent as one create with Overwrite and the others deleted (`ContactMergingContent`). Cera compares
+# addresses without case and an address's settings within its own group.
+paths = [
+    "packages/shared/lib/contacts/helpers/merge.ts",
+    "packages/contacts/merge/ContactMergingContent.tsx",
+    "packages/contacts/merge/ContactMergeModal.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/contacts/keys.rs"
+source = "webclients"
+how = "follows"
+# An address's keys and preferences on the signed card: KEY with PREF in the address's group as a data URI,
+# X-PM-ENCRYPT, X-PM-SIGN, X-PM-SCHEME and X-PM-MIMETYPE, written as the address's settings write them, in their words.
+paths = [
+    "packages/contacts/email/ContactEmailSettingsModal.tsx",
+    "packages/contacts/email/ContactPGPSettings.tsx",
+    "packages/shared/lib/contacts/keyProperties.ts",
+    "packages/shared/lib/contacts/keyPinning.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/contacts/groups.rs"
+source = "webclients"
+how = "follows"
+# A contact group is a label of type 2: made, renamed and deleted as the web app does, and addresses put in or taken
+# out with one request each way, naming only the addresses that change (`useApplyGroups`, `labelContactEmails`).
+paths = [
+    "packages/contacts/hooks/useApplyGroups.tsx",
+    "packages/contacts/hooks/useUpdateGroup.tsx",
+    "packages/contacts/group/ContactGroupEditModal.tsx",
+    "packages/contacts/group/ContactGroupDeleteModal.tsx",
+    "packages/shared/lib/api/contacts.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/layout.rs"
 source = "webclients"
 how = "ported"

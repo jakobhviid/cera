@@ -25,6 +25,14 @@ pub struct Context<'a> {
     pub can_edit: bool,
     /// A change made in this window can be taken back.
     pub can_undo: bool,
+    /// The contacts selected are all of one account whose plan has groups, and it has a group to put them in.
+    pub can_group: bool,
+    /// The contacts selected are two or more, all of one account: they can be merged.
+    pub mergeable: bool,
+    /// An open account's plan has contact groups, so a group can be made.
+    pub can_make_groups: bool,
+    /// The group the list shows (by name), when its account's plan allows changing it.
+    pub group: Option<&'a str>,
     pub order: Order,
     pub style: Style,
 }
@@ -58,6 +66,8 @@ impl Definition {
         let title = match self.name {
             "edit-contact" => "Edit Contact",
             "delete-contacts" => "Delete Contacts…",
+            "merge-contacts" => "Merge Contacts…",
+            "new-group" => "New Group…",
             "undo" => "Undo",
             "sidebar" => "Show or Hide Sidebar",
             _ => return (self.title)(&Context::default()),
@@ -103,6 +113,58 @@ pub const COMMANDS: &[Definition] = &[
             (Some(_), count) => Some(format!("Delete {count} Contacts…")),
         },
         places: &[Menu, ContextMenu, Key],
+    },
+    Definition {
+        name: "add-to-group",
+        aliases: &["group", "join group", "add to list"],
+        linux: &[],
+        mac: None,
+        title: |context| match (context.selected, context.selected_count) {
+            (Some(name), 1) if context.can_group => Some(format!("Add {} to Group…", quoted(name))),
+            (Some(_), count) if count > 1 && context.can_group => Some(format!("Add {count} Contacts to Group…")),
+            _ => None,
+        },
+        places: &[Menu, ContextMenu],
+    },
+    Definition {
+        name: "merge-contacts",
+        aliases: &["duplicates", "combine", "join", "same person"],
+        linux: &["<Control><Shift>l"],
+        mac: Some("⇧⌘L"),
+        title: |context| (context.mergeable && context.selected_count > 1).then(|| format!("Merge {} Contacts…", context.selected_count)),
+        places: &[ContextMenu, Key],
+    },
+    Definition {
+        name: "look-for-duplicates",
+        aliases: &["duplicates", "merge", "same person", "doubles"],
+        linux: &[],
+        mac: None,
+        title: |_| plain("Look for Duplicates…"),
+        places: &[Menu],
+    },
+    Definition {
+        name: "new-group",
+        aliases: &["make group", "create group", "add group", "list"],
+        linux: &["<Control><Shift>n"],
+        mac: Some("⇧⌘N"),
+        title: |context| context.can_make_groups.then(|| "New Group…".to_owned()),
+        places: &[Menu, ContextMenu, Key],
+    },
+    Definition {
+        name: "rename-group",
+        aliases: &["group name", "recolour group", "edit group"],
+        linux: &[],
+        mac: None,
+        title: |context| context.group.map(|name| format!("Rename {}…", quoted(name))),
+        places: &[ContextMenu],
+    },
+    Definition {
+        name: "delete-group",
+        aliases: &["remove group"],
+        linux: &[],
+        mac: None,
+        title: |context| context.group.map(|name| format!("Delete Group {}…", quoted(name))),
+        places: &[ContextMenu],
     },
     Definition {
         name: "import-contacts",
@@ -321,6 +383,26 @@ mod tests {
         assert!(three.contains(&"Delete 3 Contacts…".to_owned()));
         assert!(!three.iter().any(|title| title.starts_with("Edit")), "one card is edited at a time");
         assert!(titles(&Context { can_undo: true, ..Context::default() }).contains(&"Undo".to_owned()));
+    }
+
+    #[test]
+    fn groups_and_merging_are_offered_only_where_they_can_be_done() {
+        let none = titles(&Context::default());
+        assert!(none.contains(&"Look for Duplicates…".to_owned()), "duplicates are looked for with nothing selected");
+        for absent in ["Add", "Merge", "New Group", "Rename", "Delete Group"] {
+            assert!(!none.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on, or no plan for it");
+        }
+        let one = titles(&Context { selected: Some("Anna Berg"), selected_count: 1, can_group: true, ..Context::default() });
+        assert!(one.contains(&"Add “Anna Berg” to Group…".to_owned()) && !one.iter().any(|title| title.starts_with("Merge")));
+        let three = Context { selected: Some("Anna Berg"), selected_count: 3, can_group: true, mergeable: true, ..Context::default() };
+        let three_titles = titles(&three);
+        assert!(three_titles.contains(&"Add 3 Contacts to Group…".to_owned()) && three_titles.contains(&"Merge 3 Contacts…".to_owned()));
+        let two_accounts = titles(&Context { mergeable: false, can_group: false, ..three });
+        assert!(!two_accounts.iter().any(|title| title.starts_with("Merge") || title.starts_with("Add")), "never across accounts");
+        let paid = titles(&Context { can_make_groups: true, group: Some("Friends"), ..Context::default() });
+        for present in ["New Group…", "Rename “Friends”…", "Delete Group “Friends”…"] {
+            assert!(paid.contains(&present.to_owned()), "{present}");
+        }
     }
 
     #[test]

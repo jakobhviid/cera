@@ -1234,6 +1234,34 @@ is kept for ten minutes and for as long as the account is open, and `standing` i
 `Birthday::parse`), so the Mac says the same, and a form is held to what Proton refuses before any request is made. Flatpak impact:
 none (no portal, no new permission; the requests are Proton's, through the sandbox's network).
 
+**Groups, merging and pinned keys** (GNOME, 2026-12-28; DESIGN.md, "Groups, merging and encryption"). A contact group
+is a Proton label of type 2, made, renamed and deleted through the labels' calls as the web app's group editor does
+(`create_contact_group`, `edit_contact_group`, `delete_contact_group`). Putting several contacts in a group
+(`add_contacts_to_group`) or taking addresses out (`remove_addresses_from_group`, its Undo) is one request each way,
+naming only the addresses that change (the web app's `useApplyGroups`), and keeps the addresses' groups in the store
+from what was sent, with no fetch; the window reads the store again. Duplicates are the core's (`contacts/merge.rs`,
+ported from the web app's `merge.ts`): `duplicates` joins the contacts of one account's list that share a name or an
+address, read from the store; `merge_contacts` reads each set's cards (fetching only those the store lacks, paced as
+the fill is), merges them by the web app's rules (the first contact whole; the others' properties it lacks, and new
+values of those that may repeat, each `PREF` after the first's; an address's own settings kept with it in its
+group), seals the merged card with the person's keys as a new card is sealed, posts it with `Overwrite` and the
+first's UID so it replaces the first in place (Proton's answer kept in the store, as an import keeps it), and
+deletes the others through the SDK's queue. Two of the web app's rules are kept better: an address is the same in
+any case, and an address's settings are compared within its own group. A merge never spans accounts: the sets are
+each one account's, and the window asks one account at a time. An address's encryption (`contacts/keys.rs`) is read
+from the signed card in the store (`contact_encryption`: the `KEY` properties of the address's group, imported with
+the SDK's crypto for their fingerprints, and `X-PM-ENCRYPT`, `X-PM-SIGN`, `X-PM-SCHEME`, `X-PM-MIMETYPE`), and
+"Uses Proton's keys" from the store's `ContactEmail::is_proton`, with no request. `change_encryption` writes them as
+the web app's address settings write them (a key as a `data:application/pgp-keys` URI with `PREF`, Encrypt and Sign
+turned on when one is pinned) against Proton's fresh copy, then seals and puts the cards; the SDK's own
+`pinned_keys_for_email_address` reads the same fields when sending, so Cera writes nothing the SDK does not already
+take. Every key is read and written by the SDK's crypto (`proton_crypto`), never Cera's. What each costs Proton
+(`guard.rs`): several contacts put in a group 1 request (none when they are in it already); a merge of three
+duplicates 5 the first time, as the web app's (the three cards fetched, the merged card posted, the two deleted), 2
+when the store holds the cards, and 0 again; an address's encryption read 0; a change 3 (the fresh copy, the put,
+the contact fetched), as an edit. Flatpak impact: none in the core; Import Key… is the window's file chooser, through
+the portal.
+
 ## What Cera may keep itself
 
 Mail clients that keep features of their own have lost people's mail; Cera does not take that responsibility. The

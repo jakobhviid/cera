@@ -26,6 +26,7 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
     let chosen: Vec<_> = inner.chosen.borrow().iter().filter_map(|key| window.entry(key)).collect();
     let selected = window.selected_entry();
     let title = chosen.first().map(|entry| entry.title(inner.style.get()));
+    let grouping = window.grouping();
     let context = Context {
         has_sidebar: inner.has_sidebar.get(),
         sidebar: inner.split.shows_sidebar(),
@@ -34,6 +35,10 @@ pub(super) fn open(window: &ContactsWindow, text: &str) {
         selected_count: chosen.len(),
         can_edit: !window.is_editing() && selected.is_some() && window.editable_card().is_some(),
         can_undo: !window.is_editing() && window.has_undo(),
+        can_group: !window.is_editing() && grouping.can_group,
+        mergeable: !window.is_editing() && grouping.mergeable,
+        can_make_groups: !window.is_editing() && grouping.can_make_groups,
+        group: grouping.group.as_ref().filter(|_| !window.is_editing()).map(|(_, _, name)| name.as_str()),
         order: inner.order.get(),
         style: inner.style.get(),
     };

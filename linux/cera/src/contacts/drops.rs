@@ -25,8 +25,10 @@ impl ContactsWindow {
         let list = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
         list.set_types(&[gdk::FileList::static_type(), String::static_type()]);
         let this = self.clone();
+        // The list's own contacts dragged back onto it are not text to make a contact from.
+        list.connect_accept(|_, drop| super::dragged().is_none() && (drop.formats().contains_type(gdk::FileList::static_type()) || drop.formats().contain_mime_type("text/plain;charset=utf-8") || drop.formats().contain_mime_type("text/plain")));
         list.connect_drop(move |_, value, _, _| {
-            if this.is_editing() || this.inner().model.borrow().is_none() {
+            if this.is_editing() || this.inner().model.borrow().is_none() || super::dragged().is_some() {
                 return false;
             }
             if let Ok(files) = value.get::<gdk::FileList>() {

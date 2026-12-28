@@ -57,6 +57,9 @@ pub enum Undo {
     Group { user_id: String, id: u64, group: String, addresses: Vec<String>, joined: bool },
     /// Contacts made from a file, by Proton's IDs, which a refresh of Proton's numbering does not change.
     Imported { user_id: String, remote: Vec<String> },
+    /// Several contacts' addresses put in a group at once (Add to Group… for several, a drop on a group): these, each with
+    /// its contact, which taking it back takes out again in one request.
+    Joined { user_id: String, group: String, addresses: Vec<(u64, String)> },
 }
 
 impl Undo {
@@ -64,7 +67,7 @@ impl Undo {
         match self {
             Self::Edit { user_id, id, .. } | Self::Made { user_id, id, .. } | Self::Group { user_id, id, .. } => (user_id, *id),
             // Not one contact's: no contact is numbered 0.
-            Self::Imported { user_id, .. } => (user_id, 0),
+            Self::Imported { user_id, .. } | Self::Joined { user_id, .. } => (user_id, 0),
         }
     }
 
@@ -72,7 +75,7 @@ impl Undo {
     fn moved(&mut self, to: u64) {
         match self {
             Self::Edit { id, .. } | Self::Made { id, .. } | Self::Group { id, .. } => *id = to,
-            Self::Imported { .. } => {}
+            Self::Imported { .. } | Self::Joined { .. } => {}
         }
     }
 }
@@ -169,6 +172,8 @@ impl ContactsWindow {
         set("save-contact", editing && can_save);
         set("cancel-edit", editing);
         self.update_transfer_commands();
+        self.update_group_commands();
+        self.update_duplicates_banner();
     }
 
     /// Edit Contact: the card of the contact shown, as a form.
@@ -351,7 +356,7 @@ impl ContactsWindow {
                 // The store has the card as saved (the core keeps it current at once): read it now, so the card is
                 // drawn with the saved values as the form closes, not the old ones until the next read.
                 let card = open.stored_contact(id).await.ok().flatten();
-                let groups = super::groups_view(&open, id).await;
+                let groups = super::extras_of(&open, id).await;
                 Ok::<_, cera_core::mail::MailError>((id, before, card.map(|card| (card, groups))))
             },
             move |done| match done {
@@ -729,7 +734,7 @@ impl ContactsWindow {
                 match &checked.undo {
                     Undo::Edit { id, before, after, .. } => open.standing(*id, after, before).await.unwrap_or(UndoStanding::AsLeft),
                     Undo::Made { id, fields, .. } => open.standing(*id, fields, &ContactFields::default()).await.unwrap_or(UndoStanding::AsLeft),
-                    Undo::Group { .. } | Undo::Imported { .. } => UndoStanding::AsLeft,
+                    Undo::Group { .. } | Undo::Imported { .. } | Undo::Joined { .. } => UndoStanding::AsLeft,
                 }
             },
             move |standing| match standing {
@@ -785,6 +790,7 @@ impl ContactsWindow {
                     Undo::Group { id, group, addresses, joined, .. } => {
                         open.set_contact_group(id, &group, &addresses, !joined).await.map(|()| Waited::Done)
                     }
+                    Undo::Joined { group, addresses, .. } => open.remove_addresses_from_group(&addresses, &group).await.map(|_| Waited::Done),
                     Undo::Imported { remote, .. } => {
                         // By Proton's IDs, so a refresh that numbered the contacts anew deletes the ones made, no others.
                         let mut ids = Vec::new();

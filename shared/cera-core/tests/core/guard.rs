@@ -2056,7 +2056,8 @@ async fn several_contacts_joining_a_group_keep_to_its_budget() {
     let first = settled_count(&fake).await;
     let again = account.add_contacts_to_group(&everyone, "g-friends").await.expect("already in it");
     let second = settled_count(&fake).await;
-    assert_eq!((joined, again), (1, 0), "Bob was in it already");
+    assert_eq!((joined.len(), again.len()), (1, 0), "Bob was in it already");
+    assert_eq!(joined[0].1, "alice@example.com");
     let asked = &fake.requests("PUT", "/contacts/v4/contacts/emails/label").await[0];
     assert_eq!(asked.body_json::<Value>().expect("JSON"), json!({ "LabelID": "g-friends", "ContactEmailIDs": ["e-alice"] }));
     within("several contacts joining a group", &GROUP_JOINED_BY_SEVERAL, first - before, second - first);

@@ -83,7 +83,9 @@ it off once it is checked.
 - **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
   and revoked.
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
-- **Contact groups** (4B, when built): joining and leaving a group.
+- **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
+  and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
+  groups keeping them. Each is tested against the fake Proton only, the lab accounts being free.
 - **Mail from outside Proton:** Report Phishing and Unsubscribe on a real message (1B; a report goes to Proton for
   good), a phishing verdict's notice, remote content blocked and loaded, the lock line on outside mail.
 - **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
@@ -583,7 +585,7 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 - Calendar: a note with an answer (SDK patch, maintainer), Searching every week (the maintainer's word).
 - Already running: notifications, the tray and Open at Login, top bar icon choice, unread count, the shortcuts
   dialog, Mail review 8 and 9, Contacts review 7 to 9, the wider calendar fill.
-- Contacts: joining groups on a paid plan is checked live in 4B only if a paid account exists (the lab's are free).
+- Contacts: groups on a paid plan wait for the beta's live check (above), the lab's accounts being free.
 
 ### Where the local Nano model fits (tests and tools only)
 

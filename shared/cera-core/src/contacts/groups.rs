@@ -166,41 +166,65 @@ impl OpenAccount {
 
     /// Puts every address of the contacts `contacts` in the group `group` (Add to Group for several, or a drop on a
     /// group), as the web app's group menu does for a selection: one request, with only the addresses not in it yet;
-    /// none when every address is in it already. Gives how many addresses joined.
-    pub async fn add_contacts_to_group(&self, contacts: &[u64], group: &str) -> Result<usize, MailError> {
-        self.needs_the_line()?;
-        let mut changed: Vec<ContactEmail> = Vec::new();
+    /// none when every address is in it already. Gives the addresses that joined, each with its contact, which
+    /// [`OpenAccount::remove_addresses_from_group`] takes out again (Undo).
+    pub async fn add_contacts_to_group(&self, contacts: &[u64], group: &str) -> Result<Vec<(u64, String)>, MailError> {
+        let mut wanted = Vec::new();
         for &contact in contacts {
-            changed.extend(
-                self.contact_emails(contact)
-                    .await?
-                    .into_iter()
-                    .filter(|email| !email.label_ids.iter().any(|label| label.to_string() == group)),
-            );
+            wanted.extend(self.contact_emails(contact).await?.into_iter().map(|email| (contact, email.email.as_clear_text_str().to_owned())));
         }
-        let ids: Vec<String> = changed.iter().filter_map(|email| email.remote_id.as_ref().map(ToString::to_string)).collect();
+        self.relabel(&wanted, group, true).await
+    }
+
+    /// Takes the addresses `addresses` (each with its contact) out of the group `group`, in one request; those not in it
+    /// are left as they are. Gives the addresses that left.
+    pub async fn remove_addresses_from_group(&self, addresses: &[(u64, String)], group: &str) -> Result<Vec<(u64, String)>, MailError> {
+        self.relabel(addresses, group, false).await
+    }
+
+    /// The addresses of `wanted` put in the group or taken out of it, those already so left out of the one request.
+    async fn relabel(&self, wanted: &[(u64, String)], group: &str, member: bool) -> Result<Vec<(u64, String)>, MailError> {
+        self.needs_the_line()?;
+        let mut changed: Vec<(u64, ContactEmail)> = Vec::new();
+        let mut contacts: Vec<u64> = wanted.iter().map(|(contact, _)| *contact).collect();
+        contacts.dedup();
+        for contact in contacts {
+            for email in self.contact_emails(contact).await? {
+                let asked = wanted.iter().any(|(of, address)| *of == contact && address.trim().eq_ignore_ascii_case(email.email.as_clear_text_str().trim()));
+                let is_member = email.label_ids.iter().any(|label| label.to_string() == group);
+                if asked && is_member != member {
+                    changed.push((contact, email));
+                }
+            }
+        }
+        let ids: Vec<String> = changed.iter().filter_map(|(_, email)| email.remote_id.as_ref().map(ToString::to_string)).collect();
         if ids.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
+        let path = if member { "/contacts/v4/contacts/emails/label" } else { "/contacts/v4/contacts/emails/unlabel" };
         let body = json!({ "LabelID": group, "ContactEmailIDs": ids });
-        let request = HttpReq::new(Method::PUT, "/contacts/v4/contacts/emails/label").body_json(body).map_err(sdk)?;
+        let request = HttpReq::new(Method::PUT, path).body_json(body).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
         answered(response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?)?;
         let label = mail_contacts_api::ContactGroupId::from(group.to_owned());
-        for email in &mut changed {
-            email.label_ids.push(label.clone());
+        for (_, email) in &mut changed {
+            if member {
+                email.label_ids.push(label.clone());
+            } else {
+                email.label_ids.retain(|kept| kept != &label);
+            }
         }
         let mut tether = self.context().user_stash().connection();
         tether
             .write_tx(async |tx| -> Result<(), StashError> {
-                for email in &mut changed {
+                for (_, email) in &mut changed {
                     email.save(tx).await?;
                 }
                 Ok(())
             })
             .await
             .map_err(sdk)?;
-        Ok(ids.len())
+        Ok(changed.into_iter().map(|(contact, email)| (contact, email.email.as_clear_text_str().to_owned())).collect())
     }
 
     async fn contact_emails(&self, contact: u64) -> Result<Vec<ContactEmail>, MailError> {
