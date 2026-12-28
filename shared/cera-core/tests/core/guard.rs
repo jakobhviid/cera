@@ -233,6 +233,10 @@ const CONTACTS_EXPORTED_FEW: Budget = Budget { first: 3, again: 0 };
 const SYSTEM_BOOK_SYNCED: Budget = Budget { first: 12, again: 0 };
 const SYSTEM_CONTACT_CHANGED: Budget = Budget { first: 2, again: 0 };
 const SYSTEM_CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
+/// What Proton's next poll then costs for contacts synced from the system: the SDK's event source asks for each the events
+/// name as made, as the web app's loop does for up to six (ARCHITECTURE.md, "Using the SDK"): three contacts synced,
+/// three requests; polled again with nothing new, nothing.
+const SYSTEM_CONTACTS_ANNOUNCED: Budget = Budget { first: 3, again: 0 };
 
 /// A Proton Meet link made, as the web calendar makes one: Proton's signed modulus and the meeting, and the calendar's
 /// bootstrap the first time (whose address hosts it); another link, the modulus and the meeting again, as the web
@@ -5556,4 +5560,25 @@ async fn contacts_from_the_system_keep_to_their_budget() {
     let deleted = settled_count(&fake).await;
     assert_eq!(sync(&account, &cards).await.unchanged, 117);
     within("contacts deleted from the system", &SYSTEM_CONTACTS_DELETED, deleted - before, settled_count(&fake).await - deleted);
+}
+
+/// Contacts synced from the system, as Proton's next poll names them: the SDK fetches each, as the web app does for a few,
+/// though the sync kept each whole from Proton's answer; a poll with nothing new asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_from_the_system_announced_keep_to_the_web_apps_count() {
+    use crate::system_contacts::{book, sync, synced_account};
+    let (fake, _core, account) = synced_account().await;
+    assert_eq!(sync(&account, &book(3)).await.made, 3);
+    let fetches = |requests: Vec<wiremock::Request>| {
+        requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().starts_with("/api/contacts/v4/contacts/c-")).count()
+    };
+    let announced = crate::contacts::announce_made(fake.server()).await;
+    assert_eq!(announced.len(), 3, "Proton announces each contact made, and only those");
+    let before = fetches(fake.server().received_requests().await.expect("recorded"));
+    account.catch_up(WAIT).await.expect("polled");
+    let first = fetches(fake.server().received_requests().await.expect("recorded")) - before;
+    account.catch_up(WAIT).await.expect("polled again");
+    let again = fetches(fake.server().received_requests().await.expect("recorded")) - before - first;
+    within("contacts synced from the system, announced by Proton's events", &SYSTEM_CONTACTS_ANNOUNCED, first, again);
+    assert_eq!(account.contacts().await.expect("the list").iter().filter(|row| row.name.starts_with("Test Person")).count(), 3, "each kept once");
 }

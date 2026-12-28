@@ -2096,7 +2096,8 @@ buttons. A click opens the right window at the message, event or account.
   still syncing contacts from this computer into Proton. The rest is synced at the next start.", Quit and Cancel).
   **On GNOME:** Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' Google and
   CardDAV books), read only. **On KDE Plasma:** Akonadi, not built. **On the Mac:** the Contacts framework (iCloud's
-  contacts among them), not built. **Built on GNOME (2026-12-28).**
+  contacts among them), not built. **Built on GNOME (2026-12-28), checked on the GNOME VM the same day** (a test book
+  synced into a lab account: made, changed, deleted with its backup, and emptied with nothing changed in Proton).
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book,
   calendars into Proton from the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
