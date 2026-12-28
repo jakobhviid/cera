@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use mail_common::Sidebar;
-use mail_common::models::ConversationCounter;
+use mail_common::models::{ConversationCounter, MessageCounter};
 use mail_common::actions::labels::{Create, Delete, Update};
 use mail_core_common::datatypes::{LabelType, LocalLabelId, WellKnownLabelColor};
 use mail_core_common::models::{Label, ModelExtension as _};
@@ -471,19 +471,38 @@ impl OpenAccount {
     }
 
     /// Waits until Proton has a place just made and mail can be moved or labelled into it, and gives its ID. The SDK
-    /// makes a place's counters only from Proton's event telling of it, and moving or labelling mail into a place
-    /// with none fails in the store ("Failed to apply destination label"): when that event has not come yet, the
-    /// account catches up once, a poll the event loop would make a little later anyway.
+    /// keeps the place from the create's own answer, but makes its counters only from Proton's event telling of it,
+    /// and moving or labelling mail into a place with none fails in the store ("Failed to apply destination label").
+    /// A place just made holds nothing, so its counters are written here at nought, as the event will say; asking
+    /// Proton for that event first was the SDK's whole poll, the place fetched again and every place's counts, seven
+    /// requests where Proton's web app keeps the place from the create's answer and asks nothing more
+    /// (`packages/mail/store/labels/actions.ts`, `createLabel`). The event, when the loop next hears it, puts Proton's
+    /// own counts over these.
     pub async fn made(&self, created: Created, wait: Duration) -> Result<u64, MailError> {
         let id = created.id;
         created.pending.done(wait).await?;
         if !self.counts(id).await? {
-            self.catch_up(wait).await?;
-            if !self.counts(id).await? {
-                return Err(MailError::Sdk("Proton has not told of the new place yet".into()));
-            }
+            self.counted_from_nought(id).await?;
         }
         Ok(id)
+    }
+
+    /// Writes the counters of the place `id`, which has none, at nought: a place Proton has just made for Cera.
+    async fn counted_from_nought(&self, id: u64) -> Result<(), MailError> {
+        let label = LocalLabelId::from(id);
+        let tether = self.context().user_stash().connection();
+        let messages = MessageCounter::load(label, &tether).await.map_err(sdk)?.is_none();
+        let mut tether = self.context().user_stash().connection();
+        tether
+            .write_tx::<_, _, mail_stash::stash::StashError>(async move |tx| {
+                ConversationCounter::new(label).save(tx).await?;
+                if messages {
+                    MessageCounter::new(label).save(tx).await?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(sdk)
     }
 
     /// Whether the SDK keeps counts for the place `id`.

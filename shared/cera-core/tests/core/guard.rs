@@ -5107,14 +5107,13 @@ async fn a_calendar_shown_later_is_filled_alone() {
 /// Move to… over a selection from two accounts, Jane's having Receipts and John's not (DESIGN.md, "A selection spanning
 /// accounts"): what the picker offers is read from the stores, asking nothing; John's Receipts is made first, then each
 /// account's rows go into its own. Jane's move is the one request of any move (`PUT mail/v4/conversations/label`), as
-/// Proton's web app makes it. John's is the web app's three acts, New Folder, the event poll it makes after it
-/// (`call()`) and the move, as the SDK makes them: the folder (`POST core/v4/labels`); the one poll, which the SDK makes
-/// per product (core, mail, contacts) and asks mail again for, having had news (`mail/v6/events/1`), four requests
-/// where the web app's single `core/v5/events` is one; on its event the SDK's own fetch of the new folder
-/// (`labels/by-ids`) and the places' counts (`messages/count`, `conversations/count`), without which the SDK refuses a
-/// move into it (`OpenAccount::made`); and the move. Nine in all, nothing after.
+/// Proton's web app makes it. John's is the web app's two for New Folder in its Move to: the folder, kept from the
+/// create's own answer (`POST core/v4/labels`; WebClients `packages/mail-settings/labels/modals/EditLabelModal.tsx:98`,
+/// `packages/mail/store/labels/actions.ts:51`), and the move (`applyLocation`,
+/// `applications/mail/src/app/components/dropdown/MoveDropdown.tsx:183`). No poll for the folder's event between them
+/// (`OpenAccount::made` writes its counts at nought), nothing after.
 const MOVED_INTO_OWN: Budget = Budget { first: 1, again: 0 };
-const MOVED_MAKING_A_FOLDER: Budget = Budget { first: 9, again: 0 };
+const MOVED_MAKING_A_FOLDER: Budget = Budget { first: 2, again: 0 };
 
 /// What Proton was asked after the first `from` requests, as method and path, for a budget's note.
 async fn asked_since(fake: &FakeProton, from: usize) -> Vec<String> {
@@ -5124,7 +5123,7 @@ async fn asked_since(fake: &FakeProton, from: usize) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_across_two_accounts_making_a_folder_in_one_keeps_to_its_budget() {
-    use crate::pickers::{label, proton_makes, proton_tells_of, threads_with};
+    use crate::pickers::{label, proton_makes, threads_with};
     use cera_core::pickers::{Touched, move_targets};
     use mail_core_api::services::proton::LabelType as ApiLabelType;
     let jane = threads_with(vec![label("f-receipts", "Receipts", ApiLabelType::Folder)]).await;
@@ -5135,7 +5134,6 @@ async fn a_move_across_two_accounts_making_a_folder_in_one_keeps_to_its_budget()
     let john_threads = john_account.threads(10, WAIT).await.expect("John's threads");
     jane.proton.mock_label_conversation(&LabelId::from("f-receipts"), vec![ConversationId::from("c-1")], None, vec![]).await;
     john.proton.mock_label_conversation(&LabelId::from("f-new"), vec![ConversationId::from("c-1")], None, vec![]).await;
-    proton_tells_of(&john, label("f-new", "Receipts", ApiLabelType::Folder)).await;
     let jane_inbox = jane_account.system_place(Kind::Inbox).await.expect("the store").expect("an inbox");
     let john_inbox = john_account.system_place(Kind::Inbox).await.expect("the store").expect("an inbox");
     let first = |threads: &[cera_core::threads::ThreadRow]| threads.iter().find(|thread| thread.subject == "First").expect("First").id;

@@ -167,13 +167,15 @@ source = "webclients"
 how = "follows"
 # A plan's folder and label limits as the web app counts them (three of each on a free plan, nested folders counted;
 # none on a paid one), and the order of folders and labels as its settings send it after a drag (`PUT
-# core/v4/labels/order` with the label IDs, the kind and a folder's parent; a folder's new parent by `updateLabel`).
+# core/v4/labels/order` with the label IDs, the kind and a folder's parent; a folder's new parent by `updateLabel`);
+# a place just made kept from the create's own answer (`createLabel`), so nothing is polled for it.
 paths = [
     "packages/shared/lib/constants.ts",
     "packages/shared/lib/helpers/folder.ts",
     "packages/shared/lib/api/labels.ts",
     "packages/mail-settings/labels/FolderTreeViewList.tsx",
     "packages/mail-settings/labels/LabelsSection.tsx",
+    "packages/mail/store/labels/actions.ts",
 ]
 
 [[uses]]
@@ -883,8 +885,14 @@ cera = "shared/cera-core/tests/core/guard.rs"
 source = "webclients"
 how = "matches"
 # A search's list keeps to the web app's own count: two pages a load, the second asked whenever the first is full,
-# Proton's Total not consulted (the budget `SEARCH_LISTED`).
-paths = ["applications/mail/src/app/store/elements/helpers/elementQuery.ts"]
+# Proton's Total not consulted (the budget `SEARCH_LISTED`); a folder made in Move to… and moved into is the web app's
+# two requests, the create (its answer kept) and the move (the budget `MOVED_MAKING_A_FOLDER`).
+paths = [
+    "applications/mail/src/app/store/elements/helpers/elementQuery.ts",
+    "packages/mail-settings/labels/modals/EditLabelModal.tsx",
+    "packages/mail/store/labels/actions.ts",
+    "applications/mail/src/app/components/dropdown/MoveDropdown.tsx",
+]
 
 [[uses]]
 cera = "shared/cera-core/src/content_search.rs"
