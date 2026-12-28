@@ -104,6 +104,14 @@ impl OpenAccount {
         &self.context
     }
 
+    /// The account's session at Proton, for `cera-dev`'s commands on the lab's accounts alone (a calendar's removal
+    /// behind Proton's password scope, which the app leaves to Proton's page). Only with the `lab` feature, which
+    /// only `cera-dev` turns on.
+    #[cfg(feature = "lab")]
+    pub fn lab_session(&self) -> &mail_core_api::session::Session {
+        self.context.session()
+    }
+
     pub(crate) fn paths(&self) -> &Paths {
         &self.paths
     }

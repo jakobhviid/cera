@@ -64,6 +64,11 @@ non-empty-string = { workspace = true }
 # Sealing a Proton Meet meeting's name (`calendar::meet`), as Proton's apps do; the lock already has it.
 proton-crypto-subtle = { workspace = true }
 
+[features]
+# The lab's own tools (`cera-dev`): the account's session, for the commands that only ever run on the lab's accounts
+# (AGENTS.md). The app never turns it on, so nothing of it is in what the app builds on.
+lab = []
+
 [dev-dependencies]
 uuid = { workspace = true }
 mail-core-common = { workspace = true, features = ["test-utils"] }

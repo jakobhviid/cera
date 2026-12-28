@@ -717,7 +717,12 @@ version = "0.0.0"
 dependencies = [
  "cera-calendar",
  "cera-core",
+ "hmac",
  "jiff",
+ "mail-account-api",
+ "mail-crypto-inbox",
+ "mail-muon",
+ "sha1",
  "tempfile",
  "tokio",
 ]

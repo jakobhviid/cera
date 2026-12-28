@@ -92,7 +92,8 @@ start). Check with `run-in-session.sh gnome-extensions info appindicatorsupport@
   (`~/.cache/cera-dev-build/icons`), and look at the real bar.
 - **Join, the next event:** `CERA_DEV_LOCATION=https://meet.google.com/abc-defg-hij cera-dev create-event ...` makes an
   event with a meeting link; make it a month ahead, `update-event` it to ten minutes from now, open the Calendar window
-  on the VM (the tray shows events while it is open and 30 minutes after; the menu is read once a minute), and delete it
+  on the VM once (the window reads the weeks; the tray then shows their events with or without it, and reads the
+  menu once a minute), and delete it
   after. `~tester/opened-uris` shows the link Join opened.
 - **Holding two VMs under one name** (to put the extension on each): `release NAME` gives back every VM the name holds,
   so take the one you still need again at once, and give `GNOME_VM` to the scripts.
@@ -107,6 +108,20 @@ web sessions: choose the account, Confirm. No password or CAPTCHA comes up. The 
 **Sign both lab accounts in once on each VM**, and keep them signed in (the restore of `up.sh` is what signs a VM out).
 Never copy session files between VMs: a refresh token is single-use, so a copy would sign one of the two out. Never
 Sign Out of a lab account.
+
+## Cleaning up what a check made
+
+An agent removes from a lab account what it made there, named so it is plainly a test's, and never anything it did not
+make (AGENTS.md). Most of it goes with `cera-dev` and no password: `delete-event`, `discard-draft`, `delete-contact`,
+`delete-group`, `delete-place`, and `remove-holidays` for one of Proton's holiday calendars. **A calendar** of the
+account's own, or a subscription by address (`cera-dev calendars <account>` says each one's kind), asks Proton's
+password scope (error 9101), which the app never unlocks (its Delete Calendar… opens Proton's page). For a lab account
+alone, `cera-dev delete-calendar <account> <calendar id>` unlocks it once with the account's password and an
+authenticator code made from its secret, both read from `.env.local` (the main checkout's, found from the folders up
+from where it runs, or named by `CERA_LAB_ENV`; never printed, and refused with `CERA_LOG` set), removes the calendar
+as Proton's web calendar does and gives the scope back. It refuses any account whose user is not a lab account's.
+Check with `cera-dev calendars` that it is gone. One unlock per calendar, and if Proton answers with a CAPTCHA or a rate
+limit, stop: never try again in a loop.
 
 ## Traps
 

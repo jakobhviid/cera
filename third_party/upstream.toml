@@ -742,3 +742,28 @@ paths = [
     "applications/mail/src/app/contentSearch/indexation/batchBodyDecryptor.ts",
     "applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts",
 ]
+
+[[uses]]
+cera = "tools/cera-dev/src/lab.rs"
+source = "sdk"
+how = "ported"
+# `delete-calendar`, for the lab's accounts alone: Proton's password scope unlocked step for step as `PasswordScope::acquire`
+# does (its type is in a private module), with the account API's requests and the SRP provider.
+paths = [
+    "project/mail/rust/account/account-api/src/password/api.rs",
+    "project/mail/rust/account/account-api/src/password/mod.rs",
+    "project/mail/rust/account/account-api/src/shared/challenge.rs",
+]
+
+[[uses]]
+cera = "tools/cera-dev/src/lab.rs"
+source = "webclients"
+how = "follows"
+# A calendar removed as the web calendar's settings remove one (one's own or a subscription by address), and the
+# password scope given back after, as its settings do.
+paths = [
+    "packages/shared/lib/api/calendars.ts",
+    "packages/shared/lib/api/user.ts",
+    "packages/calendar-settings/settings/CalendarDeleteSection.tsx",
+    "packages/components/containers/api/ApiModals.tsx",
+]

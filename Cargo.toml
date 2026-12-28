@@ -84,6 +84,7 @@ mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon", feat
 proton-crypto-subtle = { version = "0.2.1", registry = "proton" }
 thiserror = "2"
 sha1 = "0.10"
+hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"
 # Sender pictures (cera-core, "senders.rs"): a domain's organisation by the public suffix list, and a domain's

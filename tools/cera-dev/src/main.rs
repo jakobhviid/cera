@@ -5,6 +5,7 @@
 //! Only the lab's accounts, never a person's (AGENTS.md).
 
 mod keyring;
+mod lab;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -88,6 +89,11 @@ usage:
                                 joins one of Proton's holiday calendars
   cera-dev remove-holidays <account> <calendar>
                                 removes a holiday calendar (Proton asks no password for it)
+  cera-dev delete-calendar <account> <calendar>
+                                removes a calendar a test made, one of its own or a subscription by address, as
+                                Proton's web calendar does, after unlocking Proton's password scope once with the
+                                account's password and authenticator code (lab accounts only: read from .env.local,
+                                from $CERA_LAB_ENV or the folders up from here, never printed; not with CERA_LOG set)
   cera-dev export <account> <calendar> <file>
                                 writes the calendar as an .ics file, as Export… makes it
   cera-dev import <account> <calendar> <file> [--send]
@@ -288,6 +294,7 @@ fn command(args: &[&str]) -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["calendars", account] => run(calendars(account)),
+        ["delete-calendar", account, calendar] => run(lab::delete_calendar(account, calendar)),
         ["calendar-settings", account] => run(calendar_settings(account, None)),
         ["calendar-details", account, calendar] => run(calendar_details(account, calendar)),
         ["calendar-settings", account, "week-numbers", "on"] => run(calendar_settings(account, Some(true))),
