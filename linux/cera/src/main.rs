@@ -20,6 +20,7 @@ mod goto;
 mod gtk_test;
 mod icons;
 mod invitation_card;
+mod keys;
 mod krunner;
 mod mail_window;
 mod list_row;

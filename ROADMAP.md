@@ -574,7 +574,7 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 |---|---|---|---|---|---|---|
 | 5A | **The windows themselves** | Three windows, each restoring its place; Several Mail viewer windows; Windows fold to phone width (Calendar and Contacts); Moving between windows (what is left, one window raised when asked again); a Next event row in Mail's sidebar; separate launchers for Calendar and Contacts; windows open at quit restored | `application.rs`, `window_switcher.rs`, `mail_window.rs`, `calendar/mod.rs`, `contacts/mod.rs`, `sidebar.rs`, `linux/packaging/` | none | yes | Sonnet |
 | 5B | **Drag and drop, Calendar and Contacts** | Cards and events onto another account copied; Calendar spring-loading over the views, ‹ ›, mini month; Calendar copy-drag; Message into a composer (event as details and `.ics`); Files dropped; drops announced | `calendar/drag.rs`, `calendar/views.rs`, `contacts/mod.rs`, `drag.rs` (from 4A) | none | yes | Sonnet |
-| 5C | **Keys and accessibility** | No single-letter keys; Keys native to a Danish keyboard (find if the layout can be read first); docs/shortcuts.md against the code (the 16 "verified" keys with no binding); Grid accessible by screen reader; the shortcuts dialog's missing lines | `commands.rs`, `*_commands.rs`, `goto.rs`, `calendar/canvas.rs`, `tools/shortcuts-check.py`, `docs/shortcuts.md` | none | yes (Danish layout on both VMs) | Opus for the Danish map; Nano for the shortcuts check |
+| 5C | **Keys and accessibility** | Built on GNOME (2026-12-28): no single-letter key, held by tests and `shortcuts-check.py --check` (in the gate); docs/shortcuts.md against the code, each key bound or marked not built (Escape clears Mail's selection, Calendar's Import… Ctrl+O and Next and Previous View, Ctrl+KP_Enter written down); the keys follow the keyboard's layout, read from GDK on GNOME and Plasma alike, with a Danish map (`cera_core::keymap`, docs/shortcuts.md, 7); the Calendar grid named for a screen reader, with GTK tests; the shortcuts dialog's missing lines (Go To, Preferences, the views, the composer's lists). Checked on the GNOME and Plasma VMs with Danish set. Left: heard with Orca; the keys still not built (Find in Message, Find Next and Previous, Redo outside text, Open in New Window, Get New Mail and Refresh, Get Info, the hours' zoom); a composer open across a switch of layout keeps its keys until opened again; the dialog shows Page_Down and Page_Up as GTK names them; the Mac | `commands.rs`, `*_commands.rs`, `goto.rs`, `calendar/canvas.rs`, `tools/shortcuts-check.py`, `docs/shortcuts.md` | none | yes (Danish layout on both VMs) | Opus for the Danish map; Nano for the shortcuts check |
 | 5D | **The system's calendar** | Events mirrored into the system calendar (EDS on GNOME, Akonadi on Plasma, opt-in, per calendar, says it copies decrypted events out) | new `linux/cera-linux/src/eds.rs`, `preferences/system.rs`, core `calendar.rs` | none | yes (GNOME's top bar); Plasma later | Opus (concurrency, the guards of ARCHITECTURE.md "The system's calendars and contacts") |
 | 5E | **Contacts into Proton from the system's** | Syncing contacts and calendars with the system's own (contacts one way first, from the system's as the truth) with the guards (an empty source never empties Proton, large deletions ask and back up first) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs` | none | yes | Opus |
 
@@ -605,7 +605,6 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 
 ### Where the local Nano model fits (tests and tools only)
 
-- 5C: wiring `tools/shortcuts-check.py --check` into the docs' checks once its findings are sorted out.
 - The contract shapes for 2B and 4C (`tests/contract/*.json` and their shape tests) once the API is known.
 - Tests at the edges of a pure function a package has just added, with any wrong behaviour found reported, not
   recorded in a test.
@@ -879,8 +878,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   so they act on nothing); what the suggestions learn of picks (they rank by what is typed alone); the offline line,
   seen only in the core's code (`Problem::Offline` before any request), not on the VM; "Search message content in
   Settings." with the local index and the Settings window.
-- Left of step 4: Calendar's and Contacts' rows; the shortcuts window read
-  from the table; the Mac.
+- Left of step 4: Calendar's and Contacts' rows; the Mac.
 - **Move to… and Label As…** built the same day (`linux/cera/src/pickers.rs` over `cera_core::pickers`; DESIGN.md, "Go
   To and the keyboard"): Go To's list narrowed to one verb, the most used first and "Suggested" (Ctrl+Shift+M, Return),
   rows that say what Return does ("Label As Travel", "Remove Label Travel", both with how many each changes where
@@ -918,7 +916,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   only in code: After 2 Seconds, Previous Message, a refusal's toast. Left: Categories, with the Inbox's switcher; the pages waiting for their features
   (Appearance and AI Agents are built since; the MCP server is not), an
   account's own page (its name, signatures, Sign Out…), Hover Actions with hover actions, Search Message Content with
-  the local index, the shortcuts window's line for Ctrl+comma, the Mac.
+  the local index, the Mac.
 - **The Calendar window's first part, seeing the calendars,** built on 2026-12-27 (`linux/cera/src/calendar/`; DESIGN.md,
   "The Calendar window", "Built on GNOME"): `app.calendar` (Ctrl+Alt+2, the main menu, Go To), one window over every
   open account's calendars; the sidebar's mini month (a dot on each day with events, a day going there, its arrows
@@ -1012,13 +1010,10 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 4. **The rest of syncing with the system's own:** contacts out from Proton, calendars either way, two-way designed
    before it is built.
-5. **Keys native to a Danish keyboard** (maintainer, 2026-12-27; after the basics, which come first): a shortcut
-   map a person on a Danish keyboard finds where they expect it, not only US keys that happen to work (Ctrl+',
-   Ctrl+?, Ctrl+plus and the brackets sit on other keys or behind AltGr there; `docs/shortcuts.md`, question 6).
-   First find out whether the keyboard's layout can be read reliably (GNOME's input sources, Plasma's, macOS's
-   input source); if it can, the map follows it; if not, or as well, a setting in Preferences chooses the map. The
-   map lives in the command tables, so menus, tooltips and the shortcuts window say the keys that work, and every
-   key works on KDE Plasma as on GNOME (checked on both lab VMs).
+5. **Keys native to a Danish keyboard on the Mac** (maintainer, 2026-12-27): built on GNOME and checked on Plasma
+   (2026-12-28; `docs/shortcuts.md`, 7: the layout read from GDK, the Danish map in `cera_core::keymap`). Left: the
+   Mac, where AppKit is said to localise the menus' key equivalents for the input source itself; check that on the
+   macOS VM with a Danish input source, and give the Mac the same map from the core where it does not.
 6. **Finding the windows, the review's later items** (maintainer, 2026-12-27, `docs/design/review-finding-the-windows.md`,
    section 6; the switcher and the launcher's actions are built, the person popover on names in a message is
    DESIGN.md, "Moving between the windows", item 1):
@@ -1077,13 +1072,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
-- **docs/shortcuts.md against the code** (`python3 tools/shortcuts-check.py`, which reads the command tables,
-  `APP_COMMANDS` and the window files' literal GTK bindings; `--check` exits 1 on a finding): 13 keys the doc lists
-  have no binding (Find Next and Previous, Ctrl+G and Ctrl+Shift+G; Redo, Ctrl+Shift+Z, outside a text view's own;
-  in Mail, Find in Message Ctrl+F, Open in New Window Ctrl+O, Escape to clear the selection, F5; in Calendar, Get
-  Info Alt+Return, Import Ctrl+O, Refresh Ctrl+R and F5, the hours' zoom Ctrl+plus and Ctrl+minus), and Ctrl+KP_Enter
-  (the keypad's Enter, for Send and Save Contact) is bound but not in the doc. Sort out which "verified" only meant
-  the key was free and which are missing; then make `--check` part of the docs' checks.
 - Proton's rate limits for the event loop with several accounts.
 - **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
   Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and
@@ -1117,7 +1105,7 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
     puts its category buttons; whether Mail posts communication notifications;
   - the keys `docs/shortcuts.md` marks unverified: Mail's, Calendar.app's and Finder's keys read in their menus on
     the macOS 27 VM; whether macOS 27 takes ⌃1 to ⌃4 (Mission Control) and ⌃⌘↓, ⌃⌘↑, ⌃⌘H; the Ctrl+Alt letters on
-    the Fedora GNOME and Plasma VMs; the punctuation keys (Ctrl+', Ctrl+?, brackets) on a Danish layout on both;
+    the Fedora GNOME and Plasma VMs; the punctuation keys (Ctrl+', Ctrl+?, brackets) on a Danish input source on the Mac;
   - on GNOME 50: whether it honours the notification portal's hint to hide content on the lock screen; whether
     Ctrl+Alt+I and Shift+Alt+arrows are free in GNOME Shell and Plasma;
   - on Plasma: whether its clock reads Akonadi's events through its events plugin; the Flatpak permissions writing to

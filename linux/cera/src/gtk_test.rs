@@ -38,3 +38,22 @@ pub fn run(name: &str, test: impl FnOnce() + Send + 'static) {
         std::panic::resume_unwind(panic);
     }
 }
+
+/// Whether `accessible`'s string property (its label, its description) is `expected`, as GTK's own accessibility tests
+/// read it: GTK has no getter for a property set, only this check, which says what it found instead.
+#[cfg(test)]
+pub fn accessible_text(accessible: &impl gtk::prelude::IsA<gtk::Accessible>, property: gtk::AccessibleProperty, expected: &str) -> Result<(), String> {
+    use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+    let expected = std::ffi::CString::new(expected).map_err(|error| error.to_string())?;
+    // SAFETY: the accessible is alive for the call, the property takes a string, and GTK gives back a string of its
+    // own (or none on a match), freed here.
+    unsafe {
+        let found = gtk::ffi::gtk_test_accessible_check_property(accessible.as_ref().to_glib_none().0, property.into_glib(), expected.as_ptr());
+        if found.is_null() {
+            return Ok(());
+        }
+        let said = std::ffi::CStr::from_ptr(found).to_string_lossy().into_owned();
+        gtk::glib::ffi::g_free(found.cast());
+        Err(said)
+    }
+}

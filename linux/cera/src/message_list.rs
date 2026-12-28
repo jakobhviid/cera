@@ -671,11 +671,16 @@ impl RowMenus {
         }
     }
 
-    /// Handles the Menu key and Shift+F10 while the list has the focus.
+    /// Handles Escape, the Menu key and Shift+F10 while the list has the focus.
     fn key(&self, key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> glib::Propagation {
-        // Escape leaves touch selection's mode.
+        // Escape leaves touch selection's mode, else clears the selection (`docs/shortcuts.md`, "Mail list and
+        // triage"): Go To, a popover and the reply have taken it before the list could.
         if key == gtk::gdk::Key::Escape && self.window.is_selecting() {
             self.window.leave_selecting();
+            return glib::Propagation::Stop;
+        }
+        if key == gtk::gdk::Key::Escape && !selected_rows(&self.selection).is_empty() {
+            self.selection.unselect_all();
             return glib::Propagation::Stop;
         }
         let wanted = key == gtk::gdk::Key::Menu

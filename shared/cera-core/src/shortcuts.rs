@@ -5,6 +5,7 @@
 //! are kept in [`APP_COMMANDS`] and appear once in every window's `General` section.
 
 use crate::commands::CommandPlace;
+use crate::keymap::Layout;
 use crate::{calendar_commands, composer_commands, contacts_commands, commands};
 use CommandPlace::{HeaderBar, Key, Menu};
 
@@ -44,7 +45,20 @@ pub struct AppCommand {
     pub places: &'static [CommandPlace],
 }
 
-/// The keys registered by the application, plus the window-local shortcuts dialog's key.
+impl AppCommand {
+    /// Its keys on GNOME for the keyboard's layout (`keymap`).
+    pub fn linux_keys(&self) -> &'static [&'static str] {
+        self.linux_keys_for(crate::keymap::current())
+    }
+
+    /// Its keys on GNOME for `layout`.
+    pub fn linux_keys_for(&self, layout: crate::keymap::Layout) -> &'static [&'static str] {
+        crate::keymap::linux_for(layout, crate::keymap::Table::App, self.name, self.linux)
+    }
+}
+
+/// The keys registered by the application, plus the window-local keys every window registers for itself (Go To and the
+/// shortcuts dialog). Go To is the composer's Add Link… there, so its row is left out of the composer's dialog.
 pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand {
         name: "mail-window",
@@ -65,6 +79,20 @@ pub const APP_COMMANDS: &[AppCommand] = &[
         title: "Go to Contacts",
         action: "app.contacts",
         linux: &["<Control><Alt>3"],
+        places: &[Menu, Key],
+    },
+    AppCommand {
+        name: "go-to",
+        title: "Go To",
+        action: "win.go-to",
+        linux: &["<Control>k"],
+        places: &[HeaderBar, Key],
+    },
+    AppCommand {
+        name: "preferences",
+        title: "Preferences…",
+        action: "app.preferences",
+        linux: &["<Control>comma"],
         places: &[Menu, Key],
     },
     AppCommand {
@@ -92,8 +120,12 @@ pub const APP_COMMANDS: &[AppCommand] = &[
 
 trait ShortcutCommand {
     fn name(&self) -> &'static str;
-    fn linux(&self) -> &'static [&'static str];
+    fn linux(&self, layout: Layout) -> &'static [&'static str];
     fn shortcut_title(&self) -> Option<String>;
+    /// Keys a widget handles itself, outside the accelerators, which the dialog shows all the same.
+    fn handled_keys(&self) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 impl ShortcutCommand for commands::Definition {
@@ -101,8 +133,8 @@ impl ShortcutCommand for commands::Definition {
         self.name
     }
 
-    fn linux(&self) -> &'static [&'static str] {
-        self.linux
+    fn linux(&self, layout: Layout) -> &'static [&'static str] {
+        self.linux_keys_for(layout)
     }
 
     fn shortcut_title(&self) -> Option<String> {
@@ -115,8 +147,8 @@ impl ShortcutCommand for calendar_commands::Definition {
         self.name
     }
 
-    fn linux(&self) -> &'static [&'static str] {
-        self.linux
+    fn linux(&self, layout: Layout) -> &'static [&'static str] {
+        self.linux_keys_for(layout)
     }
 
     fn shortcut_title(&self) -> Option<String> {
@@ -129,8 +161,8 @@ impl ShortcutCommand for contacts_commands::Definition {
         self.name
     }
 
-    fn linux(&self) -> &'static [&'static str] {
-        self.linux
+    fn linux(&self, layout: Layout) -> &'static [&'static str] {
+        self.linux_keys_for(layout)
     }
 
     fn shortcut_title(&self) -> Option<String> {
@@ -143,12 +175,16 @@ impl ShortcutCommand for composer_commands::Definition {
         self.name
     }
 
-    fn linux(&self) -> &'static [&'static str] {
-        self.linux
+    fn linux(&self, layout: Layout) -> &'static [&'static str] {
+        self.linux_keys_for(layout)
     }
 
     fn shortcut_title(&self) -> Option<String> {
         self.title.map(str::to_owned)
+    }
+
+    fn handled_keys(&self) -> &'static [&'static str] {
+        composer_commands::BODY_KEYS.iter().find(|(name, _)| *name == self.name).map_or(&[], |(_, keys)| keys)
     }
 }
 
@@ -157,8 +193,8 @@ impl ShortcutCommand for AppCommand {
         self.name
     }
 
-    fn linux(&self) -> &'static [&'static str] {
-        self.linux
+    fn linux(&self, layout: Layout) -> &'static [&'static str] {
+        self.linux_keys_for(layout)
     }
 
     fn shortcut_title(&self) -> Option<String> {
@@ -170,18 +206,20 @@ fn is_app_wide(name: &str) -> bool {
     APP_COMMANDS.iter().any(|command| command.name == name)
 }
 
-fn command_rows<C: ShortcutCommand>(commands: &[C], omit_app_wide: bool) -> Vec<ShortcutRow> {
+fn command_rows<C: ShortcutCommand>(commands: &[C], omit_app_wide: bool, layout: Layout) -> Vec<ShortcutRow> {
     commands
         .iter()
         .filter(|command| !omit_app_wide || !is_app_wide(command.name()))
-        .filter(|command| !command.linux().is_empty())
         .filter_map(|command| {
+            let keys = match command.linux(layout) {
+                [] => command.handled_keys(),
+                keys => keys,
+            };
+            if keys.is_empty() {
+                return None;
+            }
             let title = command.shortcut_title()?;
-            Some(ShortcutRow {
-                name: command.name(),
-                title,
-                accelerators: command.linux().iter().map(|key| (*key).to_owned()).collect(),
-            })
+            Some(ShortcutRow { name: command.name(), title, accelerators: keys.iter().map(|key| (*key).to_owned()).collect() })
         })
         .collect()
 }
@@ -194,19 +232,25 @@ fn section(title: &'static str, rows: Vec<ShortcutRow>) -> Option<ShortcutSectio
     }
 }
 
-/// The sections and rows to show for `window`, with app-wide commands in `General`.
+/// The sections and rows to show for `window`, with app-wide commands in `General`, for the keyboard's layout now.
 pub fn for_window(window: Window) -> Vec<ShortcutSection> {
+    for_window_in(window, crate::keymap::current())
+}
+
+/// The sections and rows to show for `window` with the keys of `layout`.
+pub fn for_window_in(window: Window, layout: Layout) -> Vec<ShortcutSection> {
     let (title, window_rows) = match window {
-        Window::Mail => ("Mail", command_rows(commands::COMMANDS, true)),
-        Window::Calendar => ("Calendar", command_rows(calendar_commands::COMMANDS, true)),
-        Window::Contacts => ("Contacts", command_rows(contacts_commands::COMMANDS, true)),
-        Window::Composer => ("Composer", command_rows(composer_commands::COMMANDS, true)),
+        Window::Mail => ("Mail", command_rows(commands::COMMANDS, true, layout)),
+        Window::Calendar => ("Calendar", command_rows(calendar_commands::COMMANDS, true, layout)),
+        Window::Contacts => ("Contacts", command_rows(contacts_commands::COMMANDS, true, layout)),
+        Window::Composer => ("Composer", command_rows(composer_commands::COMMANDS, true, layout)),
     };
     let mut sections = Vec::new();
     if let Some(section) = section(title, window_rows) {
         sections.push(section);
     }
-    if let Some(section) = section("General", command_rows(APP_COMMANDS, false)) {
+    let general = command_rows(APP_COMMANDS, false, layout).into_iter().filter(|row| window != Window::Composer || row.name != "go-to").collect();
+    if let Some(section) = section("General", general) {
         sections.push(section);
     }
     sections
@@ -225,9 +269,9 @@ mod tests {
     }
 
     fn check_commands<C: ShortcutCommand>(window: Window, commands: &[C]) {
-        let sections = for_window(window);
+        let sections = for_window_in(window, Layout::Standard);
         for command in commands {
-            if command.linux().is_empty() || command.shortcut_title().is_none() {
+            if command.linux(Layout::Standard).is_empty() || command.shortcut_title().is_none() {
                 continue;
             }
             assert_eq!(count(&sections, command.name()), 1, "{window:?}: {} must appear once", command.name());
@@ -266,6 +310,10 @@ mod tests {
         for window in [Window::Mail, Window::Calendar, Window::Contacts, Window::Composer] {
             let sections = for_window(window);
             for command in APP_COMMANDS {
+                if window == Window::Composer && command.name == "go-to" {
+                    assert_eq!(count(&sections, "go-to"), 0, "Ctrl+K is Add Link… in the composer");
+                    continue;
+                }
                 assert_eq!(count(&sections, command.name), 1, "{window:?}: {}", command.name);
                 let row = sections
                     .iter()
@@ -284,5 +332,60 @@ mod tests {
         assert_eq!(command.linux, &[SHORTCUTS_KEY]);
         assert!(command.places.contains(&Menu));
         assert!(command.places.contains(&Key));
+    }
+
+    fn accelerators(sections: &[ShortcutSection], name: &str) -> Vec<String> {
+        sections
+            .iter()
+            .flat_map(|section| section.rows.iter())
+            .find(|row| row.name == name)
+            .map(|row| row.accelerators.clone())
+            .unwrap_or_default()
+    }
+
+    /// The lines the dialog lacked (ROADMAP.md, 5C): Go To and Preferences in every window, Calendar's views stepped.
+    #[test]
+    fn go_to_preferences_and_the_views_have_their_lines() {
+        for window in [Window::Mail, Window::Calendar, Window::Contacts] {
+            let sections = for_window_in(window, Layout::Standard);
+            assert_eq!(accelerators(&sections, "go-to"), ["<Control>k"], "{window:?}");
+            assert_eq!(accelerators(&sections, "preferences"), ["<Control>comma"], "{window:?}");
+        }
+        let calendar = for_window_in(Window::Calendar, Layout::Standard);
+        assert_eq!(accelerators(&calendar, "next-view"), ["<Control>Page_Down"]);
+        assert_eq!(accelerators(&calendar, "previous-view"), ["<Control>Page_Up"]);
+        assert_eq!(accelerators(&calendar, "import-events"), ["<Control>o"]);
+        let composer = for_window_in(Window::Composer, Layout::Standard);
+        assert_eq!(accelerators(&composer, "numbered-list"), ["<Control><Shift>7"]);
+        assert_eq!(accelerators(&composer, "bulleted-list"), ["<Control><Shift>8"]);
+    }
+
+    #[test]
+    fn the_dialog_says_the_keys_of_the_layout() {
+        let standard = for_window_in(Window::Composer, Layout::Standard);
+        assert_eq!(accelerators(&standard, "quote-more"), ["<Control>apostrophe", "<Control>bracketleft"]);
+        let danish = for_window_in(Window::Composer, Layout::Danish);
+        assert_eq!(accelerators(&danish, "quote-more"), ["<Control>apostrophe", "<Control>greater"]);
+        assert_eq!(accelerators(&danish, "quote-less"), ["<Control><Alt>apostrophe", "<Control>less"]);
+        let mail = for_window_in(Window::Mail, Layout::Danish);
+        assert_eq!(accelerators(&mail, "zoom-in"), ["<Control>plus"]);
+    }
+
+    /// Every key of every window, for each layout: none a single letter (DESIGN.md, "Keyboard shortcuts"), and on a
+    /// Danish keyboard none behind AltGr.
+    #[test]
+    fn no_key_is_a_single_letter_and_danish_keys_need_no_altgr() {
+        for layout in [Layout::Standard, Layout::Danish] {
+            for window in [Window::Mail, Window::Calendar, Window::Contacts, Window::Composer] {
+                for row in for_window_in(window, layout).iter().flat_map(|section| section.rows.iter()) {
+                    for key in &row.accelerators {
+                        assert!(!crate::keymap::is_single_letter(key), "{window:?} {}: {key} is a single letter", row.name);
+                        if layout == Layout::Danish {
+                            assert!(crate::keymap::danish_reaches(key), "{window:?} {}: {key} needs AltGr on Danish", row.name);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

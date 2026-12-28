@@ -468,12 +468,11 @@ impl CalendarWindow {
         adding.append(Some("Subscribe to Calendar…"), Some("win.subscribe-calendar"));
         adding.append(Some("Add Holidays…"), Some("win.add-holidays"));
         calendars.append_submenu(Some("Add Calendar"), &adding);
-        let import = gio::MenuItem::new(Some("Import…"), None);
-        import.set_action_and_target_value(Some("win.import-calendar"), Some(&"".to_variant()));
-        calendars.append_item(&import);
+        calendars.append(Some("Import…"), Some("win.import-events"));
         menu.append_section(None, &calendars);
         menu.append_section(None, &inner.accounts_menu);
         let about = gio::Menu::new();
+        about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
@@ -584,7 +583,7 @@ impl CalendarWindow {
         after_focus.set_propagation_phase(gtk::PropagationPhase::Bubble);
         for name in cera_core::calendar_commands::GRID_KEYS {
             let Some(definition) = cera_core::calendar_commands::definition(name) else { continue };
-            for key in definition.linux {
+            for key in definition.linux_keys() {
                 let action = format!("win.{name}");
                 let shortcut = gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string(key), Some(gtk::NamedAction::new(&action)));
                 if *name == "delete-event" { keys.add_shortcut(shortcut) } else { after_focus.add_shortcut(shortcut) }
@@ -772,24 +771,8 @@ impl CalendarWindow {
         plain("view-week", |this| this.set_view(View::Week));
         plain("view-month", |this| this.set_view(View::Month));
         plain("view-year", |this| this.set_view(View::Year));
-        plain("next-view", |this| {
-            let next = match this.view() {
-                View::Day => View::Week,
-                View::Week => View::Month,
-                View::Month => View::Year,
-                View::Year | View::Agenda => View::Day,
-            };
-            this.set_view(next);
-        });
-        plain("previous-view", |this| {
-            let previous = match this.view() {
-                View::Day => View::Year,
-                View::Week | View::Agenda => View::Day,
-                View::Month => View::Week,
-                View::Year => View::Month,
-            };
-            this.set_view(previous);
-        });
+        plain("next-view", |this| this.set_view(cera_core::calendar_commands::stepped_view(this.view(), true)));
+        plain("previous-view", |this| this.set_view(cera_core::calendar_commands::stepped_view(this.view(), false)));
         plain("sidebar", |this| {
             let split = &this.inner().split;
             split.set_show_sidebar(!split.shows_sidebar());
@@ -798,6 +781,7 @@ impl CalendarWindow {
         plain("new-calendar", manage::new_calendar);
         plain("subscribe-calendar", |this| manage::subscribe(this, None));
         plain("add-holidays", manage::add_holidays);
+        plain("import-events", |this| import::show(this, "", None, None));
         plain("about", |this| crate::mail_window::about(this.window()));
         plain("show-shortcuts", |this| {
             crate::shortcuts::show(this.window(), cera_core::shortcuts::Window::Calendar);
@@ -937,21 +921,7 @@ impl CalendarWindow {
                 this.go_to("");
             }
         });
-        for definition in cera_core::calendar_commands::COMMANDS {
-            if definition.linux.is_empty() || cera_core::calendar_commands::GRID_KEYS.contains(&definition.name) {
-                continue;
-            }
-            let action = match definition.name {
-                "mail-window" => "app.mail".to_owned(),
-                "contacts-window" => "app.contacts".to_owned(),
-                name => format!("win.{name}"),
-            };
-            app.set_accels_for_action(&action, definition.linux);
-        }
-        app.set_accels_for_action("win.next-view", &["<Control>Page_Down"]);
-        app.set_accels_for_action("win.previous-view", &["<Control>Page_Up"]);
-        app.set_accels_for_action("win.go-to", &["<Control>k"]);
-        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
+        crate::keys::bind(app);
     }
 
     /// Shows the calendars of `model`'s open accounts: their lists asked for (kept a while by the core), then the
@@ -1647,6 +1617,7 @@ impl CalendarWindow {
                 None => built.focus_grid(),
             }
         }
+        built.describe_slot(inner.slot.get());
         inner.shown_view.replace(Some(built));
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
@@ -1788,6 +1759,7 @@ impl CalendarWindow {
         self.inner().slot.set(slot);
         if let Some(view) = &*self.inner().shown_view.borrow() {
             view.tick();
+            view.describe_slot(slot);
         }
     }
 
@@ -2144,4 +2116,20 @@ pub fn everywhere() -> bool {
 
 fn shown_path() -> Option<std::path::PathBuf> {
     cera_linux::paths::paths().map(|paths| paths.data.join(SHOWN_FILE))
+}
+
+/// GNOME's keys of the Calendar window, from the core's table (`cera_core::calendar_commands`) for the keyboard's layout;
+/// the grid's keys are its own controllers' (`GRID_KEYS`), after a field's.
+pub fn bind_keys(app: &adw::Application) {
+    for definition in cera_core::calendar_commands::COMMANDS {
+        if definition.linux_keys().is_empty() || cera_core::calendar_commands::GRID_KEYS.contains(&definition.name) {
+            continue;
+        }
+        let action = match definition.name {
+            "mail-window" => "app.mail".to_owned(),
+            "contacts-window" => "app.contacts".to_owned(),
+            name => format!("win.{name}"),
+        };
+        app.set_accels_for_action(&action, definition.linux_keys());
+    }
 }

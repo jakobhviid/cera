@@ -55,9 +55,19 @@ impl Definition {
         format!("cmd:{}", self.name)
     }
 
+    /// Its keys on GNOME for the keyboard's layout (`keymap`): the table's, or the layout's map's; the first is shown.
+    pub fn linux_keys(&self) -> &'static [&'static str] {
+        self.linux_keys_for(crate::keymap::current())
+    }
+
+    /// Its keys on GNOME for `layout`.
+    pub fn linux_keys_for(&self, layout: crate::keymap::Layout) -> &'static [&'static str] {
+        crate::keymap::linux_for(layout, crate::keymap::Table::Calendar, self.name, self.linux)
+    }
+
     pub fn key(&self, platform: Platform) -> Option<String> {
         match platform {
-            Platform::Linux => self.linux.first().map(|key| (*key).to_owned()),
+            Platform::Linux => self.linux_keys().first().map(|key| (*key).to_owned()),
             Platform::Mac => self.mac.map(str::to_owned),
         }
     }
@@ -83,9 +93,38 @@ impl Definition {
             "view-year" => "Year View",
             "sidebar" => "Show or Hide Sidebar",
             "join-meeting" => "Join Meeting",
+            "next-view" => "Next View",
+            "previous-view" => "Previous View",
             _ => return (self.title)(&Context::default()),
         };
         Some(title.to_owned())
+    }
+}
+
+/// The view Ctrl+Page Down (`forward`) or Ctrl+Page Up shows after `view`, as GNOME Calendar steps them: Day, Week,
+/// Month, Year and round; narrow, Week's place is Agenda's, so the keys go between Day and Agenda.
+pub fn stepped_view(view: View, forward: bool) -> View {
+    match (view, forward) {
+        (View::Day, true) => View::Week,
+        (View::Week, true) => View::Month,
+        (View::Month, true) => View::Year,
+        (View::Year | View::Agenda, true) => View::Day,
+        (View::Day, false) => View::Year,
+        (View::Week | View::Agenda, false) => View::Day,
+        (View::Month, false) => View::Week,
+        (View::Year, false) => View::Month,
+    }
+}
+
+/// A view's name as the header's toggle says it; narrow, Agenda takes Week's, Month's and Year's place.
+fn view_name(view: View, narrow: bool) -> &'static str {
+    match view {
+        View::Day => "Day",
+        _ if narrow => "Agenda",
+        View::Week => "Week",
+        View::Month => "Month",
+        View::Year => "Year",
+        View::Agenda => "Agenda",
     }
 }
 
@@ -312,6 +351,20 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| (!context.narrow && context.view != View::Year).then(|| "Year View".to_owned()),
     },
     Definition {
+        name: "next-view",
+        aliases: &["other view", "switch view"],
+        linux: &["<Control>Page_Down"],
+        mac: None,
+        title: |context| Some(format!("Next View: {}", view_name(stepped_view(context.view, true), context.narrow))),
+    },
+    Definition {
+        name: "previous-view",
+        aliases: &["other view", "switch view"],
+        linux: &["<Control>Page_Up"],
+        mac: None,
+        title: |context| Some(format!("Previous View: {}", view_name(stepped_view(context.view, false), context.narrow))),
+    },
+    Definition {
         name: "sidebar",
         aliases: &["calendars", "mini month"],
         linux: &["F9"],
@@ -352,6 +405,13 @@ pub const COMMANDS: &[Definition] = &[
         linux: &[],
         mac: None,
         title: |context| context.may_make_booking_page.then(|| "New Booking Page…".to_owned()),
+    },
+    Definition {
+        name: "import-events",
+        aliases: &["import calendar", "ics", "open file", "load events"],
+        linux: &["<Control>o"],
+        mac: Some("⌘O"),
+        title: |_| plain("Import…"),
     },
     Definition {
         name: "mail-window",
@@ -436,5 +496,35 @@ mod tests {
         assert_eq!(definition("join-meeting").and_then(|join| join.key(Platform::Mac)).as_deref(), Some("⌘J"));
         let names: std::collections::HashSet<&str> = COMMANDS.iter().map(|definition| definition.name).collect();
         assert_eq!(names.len(), COMMANDS.len());
+        assert!(shown.contains(&"Next View: Month".to_owned()) && shown.contains(&"Previous View: Day".to_owned()));
+        assert!(narrow.contains(&"Next View: Agenda".to_owned()), "narrow, Week's place is Agenda's");
+        assert!(shown.contains(&"Import…".to_owned()));
+    }
+
+    #[test]
+    fn the_views_step_round_as_gnome_calendar_steps_them() {
+        let mut view = View::Day;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            view = stepped_view(view, true);
+            seen.push(view);
+        }
+        assert_eq!(seen, [View::Week, View::Month, View::Year, View::Day]);
+        for view in [View::Day, View::Week, View::Month, View::Year] {
+            assert_eq!(stepped_view(stepped_view(view, true), false), view, "{view:?} back again");
+        }
+        assert_eq!(stepped_view(View::Agenda, true), View::Day);
+        assert_eq!(stepped_view(View::Agenda, false), View::Day);
+    }
+
+    /// Every key once in the window, none a single letter (DESIGN.md, "Keyboard shortcuts").
+    #[test]
+    fn each_key_is_one_commands_and_none_is_a_single_letter() {
+        let mut keys: Vec<&str> = COMMANDS.iter().flat_map(|definition| definition.linux.iter().copied()).collect();
+        assert!(keys.iter().all(|key| !crate::keymap::is_single_letter(key)));
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count, "a key once");
     }
 }

@@ -2,8 +2,10 @@
 """Check GNOME keys in docs/shortcuts.md against Cera's command tables and GTK bindings.
 
 Doc-only keys are findings only when their row's Status claims GNOME works:
-contains verified without unverified, or explicitly names GNOME as verified.
-Mac-only and other non-GNOME statuses are skipped and counted below.
+contains verified without unverified or "not built", or explicitly names GNOME as
+verified. Mac-only, "not built" and other non-GNOME statuses are skipped and
+counted below. A bound key that is a single letter (no Ctrl or Alt) is a finding
+too: DESIGN.md, "Keyboard shortcuts", allows none.
 """
 
 import argparse
@@ -68,6 +70,7 @@ ALLOWLIST = {
     ("Mail", "Shift+Space"): "WebKitGTK reading-view scrolling, not a Cera command.",
     ("Mail", "Menu"): "message_list.rs RowMenus::key handles the Menu key.",
     ("Mail", "Shift+F10"): "message_list.rs RowMenus::key handles Shift+F10.",
+    ("Mail", "Escape"): "message_list.rs RowMenus::key clears the selection on Escape.",
     # Composer body, recipient, and attachment handlers.
     ("Composer", "BackSpace"): "composer/body.rs and recipients.rs handle text and token editing.",
     ("Composer", "Delete"): "composer/attachments.rs and recipients.rs handle token removal.",
@@ -255,7 +258,7 @@ def doc_keys(cell):
 def gnome_claimed(status):
     """Whether a row's Status claims that its GNOME key works."""
     status = status.lower()
-    if "unverified" in status:
+    if "unverified" in status or "not built" in status:
         return False
     if re.search(r"\bgnome\b[^;]*\bverified\b|\bverified\b[^;]*\bgnome\b", status):
         return True
@@ -496,6 +499,19 @@ def findings(code, application, doc):
     return problems, len(not_built)
 
 
+def single_letters(code, application):
+    """Return a finding for each bound key that is a letter with no Ctrl or Alt."""
+    problems = []
+    for window, keys in [("Everywhere", application)] + list(code.items()):
+        for key in sorted(keys):
+            parts = key.split("+")
+            letter = parts[-1]
+            held = {"Ctrl", "Alt"} & set(parts[:-1])
+            if len(letter) == 1 and letter.isalpha() and not held:
+                problems.append(f"{window}: code key {key} is a single letter ({titles(keys, key)})")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="exit 1 when the doc and code differ")
@@ -506,6 +522,7 @@ def main():
         read_linux_keys(code, application)
         doc = read_doc()
         problems, not_built = findings(code, application, doc)
+        problems += single_letters(code, application)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2

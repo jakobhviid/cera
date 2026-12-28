@@ -315,7 +315,7 @@ impl MailWindow {
         crate::message_tools::add_actions(&this);
         place_menus::add_actions(&this);
         this.add_finding();
-        this.add_keys(app);
+        crate::keys::bind(app);
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
         // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
         // and the next applied folds as it says.
@@ -596,29 +596,6 @@ impl MailWindow {
         self.window.add_action(&account);
     }
 
-    /// GNOME's keys, from the core's table of commands (`cera_core::commands`), so a key and its command never drift
-    /// apart; Go To's Ctrl+K besides.
-    fn add_keys(&self, app: &adw::Application) {
-        let mut keys: Vec<(String, Vec<&'static str>)> = Vec::new();
-        for definition in COMMANDS {
-            let action = full_action(definition.name);
-            match keys.iter_mut().find(|(known, _)| *known == action) {
-                Some((_, known)) => {
-                    for key in definition.linux {
-                        if !known.contains(key) {
-                            known.push(key);
-                        }
-                    }
-                }
-                None => keys.push((action, definition.linux.to_vec())),
-            }
-        }
-        for (action, accels) in keys.into_iter().filter(|(_, accels)| !accels.is_empty()) {
-            app.set_accels_for_action(&action, &accels);
-        }
-        app.set_accels_for_action("win.go-to", &["<Control>k"]);
-        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
-    }
 
     /// Changes the shown mailbox's filter and order with `change`, keeps it, and lists the mailbox anew.
     fn reshape(&self, change: impl FnOnce(Saved) -> Saved) {
@@ -2254,7 +2231,7 @@ impl MailWindow {
         accounts.append(Some("Add Account…"), Some("win.add-account"));
         menu.append_section(None, &accounts);
         let about = gio::Menu::new();
-        about.append(Some("Preferences…"), Some("win.preferences"));
+        about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
@@ -2497,6 +2474,7 @@ fn action_of(name: &str) -> &str {
     match name {
         "calendar-window" => "app.calendar",
         "contacts-window" => "app.contacts",
+        "preferences" => "app.preferences",
         "not-spam" => "spam",
         "mark-read" | "mark-unread" => "read",
         "unstar" => "star",
@@ -2520,6 +2498,28 @@ fn people_dropped(text: &str, dragged: Option<crate::contacts::Dragged>) -> (Opt
         }
     }
     (user_id, to)
+}
+
+/// GNOME's keys of the Mail window, from the core's table of commands (`cera_core::commands`) for the keyboard's layout,
+/// so a key and its command never drift apart (`crate::keys` binds them again when the layout changes).
+pub fn bind_keys(app: &adw::Application) {
+    let mut keys: Vec<(String, Vec<&'static str>)> = Vec::new();
+    for definition in COMMANDS {
+        let action = full_action(definition.name);
+        match keys.iter_mut().find(|(known, _)| *known == action) {
+            Some((_, known)) => {
+                for key in definition.linux_keys() {
+                    if !known.contains(key) {
+                        known.push(key);
+                    }
+                }
+            }
+            None => keys.push((action, definition.linux_keys().to_vec())),
+        }
+    }
+    for (action, accels) in keys.into_iter().filter(|(_, accels)| !accels.is_empty()) {
+        app.set_accels_for_action(&action, &accels);
+    }
 }
 
 /// The action, with its group, for a command of the core's table: the window's, or the app's for the windows.

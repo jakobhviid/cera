@@ -1239,6 +1239,14 @@ dragging mail in.
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
   (2026-12-27). Left: springing over the view control; dragging a timed event's end past midnight in the hours.
+- **The grid to a screen reader, built on GNOME (2026-12-28):** each grid is a named group: "Days" (Week's and Day's
+  heads), "All-day events", "Events by the hour; the arrows choose a time, Return makes an event" and, in Month, "Days of the week". The empty time chosen is the
+  hours' description ("Chosen: Wednesday 30 December, 16:00 to 17:00"), changed as the arrows move it, and the same
+  words are what the keys say as they move it. A day's head and a day's number say the whole day ("Monday 28
+  December, today"), never the short "Mon 28" drawn; "3 more" says "3 more events on Friday 1 January"; an event says
+  its title, time, calendar and state, as its tooltip does. GTK tests check the
+  roles and names (`calendar/views.rs`); the tree was read with AT-SPI on the GNOME and Plasma VMs (2026-12-28).
+  Left: heard with Orca, which Principle 8 asks for; the Mac's grid (M3).
 - **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button and Ctrl+N open a popover with one
   line to type, in English or Danish ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på
   Café Noir"). The core reads it as it is typed (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed
@@ -2307,7 +2315,9 @@ Ctrl+Z and the toast's Undo as any triage:
 The full table, with each key's source, status and the clashes it was checked against, is `docs/shortcuts.md`
 (adopted 2026-12-26). The scheme in short:
 
-- **No single-letter keys** (maintainer, 2026-12-26); Go To (⌘K, Ctrl+K) names every command and shows its key.
+- **No single-letter keys** (maintainer, 2026-12-26); Go To (⌘K, Ctrl+K) names every command and shows its key. None
+  is bound: the core's tests hold every key of every window to it, and `tools/shortcuts-check.py --check` (the docs'
+  checks) every literal binding in the app.
 - **One letter, one idea, both platforms:** ⌘X is Ctrl+X, ⇧⌘X is Ctrl+Shift+X, ⌥⌘X is Ctrl+Alt+X, unless a
   platform's own key or a clash says otherwise, and the table says which.
 - **⌘ is the act, ⇧⌘ its variant, picker or container** (Reply and Reply All, Go To and message mode, New Event and
@@ -2321,7 +2331,15 @@ The full table, with each key's source, status and the clashes it was checked ag
 - **Keys follow the window:** ⌘N is New Message, New Event or New Contact; ⌘1 is a Favorite in Mail and Day in
   Calendar, as Apple's apps split them. **Text first:** in the composer its editing keys win (⌘K adds a link), and
   Escape gives the window's keys back.
-- Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus).
+- **Keys native to the keyboard** (maintainer, 2026-12-27): on GNOME the keys follow the keyboard's layout, read from
+  the keymap GNOME and KDE Plasma both send (GDK's keyboard device), and a Danish keyboard has a map of its own: Quote
+  More and Quote Less on Ctrl+> and Ctrl+< in the brackets' place (AltGr+8 and AltGr+9 there), Zoom In on Ctrl+plus
+  alone (`docs/shortcuts.md`, section 7). A switch of layout binds the keys again at once; Go To, the menus, the
+  tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are localised by AppKit.
+- Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). GNOME's
+  dialog is made from the command tables for the layout in use: each window's keyed commands once, then General (the
+  windows, Go To but in the composer, where Ctrl+K is Add Link…, Preferences…, the dialog itself, Close and Quit);
+  the composer's list keys, which its text handles itself, are listed too.
 
 ## States
 

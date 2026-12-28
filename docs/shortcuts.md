@@ -32,6 +32,9 @@ Keys are written ⌘ ⇧ ⌥ ⌃ on the Mac and Ctrl, Shift, Alt on GNOME. Sourc
    non-letters keep their usual jobs: arrows, Return, Escape, Space, Delete.
 9. **Go To shows every key** on its row, and the shortcuts dialog (GNOME) and Help ▸ Keyboard Shortcuts (Mac) list
    them per window, so a key once found by name is learned.
+10. **A key is reached where the keyboard has it** (section 7): on GNOME the keys follow the keyboard's layout, a
+   Danish one with a map of its own, and every key Go To, the menus, the tooltips and the dialog name is one that
+   layout reaches without AltGr.
 
 **The same idea on the same key in every window:**
 
@@ -67,16 +70,17 @@ means no key on purpose.
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail, Calendar and Contacts (VM, 2026-12-27: the keys, the menus and Go To; a raised window can stay behind another when the menu item is used with the window already open) |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
-| Settings, Preferences | Ctrl+, | ⌘, | both HIGs | verified (GNOME on the VM, 2026-12-27) |
-| Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu | GNOME built (not yet VM-checked) |
+| Settings, Preferences | Ctrl+, | ⌘, | both HIGs. On GNOME the application's key in every window (each main menu has Preferences…), and a line of the shortcuts dialog's General | verified (GNOME on the VM, 2026-12-27) |
+| Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu. On GNOME the dialog is made from the command tables for the keyboard's layout (section 7), every keyed command once, with Go To, Preferences and the composer's list keys | GNOME built (not yet VM-checked) |
 | Main menu | F10 | the menu bar | GNOME HIG | GNOME verified |
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
 | Quit | Ctrl+Q | ⌘Q | both HIGs | verified |
-| Undo, Redo | Ctrl+Z, Ctrl+Shift+Z | ⌘Z, ⇧⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
+| Undo | Ctrl+Z | ⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
+| Redo | Ctrl+Shift+Z | ⇧⌘Z | both HIGs. On GNOME a text view's own (its text's redo); the windows' Undo has no Redo | Mac verified; GNOME not built outside text |
 | Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). In Calendar and Contacts on GNOME built (Contacts' key not yet read on the VM); Mail's sidebar toggle has no key yet | verified |
 | Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar | Mac verified |
-| Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts | verified |
-| Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs | verified |
+| Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts; Mail's Find in Message is not built (Reading) | verified |
+| Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |
 | Cycle areas | F6, Shift+F6 | Tab, ⇧Tab (focus sections) | Vox Nubis; GNOME's convention | unverified |
 | Print | Ctrl+P | ⌘P | both HIGs | verified |
@@ -88,7 +92,7 @@ means no key on purpose.
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
 | Next, previous row; extend | Down, Up; Shift+Down, Shift+Up | ↓, ↑; ⇧↓, ⇧↑ | both platforms' lists | GNOME verified (VM, 2026-12-26) |
-| Select all; clear selection | Ctrl+A; Escape | ⌘A; Escape | both HIGs | verified |
+| Select all; clear selection | Ctrl+A; Escape | ⌘A; Escape | both HIGs. On GNOME Escape with the list focused, after Go To, a popover and the reply have had it (section 3, "Within each window") | verified; GNOME's Escape built (2026-12-28) |
 | Leave touch selection (a long press enters it) | Escape, or Cancel | N/A | the mode's own; the pointer's keys are unchanged | GNOME built (the VM has no touchscreen) |
 | Move the divider between the list and the reading pane, with it focused | Left, Right (16); Shift+Left, Shift+Right (64); a double click resets | the system's split view | Proton's web divider (arrow keys; a double click resets) | GNOME built |
 | A hover button's act | its command's own key (named in its tooltip: Ctrl+U, Ctrl+D, Ctrl+H, Ctrl+Shift+M, Ctrl+E, Delete, Ctrl+J) | the same commands' keys | no key of its own: the buttons are for the pointer and never take the keyboard's focus | GNOME built |
@@ -96,9 +100,9 @@ means no key on purpose.
 | Next, previous message, from any area | Alt+Down, Alt+Up | ⌃⌘↓, ⌃⌘↑ | Vox Nubis's on GNOME (Geary's Ctrl+period is GTK's emoji key in text); on the Mac not Vox Nubis's ⌃Tab, which is the system's Show Next Tab in Mail's tabbed viewers | GNOME verified (VM, 2026-12-26) |
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | Vox Nubis | unverified |
 | Open into the conversation | Return | Return | narrow windows push the page | unverified |
-| Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message | GNOME verified |
+| Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message; waits for Several Mail viewer windows (ROADMAP.md, 5A) | Mac verified; GNOME not built |
 | New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | Mac verified |
-| Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail | verified |
+| Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail. Cera has no such command: each account's event loop fetches what changed | Mac verified; GNOME not built |
 | Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27) |
 | Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table) |
 | Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | verified (GNOME on the VM, 2026-12-27) |
@@ -135,7 +139,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 |---|---|---|---|---|
 | Page down, up | Space, Shift+Space | Space, ⇧Space | Geary | GNOME verified |
 | Back to the list | Escape | Escape | DESIGN.md | unverified |
-| Find in message | Ctrl+F | ⌘F | Geary; Mail (Everywhere) | verified |
+| Find in message | Ctrl+F | ⌘F | Geary; Mail (Everywhere) | Mac verified; GNOME not built |
 | Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Preview attachment | Space on the card | Space, ⌘Y | Quick Look | unverified |
@@ -143,7 +147,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | GNOME verified (VM, 2026-12-27) |
 | Print | Ctrl+P | ⌘P | both HIGs | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Light or Dark Message (the sun or moon on a message) | Ctrl+Alt+L | ⌥⌘L | new; Outlook's reading-pane switch, Apple Mail's Show with Light Background; Ctrl+Shift+L is Merge in Contacts and ⇧⌘L is Star on the Mac, and Ctrl+Alt+L is no GNOME key | GNOME verified (VM, 2026-12-27) |
-| Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
+| Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer. On a Danish keyboard Ctrl+plus alone (section 7) | GNOME verified (VM, 2026-12-27) |
 | Zoom Out | Ctrl+minus | ⌘− | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Actual Size | Ctrl+0 | ⌘0 | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | New Event from Message… | none (the conversation's menu, Go To with a message shown) | none | a rare act; no free key reads as it | GNOME built (VM, 2026-12-28) |
@@ -152,7 +156,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Send | Ctrl+Return (taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27) |
+| Send | Ctrl+Return, Ctrl+KP_Enter (the keypad's Enter; both taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27) |
 | Undo Send, a scheduled message out of Scheduled | Ctrl+Z (the Mail window's, while the toast shows) | ⌘Z | Mail's Unsend; both HIGs' Undo | GNOME verified (VM, 2026-12-27) |
 | Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | GNOME verified (VM, 2026-12-27: the paper clip; Ctrl+O) |
 | Remove a focused file (a chip under the text) | Delete, BackSpace | ⌫, ⌦ | as a selected token; Escape keeps the composer's Escape order | GNOME verified (VM, 2026-12-27: Delete) |
@@ -165,7 +169,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | GNOME verified (VM, 2026-12-26) |
 | Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | GNOME verified (VM, 2026-12-26) |
 | Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
-| Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts | GNOME verified (VM, 2026-12-26) |
+| Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts, so a Danish keyboard has Ctrl+> and Ctrl+< in their place (section 7) | GNOME verified (VM, 2026-12-26) |
 | Remove Formatting | Ctrl+Shift+Y | ⇧⌘Y | Thunderbird's Remove All Text Styles (`accel, shift` and Y, on both); Gmail's Ctrl+\ needs AltGr on Danish and German layouts, Geary's Ctrl+Space switches input methods | GNOME verified (VM, 2026-12-26) |
 | Paste as quotation; without formatting | none; none (Ctrl+V pastes text alone) | ⇧⌘V; ⌥⇧⌘V | Mail; on GNOME GTK's text view never pastes another app's formatting, so every paste is without it | Mac verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | verified (GNOME on the VM, 2026-12-27) |
@@ -188,14 +192,14 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app. On GNOME it opens the one-line field (also the header's "+"), whose event goes over the empty time chosen, else an hour from the next whole hour, where the line gives no time; Return makes it, Escape leaves | verified; GNOME's built (2026-12-27) |
 | Undo the last change to an event | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, after a text field's own (its text's undo) | GNOME verified (VM, 2026-12-27) |
 | Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda and Ctrl+4 does nothing (Agenda takes Year's place) | Mac verified; GNOME's Ctrl+1 to Ctrl+4 on the VM (2026-12-27) |
-| Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar | GNOME verified (built 2026-12-27) |
+| Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar. On GNOME in the table too, so Go To names the view it goes to ("Next View: Month") and the dialog lists both | GNOME verified (built 2026-12-27; Go To's rows and the dialog's lines on the VM, 2026-12-28) |
 | Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app. Home is the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Go to Date… | Ctrl+Shift+T | ⇧⌘T | Calendar.app; GNOME the Mac's | Mac verified |
 | Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app. Page Up and Down are the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Select next, previous event | Tab, Shift+Tab; arrows | Tab, ⇧Tab; arrows | Calendar.app | Mac verified |
 | Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by Tab | GNOME verified (VM, 2026-12-27) |
 | Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's. Opens the form for the event selected | verified (GNOME on the VM, 2026-12-27) |
-| Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app | verified |
+| Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app. On GNOME an event's popover opens on Return and a calendar's Calendar Settings… from its row's menu; no one command does both yet | Mac verified; GNOME not built |
 | Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
 | Save the form; cancel | Ctrl+S or Ctrl+Return; Escape | saves as made; Return or Escape closes | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return; Calendar.app | verified (GNOME's Ctrl+S on the VM, 2026-12-27) |
 | Duplicate | Ctrl+D | ⌘D | Finder's ⌘D, Calendar.app's Edit menu. On GNOME the window's, after a text field's own | GNOME built (2026-12-27; the popover menu's Duplicate checked on the VM) |
@@ -207,12 +211,12 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Accept, Maybe, Decline; Show Invitation in Mail | none: Go To's "Accept “Lunch”" (with an invitation selected) and the event's "›" list, the popover, the Invitations row and the card in Mail | none | open question 10 below | GNOME built (2026-12-27; each answered on the VM) |
 | Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the form | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid. The event selected where it has a link, else the soonest shown whose Join is on offer now (from ten minutes before) | GNOME verified (VM, 2026-12-28) |
-| Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
+| Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app. Cera has no such command: each account's event loop fetches what changed | Mac verified; GNOME not built |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key. Add Holidays… has none (the main menu's Add Calendar, Go To) | GNOME built (2026-12-28) |
 | Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified; GNOME built (2026-12-28) |
-| Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea | GNOME verified |
+| Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea. On GNOME the main menu's Import… and Go To's, into the first calendar the person may write to, asked in its dialog | GNOME verified; GNOME's built (2026-12-28) |
 | Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified; GNOME on the VM (2026-12-27) |
-| Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger | verified |
+| Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger; the hours keep one height for now | Mac verified; GNOME not built |
 | Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app. On GNOME it takes the focus to the field always shown under the header; Return on the first find or a click on any shows it in the grid, the arrow down reaches the list, Escape empties the field and gives the grid back | GNOME built (2026-12-27; field always shown, VM 2026-12-28) |
 
 ### Contacts
@@ -222,7 +226,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | New Contact | Ctrl+N | ⌘N | GNOME Contacts; Contacts.app. On GNOME also the list header's "+" | GNOME verified (VM, 2026-12-27) |
 | New Group | Ctrl+Shift+N | ⇧⌘N | Contacts.app's New List; GNOME the Mac's | Mac verified |
 | Edit Card | Ctrl+L | ⌘L | Contacts.app; GNOME Contacts has none, so the Mac's. On GNOME also the card's Edit button, the menus and Go To's Edit Contact | GNOME verified (VM, 2026-12-27); Mac verified |
-| Finish editing; cancel | Ctrl+Return or Ctrl+S; Escape | ⌘S; Escape | GNOME Contacts; Contacts.app. On GNOME the list is out of reach while the form is open | GNOME verified (VM, 2026-12-27: both saving keys and Escape); Mac verified |
+| Finish editing; cancel | Ctrl+Return, Ctrl+KP_Enter or Ctrl+S; Escape | ⌘S; Escape | GNOME Contacts; Contacts.app. On GNOME the list is out of reach while the form is open | GNOME verified (VM, 2026-12-27: both saving keys and Escape); Mac verified |
 | Next, previous card | Alt+Down, Alt+Up | ⌘], ⌘[ | the GNOME stepping keys (brackets need AltGr on Danish layouts); Contacts.app | Mac verified |
 | Merge Selected Cards | Ctrl+Shift+L | ⇧⌘L | Contacts.app; GNOME the Mac's | Mac verified |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app. On GNOME Import Contacts…, from the main menu and Go To too | GNOME built and checked on the VM (2026-12-28); Mac verified |
@@ -266,6 +270,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | GNOME: Alt+Tab, Alt+`, Alt+Escape, Alt+Space, Alt+F2 to F10; Plasma: Alt+Space and Alt+F2 (KRunner), Alt+F3, Alt+F4 | Cera uses Alt only with digits, arrows, Return and in Ctrl+Alt combinations; GTK's mnemonics keep Alt+letter |
 | Plasma: Ctrl+F1 to F4 (desktops), Ctrl+F7, F9, F10 (Present Windows), Ctrl+F12 (Peek at Desktop) | Cera's F-keys are bare (F5, F6, F9, F10, F11) |
 | **Plasma 6.8.4, read from a running session (2026-12-28):** every global shortcut in `kglobalshortcutsrc` (127 keys: Alt+F1, Alt+F3, Alt+F4, Alt+Tab, Alt+\`, Alt+~, Ctrl+Alt+Delete, Ctrl+F1 to F4, Ctrl+F7, F9, F10, F12, Meta with anything, the media and volume keys; KRunner's Alt+Space and Alt+F2 come from its desktop file) against the 70 accelerators Cera's windows register (Alt and Alt+Shift with the arrows, Ctrl+0 to 4, Ctrl+Alt+1 to 3, Ctrl+Alt+B, C, F, J, L, S, U, ', Ctrl+Alt+Shift+C, Ctrl+Shift+F, H, K, M, N, R, S, T, X, Y, Ctrl+Shift+Delete, Shift+Delete, and the Ctrl letters) | **No clash found.** Ctrl+Alt+L (Lock Session on some desktops) is free in 6.8.4, where it is Meta+L; Ctrl+Alt+2 and Ctrl+Alt+3 opened Calendar and Contacts on the Plasma VM. Distributions' extras and users' own bindings are not checked (open point 8) |
+| The Danish map's Ctrl+< and Ctrl+> (section 7) | Bound by neither GNOME 50 nor Plasma 6.8.4; both reached Cera's composer on both VMs with the Danish layout (2026-12-28) |
 | macOS: ⌃1 to ⌃9 are Mission Control's "Switch to Desktop n" when switched on | Kept for the areas, as Vox Nubis ships them; to check on macOS 27 (open point 1) |
 | macOS: ⌃ with arrows moves between Spaces and opens Mission Control | Not used alone; Calendar.app's ⌃⌥ arrows are Apple's own |
 | macOS: ⇧⌘Space (Siri, macOS 27), ⌃⌘Space, ⌃⌘Q, ⌃⌘D (Dictionary), ⌥⌘D (Dock), ⌥⌘Esc, ⇧⌘Q, ⇧⌘3 to 5, ⌃F1 to ⌃F7 | None used. ⌃⌘H, ⌃⌘L and ⌃⌘M are not in Apple's lists |
@@ -383,9 +388,8 @@ Plasma's sources, and Apple's pages; links at the end.
    Ctrl+Alt+F (DESIGN.md corrected).
 5. **Proton's single-key shortcuts setting:** dropped from DESIGN.md (no single-letter keys, maintainer,
    2026-12-26); `docs/design/gnome.md` keeps it as that designer wrote it.
-6. **Keyboard layouts.** Ctrl+?, Ctrl+', Ctrl+plus and brackets sit on different keys or behind AltGr on Danish
-   and other layouts; Apple's HIG advises letters for any modifier beyond ⌘. Recommend: test the Danish layout on
-   both platforms in the first build and keep a letter key beside each punctuation key that fails.
+6. **Keyboard layouts:** settled (2026-12-28) in section 7: the layout is read on GNOME and KDE Plasma alike, and a
+   Danish keyboard has a map; a Preferences setting is not needed while the layout can be read.
 7. **Ctrl+Shift+F leaves Vox Nubis's quiet alias behind** in Cera. Recommend: accept; Vox lists it nowhere.
 8. **The Ctrl+Alt letters** were checked against GNOME's and Plasma's defaults, not against distributions' extras
    (Ubuntu adds Ctrl+Alt+T). Plasma's are checked on the Plasma lab VM (6.8.4, 2026-12-28: no clash); the Fedora
@@ -395,6 +399,43 @@ Plasma's sources, and Apple's pages; links at the end.
 10. **Accept, Maybe, Decline** have no keys; invitations are answered through Go To (the event's "›" list, and the
     commands with an invitation selected), the popover, the Invitations row and the card in Mail. Recommend:
     leave them so until use shows they are frequent.
+
+## 7. Keyboard layouts
+
+The tables hold each command's keys as a US keyboard reaches them. A layout that puts some of them on other keys or
+behind AltGr has a map in the core (`cera_core::keymap`), which gives those commands keys its person reaches where they
+expect them; every other key stays the table's. Go To's rows, the menus (GTK draws the accelerators bound), the
+tooltips and the shortcuts dialog all read the keys through it, so what they say is what works.
+
+**Reading the layout.** GNOME's input sources and KDE Plasma's layouts are both the keymap the compositor sends, which
+GTK reads: GDK's keyboard device has the keymap's layout names and the one active (`layout-names`,
+`active-layout-index`). Checked on 2026-12-28 on GNOME 50 (`org.gnome.desktop.input-sources` set to Danish: the
+keymap's layouts read "Danish", "English (US)", Danish active) and on Plasma 6.8.4 (`kxkbrc`'s layouts us and dk:
+"English (US)", "Danish", the active one following Plasma's switch, `org.kde.keyboard`'s `setLayout`). The layout
+names are XKB's own, unlocalised ("Danish", "Danish (Macintosh)", "Danish (no dead keys)"). A switch of layout binds
+the keys again at once; GDK holds a US keymap for a moment after the start, so the real layout comes as such a switch.
+This reads the same in a Flatpak (the keymap comes over Wayland), so no Preferences setting chooses the map.
+
+**The Danish map** (every Danish variant):
+
+| Command | US keys (the tables') | Danish keys | Why |
+|---|---|---|---|
+| Quote More | Ctrl+', Ctrl+[ | Ctrl+', Ctrl+> | `[` is AltGr+8; Danish's own pair is `<` and `>` beside Z, and `>` is the quote's own mark; `'` has a key of its own by Return, as on a US keyboard |
+| Quote Less | Ctrl+Alt+', Ctrl+] | Ctrl+Alt+', Ctrl+< | `]` is AltGr+9 |
+| Zoom In | Ctrl+plus, Ctrl+equal | Ctrl+plus | `+` has a key of its own (right of 0); `=` is Shift+0, which reads as nothing like Zoom In |
+
+The rest are reached on a Danish keyboard as they are: Ctrl+' (the key by Return), Ctrl+plus and Ctrl+minus (keys of
+their own), Ctrl+comma, Ctrl+0 to 9, Ctrl+Shift+7 and 8 (known by the key that types the digit), and Ctrl+? as
+Ctrl+Shift with the plus key, as GNOME's own apps have it. Checked on both VMs with the Danish layout (2026-12-28):
+Ctrl+? opens the dialog, which lists Zoom In with Ctrl+plus alone; in the composer Ctrl+> and Ctrl+' quote a line two
+levels deep and Ctrl+< and Ctrl+Alt+' take both off. A test holds every key every window names to the rule that a
+Danish keyboard reaches it without AltGr (`cera_core::shortcuts`).
+
+**The Mac** needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source itself
+(unverified on the macOS VM; open point 2's check).
+
+**Another layout** (Norwegian, Swedish, German, which put the brackets behind AltGr too) gets a map the same way: a
+list in `cera_core::keymap` and the layout's XKB name.
 
 ## Sources
 

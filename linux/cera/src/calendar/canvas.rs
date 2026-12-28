@@ -35,6 +35,12 @@ mod imp {
         const NAME: &'static str = "CeraCalendarCanvas";
         type Type = super::Canvas;
         type ParentType = gtk::Widget;
+
+        // A group, which a screen reader names as the focus enters it (a generic widget's name is passed over): the
+        // hours, the all-day row, the days' heads, the weeks of Month, each named where it is made (`views`).
+        fn class_init(class: &mut Self::Class) {
+            class.set_accessible_role(gtk::AccessibleRole::Group);
+        }
     }
 
     impl ObjectImpl for Canvas {

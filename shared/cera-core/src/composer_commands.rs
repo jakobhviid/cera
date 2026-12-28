@@ -23,9 +23,19 @@ impl Definition {
         format!("cmd:{}", self.name)
     }
 
+    /// Its keys on GNOME for the keyboard's layout (`keymap`): the table's, or the layout's map's; the first is shown.
+    pub fn linux_keys(&self) -> &'static [&'static str] {
+        self.linux_keys_for(crate::keymap::current())
+    }
+
+    /// Its keys on GNOME for `layout`.
+    pub fn linux_keys_for(&self, layout: crate::keymap::Layout) -> &'static [&'static str] {
+        crate::keymap::linux_for(layout, crate::keymap::Table::Composer, self.name, self.linux)
+    }
+
     pub fn key(&self, platform: Platform) -> Option<String> {
         match platform {
-            Platform::Linux => self.linux.first().map(|key| (*key).to_owned()),
+            Platform::Linux => self.linux_keys().first().map(|key| (*key).to_owned()),
             Platform::Mac => self.mac.map(str::to_owned),
         }
     }
@@ -188,15 +198,19 @@ pub const COMMANDS: &[Definition] = &[
     },
 ];
 
+/// The keys the body's digit-key controller handles itself (a GTK trigger for `<Control><Shift>7` never fires, Shift
+/// typing another character on the 7), by the key that types the digit on any layout: the shortcuts dialog shows them.
+pub const BODY_KEYS: &[(&str, &[&str])] = &[("numbered-list", &["<Control><Shift>7"]), ("bulleted-list", &["<Control><Shift>8"])];
+
 /// The definition named `name`.
 pub fn definition(name: &str) -> Option<&'static Definition> {
     COMMANDS.iter().find(|definition| definition.name == name)
 }
 
-/// The Linux bindings `add_keys` uses, as `(action name, accelerator)`, read from the table: the action name omits
+/// The Linux bindings `add_keys` uses, as `(action name, accelerator)`, read from the table for the keyboard's layout: the action name omits
 /// the `composer.` prefix, and each of a command's keys is an entry of its own.
 pub fn linux_bindings() -> Vec<(&'static str, &'static str)> {
-    COMMANDS.iter().flat_map(|command| command.linux.iter().map(move |key| (command.name, *key))).collect()
+    COMMANDS.iter().flat_map(|command| command.linux_keys().iter().map(move |key| (command.name, *key))).collect()
 }
 
 #[cfg(test)]

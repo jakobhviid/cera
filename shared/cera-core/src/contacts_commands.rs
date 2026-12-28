@@ -54,9 +54,19 @@ impl Definition {
         format!("cmd:{}", self.name)
     }
 
+    /// Its keys on GNOME for the keyboard's layout (`keymap`): the table's, or the layout's map's; the first is shown.
+    pub fn linux_keys(&self) -> &'static [&'static str] {
+        self.linux_keys_for(crate::keymap::current())
+    }
+
+    /// Its keys on GNOME for `layout`.
+    pub fn linux_keys_for(&self, layout: crate::keymap::Layout) -> &'static [&'static str] {
+        crate::keymap::linux_for(layout, crate::keymap::Table::Contacts, self.name, self.linux)
+    }
+
     pub fn key(&self, platform: Platform) -> Option<String> {
         match platform {
-            Platform::Linux => self.linux.first().map(|key| (*key).to_owned()),
+            Platform::Linux => self.linux_keys().first().map(|key| (*key).to_owned()),
             Platform::Mac => self.mac.map(str::to_owned),
         }
     }

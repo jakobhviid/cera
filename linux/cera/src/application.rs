@@ -273,12 +273,8 @@ pub fn run() -> glib::ExitCode {
         crate::background::ask();
         // What a drag out of an attachment wrote is cleared at each start and stop (`attachments`).
         crate::attachments::clear_staging();
-        // The shortcuts action is window-local, so each window registers its own accelerator.
-        for command in cera_core::shortcuts::APP_COMMANDS {
-            if command.name != "show-shortcuts" {
-                app.set_accels_for_action(command.action, command.linux);
-            }
-        }
+        // Every window's keys for the keyboard's layout, bound again when it changes (`keys`).
+        crate::keys::follow_layout(app);
         style();
         icons_from_checkout();
         crate::icons::install();

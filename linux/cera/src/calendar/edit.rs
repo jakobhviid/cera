@@ -828,12 +828,7 @@ pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: g
     } else if let Some(view) = window.shown_view().as_ref() {
         view.reveal(moved.0, moved.1);
     }
-    let words = if month {
-        date.strftime("%A %-d %B").to_string()
-    } else {
-        let (from, to) = (editing::civil(moved.0), editing::civil(moved.1));
-        format!("{}, {} to {}", date.strftime("%A %-d %B"), super::views::clock(from.time()), super::views::clock(to.time()))
-    };
+    let words = super::views::slot_words(moved, month);
     window.window().upcast_ref::<gtk::Widget>().announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
     glib::Propagation::Stop
 }

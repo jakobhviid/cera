@@ -78,7 +78,9 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
 | `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`), `release` |
 
-After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches.
+After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches. After
+changing a key or docs/shortcuts.md, run `python3 tools/shortcuts-check.py --check`; it fails when a key the doc
+lists is not bound, a bound key is not in the doc, or a key is a single letter. The gate runs both.
 
 The procedures are skills in `.claude/skills/`; agents that do not load skills read the `SKILL.md` directly.
 

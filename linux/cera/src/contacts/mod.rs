@@ -756,6 +756,7 @@ impl ContactsWindow {
         }
         menu.append_section(None, &style);
         let about = gio::Menu::new();
+        about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
@@ -827,20 +828,7 @@ impl ContactsWindow {
             inner.window.add_action(&action);
         }
         self.enable_card_actions(false);
-        for definition in cera_core::contacts_commands::COMMANDS {
-            // Delete is the list's own key (`build_list`), never the window's, so a field keeps it.
-            if definition.linux.is_empty() || definition.name == "delete-contacts" {
-                continue;
-            }
-            let action = match definition.name {
-                "mail-window" => "app.mail".to_owned(),
-                "calendar-window" => "app.calendar".to_owned(),
-                name => format!("win.{name}"),
-            };
-            app.set_accels_for_action(&action, definition.linux);
-        }
-        app.set_accels_for_action("win.go-to", &["<Control>k"]);
-        app.set_accels_for_action("win.show-shortcuts", &[cera_core::shortcuts::SHORTCUTS_KEY]);
+        crate::keys::bind(app);
     }
 
     fn enable_card_actions(&self, on: bool) {
@@ -2040,6 +2028,22 @@ pub fn fill(model: &Model) {
             }
         }
     });
+}
+
+/// GNOME's keys of the Contacts window, from the core's table (`cera_core::contacts_commands`) for the keyboard's layout.
+pub fn bind_keys(app: &adw::Application) {
+    for definition in cera_core::contacts_commands::COMMANDS {
+        // Delete is the list's own key (`build_list`), never the window's, so a field keeps it.
+        if definition.linux_keys().is_empty() || definition.name == "delete-contacts" {
+            continue;
+        }
+        let action = match definition.name {
+            "mail-window" => "app.mail".to_owned(),
+            "calendar-window" => "app.calendar".to_owned(),
+            name => format!("win.{name}"),
+        };
+        app.set_accels_for_action(&action, definition.linux_keys());
+    }
 }
 
 #[cfg(test)]

@@ -38,6 +38,9 @@ echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current)
 NAME=$(basename "$W")
 toolbox run -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
+# The docs that are checked against the code (AGENTS.md, "The docs"): fast, so first.
+python3 tools/parity-count.py --check >/dev/null
+python3 tools/shortcuts-check.py --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
 # Six test threads at most: the toolbox allows 2048 tasks and 8 MiB of locked memory a process, and the core tests at

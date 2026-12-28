@@ -571,6 +571,13 @@ opened, a week never fetched) pretends to work.
   each title said as the window stands: "Next Week", "Next Month"); GNOME's accelerators are read from them. A copy, not a dependency: Cera builds from its own tree alone. A fix on either side is
   carried over by hand.
   The composer has its own table, `cera_core::composer_commands`, for its actions and tooltips.
+- **The keys follow the keyboard's layout** (`cera_core::keymap`, docs/shortcuts.md, 7): the tables hold each key as
+  a US keyboard reaches it, and a layout with keys elsewhere or behind AltGr has a map naming only the commands it
+  changes (Danish's: the quote levels and Zoom In). Every table's `linux_keys()` reads the layout the app last set, so
+  Go To, the menus, the tooltips and the shortcuts dialog say the keys bound. The platform reads the layout and sets
+  it: on GNOME `keys::follow_layout` reads GDK's keyboard device (`layout-names`, `active-layout-index`), which is the
+  compositor's keymap on mutter and KWin alike, and binds every window's keys again when it changes. A Preferences
+  setting was not needed, since the layout can be read. Flatpak impact: none (the keymap comes over Wayland).
 - **Move to… and Label As…** take what they offer from the core (`cera_core::pickers`): for the rows selected, the
   folders and the system places a move makes sense to (not the rows' own place; no Inbox or Spam for messages moved
   out of Sent, as the SDK's `MoveTo`), and the labels with how many of the rows selected have each, from the SDK's store with no request

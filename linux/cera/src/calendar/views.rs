@@ -203,6 +203,14 @@ impl Built {
         }
     }
 
+    /// Tells the grids' screen reader description of the empty time chosen, or that none is.
+    pub fn describe_slot(&self, slot: Option<(Minutes, Minutes)>) {
+        for area in self.areas.iter().filter(|area| area.kind != AreaKind::AllDay) {
+            let words = slot.map(|slot| slot_words(slot, area.kind == AreaKind::Month));
+            describe_chosen(&area.canvas, words.as_deref());
+        }
+    }
+
     /// Gives the grid the focus, where the empty time chosen is worked by the keys.
     pub fn focus_grid(&self) {
         if let Some(area) = self.areas.iter().find(|area| area.kind != AreaKind::AllDay) {
@@ -380,6 +388,13 @@ fn spoken(item: &Item, zone: &TimeZone) -> String {
     parts.join(", ")
 }
 
+/// Gives an event's button what a screen reader says for it, and the same as its tooltip.
+fn name_event(button: &gtk::Button, item: &Item, zone: &TimeZone) {
+    let spoken = spoken(item, zone);
+    button.set_tooltip_text(Some(&spoken));
+    button.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+}
+
 pub fn title_of(item: &Item) -> String {
     let title = item.occurrence.summary.trim();
     if title.is_empty() { "(No Title)".to_owned() } else { title.to_owned() }
@@ -435,9 +450,7 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     if item.declined() {
         button.add_css_class("declined");
     }
-    let spoken = spoken(item, &zone);
-    button.set_tooltip_text(Some(&spoken));
-    button.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    name_event(&button, item, &zone);
     if super::edit::editable(item).is_err() {
         button.add_css_class("read-only");
     }
@@ -536,7 +549,9 @@ impl DaysParts {
     fn new(window: &CalendarWindow) -> Self {
         let head = Canvas::default();
         head.set_height(36);
+        head.update_property(&[gtk::accessible::Property::Label("Days")]);
         let all_day = Canvas::default();
+        all_day.update_property(&[gtk::accessible::Property::Label("All-day events")]);
         let grid = Canvas::default();
         grid.set_height(24 * HOUR);
         keyed(window, &grid, AreaKind::Time);
@@ -566,6 +581,7 @@ impl MonthParts {
     fn new(window: &CalendarWindow) -> Self {
         let names = Canvas::default();
         names.set_height(24);
+        names.update_property(&[gtk::accessible::Property::Label("Days of the week")]);
         let grid = Canvas::default();
         grid.set_vexpand(true);
         keyed(window, &grid, AreaKind::Month);
@@ -601,14 +617,61 @@ fn day_width(width: i32, days: i64) -> f64 {
 
 /// A day's head: "Mon 28", a button that shows the day.
 fn day_head(window: &CalendarWindow, date: Date, today: Date) -> gtk::Button {
+    let button = day_head_button(date, today);
+    let window = window.clone();
+    button.connect_clicked(move |_| window.show_day(date));
+    button
+}
+
+/// A day's head as drawn and named: "Mon 28" shown, "Monday 28 December, today" said.
+fn day_head_button(date: Date, today: Date) -> gtk::Button {
     let button = gtk::Button::builder().label(date.strftime("%a %-d").to_string()).css_classes(["flat", "cera-day-head"]).build();
     if date == today {
         button.add_css_class("today");
     }
     button.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
-    let window = window.clone();
-    button.connect_clicked(move |_| window.show_day(date));
+    say(&button, &day_name(date, today));
     button
+}
+
+/// Gives a button drawn with a short label what a screen reader says instead: a button with a label is named by it (GTK
+/// relates the two), so the relation goes and the name given is said.
+fn say(button: &gtk::Button, words: &str) {
+    button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    button.update_property(&[gtk::accessible::Property::Label(words)]);
+}
+
+/// What a screen reader says for a day's head or number: its whole name, and "today" on today.
+fn day_name(date: Date, today: Date) -> String {
+    let name = date.strftime("%A %-d %B").to_string();
+    if date == today { format!("{name}, today") } else { name }
+}
+
+/// What a screen reader says for a count of events that do not fit, drawn "+3" or "3 more".
+fn more_name(date: Date, count: usize) -> String {
+    let events = if count == 1 { "event" } else { "events" };
+    format!("{count} more {events} on {}", date.strftime("%A %-d %B"))
+}
+
+/// What a screen reader is told of the empty time chosen (as the arrows announce it): in Month a day, else a day and
+/// its times, "Monday 28 December, 10:00 to 10:30".
+pub fn slot_words(slot: (Minutes, Minutes), month: bool) -> String {
+    let (from, to) = (cera_calendar::editing::civil(slot.0), cera_calendar::editing::civil(slot.1));
+    let date = from.date();
+    if month {
+        date.strftime("%A %-d %B").to_string()
+    } else {
+        format!("{}, {} to {}", date.strftime("%A %-d %B"), clock(from.time()), clock(to.time()))
+    }
+}
+
+/// Gives a grid the empty time chosen as its description, which a screen reader says after its name as the focus
+/// enters it; none chosen, the description goes.
+fn describe_chosen(canvas: &Canvas, words: Option<&str>) {
+    match words {
+        Some(words) => canvas.update_property(&[gtk::accessible::Property::Description(&format!("Chosen: {words}"))]),
+        None => canvas.reset_property(gtk::AccessibleProperty::Description),
+    }
 }
 
 fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>, parts: Option<Parts>, makes: &mut Makes) -> Built {
@@ -668,7 +731,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             }
             // A busy day's all-day events past the rows shown: their count, which opens the day.
             Strip::More { day, count } => {
-                bars.push(more_button(window, period.day(*day as i64), &format!("{count} more")).upcast());
+                bars.push(more_button(window, period.day(*day as i64), *count, &format!("{count} more")).upcast());
                 places.push((*day as i64, *day as i64 + 1, i32::try_from(ALL_DAY_ROWS).unwrap_or(3)));
             }
         }
@@ -705,7 +768,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     }
     // A busy hour's events past the columns shown: their count in the last column, which opens the day.
     for more in &laid.more {
-        blocks.push(more_button(window, period.day(more.day as i64), &format!("+{}", more.count)).upcast());
+        blocks.push(more_button(window, period.day(more.day as i64), more.count, &format!("+{}", more.count)).upcast());
         spots.push((more.day, more.start, more.end, more.column, more.columns));
     }
     grid.set_children(
@@ -871,6 +934,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
             number.add_css_class("dimmed");
         }
         number.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+        say(&number, &day_name(date, today));
         let window = window.clone();
         number.connect_clicked(move |_| window.show_day(date));
         children.push(number.upcast());
@@ -889,7 +953,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
                 }
                 Strip::More { day, count } => {
                     let date = period.day(week * 7 + *day as i64);
-                    children.push(more_button(window, date, &format!("{count} more")).upcast());
+                    children.push(more_button(window, date, *count, &format!("{count} more")).upcast());
                     spots.push((week, *day as i64, *day as i64 + 1, i32::try_from(rows.max(1)).unwrap_or(1)));
                 }
             }
@@ -1075,10 +1139,128 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
 }
 
 /// A count of events that do not fit, which opens their day in Day: the all-day row's "2 more", the grid's "+3".
-fn more_button(window: &CalendarWindow, date: Date, label: &str) -> gtk::Button {
-    let more = gtk::Button::builder().label(label).css_classes(["flat", "cera-more"]).build();
-    more.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+fn more_button(window: &CalendarWindow, date: Date, count: usize, label: &str) -> gtk::Button {
+    let more = more_button_drawn(date, count, label);
     let window = window.clone();
     more.connect_clicked(move |_| window.show_day(date));
     more
+}
+
+/// A count's button as drawn and named.
+fn more_button_drawn(date: Date, count: usize, label: &str) -> gtk::Button {
+    let more = gtk::Button::builder().label(label).css_classes(["flat", "cera-more"]).build();
+    more.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+    say(&more, &more_name(date, count));
+    more
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_test::accessible_text;
+    use gtk::AccessibleProperty::{Description, Label};
+
+    fn invitation(start: jiff::Zoned, end: jiff::Zoned) -> Item {
+        let when = When::Timed { start, end };
+        Item {
+            user_id: "u".into(),
+            calendar: cera_core::calendar::CalendarInfo {
+                id: "c".into(),
+                name: "Work".into(),
+                color: "#273EB2".into(),
+                kind: cera_core::calendar::CalendarKind::Mine,
+                email: "me@proton.me".into(),
+                owner: "me@proton.me".into(),
+                shown_at_proton: true,
+                member_id: "m".into(),
+                description: String::new(),
+                writable: true,
+            },
+            whose: None,
+            occurrence: cera_core::calendar::EventOccurrence {
+                calendar_id: "c".into(),
+                event_id: "e".into(),
+                summary: "Design review".into(),
+                location: None,
+                description: None,
+                recurring: false,
+                changed_occurrence: false,
+                cancelled: false,
+                occurrence: cera_calendar::recurrence::Occurrence { moment: cera_calendar::recurrence::Moment::Day(jiff::civil::date(2026, 12, 28)), when: when.clone() },
+                organizer: None,
+                attendees: Vec::new(),
+                invited: Some(cera_core::calendar::Invited { answer: None }),
+                link: None,
+                conference: false,
+                waiting: false,
+                created: 0,
+                refused: None,
+                booked: None,
+            },
+            laid: cera_calendar::view::event_of(&when, &TimeZone::UTC),
+        }
+    }
+
+    /// The grids are groups, which a screen reader names as the focus enters them, not generic widgets it passes over.
+    #[test]
+    fn the_grids_are_named_groups() {
+        crate::gtk_test::run("the_grids_are_named_groups", || {
+            let canvas = Canvas::default();
+            assert!(gtk::test_accessible_has_role(&canvas, gtk::AccessibleRole::Group));
+            canvas.update_property(&[gtk::accessible::Property::Label("Events by the hour")]);
+            accessible_text(&canvas, Label, "Events by the hour").expect("the grid's name");
+        });
+    }
+
+    /// The empty time the arrows chose is said after the grid's name, and goes when none is chosen.
+    #[test]
+    fn the_time_chosen_is_the_grids_description() {
+        crate::gtk_test::run("the_time_chosen_is_the_grids_description", || {
+            let day = jiff::civil::date(2026, 12, 28);
+            let slot = (start_of(day) + 10 * 60, start_of(day) + 10 * 60 + 30);
+            let words = slot_words(slot, false);
+            assert_eq!(words, format!("Monday 28 December, {} to {}", clock(Time::constant(10, 0, 0, 0)), clock(Time::constant(10, 30, 0, 0))));
+            assert_eq!(slot_words(slot, true), "Monday 28 December", "in Month a day");
+            let canvas = Canvas::default();
+            describe_chosen(&canvas, Some(&words));
+            accessible_text(&canvas, Description, &format!("Chosen: {words}")).expect("the time chosen");
+            describe_chosen(&canvas, None);
+            assert!(!gtk::test_accessible_has_property(&canvas, Description), "none chosen, none said");
+        });
+    }
+
+    /// A day's head and Month's day number say the whole day, and "today"; a count of events past the room says what
+    /// it counts, not "+3".
+    #[test]
+    fn days_and_counts_say_their_whole_names() {
+        crate::gtk_test::run("days_and_counts_say_their_whole_names", || {
+            let (day, today) = (jiff::civil::date(2026, 12, 28), jiff::civil::date(2026, 12, 29));
+            let head = day_head_button(day, today);
+            assert!(gtk::test_accessible_has_role(&head, gtk::AccessibleRole::Button));
+            accessible_text(&head, Label, "Monday 28 December").expect("a day's head");
+            assert!(!gtk::test_accessible_has_relation(&head, gtk::AccessibleRelation::LabelledBy), "named by its words, not its label");
+            accessible_text(&day_head_button(today, today), Label, "Tuesday 29 December, today").expect("today's head");
+            let more = more_button_drawn(day, 3, "+3");
+            accessible_text(&more, Label, "3 more events on Monday 28 December").expect("a count");
+            accessible_text(&more_button_drawn(day, 1, "1 more"), Label, "1 more event on Monday 28 December").expect("one");
+        });
+    }
+
+    /// An event's button says its title, time, calendar and state, as its tooltip shows them.
+    #[test]
+    fn an_event_says_its_title_time_calendar_and_state() {
+        crate::gtk_test::run("an_event_says_its_title_time_calendar_and_state", || {
+            let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+            let start = jiff::civil::date(2026, 12, 28).at(14, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let end = jiff::civil::date(2026, 12, 28).at(15, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let item = invitation(start, end);
+            let said = spoken(&item, &zone);
+            assert!(said.starts_with("Design review, "), "{said}");
+            assert!(said.ends_with(", Work, invitation not answered"), "{said}");
+            let button = gtk::Button::new();
+            name_event(&button, &item, &zone);
+            accessible_text(&button, Label, &said).expect("the event's name");
+            assert_eq!(button.tooltip_text().as_deref(), Some(said.as_str()));
+        });
+    }
 }
