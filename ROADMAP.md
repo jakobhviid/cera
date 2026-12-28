@@ -1119,6 +1119,10 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   - in the SDK and Proton's API: whether booking pages can be listed and edited through the API; whether Proton
     keeps working hours and a default event length per calendar; where Proton's apps show mail waiting to be sent.
 
+- **A grouped vCard property merged twice** (found by tests, 2026-12-28): in `contacts/merge.rs`, a grouped property
+  other than EMAIL with no EMAIL in its group (`ITEM7.X-ABLABEL:odd`) may lose its group and be added again when a
+  merged card is merged with itself. Check against the web app's `merge.ts`, fix if Cera differs.
+
 ## Tests unsteady under load
 
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the

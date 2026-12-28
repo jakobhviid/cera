@@ -39,7 +39,8 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
   onto `develop`, gates it, and only when green fast-forwards `develop` in the main checkout and pushes. What merges
   is exactly what was gated, and merges never send each other back to gate. A refused rebase is left aborted:
   resolve by hand in the worktree (`git rebase develop`), then run it again.
-- While a train runs, commit nothing on `develop` in the main checkout (its fast-forward would be refused).
+- Commit on `develop` in the main checkout only under the merge lock (`flock ~/scratch/cera-away/merge.lock git commit ...`),
+  so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
   appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
   added survived (`git show <commit> -- docs/parity.md`, each `+|` row present).
