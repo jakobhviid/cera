@@ -44,6 +44,13 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
   appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
   added survived (`git show <commit> -- docs/parity.md`, each `+|` row present).
+- A branch cut from another branch that has since been rebased and merged: move only its own commits
+  (`git rebase --onto develop <its first commit>~1`), never a plain rebase, which replays the other branch's old
+  commits and conflicts on all of them.
+- A finished agent whose work waits in the train: rename its workspace `Cera [merge] <task>`, so its title does not
+  read as an orphaned workspace to the maintainer.
+- In the orchestrator's Bash tool the shell is zsh, which does not split `$VAR` into words: run loops over a list of
+  worktrees or files with `bash -c '...'`.
 - A gate that fails on a test no branch touched: rerun once; a test failing only under load goes on the flaky list
   (below), never `#[ignore]`, never a looser assertion.
 
