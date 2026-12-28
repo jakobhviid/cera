@@ -588,11 +588,29 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 - **A local CalDAV and CardDAV server** (the maintainer, 2026-12-28; later, beside 5D and 5E): off until turned on,
   per account, listening on the loopback interface only (127.0.0.1 and ::1, never another), so programs that cannot
   speak to Proton use its calendars and contacts through Cera, as Proton Bridge does for mail (Bridge has no CalDAV
-  or CardDAV). A generated password per account, shown once in Preferences and kept in the keyring, since any local
+  or CardDAV). A generated username and password per account, copyable and found again in Preferences (the maintainer, 2026-12-28), kept in the keyring, since any local
   process could otherwise read the decrypted data. Reads from Cera's store alone (a client polling costs Proton
   nothing, as the desktop search); writes through the same paced and guarded paths as the app's own edits, with
   request budgets. Needs the store whole (calendars filled whole, every card kept). Flatpak: serving on loopback works
   in the sandbox. Its own package, Opus, with a security review.
+
+### Wave 6: the core-heavy batch before the Mac (planned 2026-12-28, the maintainer: build it all before the Mac)
+
+Built in the core where it can be, so the Mac takes it through the bridge. One to three agents at a time, paced to
+the week. The Mac's plan (its first decision: three Dock icons and a background process owning the session) is written
+alongside, before any Mac code.
+
+| Package | What | Model |
+|---|---|---|
+| 6A | **Go To, one list** across every window and thing, context first, things leading to each other (running) | Opus |
+| 6B | **App Icon for all three launchers**, Rounded Tablet among the looks (the sheet approved 2026-12-28; running) | Opus |
+| 6C | **Sender logos on a plate** when they would vanish on their ground (running) | Sonnet |
+| 6D | **Layout:** Contacts' groups sidebar hidable (F9, remembered); Mail's and Contacts' list column widened by dragging, remembered per window; the website's three screenshots (Mail, Contacts, Search, no address shown) on the lab VM | Sonnet |
+| 6E | **The SDK patch:** contacts an event names fetched as the web app does (up to six, then the list reloaded once), not one request each (ARCHITECTURE.md, "Using the SDK", open) | Opus |
+| 6F | **Cera for AI agents (MCP)**, below, in the core | Opus |
+| 6G | **A local CalDAV and CardDAV server** on loopback: Cera's own small DAV layer from the RFCs (RustiCal as the reference for clients), on the store; a generated username and password per account, copyable and found again in Preferences | Opus, with a security review |
+| 6H | **Calendars from the system** into an account (5E's later part: 2C's import, a mark, a record, an ICS backup, the recurring-event conflict rules first) | Opus |
+| 6I | **The tray**, a design review then the build (one click shows what matters; new mail at a glance); lower priority | Opus, then Sonnet |
 
 ### Order in one line
 
