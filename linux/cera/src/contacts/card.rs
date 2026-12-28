@@ -4,6 +4,7 @@
 //! what the core read of the card (`cera_core::contacts::ContactCard`), and is drawn again, block by block, only where it changed.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -62,6 +63,8 @@ pub struct Card {
     gone: adw::StatusPage,
     /// What the card page shows now, so a card drawn again changes only what changed.
     drawn: RefCell<Drawn>,
+    /// The addresses whose encryption row is open, kept open when the section is drawn again after a change.
+    opened: Rc<RefCell<HashSet<String>>>,
 }
 
 impl Card {
@@ -79,7 +82,7 @@ impl Card {
         stack.add_named(&many, Some("many"));
         let gone = crate::states::page("user-trash-symbolic", "", None);
         stack.add_named(&gone, Some("gone"));
-        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default() }
+        Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default(), opened: Rc::default() }
     }
 
     /// The form, in place of the card.
@@ -163,6 +166,9 @@ impl Card {
         self.stack.set_visible_child_name("card");
         let key = entry.key();
         let name = card.map(|card| card.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| entry.title(cera_core::contacts::Style::FirstLast));
+        if self.drawn.borrow().key.as_deref() != Some(key.as_str()) {
+            self.opened.borrow_mut().clear();
+        }
         let mut old = std::mem::take(&mut self.drawn.borrow_mut().blocks);
         let mut next: Vec<Block> = Vec::new();
         // A block of `id` showing `sig`: the one drawn already, else made by `make` (none: nothing to show).
@@ -258,7 +264,7 @@ impl Card {
 
         // Cera's sections: each address's encryption, then "Signed" at the foot for a card that verified.
         if let Some(encryption) = card.and(groups.encryption.as_ref()) {
-            block("Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions));
+            block("Encryption", format!("{:?}", encryption.addresses), &|| encryption_section(&encryption.addresses, actions, &self.opened));
             block("Signed", encryption.signed.to_string(), &|| {
                 encryption.signed.then(|| {
                     let signed = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).css_classes(["dimmed"]).build();
@@ -376,14 +382,14 @@ fn groups_section(view: &Extras, actions: &Actions) -> Option<gtk::Widget> {
 
 /// The card's Encryption section: each address as a row that opens to its keys and Proton's settings for it, in the web
 /// app's words, and Import Key… (also by dropping an `.asc` on the row).
-fn encryption_section(addresses: &[AddressEncryption], actions: &Actions) -> Option<gtk::Widget> {
+fn encryption_section(addresses: &[AddressEncryption], actions: &Actions, opened: &Rc<RefCell<HashSet<String>>>) -> Option<gtk::Widget> {
     if addresses.is_empty() {
         return None;
     }
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     list.update_property(&[gtk::accessible::Property::Label("Encryption")]);
     for address in addresses {
-        list.append(&address_encryption(address, actions));
+        list.append(&address_encryption(address, actions, opened));
     }
     let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
     section.append(&heading("Encryption"));
@@ -391,9 +397,22 @@ fn encryption_section(addresses: &[AddressEncryption], actions: &Actions) -> Opt
     Some(section.upcast())
 }
 
-fn address_encryption(address: &AddressEncryption, actions: &Actions) -> adw::ExpanderRow {
-    let row = adw::ExpanderRow::builder().title(glib_escape(&address.email)).subtitle(glib_escape(&address.summary())).build();
-    let icon = if address.proton || (!address.keys.is_empty() && address.encrypt != Some(false)) { "channel-secure-symbolic" } else { "channel-insecure-symbolic" };
+fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &Rc<RefCell<HashSet<String>>>) -> adw::ExpanderRow {
+    let row = adw::ExpanderRow::builder()
+        .title(glib_escape(&address.email))
+        .subtitle(glib_escape(&address.summary()))
+        .expanded(opened.borrow().contains(&address.email))
+        .build();
+    let (kept, email) = (Rc::clone(opened), address.email.clone());
+    row.connect_expanded_notify(move |row| {
+        if row.is_expanded() {
+            kept.borrow_mut().insert(email.clone());
+        } else {
+            kept.borrow_mut().remove(&email);
+        }
+    });
+    let secure = address.proton || (address.keys.iter().any(|key| key.can_encrypt) && address.encrypt != Some(false));
+    let icon = if secure { "channel-secure-symbolic" } else { "channel-insecure-symbolic" };
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     let email = address.email.clone();
     let change = |change: EncryptionChange| {
@@ -402,8 +421,8 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions) -> adw::Ex
     };
     for key in &address.keys {
         let line = adw::ActionRow::builder().title("Public key").subtitle(glib_escape(&key.fingerprint)).subtitle_selectable(true).css_classes(["property"]).build();
-        if !key.can_encrypt {
-            line.add_suffix(&gtk::Label::builder().label("Expired or revoked").css_classes(["caption", "warning"]).build());
+        if let Some(why) = key.why_not {
+            line.add_suffix(&gtk::Label::builder().label(why).css_classes(["caption", "warning"]).build());
         }
         let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove Key").valign(gtk::Align::Center).css_classes(["flat"]).build();
         remove.update_property(&[gtk::accessible::Property::Label("Remove Key")]);
@@ -664,7 +683,7 @@ mod tests {
             let outside = AddressEncryption {
                 email: "anna@example.com".to_owned(),
                 proton: false,
-                keys: vec![cera_core::contacts::PinnedKey { fingerprint: "ABCD EF01".to_owned(), can_encrypt: true }],
+                keys: vec![cera_core::contacts::PinnedKey { fingerprint: "ABCD EF01".to_owned(), can_encrypt: true, why_not: None }],
                 encrypt: Some(true),
                 sign: Some(true),
                 scheme: None,

@@ -61,6 +61,8 @@ pub struct PinnedKey {
     pub fingerprint: String,
     /// It can encrypt now (not expired, not revoked, with a key for encryption).
     pub can_encrypt: bool,
+    /// Why it cannot, in words: "Revoked", "Expired", or "Cannot encrypt" for a key with no part for encryption.
+    pub why_not: Option<&'static str>,
 }
 
 /// One address's encryption, as the card says it.
@@ -86,6 +88,9 @@ impl AddressEncryption {
             (true, false, _) => "Uses Proton's keys, verified with a key you trust".to_owned(),
             (false, true, _) => "No key: messages to this address are not end-to-end encrypted".to_owned(),
             (false, false, Some(false)) => "Has a key you trust, but messages are not encrypted to it".to_owned(),
+            (false, false, _) if !self.keys.iter().any(|key| key.can_encrypt) => {
+                "Has a key you trust, but it cannot encrypt: messages to this address are not end-to-end encrypted".to_owned()
+            }
             (false, false, _) => "Encrypted with a key you trust".to_owned(),
         }
     }
@@ -123,7 +128,17 @@ fn key_of<P: PGPProviderSync>(pgp: &P, property: &Property) -> Option<PinnedKey>
     let bytes = base64::engine::general_purpose::STANDARD.decode(value.trim()).ok()?;
     let key = pgp.public_key_import(bytes, DataEncoding::Bytes).ok()?;
     let now = UnixTimestamp::new(jiff::Timestamp::now().as_second().unsigned_abs());
-    Some(PinnedKey { fingerprint: shown(key.key_fingerprint().as_ref()), can_encrypt: key.can_encrypt(now) })
+    let can_encrypt = key.can_encrypt(now);
+    let why_not = if can_encrypt {
+        None
+    } else if key.is_revoked(now) {
+        Some("Revoked")
+    } else if key.is_expired(now) {
+        Some("Expired")
+    } else {
+        Some("Cannot encrypt")
+    };
+    Some(PinnedKey { fingerprint: shown(key.key_fingerprint().as_ref()), can_encrypt, why_not })
 }
 
 /// The group of `email` among `properties`.
@@ -343,6 +358,12 @@ mod tests {
         assert_eq!(found[0].summary(), "Uses Proton's keys");
         assert_eq!((found[1].encrypt, found[1].sign, found[1].scheme), (Some(false), Some(true), Some(Scheme::Inline)));
         assert_eq!(found[2].summary(), "No key: messages to this address are not end-to-end encrypted");
+        let signing_only = AddressEncryption {
+            keys: vec![PinnedKey { fingerprint: "ABCD".to_owned(), can_encrypt: false, why_not: Some("Cannot encrypt") }],
+            encrypt: Some(true),
+            ..found[2].clone()
+        };
+        assert!(signing_only.summary().contains("cannot encrypt"), "a key that cannot encrypt is never said to");
     }
 
     #[test]

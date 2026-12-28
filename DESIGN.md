@@ -1484,9 +1484,10 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   and says which sets Proton refused. Within one account only, never across. **Encryption:** after Notes, each
   address of a card the store holds whole is a row that opens, titled with the address and saying how its mail is
   sent ("Uses Proton's keys"; "Uses Proton's keys, verified with a key you trust"; "Encrypted with a key you trust";
-  "Has a key you trust, but messages are not encrypted to it"; "No key: messages to this address are not end-to-end
-  encrypted"), a closed or open lock before it. Opened: each pinned key's fingerprint in groups of four (selectable,
-  "Expired or revoked" when it cannot encrypt) with Remove Key; for an address outside Proton, **Encrypt emails**
+  "Has a key you trust, but messages are not encrypted to it"; "Has a key you trust, but it cannot encrypt: …"; "No
+  key: messages to this address are not end-to-end encrypted"), a closed or open lock before it; a row opened stays
+  open while the card is drawn again after a change. Opened: each pinned key's fingerprint in groups of four
+  (selectable; "Revoked", "Expired" or "Cannot encrypt" beside a key that cannot encrypt now) with Remove Key; for an address outside Proton, **Encrypt emails**
   (with a key), **Sign emails** (on and dimmed, "Emails are automatically signed", while encrypting) and **PGP
   scheme**, PGP/MIME or PGP/Inline, Proton's words and Proton's card fields (`KEY`, `X-PM-ENCRYPT`, `X-PM-SIGN`,
   `X-PM-SCHEME`, `X-PM-MIMETYPE` in the address's group, as the web app's address settings write them); and **Import
