@@ -183,11 +183,16 @@ impl RowList {
         self.store.n_items()
     }
 
-    /// Says where row `at` was found, in place: the row stays where it is, and the highlight with it.
+    /// Says where row `at` was found, in place: the row stays where it is, and the highlight with it. The row is a new
+    /// item, since the view keeps the widget of an item it already shows and would draw the old words.
     pub fn found_at(&self, at: u32, found: &'static str) {
-        let Some(object) = self.store.item(at).and_downcast::<glib::BoxedAnyObject>() else { return };
-        object.borrow_mut::<Shown>().found = Some(found);
-        self.store.items_changed(at, 1, 1);
+        let Some(mut shown) = self.shown(at) else { return };
+        shown.found = Some(found);
+        let highlighted = self.selection.selected();
+        self.store.splice(at, 1, &[glib::BoxedAnyObject::new(shown)]);
+        if highlighted == at {
+            self.selection.set_selected(at);
+        }
     }
 
     /// The row highlighted: what Enter does.
