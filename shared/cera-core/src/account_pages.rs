@@ -62,4 +62,27 @@ mod tests {
             assert!(page.title().ends_with('…'), "a title that opens a page ends with an ellipsis: {}", page.title());
         }
     }
+
+    #[test]
+    fn each_page_has_its_exact_address() {
+        let pages = [
+            (AccountPage::Password, "https://account.proton.me/mail/account-password"),
+            (AccountPage::Recovery, "https://account.proton.me/mail/recovery"),
+            (AccountPage::Addresses, "https://account.proton.me/mail/identity-addresses"),
+        ];
+        for (page, expected) in pages {
+            assert_eq!(page.url(), expected);
+        }
+    }
+
+    #[test]
+    fn page_addresses_carry_no_credentials_or_secrets() {
+        for page in [AccountPage::Password, AccountPage::Recovery, AccountPage::Addresses] {
+            let url = url::Url::parse(page.url()).expect("an address");
+            assert!(url.username().is_empty(), "no user name in {url}");
+            assert!(url.password().is_none(), "no password in {url}");
+            assert_eq!(url.query(), None, "no query or session token in {url}");
+            assert_eq!(url.fragment(), None, "no fragment or key in {url}");
+        }
+    }
 }

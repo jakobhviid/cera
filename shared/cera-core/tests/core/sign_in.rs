@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cera_core::core::{Core, Paths, Server};
 use cera_core::keyring::InMemory;
-use cera_core::sign_in::{SignInError, SignedIn};
+use cera_core::sign_in::{SIGN_IN_ENDS, SignInError, SignedIn};
 use crate::common::{USER_CODE, fork_completed, fork_completed_as, mock_fork, open_core, page_encrypts, page_reads};
 use mail_core_common::test_utils::account::{TEST_USER_ID, testdata_user_secret};
 use mail_core_common::test_utils::users::{DEFAULT_USER, DEFAULT_USER_SETTINGS};
@@ -61,6 +61,20 @@ async fn sessions_ended_at_proton(server: &MockServer) -> Vec<String> {
         .collect()
 }
 
+async fn fork_questions(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().contains("/auth/v4/sessions/forks/"))
+        .count()
+}
+
+/// Give I/O a short real turn while Tokio's test clock stays paused.
+async fn io_turn() {
+    tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(2))).await.unwrap();
+}
 
 fn key_password() -> String {
     common::key_password(&testdata_user_secret())
@@ -178,6 +192,80 @@ async fn gives_up_when_nobody_signs_in() {
     fork_pending(&server, 1_000).await;
     let result = sign_in.wait(Duration::from_millis(10), Duration::from_millis(100)).await;
     assert!(matches!(result, Err(SignInError::TimedOut)), "{result:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_before_the_first_answer_stops_the_following_asking() {
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let sign_in = core.begin_sign_in().await.unwrap();
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/auth/v4/sessions/forks/{}$", common::SELECTOR)))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(json!({ "Code": 2501, "Error": "Fork not ready" }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    let waiting = {
+        let cancel = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            sign_in.wait_unless_cancelled(Duration::from_millis(50), Duration::from_secs(60), &cancel).await
+        })
+    };
+    for _ in 0..100 {
+        if fork_questions(&server).await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(fork_questions(&server).await, 1, "the first question is in flight");
+    cancel.notify_one();
+    let result = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("ends").unwrap();
+    assert_eq!(result, Err(SignInError::Cancelled));
+    let asked = fork_questions(&server).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(fork_questions(&server).await, asked, "no question follows the first answer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_window_wait_ends_at_nine_minutes_not_one_second_before() {
+    assert_eq!(SIGN_IN_ENDS, Duration::from_secs(9 * 60));
+    let server = mock_proton().await;
+    let folder = tempfile::tempdir().unwrap();
+    let core = open_core(&server, &folder).await;
+    let sign_in = core.begin_sign_in().await.unwrap();
+    fork_pending(&server, 1_000).await;
+    let waiting = tokio::spawn(async move { sign_in.wait(Duration::from_secs(1), SIGN_IN_ENDS).await });
+
+    for _ in 0..100 {
+        if fork_questions(&server).await == 1 {
+            break;
+        }
+        io_turn().await;
+    }
+    assert_eq!(fork_questions(&server).await, 1, "the first question has started");
+    for _ in 0..10 {
+        io_turn().await;
+    }
+
+    tokio::time::advance(SIGN_IN_ENDS - Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "one second before the end is still waiting");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    for _ in 0..500 {
+        if waiting.is_finished() {
+            break;
+        }
+        io_turn().await;
+    }
+    assert!(waiting.is_finished(), "the wait ends at nine minutes");
+    let result = waiting.await.expect("the wait finishes");
+    assert_eq!(result, Err(SignInError::TimedOut));
 }
 
 /// Cancel on the waiting page: the asking stops at once (no request after it), nothing is kept, and the sign-in says
