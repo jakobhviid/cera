@@ -23,7 +23,7 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture, but it starts as one
 const LOGO: &[u8] = b"\x89PNG\r\n\x1a\nProton's logo";
 
 /// A message in the inbox from `from`, with `flags`.
-fn inbox_message(id: &str, from: &str, time: u64, flags: MessageFlags) -> MessageMetadata {
+pub(crate) fn inbox_message(id: &str, from: &str, time: u64, flags: MessageFlags) -> MessageMetadata {
     let mut message = message_body_test_message_simple().metadata;
     message.id = MessageId::from(id.to_owned());
     message.conversation_id = ConversationId::from(format!("conversation-{id}"));
@@ -37,11 +37,11 @@ fn inbox_message(id: &str, from: &str, time: u64, flags: MessageFlags) -> Messag
     message
 }
 
-fn checked() -> MessageFlags {
+pub(crate) fn checked() -> MessageFlags {
     MessageFlags::RECEIVED | MessageFlags::DMARC_PASS
 }
 
-async fn inbox_with(messages: Vec<MessageMetadata>) -> FakeProton {
+pub(crate) async fn inbox_with(messages: Vec<MessageMetadata>) -> FakeProton {
     let total = messages.len() as u64;
     let params = Params {
         message_count: vec![MessageCount { label_id: LabelId::inbox(), total, unread: 0 }],

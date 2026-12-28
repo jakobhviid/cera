@@ -3339,6 +3339,78 @@ async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
     assert!(saves >= 4, "typing on for over a minute is kept in Proton on the way: {saves} saves");
 }
 
+/// Sender pictures for a page of twenty rows from five domains, four rows each, two of the domains written to before:
+/// Proton's logo asked once per address (none here), one search of the sent mail per known domain and its website
+/// icon once, and two small searches per unknown domain (sent mail to it, then mail from it before). Drawn again, and
+/// for the rows of a sender already drawn, nothing.
+const SENDER_PICTURES: Budget = Budget { first: 15, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sender_pictures_for_a_page_keep_to_their_budget() {
+    use crate::senders::{checked, inbox_message as from_message, inbox_with as inbox_from};
+    use mail_api::services::proton::response_data::MessageRecipient;
+    use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
+    use mail_api::services::proton::response_data::MessageFlags;
+    use wiremock::matchers::query_param;
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nan icon";
+    let orgs = ["shopone.dk", "shoptwo.dk", "newsone.dk", "newstwo.dk", "newsthree.dk"];
+    let known = &orgs[..2];
+    let messages = (0..20)
+        .map(|n| from_message(&format!("m-{n:02}"), &format!("hello@{}", orgs[n % 5]), 1_700_000_000 - n as u64 * 60, checked()))
+        .collect();
+    let fake = inbox_from(messages).await;
+    for org in orgs {
+        fake.proton.mock_get_images_logo(&format!("hello@{org}"), Vec::new()).await;
+    }
+    for org in known {
+        let mut wrote = from_message(&format!("sent-{org}"), "me@example.com", 1_600_000_000, MessageFlags::SENT);
+        wrote.label_ids = vec![LabelId::all_sent()];
+        wrote.to_list = vec![MessageRecipient { address: format!("orders@{org}").into(), ..MessageRecipient::default() }];
+        let answer = GetMessagesResponse { messages: vec![wrote], tasks_running: RunningTasks::none(), stale: false, total: 1 };
+        Mock::given(method("GET"))
+            .and(path("/api/mail/v4/messages"))
+            .and(query_param("LabelID[0]", LabelId::all_sent().to_string()))
+            .and(query_param("To", *org))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(fake.server())
+            .await;
+        fake.proton.mock_proxy_img(&format!("https://{org}/apple-touch-icon.png"), PNG.to_vec(), "image/png").await;
+    }
+    // Any other search of the person's mail finds nothing.
+    let none = GetMessagesResponse { messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false, total: 0 };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(none))
+        .with_priority(10)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(20, WAIT).await.expect("the inbox");
+    assert_eq!(rows.len(), 20);
+    let before = settled_count(&fake).await;
+    let draw = || async {
+        let mut sources = Vec::new();
+        for row in &rows {
+            let picture = account.sender_picture(row, false).await.expect("a picture").expect("the message is kept");
+            sources.push((row.from.clone(), picture.source));
+        }
+        sources
+    };
+    let sources = draw().await;
+    let drawn = settled_count(&fake).await;
+    for (from, source) in &sources {
+        let site = known.iter().any(|org| from.ends_with(org));
+        assert_eq!(*source == cera_core::senders::Source::Site, site, "{from}: {source:?}");
+    }
+    let searches = fake.requests("GET", "/mail/v4/messages").await.len();
+    let icons = fake.requests("GET", "/core/v4/images").await.len();
+    assert_eq!(icons, 2, "one icon a known domain");
+    draw().await;
+    let again = settled_count(&fake).await - drawn;
+    within("sender pictures for a page", &SENDER_PICTURES, drawn - before, again);
+    assert!(fake.requests("GET", "/mail/v4/messages").await.len() == searches, "a search asked twice");
+}
+
 /// How many requests the fake has had once none has come for two seconds: a sign-in's tail (feature flags, the event
 /// loops' first polls) is over by then, so what follows is the next step's alone.
 async fn quiet(fake: &FakeProton) -> usize {
@@ -3473,4 +3545,42 @@ async fn two_address_books_read_at_once_ask_nothing() {
     let again = (settled_count(&jane).await - after.0, settled_count(&john).await - after.1);
     within("Jane's address book read at once with John's", &CONTACTS_LOOK, after.0 - before.0, again.0);
     within("John's address book read at once with Jane's", &CONTACTS_LOOK, after.1 - before.1, again.1);
+}
+
+/// The wider calendar fill running while the window reads the same weeks (the person opens Calendar during it): each
+/// 62-day part is asked once per kind of event, whichever asks first, since both read under the calendar's lock; the
+/// two together ask no more than the fill alone (`CALENDAR_FILLED`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wider_fill_and_a_window_reading_the_same_weeks_ask_each_part_once() {
+    use cera_core::calendar::shown::Shown;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let shown = Shown::default();
+    account.warm_calendar(&shown, false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    let before = settled_count(&fake).await;
+    let calendars = account.calendars().await.expect("the list");
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).start_of_day().expect("today");
+    let (back, ahead) = (today.checked_sub(3.months()).expect("back"), today.checked_add(12.months()).expect("ahead"));
+    let (filled, read) = tokio::join!(
+        account.fill_calendar_range(&shown, false, &zone, Duration::ZERO, &|| false),
+        account.period(&calendars, &back, &ahead),
+    );
+    filled.expect("filled");
+    read.expect("the window's read");
+    let first = settled_count(&fake).await - before;
+    let parts = account.fill_calendar_range(&shown, false, &zone, Duration::ZERO, &|| false).await.expect("filled again");
+    let again = settled_count(&fake).await - before - first;
+    assert_eq!(parts, 0, "a second fill asked for {parts} parts");
+    within("the wider fill with the window reading", &CALENDAR_FILLED, first, again);
+    for calendar in ["cal1", "cal2"] {
+        let asked = fake.requests("GET", &format!("/calendar/v1/{calendar}/events")).await;
+        let starts: Vec<String> =
+            asked.iter().filter_map(|request| request.url.query_pairs().find(|(key, _)| key == "Start").map(|(_, v)| v.into_owned())).collect();
+        let mut once = starts.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(starts.len(), once.len() * 4, "{calendar}: a part asked twice: {starts:?}");
+    }
 }
