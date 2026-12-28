@@ -9,6 +9,8 @@
 #   ci/release.sh vm [BUILD]                   a build's tarball unpacked as tester would, in the GNOME lab VM
 #   ci/release.sh publish BUILD beta|stable [--notes FILE] [--dry-run]
 #                                              a build's files on a channel: the tag, the GitHub release, the cask
+#   ci/release.sh page [--dry-run]           the page (site/, jakob.hviid.phd/cera) built from the releases on GitHub
+#                                              and pushed to the gh-pages branch, which GitHub Pages serves
 #
 # BUILD is a build number (202612261800), a build's folder name (0.1.0-202612261800) or `latest`.
 #
@@ -28,8 +30,9 @@
 # published tag); holds the uploaded files' sha256 to the build's; publishes it as a pre-release (never Latest); and
 # writes `cera@beta` in a clone of the tap (ci/cask.py), committed to its main as "cera@beta VERSION (build BUILD)" and
 # pushed. Stable does the same with the tag `vVERSION`, the title "Cera VERSION", Latest, the notes in
-# docs/releases/VERSION.md (or --notes), both casks, and moves main forward to the commit. --dry-run says what would
-# change and changes nothing outside the checkout. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md).
+# docs/releases/VERSION.md (or --notes), both casks, and moves main forward to the commit. Both end with the page
+# (`page`), built from the releases as GitHub now has them, so it offers the release just published. --dry-run says
+# what would change and changes nothing outside the checkout. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -259,6 +262,7 @@ PY
     echo "--- notes ---"; cat "$body"; echo "---"
     python3 -I ci/cask.py --channel "$channel" --version "$version" --build "$build" --sha256 "$sha" > "$TMPDIR/cask.rb"
     echo "would write cera@beta$([ "$channel" = stable ] && echo ' and cera') in the tap: $TMPDIR/cask.rb"
+    echo "would build the page from the releases with this one added and push it to gh-pages (ci/release.sh page)"
     return
   fi
 
@@ -324,7 +328,50 @@ PY
     step "main"
     git push --quiet origin "$commit:main" || die "main could not move forward to $commit"
   fi
+  step "the page"
+  cmd_page || echo "the page was not published: run ci/release.sh page once the cause is fixed" >&2
   echo "Published $title on $channel."
+}
+
+# Cera's page (site/build.py; DESIGN.md, "The website") from the published releases, pushed to the gh-pages branch,
+# which GitHub Pages serves at jakob.hviid.phd/cera/ (the repository's Settings, Pages, from the branch gh-pages).
+# Built from this checkout's site/, so the page describes what this checkout has. --dry-run builds it and shows what
+# would change on gh-pages, and pushes nothing. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md).
+cmd_page() {
+  local dry=0
+  case ${1:-} in --dry-run) dry=1 ;; "") ;; *) die "page: unknown option $1" ;; esac
+  gh auth status >/dev/null 2>&1 || die "gh is not signed in to GitHub (gh auth login)"
+  local site=$TMPDIR/site releases=$TMPDIR/releases.json pages=$TMPDIR/gh-pages remote
+  gh api "repos/$repository/releases?per_page=30" > "$releases"
+  python3 -I site/build.py "$releases" "$site"
+  remote=$(git remote get-url origin)
+  rm -rf "$pages"
+  if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+    git clone --quiet --depth 1 --branch gh-pages "$remote" "$pages"
+  else
+    echo "No gh-pages branch on origin yet: this makes it (then turn Pages on: Settings, Pages, the branch gh-pages)."
+    git init --quiet --initial-branch gh-pages "$pages"
+    git -C "$pages" remote add origin "$remote"
+  fi
+  find "$pages" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+  cp -R "$site/." "$pages/"
+  # Served as it is, with no Jekyll in between.
+  touch "$pages/.nojekyll"
+  git -C "$pages" add -A
+  local message
+  message="The page, built at $(git rev-parse --short HEAD)"
+  if git -C "$pages" diff --cached --quiet; then
+    echo "The page is as it was."
+  elif [ "$dry" = 1 ]; then
+    echo "dry run, would commit the page as \"$message\" to gh-pages:"
+    git -C "$pages" diff --cached --stat | sed 's/^/  /'
+    echo "dry run, would run: git push origin gh-pages"
+  else
+    git -C "$pages" commit --quiet --message "$message"
+    git -C "$pages" push --quiet origin gh-pages
+    echo "The page is on gh-pages: $message (https://jakob.hviid.phd/cera/)."
+  fi
+  rm -rf "$pages"
 }
 
 case ${1:-} in
@@ -333,6 +380,7 @@ case ${1:-} in
   builds) cmd_builds ;;
   vm) shift; cmd_vm "$@" ;;
   publish) shift; cmd_publish "$@" ;;
-  -h | --help) sed -n '2,30p' "$0" ;;
+  page) shift; cmd_page "$@" ;;
+  -h | --help) sed -n '2,35p' "$0" ;;
   *) die "unknown command $1 (--help)" ;;
 esac

@@ -15,6 +15,7 @@ release.
 | "make a beta" | `ci/release.sh publish BUILD beta` | That build's files as a pre-release, the `cera@beta` cask |
 | "make a stable release" | `ci/release.sh publish BUILD stable` | The same files as the release (Latest), both casks, `main` |
 | "what is the next version" | `ci/release.sh` | The version from the tags |
+| "publish the page", a change to `site/` | `ci/release.sh page [--dry-run]` | The page from the releases, pushed to `gh-pages` |
 
 `BUILD` is a build number, a build's folder name or `latest`; `ci/release.sh builds` lists them.
 
@@ -46,6 +47,12 @@ committed to its `main` as "cera@beta VERSION (build BUILD)" and pushed over SSH
 **`publish BUILD stable`** does the same with the tag `vVERSION`, the title "Cera VERSION", Latest, the notes the
 maintainer approved in `docs/releases/VERSION.md` (none, and it stops), both casks, and moves `main` forward to the
 commit. Before stable: time on beta without a blocking report, notes the maintainer approved, `docs/parity.md` read.
+
+**`page [--dry-run]`**, and the last step of every publish: `site/build.py` builds the page (`jakob.hviid.phd/cera`,
+DESIGN.md, "The website") from the releases as GitHub has them, with this checkout's `site/`, and the result replaces
+the `gh-pages` branch's files, committed and pushed (GitHub Pages serves the branch). A failed page does not undo a
+publish: it says so, and `page` runs it again. `--dry-run` shows what would change on `gh-pages`. To look at it
+first: `site/build-latest.sh [--placeholders] OUT` and open `OUT/index.html`.
 
 ## The names
 

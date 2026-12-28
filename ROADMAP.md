@@ -1065,7 +1065,12 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   `ci/cask.py` (the `cera@beta` and `cera` casks, Linux's part alone), `linux/packaging/` (the tarball, its launcher,
   the desktop entry, the AppStream metadata, the license notices), `cera --version` and About from
   `cera_core::product`; the `release` skill. Cera's deploy key is on the tap (`cera-release`, the `TAP_DEPLOY_KEY`
-  secret). The Flatpak bundle beside the tarball (4D). Left: the packaging matrix on other distributions (Vox Nubis's `lab/packaging/`); a running
+  secret). The Flatpak bundle beside the tarball (4D). The page at `jakob.hviid.phd/cera` (`site/`, DESIGN.md, "The
+  website"), built from the releases and pushed to `gh-pages` by `ci/release.sh page` and at the end of every publish
+  (2026-12-28). Left for the page: GitHub Pages turned on for the repository once `gh-pages` exists (Settings, Pages,
+  the branch `gh-pages`, as Vox Nubis's); its pictures of Mail (`linux-mail`: the merged inbox beside an open
+  conversation), Contacts (`linux-contacts`: two accounts' contacts, a card open) and search (`linux-search`: results
+  from this computer and from Proton), taken on the lab VM at 2x with no address showing, and `-dark` twins. Left: the packaging matrix on other distributions (Vox Nubis's `lab/packaging/`); a running
   Cera restarting as the new version after an upgrade; the Mac's disk image, Sparkle and its feed with the Mac app.
 
 ## To check
