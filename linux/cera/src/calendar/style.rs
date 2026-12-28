@@ -86,6 +86,8 @@ pub const STYLE: &str = "
 .cera-agenda-day { font-weight: bold; padding: 12px 12px 4px 12px; }
 .cera-agenda-day.today { color: @accent_color; }
 .cera-event.cera-dragging { opacity: 0.4; }
+row.cera-drop-target { background-color: alpha(@accent_bg_color, 0.25); box-shadow: inset 0 0 0 2px @accent_color; }
+row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-ghost { padding: 2px 6px; box-shadow: 0 2px 6px alpha(black, 0.25); font-size: 0.9em; }
 .cera-week-number { font-size: 0.75em; padding-top: 2px; }
 .cera-popover-title { font-size: 1.25em; font-weight: bold; }

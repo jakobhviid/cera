@@ -275,11 +275,17 @@ pub fn retime(window: &CalendarWindow, item: &Item, when: Times, copy: bool) {
 
 /// A copy of `item`'s event made at `when`, in its calendar: a single event, no one invited.
 fn copy_to(window: &CalendarWindow, item: &Item, when: Times, said: String) {
-    let Some(open) = account(window, &item.user_id) else {
+    copy_into(window, item, when, &item.user_id.clone(), &item.calendar.id.clone(), said);
+}
+
+/// A copy of `item`'s event made at `when` in the calendar `calendar_id` of `user_id`'s account (its own or another):
+/// a single event, no one invited, undone in the account it was made in.
+fn copy_into(window: &CalendarWindow, item: &Item, when: Times, user_id: &str, calendar_id: &str, said: String) {
+    let (Some(open), Some(into)) = (account(window, &item.user_id), account(window, user_id)) else {
         super::drag::release_ghost(window);
         return;
     };
-    let (target, calendar_id) = (target(item), item.calendar.id.clone());
+    let (target, calendar_id) = (target(item), calendar_id.to_owned());
     let window = window.clone();
     queued(move || {
         let reading = (Arc::clone(&open), target);
@@ -291,8 +297,8 @@ fn copy_to(window: &CalendarWindow, item: &Item, when: Times, said: String) {
             }
             Ok(fields) => {
                 let copy = EventFields { when: when.into(), ..copied(&fields) };
-                let writing = Arc::clone(&open);
-                run(&window, &open, "Copy", said, async move { writing.make(&calendar_id, &copy).await }, |_| {});
+                let writing = Arc::clone(&into);
+                run(&window, &into, "Copy", said, async move { writing.make(&calendar_id, &copy).await }, |_| {});
             }
         });
     });
@@ -525,6 +531,62 @@ pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &s
     let writing = Arc::clone(&open);
     let window = window.clone();
     queued(move || run(&window, &open, "Calendar Change", said, async move { writing.move_to(&target, &to).await }, |_| {}));
+}
+
+/// Whether `item`'s event may be dropped on the calendar `calendar_id` of `user_id`'s account, else why not
+/// (`docs/design/drag-and-drop.md`, 5): within its account it moves there (or with `copy` is copied), into another
+/// account it is copied, never moved, as Proton cannot move one between accounts; a read-only calendar takes none, and
+/// an event with attendees or an invitation goes to no other account, where it would have a second organiser.
+pub fn onto_calendar_check(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, copy: bool) -> Result<(), String> {
+    let calendar = window
+        .accounts()
+        .into_iter()
+        .filter(|calendars| calendars.account.user_id == user_id)
+        .flat_map(|calendars| calendars.calendars)
+        .find(|calendar| calendar.id == calendar_id)
+        .ok_or_else(|| "That calendar is gone".to_owned())?;
+    if !calendar.writable {
+        return Err(format!("“{}” is read-only", calendar.name));
+    }
+    let other_account = item.user_id != user_id;
+    if other_account && (item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty()) {
+        return Err("An event with attendees cannot go to another account: it would have a second organiser".to_owned());
+    }
+    if !other_account && !copy {
+        editable(item).map_err(str::to_owned)?;
+    }
+    Ok(())
+}
+
+/// `item`'s event dropped on the calendar `calendar_id` of `user_id`'s account: moved there within its account (every
+/// occurrence of one that repeats), copied with `copy` or into another account (a single event, no one invited).
+pub fn onto_calendar(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, copy: bool) {
+    if item.user_id == user_id && item.calendar.id == calendar_id {
+        return;
+    }
+    if let Err(why) = onto_calendar_check(window, item, user_id, calendar_id, copy) {
+        window.toast(&why);
+        return;
+    }
+    let accounts = window.accounts();
+    let name = accounts
+        .iter()
+        .filter(|calendars| calendars.account.user_id == user_id)
+        .flat_map(|calendars| calendars.calendars.iter())
+        .find(|calendar| calendar.id == calendar_id)
+        .map(|calendar| calendar.name.clone())
+        .unwrap_or_default();
+    let other_account = accounts.iter().find(|calendars| calendars.account.user_id == user_id).filter(|_| item.user_id != user_id);
+    if copy || other_account.is_some() {
+        let into = match other_account {
+            Some(calendars) => format!("{name} ({})", crate::model::label(&calendars.account)),
+            None => name,
+        };
+        let said = format!("Copied {} to {into}", quoted(&title_of(item)));
+        copy_into(window, item, item.occurrence.occurrence.when.clone(), user_id, calendar_id, said);
+    } else {
+        move_to_calendar(window, item, calendar_id, &name);
+    }
 }
 
 /// Duplicate (Ctrl+D): a copy at the same time, in the same calendar.

@@ -1048,8 +1048,15 @@ dragging mail in.
   moved and moved back) is no change. Not built: dragging or resizing the placeholder itself in the grid; a new
   drag makes a new placeholder. An event that can be changed drags to move it, across days and times, snapped to quarters, its
   ghost showing where it goes; onto the all-day row it becomes all day, an all-day one dropped in the hours an hour's
-  event; in Month to another day at its time; its bottom edge (the pointer shows it) changes its end; Ctrl as it drops
-  makes a copy there instead (a single event, no one invited). Held a second at the grid's side, over ‹ › or over a
+  event; in Month to another day at its time; its bottom edge changes its end and its top edge its start (the pointer
+  shows both; the top only on an event tall enough for two edges), the other end and its zone kept; Ctrl as it drops
+  makes a copy there instead (a single event, no one invited). Dropped on a calendar in the sidebar it moves there
+  (every occurrence of one that repeats; Ctrl copies it), and onto another account's calendar it is copied, never
+  moved; the row lights while held over it, and its tooltip says what the drop does or why it is refused ("“Holidays”
+  is read-only"; an event with attendees, or an invitation, goes to no other account, where it would have a second
+  organiser). Dragged past the window's edge it becomes a system drag that gives its `.ics` (a repeating one whole,
+  named by its title) to Files or another app, and its words as text ("Design review, Friday 2 January, 14:00 to
+  15:00, Room 4"), read from the store as the drag begins and written only when the drop asks. Held a second at the grid's side, over ‹ › or over a
   day of the mini month, a drag springs to the next period or that day and goes on; the hours scroll near their edge;
   Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
   calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
@@ -1087,8 +1094,7 @@ dragging mail in.
   day, shown at once with a ghost and said by the screen reader, a burst going to Proton as one change once the keys
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
-  (2026-12-27). Left: dragging onto another calendar or account and out of the window;
-  springing over the view control; the top edge; dragging a timed event's end past midnight in the hours.
+  (2026-12-27). Left: springing over the view control; dragging a timed event's end past midnight in the hours.
 - **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button and Ctrl+N open a popover with one
   line to type, in English or Danish ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på
   Café Noir"). The core reads it as it is typed (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed

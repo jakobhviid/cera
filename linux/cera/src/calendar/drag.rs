@@ -1,6 +1,8 @@
 //! Dragging in the grid (DESIGN.md, "Making and changing events"; `docs/design/drag-and-drop.md`, 5): across empty
 //! time to make an event, an event to move it (across days and times, between the hours and the all-day row, to
-//! another day in Month), its bottom edge to change its end, Ctrl held as it drops to copy it. Cera's own gesture on
+//! another day in Month), its top or bottom edge to change its start or end, Ctrl held as it drops to copy it, onto a
+//! calendar in the sidebar to move it there (copy it into another account), out of the window to give its `.ics`
+//! (`drag_out`). Cera's own gesture on
 //! the view's lasting holder, not a system drag: one `GtkGestureDrag`, which takes a press on an event that can be
 //! changed or on empty ground and leaves the rest (a day's number, "3 more", an event that cannot be changed, whose
 //! click opens its popover as before). A press that does not move is a click: on an event its popover, on empty time
@@ -21,7 +23,11 @@ use gtk::{gdk, glib, graphene};
 use jiff::civil::Date;
 
 use super::views::{AreaKind, EDGE, Hit, title_of, when_text};
-use super::{CalendarWindow, Item, edit, style};
+use super::{CalendarWindow, Item, drag_out, edit, style};
+
+/// The start of the widget name of a calendar's row in the sidebar, before its account and calendar ("user/calendar"),
+/// for a drop on it to find.
+pub const CALENDAR_ROW: &str = "cera-calendar:";
 
 /// How long a drag held over a place that springs waits (GNOME has no setting; DESIGN.md's fixed second).
 const SPRING: Duration = Duration::from_secs(1);
@@ -35,6 +41,8 @@ enum Kind {
     Move,
     /// An event's bottom edge, its end changed.
     Resize,
+    /// An event's top edge, its start changed.
+    ResizeStart,
     /// Empty ground: a new event's time, or a click.
     Create,
 }
@@ -59,6 +67,18 @@ pub struct Drag {
     current: Option<Hit>,
     cancelled: bool,
     spring: Option<(Spring, glib::SourceId)>,
+    /// The calendar row it is over, by account and calendar, and the row, lit; with why a drop there is refused.
+    onto: Option<Onto>,
+    /// The event's `.ics`, read once it moves, for a drag out of the window.
+    ics: drag_out::Ics,
+}
+
+/// A calendar row an event is held over.
+struct Onto {
+    user_id: String,
+    calendar_id: String,
+    row: gtk::Widget,
+    refused: Option<String>,
 }
 
 thread_local! {
@@ -89,7 +109,7 @@ pub fn attach(window: &CalendarWindow) {
     }
     window.host().add_controller(gesture);
 
-    // The pointer over an event's bottom edge shows it can be pulled.
+    // The pointer over an event's top or bottom edge shows it can be pulled.
     let motion = gtk::EventControllerMotion::new();
     {
         let window = window.clone();
@@ -122,7 +142,21 @@ pub fn attach(window: &CalendarWindow) {
     window.window().add_controller(escape);
 }
 
-/// Whether the point (the holder's) is on the bottom edge of an event of the hours that can be changed.
+/// Which edge of `widget`, an event of the hours, the point (the `host`'s) is on: its bottom, or its top where the event
+/// is tall enough for both to be held.
+fn edge_of(host: &gtk::Widget, widget: &gtk::Widget, x: f64, y: f64) -> Option<Kind> {
+    let point = host.compute_point(widget, &graphene::Point::new(x as f32, y as f32))?;
+    let (y, height) = (f64::from(point.y()), f64::from(widget.height()));
+    if y >= height - EDGE {
+        Some(Kind::Resize)
+    } else if y <= EDGE && height >= 4.0 * EDGE {
+        Some(Kind::ResizeStart)
+    } else {
+        None
+    }
+}
+
+/// Whether the point (the holder's) is on the top or bottom edge of an event of the hours that can be changed.
 fn over_edge(window: &CalendarWindow, x: f64, y: f64) -> bool {
     let view = window.shown_view();
     let Some(view) = view.as_ref() else { return false };
@@ -132,7 +166,7 @@ fn over_edge(window: &CalendarWindow, x: f64, y: f64) -> bool {
     if !matches!(view.hit(host, x, y), Some(Hit::Time(_))) || window.item(&key).is_none_or(|item| edit::editable(&item).is_err()) {
         return false;
     }
-    host.compute_point(&widget, &graphene::Point::new(x as f32, y as f32)).is_some_and(|point| f64::from(point.y()) >= f64::from(widget.height()) - EDGE)
+    edge_of(host, &widget, x, y).is_some()
 }
 
 fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
@@ -148,10 +182,9 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
         match (picked.as_ref().and_then(|picked| view.event_at(picked)), hit) {
             (Some((key, widget)), Some(hit)) => match window.item(&key) {
                 Some(item) if edit::editable(&item).is_ok() => {
-                    let edge = matches!(hit, Hit::Time(_))
-                        && host.compute_point(&widget, &graphene::Point::new(x as f32, y as f32)).is_some_and(|point| f64::from(point.y()) >= f64::from(widget.height()) - EDGE);
+                    let edge = if matches!(hit, Hit::Time(_)) { edge_of(host, &widget, x, y) } else { None };
                     Some(Drag {
-                        kind: if edge { Kind::Resize } else { Kind::Move },
+                        kind: edge.unwrap_or(Kind::Move),
                         from: (x, y),
                         grabbed: hit,
                         item: Some(item),
@@ -160,6 +193,8 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                         current: None,
                         cancelled: false,
                         spring: None,
+                        onto: None,
+                        ics: Default::default(),
                     })
                 }
                 // One that cannot be changed is left to its own click, which opens its popover.
@@ -175,6 +210,8 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                 current: None,
                 cancelled: false,
                 spring: None,
+                onto: None,
+                ics: Default::default(),
             }),
             _ => None,
         }
@@ -206,10 +243,26 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
             if let Some(widget) = &drag.widget {
                 widget.add_css_class("cera-dragging");
             }
+            if drag.kind == Kind::Move
+                && let Some(item) = &drag.item
+            {
+                read_ics(window, item, &drag.ics);
+            }
         }
         (drag.from.0 + dx, drag.from.1 + dy, drag.kind)
     };
     let host: gtk::Widget = window.host().clone().upcast();
+    if kind == Kind::Move {
+        if outside(window, &host, x, y) {
+            out_of_window(window, gesture, (dx, dy));
+            return;
+        }
+        let copy = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+        if over_calendar(window, &host, x, y, copy) {
+            springs(window, &host, x, y);
+            return;
+        }
+    }
     let hit = window.shown_view().as_ref().and_then(|view| {
         if kind != Kind::Create || matches!(view.hit(&host, x, y), Some(Hit::Time(_))) {
             view.scroll_near_edge(&host, y);
@@ -251,6 +304,10 @@ fn planned(window: &CalendarWindow) -> Option<(Times, AreaKind)> {
         (Kind::Resize, Some(item)) => {
             let Hit::Time(to) = current else { return None };
             editing::ending_at(&item.occurrence.occurrence.when, editing::resized(item.laid.start, to), &zone).ok()?
+        }
+        (Kind::ResizeStart, Some(item)) => {
+            let Hit::Time(to) = current else { return None };
+            editing::starting_only(&item.occurrence.occurrence.when, editing::resized_start(item.laid.end, to), &zone).ok()?
         }
         (Kind::Move, Some(item)) => moved(item, drag.grabbed, current, &zone)?,
         _ => return None,
@@ -527,6 +584,19 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
     if let Some(widget) = &drag.widget {
         widget.remove_css_class("cera-dragging");
     }
+    if let Some(onto) = drag.onto.take() {
+        unlight(&onto);
+        clear_ghost(window);
+        if !drag.cancelled
+            && let Some(item) = &drag.item
+        {
+            match onto.refused {
+                Some(why) => window.toast(&why),
+                None => edit::onto_calendar(window, item, &onto.user_id, &onto.calendar_id, copy),
+            }
+        }
+        return;
+    }
     if drag.cancelled || !drag.moving {
         clear_ghost(window);
         if !drag.cancelled {
@@ -552,6 +622,11 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
         (Kind::Resize, Some(item)) if times != item.occurrence.occurrence.when => {
             hold_ghost(window, Some(item.occurrence.event_id.clone()), &times);
             let said = format!("Changed the end of “{}”", title_of(&item));
+            edit::change(window, &item, "Resize", said, false, move |fields| fields.when = times.into());
+        }
+        (Kind::ResizeStart, Some(item)) if times != item.occurrence.occurrence.when => {
+            hold_ghost(window, Some(item.occurrence.event_id.clone()), &times);
+            let said = format!("Changed the start of “{}”", title_of(&item));
             edit::change(window, &item, "Resize", said, false, move |fields| fields.when = times.into());
         }
         _ => clear_ghost(window),
@@ -609,9 +684,128 @@ fn finish(window: &CalendarWindow) {
         if let Some((_, timer)) = drag.spring {
             timer.remove();
         }
+        if let Some(onto) = &drag.onto {
+            unlight(onto);
+        }
         if let Some(widget) = &drag.widget {
             widget.remove_css_class("cera-dragging");
         }
     }
     clear_ghost(window);
+}
+
+/// Reads `item`'s event as an `.ics` into `ics`, from the store, for a drag out of the window to give.
+fn read_ics(window: &CalendarWindow, item: &Item, ics: &drag_out::Ics) {
+    let Some(open) = edit::account(window, &item.user_id) else { return };
+    let (target, ics) = (edit::target(item), std::rc::Rc::clone(ics));
+    crate::tasks::run(async move { open.event_ics(&target).await }, move |read| {
+        if let Ok(text) = read {
+            ics.replace(Some(text));
+        }
+    });
+}
+
+/// Whether the point (the holder's) is outside the window.
+fn outside(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) -> bool {
+    let root: gtk::Widget = window.window().clone().upcast();
+    host.compute_point(&root, &graphene::Point::new(x as f32, y as f32))
+        .is_some_and(|point| !root.contains(f64::from(point.x()), f64::from(point.y())))
+}
+
+/// The event held over a calendar's row in the sidebar: the row lit (or marked refused, with why in the ghost's
+/// place), true; false where the point is over no calendar.
+fn over_calendar(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64, copy: bool) -> bool {
+    let at = calendar_at(window, host, x, y);
+    let mut state = window.drag_state().borrow_mut();
+    let Some(drag) = state.as_mut() else { return false };
+    let same = match (&drag.onto, &at) {
+        (Some(onto), Some((row, user_id, calendar_id))) => onto.row == *row && onto.user_id == *user_id && onto.calendar_id == *calendar_id,
+        (None, None) => true,
+        _ => false,
+    };
+    if !same {
+        if let Some(onto) = drag.onto.take() {
+            unlight(&onto);
+        }
+        if let (Some((row, user_id, calendar_id)), Some(item)) = (at, drag.item.as_ref()) {
+            let refused = if item.user_id == user_id && item.calendar.id == calendar_id {
+                Some("The event is in this calendar".to_owned())
+            } else {
+                edit::onto_calendar_check(window, item, &user_id, &calendar_id, copy).err()
+            };
+            row.add_css_class(if refused.is_some() { "cera-drop-refused" } else { "cera-drop-target" });
+            drag.onto = Some(Onto { user_id, calendar_id, row, refused });
+        }
+    }
+    let Some(onto) = drag.onto.as_ref() else { return false };
+    let words = match (&onto.refused, drag.item.as_ref()) {
+        (Some(why), _) => why.clone(),
+        (None, Some(item)) if item.user_id != onto.user_id => format!("Copy “{}” to that account", title_of(item)),
+        (None, Some(item)) if copy => format!("Copy “{}” there", title_of(item)),
+        (None, Some(item)) => format!("Move “{}” there", title_of(item)),
+        (None, None) => String::new(),
+    };
+    let row = onto.row.clone();
+    drop(state);
+    clear_ghost(window);
+    row.set_tooltip_text(Some(&words));
+    row.trigger_tooltip_query();
+    true
+}
+
+/// The calendar row under the point (the holder's), with its account and calendar.
+fn calendar_at(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) -> Option<(gtk::Widget, String, String)> {
+    let root: gtk::Widget = window.window().clone().upcast();
+    let point = host.compute_point(&root, &graphene::Point::new(x as f32, y as f32))?;
+    let mut picked = root.pick(f64::from(point.x()), f64::from(point.y()), gtk::PickFlags::DEFAULT);
+    while let Some(widget) = picked {
+        if let Some(key) = widget.widget_name().strip_prefix(CALENDAR_ROW)
+            && let Some((user_id, calendar_id)) = key.split_once('/')
+        {
+            return Some((widget.clone(), user_id.to_owned(), calendar_id.to_owned()));
+        }
+        picked = widget.parent();
+    }
+    None
+}
+
+/// The row's light taken away, and its own tooltip back.
+fn unlight(onto: &Onto) {
+    onto.row.remove_css_class("cera-drop-target");
+    onto.row.remove_css_class("cera-drop-refused");
+    onto.row.set_tooltip_text(Some(super::sidebar::ROW_TOOLTIP));
+}
+
+/// The event dragged past the window's edge: Cera's own drag ends and a system one carries it on, giving its `.ics`
+/// and its words to where it is dropped (`drag_out`).
+fn out_of_window(window: &CalendarWindow, gesture: &gtk::GestureDrag, offset: (f64, f64)) {
+    let Some(mut drag) = window.drag_state().borrow_mut().take() else { return };
+    if let Some((_, timer)) = drag.spring.take() {
+        timer.remove();
+    }
+    if let Some(onto) = drag.onto.take() {
+        unlight(&onto);
+    }
+    if let Some(widget) = &drag.widget {
+        widget.remove_css_class("cera-dragging");
+    }
+    clear_ghost(window);
+    let (Some(item), Some(device)) = (drag.item, gesture.device()) else { return };
+    let zone = window.zone_of();
+    let when = when_text(&item.occurrence.occurrence.when, &zone).replace('\n', ", ");
+    let mut words = format!("{}, {when}", title_of(&item));
+    if let Some(place) = item.occurrence.location.as_deref().filter(|place| !place.trim().is_empty()) {
+        words = format!("{words}, {place}");
+    }
+    let icon = gtk::Label::builder()
+        .label(format!("{}\n{when}", title_of(&item)))
+        .xalign(0.0)
+        .css_classes(["cera-event", "cera-ghost", style::class(&item.calendar.color).as_str()])
+        .build();
+    let content = drag_out::EventContent::new(drag.ics, words, &title_of(&item));
+    let began = drag_out::begin(window.window(), &device, &content, offset, icon.upcast_ref());
+    gesture.reset();
+    if !began {
+        window.toast("The event could not be dragged out");
+    }
 }

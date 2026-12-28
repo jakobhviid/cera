@@ -169,9 +169,14 @@ Facts and their sources are in section 12; anything not read there is marked unv
   time, an event moved (across days and times, onto the all-day row and back, in Month to another day), its bottom
   edge, Ctrl as it drops to copy, the ghost with its time, the hours scrolling near their edge, springing after a
   second at the grid's side, over ‹ › and over a mini-month day, Escape cancelling, a repeating event's question and
-  the invitees' after the drop, and Undo. The times are the core's (`cera_calendar::editing`). Not yet: onto another
-  calendar or account, out of the window, the top edge, springing over the view control, and the drag image's line
-  naming the calendar.
+  the invitees' after the drop, and Undo. The times are the core's (`cera_calendar::editing`). Since 2026-12-28 also
+  the top edge (on an event tall enough for two), a drop on a calendar's row in the sidebar (moved within its
+  account, Ctrl copying; copied into another account; refused for a read-only calendar and, into another account,
+  for an event with attendees or an invitation; the row lit, its tooltip saying what the drop does or why not), and a
+  drag past the window's edge, which becomes a system drag (`gdk::Drag`) giving the event's `.ics` as a file and its
+  words as text, written only when the drop asks (a `GdkContentProvider` of Cera's, the file in the runtime folder).
+  Not yet: Shift onto another account (refused, it is never a move) does nothing different from a plain drop, the
+  view control's spring, and the drag image's line naming the calendar.
 - **Copy on GNOME is Ctrl, not Alt** as DESIGN.md has it: Files and the compositors copy with Ctrl, Mutter gives
   Alt to Ask, and Alt with a drag moves the window on several desktops (Xfce; Plasma before 6; GNOME when its
   window modifier is set to Alt).
@@ -344,7 +349,7 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Spring-loading of folders, the sidebar, Calendar's views and periods | Designed | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
 | Drag images with a count | Designed | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
 | Message onto another account: refused, a copy once import exists | Designed | Designed | |
-| Cards and events onto another account: copied, never moved | Designed | Designed | |
+| Cards and events onto another account: copied, never moved | Partly | Designed | not yet: built on GNOME for events (onto a calendar in the sidebar, 2026-12-28); cards; the Mac (M3) |
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |

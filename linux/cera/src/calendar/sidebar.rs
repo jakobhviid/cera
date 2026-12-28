@@ -17,6 +17,9 @@ use jiff::civil::Date;
 
 use super::style;
 
+/// A calendar row's tooltip, which an event held over it borrows for what a drop would do (`drag::over_calendar`).
+pub const ROW_TOOLTIP: &str = "Show or hide (Space); show only this calendar (Ctrl+click)";
+
 /// One account's calendars as the sidebar lists them, each with whether it shows.
 pub struct AccountGroup {
     pub user_id: String,
@@ -335,7 +338,9 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
         line.append(&image);
     }
     let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
-    row.set_tooltip_text(Some("Show or hide (Space); show only this calendar (Ctrl+click)"));
+    // An event dragged onto the row finds its calendar by the name (`drag::calendar_at`).
+    row.set_widget_name(&format!("{}{key}", super::drag::CALENDAR_ROW));
+    row.set_tooltip_text(Some(ROW_TOOLTIP));
     let spoken = match &mark {
         Some((_, words)) => format!("{}, {group}, {words}", calendar.name),
         None => format!("{}, {group}", calendar.name),

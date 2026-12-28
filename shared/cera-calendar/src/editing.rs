@@ -64,6 +64,12 @@ pub fn resized(start: Minutes, pointer: Minutes) -> Minutes {
     snap(pointer).max(start + SNAP)
 }
 
+/// An event ending at `end` whose top edge is dragged to `pointer`: the nearest quarter, a quarter before the end at
+/// the latest.
+pub fn resized_start(end: Minutes, pointer: Minutes) -> Minutes {
+    snap(pointer).min(end - SNAP)
+}
+
 /// A drag across days (the all-day row, Month): from the earlier day to the later.
 pub fn days_swept(from: Date, to: Date) -> (Date, Date) {
     (from.min(to), from.max(to))
@@ -132,6 +138,22 @@ pub fn ending_at(when: &When, end: Minutes, zone: &TimeZone) -> Result<When, jif
             let new_end = zoned(end, zone)?.with_time_zone(was.time_zone().clone());
             let new_end = if new_end.timestamp() < start.timestamp() { start.with_time_zone(was.time_zone().clone()) } else { new_end };
             Ok(When::Timed { start: start.clone(), end: new_end })
+        }
+    }
+}
+
+/// `when` starting at `start` (the views' minutes in `zone`), its end where it was: the top edge dragged. Each end
+/// keeps its own zone; an all-day one starts on `start`'s day, its last day at the latest.
+pub fn starting_only(when: &When, start: Minutes, zone: &TimeZone) -> Result<When, jiff::Error> {
+    match when {
+        When::AllDay { last, .. } => {
+            let first = Date::constant(1970, 1, 1).checked_add(day_of(start).days())?;
+            Ok(When::AllDay { first: first.min(*last), last: *last })
+        }
+        When::Timed { start: was, end } => {
+            let new_start = zoned(start, zone)?.with_time_zone(was.time_zone().clone());
+            let new_start = if new_start.timestamp() > end.timestamp() { end.with_time_zone(was.time_zone().clone()) } else { new_start };
+            Ok(When::Timed { start: new_start, end: end.clone() })
         }
     }
 }
@@ -310,8 +332,24 @@ mod tests {
         assert_eq!(resized(at(monday, 9, 0), at(monday, 9, 2)), at(monday, 9, 15), "a quarter at the least");
         assert_eq!(resized(at(monday, 9, 0), at(monday, 11, 8)), at(monday, 11, 15));
         assert_eq!(days_swept(tuesday, monday), (monday, tuesday));
+        assert_eq!(resized_start(at(monday, 11, 0), at(monday, 9, 8)), at(monday, 9, 15), "the top edge snaps too");
+        assert_eq!(resized_start(at(monday, 11, 0), at(monday, 11, 40)), at(monday, 10, 45), "a quarter before the end at the latest");
         assert_eq!(snap_down(-1), -15);
         assert_eq!(snap_up(16), 30);
+    }
+
+    #[test]
+    fn the_top_edge_moves_the_start_alone() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let tokyo = TimeZone::get("Asia/Tokyo").expect("a zone");
+        let start = date(2027, 2, 1).at(10, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let end = date(2027, 2, 1).at(12, 0, 0, 0).to_zoned(zone.clone()).expect("a time").with_time_zone(tokyo.clone());
+        let when = When::Timed { start, end: end.clone() };
+        let When::Timed { start: earlier, end: kept } = starting_only(&when, at(date(2027, 2, 1), 8, 30), &zone).expect("moved") else { panic!("timed") };
+        assert_eq!((earlier.with_time_zone(zone.clone()).datetime(), kept), (date(2027, 2, 1).at(8, 30, 0, 0), end), "the end and its zone stay");
+        let days = When::AllDay { first: date(2027, 2, 3), last: date(2027, 2, 5) };
+        assert_eq!(starting_only(&days, at(date(2027, 2, 1), 0, 0), &zone).expect("moved"), When::AllDay { first: date(2027, 2, 1), last: date(2027, 2, 5) });
+        assert_eq!(starting_only(&days, at(date(2027, 2, 9), 0, 0), &zone).expect("moved"), When::AllDay { first: date(2027, 2, 5), last: date(2027, 2, 5) });
     }
 
     #[test]

@@ -128,6 +128,9 @@ const NEW_EVENT_CHANGED: Budget = Budget { first: 2, again: 1 };
 /// Undo of a change to an occurrence and those after it, or of their deletion: the one sync that joins the series
 /// back (the new series deleted, the rule given back, the single edits made again), its parts read from the store.
 const FOLLOWING_UNDONE: Budget = Budget { first: 1, again: 1 };
+/// An event on screen dragged out of the window as an `.ics`, twice: read from the store, decrypted with the keys the
+/// grid already used, nothing asked of Proton.
+const EVENT_DRAGGED_OUT: Budget = Budget { first: 0, again: 0 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -2458,6 +2461,29 @@ async fn undoing_a_change_to_following_events_is_one_request() {
         asked.push(settled_count(&fake).await - before);
     }
     within("following events undone", &FOLLOWING_UNDONE, asked[0], asked[1]);
+}
+
+/// An event dragged out of the Calendar window gives its `.ics` from the store: nothing asked of Proton for an event
+/// the grid shows, however often it is dragged (`docs/design/drag-and-drop.md`, 8).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_dragged_out_asks_nothing() {
+    use cera_core::calendar::{EventFields, Target};
+    use crate::calendar::next_made;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    // An event the store keeps as Proton answered it, as it keeps every event the grid shows.
+    next_made(&fake, "ev7", serde_json::Value::Null).await;
+    let weekly = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..fields("Lab weekly", 10, 11) };
+    let made = account.make(CALENDAR, &weekly).await.expect("made");
+    let target = Target { calendar_id: CALENDAR.into(), event_id: made.event_id.clone(), moment: None };
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let ics = account.event_ics(&target).await.expect("an ics");
+        assert!(ics.contains("BEGIN:VEVENT") && ics.contains("SUMMARY:Lab weekly") && ics.contains("RRULE:FREQ=WEEKLY"), "the whole series: {ics}");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an event dragged out", &EVENT_DRAGGED_OUT, asked[0], asked[1]);
 }
 
 /// Messages asked for from Proton as lists (not one message's body): the pages a list asks.

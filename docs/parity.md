@@ -31,12 +31,12 @@ platform's own apps' keys (on purpose).
 | State | GNOME | Mac |
 |---|---|---|
 | Built | 94 | 0 |
-| Partly | 45 | 0 |
-| Designed | 66 | 179 |
+| Partly | 46 | 0 |
+| Designed | 65 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 42 of them differ **on purpose** too), 1 **not planned**, 52 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 29 are the same on both. No gaps.
+Of the 218 rows, 130 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 42 of them differ **on purpose** too), 1 **not planned**, 52 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 28 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -206,7 +206,7 @@ Of the 218 rows, 129 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
 | Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline, declined ones hidden, or faded and struck through with Preferences' Show Declined Events (Cera's own, off); the Mac (M3) |
 | Events waiting offline or refused, marked | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME an event waiting offline has a clock and says so; one whose change made offline Proton refused once back is put back as Proton keeps it, said once in a toast in Proton's words, and marked with an exclamation and the reason (the popover's line with Dismiss) until dismissed or changed again; one made offline and refused is only told, as there is no event left |
-| Drag to make, move, resize, copy | Partly | Designed | on purpose: Ctrl copies on GNOME, ⌥ on the Mac. Not yet: built on GNOME (across empty time and a double click, each a placeholder on this computer that is made at Proton only once something is changed, an event moved across days and times, onto the all-day row and back, in Month to another day, its bottom edge, Ctrl to copy, a ghost with its time, springing at the grid's side, over ‹ › and the mini month, Escape); onto another calendar or account, out of the window, the top edge, the view control's spring later; the Mac (M3) |
+| Drag to make, move, resize, copy | Partly | Designed | on purpose: Ctrl copies on GNOME, ⌥ on the Mac. Not yet: built on GNOME (across empty time and a double click, each a placeholder on this computer that is made at Proton only once something is changed, an event moved across days and times, onto the all-day row and back, in Month to another day, its top and bottom edges, Ctrl to copy, a ghost with its time, springing at the grid's side, over ‹ › and the mini month, Escape, onto a calendar in the sidebar (moved, or copied into another account), out of the window as an `.ics` and text); the view control's spring later; the Mac (M3) |
 | Move a selected event by keys | Partly | Designed | on purpose: Alt+Shift+arrows on GNOME (its Ctrl+Alt+arrows switch workspaces), ⌃⌥ arrows on the Mac. Not yet: built on GNOME, a burst of presses one change; the Mac (M3) |
 | New Event in natural language, parsed by the core, English and Danish first | Partly | Designed | not yet: built on GNOME (the header's "+" and Ctrl+N open one line, read live in the core: title, time, place and invitees from contacts, shown part by part before Return; Add Details… opens the form filled in; Go To's "New Event “…”" row in the Calendar window); the same row in Mail's Go To, date ranges and "tonight" later; the Mac (M3) |
 | Event popover that edits simple fields in place | Partly | Designed | not yet: built on GNOME (title, All Day, the start's and end's date and time, calendar, place and notes, each saved as one leaves it, a repeating event's or one with invitees' once as it closes; its menu Edit…, Duplicate, Delete; read only for one that cannot be changed, saying why; for an invitation Accept, Maybe and Decline and Show Invitation in Mail; for the organiser each attendee's answer and Invite or Edit Attendees… opening the form); the Mac (M3) |
@@ -270,7 +270,7 @@ Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
 | Spring-loading of folders, the sidebar, Calendar's views and periods | Designed | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
 | Drag images with a count | Designed | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
 | Message onto another account: refused, a copy once import exists | Designed | Designed | |
-| Cards and events onto another account: copied, never moved | Designed | Designed | |
+| Cards and events onto another account: copied, never moved | Partly | Designed | not yet: built on GNOME for events (onto a calendar in the sidebar, 2026-12-28); cards; the Mac (M3) |
 | Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); on GNOME a token dragged moves to another field of the composer (Ctrl copies), copies to another composer, goes out as "Name <address>", the field outlined while it hovers; the token menu's Move to To, Cc or Bcc for the keys; address text dropped from elsewhere becomes tokens |
 | Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |

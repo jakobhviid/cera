@@ -9,6 +9,7 @@
 pub mod answers;
 mod canvas;
 mod drag;
+mod drag_out;
 mod edit;
 mod form;
 pub mod goto;
