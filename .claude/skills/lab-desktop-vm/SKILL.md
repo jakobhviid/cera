@@ -175,6 +175,15 @@ takes it all away after.
 - **`input.sh` runs as root in the VM** and reaches the session itself: use `lab/gnome-vm/input.sh`, not
   `run-in-session.sh /opt/exp/input.sh`.
 - **The app is single-instance:** a second start activates the first. `deploy.sh` stops the running one first.
+- **An app icon in the system theme shadows the program's own:** the window, About and Preferences find a look by
+  its name, and the icon theme (`/usr/local/share/icons/hicolor`) is searched before Cera's cache folder. Never put a
+  `dev.hviid.Cera.Dev*.svg` there by hand (on 2026-12-28 two such copies of the old Calendar and Contacts icons showed
+  red seals in the Dev build); `deploy.sh` puts in only the release's `dev.hviid.Cera.Calendar.svg` and
+  `.Contacts.svg`. Check with `run-in-session.sh sh -c 'ls /usr/local/share/icons/hicolor/scalable/apps'`.
+- **App Icon on the VM:** the Shell's dash shows a new look once Cera starts again, its app grid once the Shell does
+  (`session.sh`); the entries Cera writes are `~tester/.local/share/applications/dev.hviid.Cera.Dev*.desktop`. In a
+  combo's list, keys work better than the scroll (`input.sh repeat Down N 300`, then `key Return`). Put the look back
+  to the default after a check.
 - **Adwaita has no inbox icon** (nor several other mail icons): a name it lacks shows a broken picture. Check with
   `run-in-session.sh find /usr/share/icons/Adwaita -name '*name*'`.
 - **Never Sign Out of a lab account from a host that shares its session:** the VM's session is its own, so signing
