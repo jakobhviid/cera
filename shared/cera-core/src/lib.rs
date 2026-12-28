@@ -62,6 +62,7 @@ pub mod problem;
 pub mod product;
 pub mod recipients;
 pub mod sender_actions;
+pub mod picture_contrast;
 pub mod senders;
 pub mod save_pace;
 pub mod sending;

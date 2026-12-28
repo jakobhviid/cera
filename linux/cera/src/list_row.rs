@@ -190,7 +190,7 @@ impl RowParts {
 
 /// A new row at `density`. The widget is the list item's child: the body under, the hover buttons' bar over.
 pub fn new(density: Density) -> gtk::Overlay {
-    let avatar = crate::pictures::avatar(density.picture());
+    let avatar = crate::pictures::avatar(density.picture(), crate::pictures::Ground::List);
     let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     // A conversation's count of messages as a pill beside its senders, as Proton's and Apple's mail apps show it; a
     // bare number would read as an unread count.

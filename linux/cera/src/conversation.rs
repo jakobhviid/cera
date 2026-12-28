@@ -757,7 +757,7 @@ fn head(
     told: impl Fn(&crate::pictures::Shown) + 'static,
 ) -> gtk::Widget {
     let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
-    let avatar = crate::pictures::avatar(40);
+    let avatar = crate::pictures::avatar(40, crate::pictures::Ground::Card);
     avatar.set_valign(gtk::Align::Start);
     crate::pictures::show(&avatar, account, message, name, told);
     let sender = gtk::Label::builder().label(name.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();

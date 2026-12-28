@@ -3,16 +3,18 @@
 //! process so a row scrolled back into view does not ask again. Initials show until a picture comes, and stay when
 //! none is allowed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::mail::MessageRow;
+use cera_core::picture_contrast::{self, Colour, Ink, Plate};
 use cera_core::senders::{Lookalike, SenderPicture};
 use gtk::{gdk, glib};
 
@@ -46,14 +48,28 @@ enum Next {
     Ask,
 }
 
+/// What an avatar sits on, to tell whether its picture stands out there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ground {
+    /// A message list's row, in the list's colour.
+    List,
+    /// A conversation's message card.
+    Card,
+}
+
 thread_local! {
     static KEPT: RefCell<HashMap<String, State>> = RefCell::default();
     /// One texture for each picture, however many senders share it.
     static TEXTURES: RefCell<HashMap<u64, gdk::Texture>> = RefCell::default();
+    /// What each texture's pixels come to (by the texture's address; the textures above live as long as the process).
+    static INKS: RefCell<HashMap<usize, Option<Ink>>> = RefCell::default();
+    /// A texture drawn on a plate, for each texture and plate.
+    static PLATED: RefCell<HashMap<(usize, Plate), gdk::Texture>> = RefCell::default();
 }
 
-/// An avatar that can carry a sender's picture: the avatar, with the verified mark over its corner.
-pub fn avatar(size: i32) -> gtk::Overlay {
+/// An avatar that can carry a sender's picture: the avatar, with the verified mark over its corner. It redraws its
+/// picture when the style turns light or dark, its plate (DESIGN.md, "Sender pictures") chosen again.
+pub fn avatar(size: i32, ground: Ground) -> gtk::Overlay {
     let avatar = adw::Avatar::builder().size(size).show_initials(true).build();
     let mark = gtk::Image::builder()
         .icon_name("object-select-symbolic")
@@ -67,7 +83,99 @@ pub fn avatar(size: i32) -> gtk::Overlay {
     mark.update_property(&[gtk::accessible::Property::Label("Verified by Proton")]);
     let overlay = gtk::Overlay::builder().child(&avatar).valign(gtk::Align::Center).build();
     overlay.add_overlay(&mark);
+    if ground == Ground::Card {
+        overlay.add_css_class("cera-on-card");
+    }
+    let style = adw::StyleManager::default();
+    let weak = overlay.downgrade();
+    let handler = Rc::new(Cell::new(Some(style.connect_dark_notify(move |_| {
+        // After the style's own colours have changed.
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(overlay) = weak.upgrade() {
+                restyle(&overlay);
+            }
+        });
+    }))));
+    overlay.connect_destroy(move |_| {
+        if let Some(handler) = handler.take() {
+            style.disconnect(handler);
+        }
+    });
     overlay
+}
+
+/// Draws the picture `overlay` shows again, for the style it has now.
+fn restyle(overlay: &gtk::Overlay) {
+    let Some((avatar, _)) = parts(overlay) else { return };
+    let key = overlay.widget_name();
+    let texture = KEPT.with_borrow(|kept| match kept.get(key.as_str()) {
+        Some(State::Done(shown, _)) => shown.texture.clone(),
+        _ => None,
+    });
+    if let Some(texture) = texture {
+        avatar.set_custom_image(Some(&fitted(&texture, &grounds(overlay))));
+    }
+}
+
+/// The colours the avatar's picture must stand out on: its ground at rest, and lifted toward the text's colour as a
+/// hovered or selected row is.
+fn grounds(overlay: &gtk::Overlay) -> Vec<Colour> {
+    #[allow(deprecated)]
+    let named = |name: &str| overlay.style_context().lookup_color(name).map(|c| [f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), f64::from(c.alpha())]);
+    let dark = adw::StyleManager::default().is_dark();
+    let window = named("window_bg_color").unwrap_or(if dark { [0.14, 0.14, 0.14, 1.0] } else { [0.98, 0.98, 0.98, 1.0] });
+    let text = named("window_fg_color").unwrap_or(if dark { [1.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] });
+    let base = if overlay.has_css_class("cera-on-card") {
+        // The card's colour is a veil over the window's.
+        let card = named("card_bg_color").unwrap_or([window[0], window[1], window[2], 0.0]);
+        mixed(window, card, card[3])
+    } else {
+        let list = named("sidebar_bg_color").unwrap_or(window);
+        mixed(window, list, list[3])
+    };
+    // A hovered row is tinted 4 per cent toward the text's colour, a selected one about 10.
+    vec![base, mixed([base[0], base[1], base[2], 1.0], text, 0.1)]
+}
+
+/// `under` with `over` at `amount` on top, as a colour.
+fn mixed(under: [f64; 4], over: [f64; 4], amount: f64) -> Colour {
+    [0, 1, 2].map(|i| under[i] * (1.0 - amount) + over[i] * amount)
+}
+
+/// `texture`, drawn on a plate when its logo would not stand out on the avatar's ground (3:1 at least, WCAG's floor
+/// for what is not text): white behind a dark logo, dark behind a light one. `texture` itself when it stands out, or
+/// brings a ground of its own. Reads only the picture, already kept.
+fn fitted(texture: &gdk::Texture, grounds: &[Colour]) -> gdk::Texture {
+    let id = texture.as_ptr() as usize;
+    let ink = INKS.with_borrow_mut(|inks| *inks.entry(id).or_insert_with(|| pixels_of(texture).and_then(|(_, _, rgba)| Ink::of_rgba(&rgba))));
+    let Some(plate) = ink.and_then(|ink| picture_contrast::plate_over(ink, grounds)) else { return texture.clone() };
+    if let Some(done) = PLATED.with_borrow(|plated| plated.get(&(id, plate)).cloned()) {
+        return done;
+    }
+    let Some((width, height, rgba)) = pixels_of(texture) else { return texture.clone() };
+    let drawn = picture_contrast::on_plate(&rgba, plate);
+    let made = gdk::MemoryTexture::new(width, height, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(drawn), width as usize * 4);
+    let made: gdk::Texture = made.upcast();
+    PLATED.with_borrow_mut(|plated| plated.insert((id, plate), made.clone()));
+    made
+}
+
+/// A texture's width, height and pixels, four bytes each, not premultiplied, in rows with no padding.
+fn pixels_of(texture: &gdk::Texture) -> Option<(i32, i32, Vec<u8>)> {
+    let (width, height) = (texture.width(), texture.height());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let mut downloader = gdk::TextureDownloader::new(texture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = downloader.download_bytes();
+    let row = width as usize * 4;
+    let mut rgba = Vec::with_capacity(row * height as usize);
+    for y in 0..height as usize {
+        rgba.extend_from_slice(bytes.get(y * stride..y * stride + row)?);
+    }
+    Some((width, height, rgba))
 }
 
 /// Gives an [`avatar`] another size, its verified mark grown with it (12 at 40, 10 at 32).
@@ -112,7 +220,7 @@ pub fn show(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow
             if overlay.widget_name() != key {
                 return;
             }
-            avatar.set_custom_image(shown.texture.as_ref());
+            avatar.set_custom_image(shown.texture.as_ref().map(|texture| fitted(texture, &grounds(&overlay))).as_ref());
             mark.set_visible(shown.verified);
             then(shown);
         })
@@ -208,5 +316,64 @@ mod tests {
         };
         let shown = shown_of(unreadable);
         assert!(same(&shown, &Shown { texture: None, verified: false, lookalike: None }));
+    }
+
+    /// A 10 by 10 picture: a 4 by 10 mark in `colour`, solid, on nothing.
+    fn logo(colour: [u8; 3]) -> gdk::Texture {
+        let pixels: Vec<u8> = (0..100).flat_map(|i| if i % 10 < 4 { [colour[0], colour[1], colour[2], 255] } else { [0, 0, 0, 0] }).collect();
+        gdk::MemoryTexture::new(10, 10, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(pixels), 40).upcast()
+    }
+
+    /// The pixel at the left (`0`) or the right (`9`) of the top row.
+    fn pixel(texture: &gdk::Texture, x: usize) -> [u8; 4] {
+        let (_, _, rgba) = pixels_of(texture).expect("pixels");
+        [rgba[x * 4], rgba[x * 4 + 1], rgba[x * 4 + 2], rgba[x * 4 + 3]]
+    }
+
+    #[test]
+    fn a_black_logo_on_a_dark_ground_is_drawn_on_white_and_a_white_one_on_a_light_ground_on_dark() {
+        crate::gtk_test::run("a_transparent_logo_gets_a_plate_where_it_would_vanish", || {
+            let dark = [[0.14, 0.14, 0.14]];
+            let light = [[0.98, 0.98, 0.98]];
+            let black = logo([0, 0, 0]);
+            let on_white = fitted(&black, &dark);
+            assert_eq!(pixel(&on_white, 0), [0, 0, 0, 255], "the logo stays");
+            assert_eq!(pixel(&on_white, 9), [255, 255, 255, 255], "the plate where it is clear");
+            // The same picture on a light ground stands out already: the very texture, untouched.
+            assert_eq!(fitted(&black, &light), black);
+            let white = logo([255, 255, 255]);
+            let on_dark = fitted(&white, &light);
+            assert_eq!(pixel(&on_dark, 0), [255, 255, 255, 255]);
+            assert_eq!(pixel(&on_dark, 9), [0x30, 0x30, 0x30, 255]);
+            assert_eq!(fitted(&white, &dark), white);
+            // A colour with enough contrast on both is never plated, and the plated texture is made once.
+            let blue = logo([0x35, 0x84, 0xe4]);
+            assert_eq!(fitted(&blue, &dark), blue);
+            assert_eq!(fitted(&blue, &light), blue);
+            assert_eq!(fitted(&black, &dark), on_white);
+        });
+    }
+
+    #[test]
+    fn the_grounds_follow_the_style_and_the_avatar_redraws_when_it_changes() {
+        crate::gtk_test::run("the_plate_is_chosen_again_when_the_style_changes", || {
+            let style = adw::StyleManager::default();
+            let overlay = avatar(32, Ground::List);
+            let black = logo([0, 0, 0]);
+            let (picture, _) = parts(&overlay).expect("the avatar");
+            overlay.set_widget_name("a-row");
+            KEPT.with_borrow_mut(|kept| {
+                kept.insert("a-row".into(), State::Done(Shown { texture: Some(black.clone()), verified: false, lookalike: None }, Instant::now()));
+            });
+            style.set_color_scheme(adw::ColorScheme::ForceDark);
+            assert!(style.is_dark());
+            picture.set_custom_image(Some(&fitted(&black, &grounds(&overlay))));
+            let plated = picture.custom_image().expect("a picture");
+            assert_ne!(plated, black, "black on the dark style sits on a plate");
+            style.set_color_scheme(adw::ColorScheme::ForceLight);
+            restyle(&overlay);
+            assert_eq!(picture.custom_image().expect("a picture"), black, "black on the light style needs none");
+            style.set_color_scheme(adw::ColorScheme::Default);
+        });
     }
 }
