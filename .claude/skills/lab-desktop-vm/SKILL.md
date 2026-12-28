@@ -30,8 +30,9 @@ lab/gnome-vm/lock.sh who                  # every VM and its holder
 export CERA_VM_HOLDER=cera-<task>
 lab/gnome-vm/session.sh            # starts the VM if it is stopped, then the headless shell, the portals, the keyring unlocked
 toolbox run -c cera cargo build -p cera     # with the linker environment (AGENTS.md)
-lab/gnome-vm/deploy.sh             # the build, stripped, at /opt/cera/cera, and the Dev desktop file
-                                   # (without it GNOME Shell shows none of its notifications)
+lab/gnome-vm/deploy.sh             # the build, stripped, at /opt/cera/cera, the Dev desktop file
+                                   # (without it GNOME Shell shows none of its notifications) and the Dev
+                                   # search provider (the Shell reads it as it starts: session.sh once)
 lab/gnome-vm/run-in-session.sh -d /opt/cera/cera
 lab/gnome-vm/shot.sh ~/scratch/cera-vm/shot.png      # then look at it with the Read tool
 lab/gnome-vm/input.sh click 640 571                  # synthetic input (exp/input.sh: click, type, key, combo, scroll)

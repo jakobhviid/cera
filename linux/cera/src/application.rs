@@ -271,6 +271,8 @@ pub fn run() -> glib::ExitCode {
         crate::login::follow_setting();
         // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
         crate::clock::follow_clock_format(|| {});
+        // GNOME Shell's search, on the application's own connection; it finds nothing until the core is open.
+        crate::search_provider::register(app);
     });
     let mail = gio::ActionEntry::builder("mail")
         .activate({
@@ -400,6 +402,18 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
             when_open(&held, Opens::Mail, false, move |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     mail.show_sign_in(&user_id);
+                }
+            });
+        }
+    });
+    // The desktop's search asked for more (Cera's icon among its results): Go To with the words.
+    with_text(app, "go-to", {
+        let held = Rc::clone(held);
+        move |app, words| {
+            present_mail(app, &held);
+            when_open(&held, Opens::Mail, false, move |held| {
+                if let Some(mail) = held.mail.borrow().as_ref() {
+                    mail.go_to(&words);
                 }
             });
         }
@@ -536,12 +550,17 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         }
                         crate::tray::refresh(&model);
                         crate::notifications::start(&model);
-                    crate::calendar::keep_current(&model);
+                        crate::calendar::keep_current(&model);
+                        crate::search_provider::start(&model);
+                        crate::content_search::fill(&model);
                     });
                     held.model.replace(Some(Rc::clone(&model)));
                     crate::tray::start(&model);
                     crate::notifications::start(&model);
                     crate::calendar::keep_current(&model);
+                    crate::search_provider::start(&model);
+                    // The content index's fill, for each account with Search Message Content on, after the first looks.
+                    crate::content_search::start(&model);
                     let calendar = held.calendar.borrow().clone();
                     if let Some(calendar) = calendar {
                         calendar.show(Rc::clone(&model));

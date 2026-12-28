@@ -79,6 +79,12 @@ pub struct Hooks {
 /// Proton's answer to one pause: each account's matches, or why it gave none.
 type Answer = Rc<Vec<(usize, Result<Vec<Found>, Said>)>>;
 
+/// How long typing rests before the content index is searched (Search Message Content on), shorter than Proton's.
+const CONTENT_REST: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Each searched account's content index matches, by its place among the targets.
+type ContentMatches = Vec<(usize, Vec<Found>)>;
+
 struct Inner {
     bar: gtk::Box,
     chips: gtk::Box,
@@ -99,6 +105,9 @@ struct Inner {
     pacer: RefCell<Pacer<Answer>>,
     /// The text was set by the window, not typed: no suggestions for it.
     quiet: Cell<bool>,
+    /// What each account's content index (Search Message Content) matched, for which query: none for an account
+    /// with it off. Read from the store as one types, no request.
+    content: RefCell<Option<(String, ContentMatches)>>,
 }
 
 /// The field, kept for the window's life; cloning it shares it.
@@ -169,6 +178,7 @@ impl SearchField {
             targets: RefCell::default(),
             pacer: RefCell::default(),
             quiet: Cell::new(false),
+            content: RefCell::new(None),
         });
         let field = SearchField { inner };
         field.connect();
@@ -332,6 +342,14 @@ impl SearchField {
             self.open();
         }
         self.refill(&query);
+        // The content index once typing rests a moment: a word in many messages takes the index a while.
+        let (field, key) = (self.clone(), query.key());
+        glib::timeout_add_local_once(CONTENT_REST, move || {
+            let query = field.query();
+            if query.key() == key {
+                field.read_content(&query);
+            }
+        });
         let pace = inner.pacer.borrow_mut().typed(&query, Instant::now());
         match pace {
             Pace::Short => self.say(Some(Said::TypeMore)),
@@ -418,11 +436,73 @@ impl SearchField {
             targets.accounts.iter().map(|target| (target.user_id.clone(), target.label.clone())).collect();
         let places: Vec<cera_core::places::Places> = targets.accounts.iter().map(|target| target.places.clone()).collect();
         let sources = Sources { gathered: &gathered, accounts: &accounts, places: &places, scope: &targets.scope };
-        let suggested = finding::suggestions(query, &sources, &Zoned::now());
+        let mut suggested = finding::suggestions(query, &sources, &Zoned::now());
+        // The content index's matches for this query, read already: among the local results, before Proton's.
+        if let Some((key, content)) = inner.content.borrow().as_ref()
+            && *key == query.key()
+        {
+            for (at, found) in content {
+                let name = (accounts.len() > 1).then(|| accounts.get(*at).map(|(_, label)| label.as_str())).flatten();
+                suggested.append(*at, found, name);
+            }
+        }
         let (shown, picks): (Vec<Shown>, Vec<Pick>) = suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
         inner.list.set(shown);
         inner.picks.replace(picks);
         inner.suggested.replace(suggested);
+    }
+
+    /// The content index's matches for `query`, from each searched account's store with Search Message Content on
+    /// (no request): appended below the local rows as soon as read, unless the field has changed since.
+    fn read_content(&self, query: &Query) {
+        let inner = &self.inner;
+        let Some(targets) = inner.targets.borrow().clone() else { return };
+        let key = query.key();
+        if query.text().trim().chars().count() < 2 || inner.content.borrow().as_ref().is_some_and(|(kept, _)| *kept == key) {
+            return;
+        }
+        let asked: Vec<(usize, Arc<OpenAccount>)> = targets
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| query.account().is_none_or(|only| only == target.user_id) && target.searched(query).is_some())
+            .map(|(at, target)| (at, Arc::clone(&target.account)))
+            .collect();
+        let (words, field, now) = (query.text().to_owned(), self.clone(), Zoned::now());
+        let kept_query = query.clone();
+        tasks::run(
+            async move {
+                let mut content = Vec::new();
+                for (at, account) in asked {
+                    match account.content_matches(&words, finding::MESSAGES_SHOWN).await {
+                        Ok(found) if !found.is_empty() => content.push((at, found)),
+                        Ok(_) => {}
+                        Err(error) => tracing::info!(%error, "the content index could not be searched"),
+                    }
+                }
+                content
+            },
+            move |content| {
+                let inner = &field.inner;
+                if field.query().key() != key {
+                    return;
+                }
+                let content: ContentMatches = content
+                    .into_iter()
+                    .map(|(at, found)| (at, found.into_iter().filter(|found| kept_query.keeps(found, &now)).collect::<Vec<_>>()))
+                    .filter(|(_, found)| !found.is_empty())
+                    .collect();
+                let several = targets.accounts.len() > 1;
+                for (at, found) in &content {
+                    let name = several.then(|| targets.accounts.get(*at).map(|target| target.label.as_str())).flatten();
+                    let late = inner.suggested.borrow_mut().append(*at, found, name);
+                    let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
+                    inner.list.append(shown);
+                    inner.picks.borrow_mut().extend(picks);
+                }
+                inner.content.replace(Some((key, content)));
+            },
+        );
     }
 
     /// Typing has rested: Proton is asked once, each account searched, unless the field has changed since.

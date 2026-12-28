@@ -12,7 +12,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
 use cera_core::views::live::MergedView;
-use cera_core::finding::{CONTENT_NOTE, Query};
+use cera_core::finding::{CONTENT_NOTE, CONTENT_NOTE_ON, Query};
 use cera_core::views::shape::Shape;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
@@ -170,9 +170,36 @@ impl MessageList {
         note.add_css_class("caption");
         // Over search results, what Proton searched (DESIGN.md, "Search"): never what messages say.
         let searching = matches!(source, Source::Search { .. });
-        if searching {
+        // What a search's note says when nothing else is said there: what was searched.
+        let search_note = Rc::new(RefCell::new(CONTENT_NOTE));
+        if let Source::Search { query, .. } = &source {
             note.set_label(CONTENT_NOTE);
             note.set_visible(true);
+            // With Search Message Content on for an account searched, words alone are looked for in its index too.
+            let indexed = query.searches_index(&jiff::Zoned::now());
+            let accounts: Vec<_> = places.iter().filter(|_| indexed).map(|(account, _)| Arc::clone(account)).collect();
+            let (shown_note, said) = (note.downgrade(), Rc::clone(&search_note));
+            tasks::run(
+                async move {
+                    for account in accounts {
+                        if account.searches_content().await {
+                            return true;
+                        }
+                    }
+                    false
+                },
+                move |content| {
+                    if !content {
+                        return;
+                    }
+                    said.replace(CONTENT_NOTE_ON);
+                    if let Some(note) = shown_note.upgrade()
+                        && note.label() == CONTENT_NOTE
+                    {
+                        note.set_label(CONTENT_NOTE_ON);
+                    }
+                },
+            );
         }
         // Offline, or Proton stopped by Cera's own guard: the list shows what this computer has, said once here rather
         // than in a toast for each failed page (DESIGN.md, "Offline, and when Cera stops asking").
@@ -254,7 +281,12 @@ impl MessageList {
                                     ));
                                     note.set_visible(true);
                                 }
-                                None => note.set_visible(searching),
+                                None => {
+                                    if searching {
+                                        note.set_label(&search_note.borrow());
+                                    }
+                                    note.set_visible(searching);
+                                }
                             }
                             say_held(&held_banner, held);
                             for failed in &taken.failed {

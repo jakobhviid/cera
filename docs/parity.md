@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 105 | 0 |
-| Partly | 45 | 0 |
-| Designed | 56 | 180 |
+| Built | 106 | 0 |
+| Partly | 46 | 0 |
+| Designed | 54 | 180 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 219 rows, 137 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 43 of them differ **on purpose** too), 1 **not planned**, 51 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 23 are the same on both. No gaps.
+Of the 219 rows, 139 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 44 of them differ **on purpose** too), 1 **not planned**, 50 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 22 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -83,7 +83,7 @@ Of the 219 rows, 137 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Dock icon with no window open | N/A | Designed | on purpose: stays by default, as Mail's, with "Stay in the Dock without a Window" (maintainer, 2026-12-26); GNOME's dash shows running apps on its own |
 | First close says once that Cera still runs, with Quit | Designed | N/A | on purpose: a GNOME app usually quits with its window; on the Mac staying open is the norm |
 | Quit in the main menu | Built | N/A | on purpose: without a tray GNOME has no other visible Quit; the Mac has ⌘Q and the Cera menu |
-| Desktop search: contacts, events, messages by subject and sender, never bodies | Designed | Designed | on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings; Spotlight on the Mac, opt-in, since its index lives outside Cera |
+| Desktop search: contacts, events, messages by subject and sender, never bodies | Partly | Designed | not yet: the Mac (M3); on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings, built on GNOME; Spotlight on the Mac, opt-in, since its index lives outside Cera. The Homebrew cask's install gives none yet: the Shell reads providers from the system's data folders only |
 | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Designed | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma; Mail's Default Email App setting on the Mac |
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Designed | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar), Akonadi on KDE Plasma (its clock; unverified), EventKit on the Mac |
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
@@ -167,7 +167,7 @@ Of the 219 rows, 137 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Spam, Report Phishing, Block Sender, Unsubscribe | Built | Designed | not yet: the Mac (M3); on GNOME Block Sender… and Report Phishing… ask first, Block Sender has Undo, Unsubscribe only for a web link; Block Sender and Not Spam checked on the VM, Report Phishing and Unsubscribe only against the fake Proton (the lab has no outside mail, and a report goes to Proton for good) |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
 | Search: server search, filters as tokens, scope, results open at the message, the field always shown | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or the place shown; a result, from the list or the suggestions, opens its conversation at that message, opened and scrolled to, the triage keys acting on it); the Mac in M3 |
-| Message bodies searched with the local encrypted index (opt-in) | Designed | Designed | |
+| Message bodies searched with the local encrypted index (opt-in) | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Privacy and Security, Search Message Content, per account, with progress, Pause and Resume; the index's matches in the search field's suggestions and first in the results |
 | Reply inline with Pop Out; "Reply in a New Window" setting | Built | Designed | not yet: the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation (at the foot when it reads oldest first), the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows; Preferences, Mail, Composing, Reply in a New Window opens each in a window at once |
 | New message in a window of its own | Built | Designed | not yet: the Mac (M3); built on GNOME (Ctrl+N, the list's header bar, the main menu, Go To, a person's New Message; checked on the VM 2026-12-28) |
 | From: every address and alias, grouped by account | Built | Designed | not yet: the Mac (M3); built on GNOME (a menu with a heading per account, the account's default first, the row shown with two accounts or one account's several addresses; checked on the VM with two accounts 2026-12-28; one account's several addresses seen only on the fake); Hide-My-Email below |

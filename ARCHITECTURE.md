@@ -409,6 +409,10 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | `SnoozeOptions` takes the plan and week start from the user model, and the snooze action refuses a thread outside the Inbox and Snoozed, a past time (`SnoozeTimeInThePast`) and messages in single-message mode | `cera_core::snoozing` builds the times from the plan and `Plan::week_start` (Monday for the default), refuses a past time and any other place before a request, and the window offers Snooze in conversation mode only (tested: one request to snooze, one to unsnooze, none refused) |
 | `OpenAccount::system_place` knows only Inbox, Archive, Spam and Trash, so the Snoozed place was never found and an undo of a snooze failed ("no Snoozed place yet") | `OpenAccount::snoozed_place` finds the label by its remote ID `LabelId::snoozed()` (tested) |
 | `IncomingDefault::action_block` and `action_unblock` are one request each, and the blocked list is in the store (kept by events), so it is read, never fetched | `OpenAccount::blocked_senders` reads the store: Preferences, Accounts, Blocked Senders asks Proton nothing; Block Sender and Unblock are one request each (`BLOCKED`, `BLOCKED_LISTED`); a blocked domain (made at Proton's web app) is listed and left to the web app |
+| The SDK's content index has one switch per account (`content_search_indexing_state.enabled`), but its fill's provider (`ContentSearchHistoricIndexingProvider`) is given once to `MailContext::new`, for every account, and with it every account's store queued each body it stored for the index, switch or not | Patch 0020 clears a stored body's `index` intent while the account's switch is off, so nothing an account stores is indexed until the person turns Search Message Content on; turned off, the switch goes first and then the index is deleted (`OpenAccount::set_content_search`; the SDK's `a_stored_body_is_queued_for_the_index_only_with_content_search_on`, and `guard.rs`, `content_search_fills_at_about_one_request_per_ten_messages_once`: off asks nothing and indexes nothing) |
+| The SDK's historic fill fetched each body with its own `GET mail/v4/messages/{id}`, eight at a time, as fast as Proton answered: 10,000 messages were 10,000 body requests in a burst | Patch 0020 fetches twenty bodies to a request, as the web app's content search does (`POST mail/v4/messages/batch`), and asks a pace before each request; Cera's pace (`content_search::ContentPace`) is one for every account, two seconds between requests, waiting while no window is open and stopping, its checkpoint kept, on a metered connection, with Power Saver on or once the request guard has stopped anything. About one request per ten messages, once, and none again (`guard.rs`, `CONTENT_SEARCH_FILLED`; 10,000 messages measured at 1,001 requests, `scale.rs`, `the_content_index_at_ten_thousand_messages`) |
+| The batch answer carries each body as binary OpenPGP, base64, without the message's address, where the SDK decrypts an armoured body with its address | Patch 0020 armours each body and decrypts it with the metadata page's address; a message missing from the answer, or a body that cannot be read, is a skipped body, tried again at the next start (tested: `content_search.rs`, `the_batch_of_bodies_is_read_into_the_index`, bodies encrypted as Proton's are; the SDK's `a_batch_body_is_armored_as_the_sdk_reads_a_body`) |
+| GNOME Shell asks a search provider at each keystroke, and reading every account's contacts, events and messages each time would read the stores over and over | `search_provider` reads the stores once per search and keeps the rows 30 seconds; nothing in the desktop's search asks Proton (`guard.rs`, `DESKTOP_SEARCHED`: 0) |
 
 ### The request guard
 
@@ -775,9 +779,22 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   and last use, and contact groups), read from the store. What the SDK leaves unsettled is settled here ("Using the
   SDK").
 - **Search** is Proton's on the server (subjects, senders and recipients, with the tokens as Proton's own fields:
-  sender, attachments, dates), over every mailbox or in the place the list showed; the SDK's local search over bodies
-  is an opt-in setting, since it keeps an index on disk (not built; docs/design/caching.md, step 5). The search field's suggestions and when Proton is
-  asked are under "Commands, Go To and typed times".
+  sender, attachments, dates), over every mailbox or in the place the list showed. The search field's suggestions and
+  when Proton is asked are under "Commands, Go To and typed times".
+- **Search Message Content** is the SDK's own index (`mail-search`, Proton's foundation search, in the account's
+  encrypted store): Cera keeps no index of its own (`cera_core::content_search`; docs/design/caching.md, step 5). It is
+  off per account until the person turns it on in Preferences; on, the account's fill downloads every message's body
+  once, newest first, at the pace above ("Using the SDK"), and new mail needs nothing more, since the SDK's prefetch of
+  each new message stores its body, which queues it for the index. The fill starts 30 seconds after the core opens,
+  and again when what held it back lifts (`linux/cera/src/content_search.rs`: the network back or not metered, Power
+  Saver off); a Pause lasts until Resume or the next start. Off, the index is deleted. The search field's suggestions
+  add the index's matches (`OpenAccount::content_matches`, the store alone), and a search of words alone is the SDK's
+  hybrid one, the index's matches first and Proton's after; a token sends it to Proton alone. Measured on the fake
+  Proton at 10,000 messages: 1,001 requests (501 pages of metadata, 500 batches of bodies), an index of 2.1 MB, a rare
+  word found in about 0.5 s and a word in every message in about 2 s for fifty, in a debug build. **Flatpak impact:**
+  none: the requests are Proton's through the sandbox's network, the index sits in the account's store in the app's own
+  data folder, and the metered state and Power Saver come from GIO's monitors, which read the network and power
+  profile portals inside a sandbox.
 - **To Me** (the list's filter) keeps mail where one of the account's own addresses is in To or Cc, a conversation
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
   as every filter Proton's pages lack (`views::shape`). Addresses are compared as Proton compares mailboxes
@@ -1422,8 +1439,19 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   that read it (Dash to Dock, Plasma's task manager); GNOME's own dash shows none. Reminders are posted at high
   priority, since the notification portal has no calendar category.
 - The tray as a StatusNotifierItem on D-Bus, as Vox Nubis's; the GNOME search provider for mail, contacts and events
-  (subjects and names, never bodies). It answers from the running app only: a search must not start Cera and its
-  network, so its D-Bus service is not activatable on its own.
+  (subjects and names, never bodies; `search_provider.rs`, over `cera_core::desktop_search`). It is
+  `org.gnome.Shell.SearchProvider2` on the application's own bus connection, at `/dev/hviid/Cera/SearchProvider` under
+  the application's name, registered as the application starts; `linux/packaging/dev.hviid.Cera.search-provider.ini`
+  names it to the Shell. It answers from the running app only: a search must not start Cera and its network, so its
+  D-Bus service is not activatable on its own, and with Cera not running the Shell's call finds no one and shows
+  nothing of it. A row's ID says what it opens (`desktop_search::Opens`), so a click needs nothing kept: it runs the
+  notifications' own actions (`app.notification-open`, `app.notification-event`) or Show Contact, and Cera's icon
+  runs `app.go-to` with the words. The Shell reads search providers from the system's data folders only
+  (`XDG_DATA_DIRS`): the tarball carries the file in `share/gnome-shell/search-providers`, which the Shell finds where
+  the prefix's `share` is among them; the Homebrew cask's files under `~/.local/share` are not, so the cask gives no
+  desktop search yet (ROADMAP.md). **Flatpak impact:** the provider is exported with the app (Flatpak exports
+  `share/gnome-shell/search-providers` files named for the app's ID), and the Shell calls the app's own bus name,
+  which the sandbox owns already; no new permission.
 - **On KDE Plasma** the same GTK app runs, as Vox Nubis's does (its ARCHITECTURE.md, "On KDE Plasma"): no Plasma
   interface of its own, and what differs is handled and checked on a Plasma VM. The tray's symbolic icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in its panel's colours; the Adwaita icons Breeze lacks are

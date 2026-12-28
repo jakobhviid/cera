@@ -621,10 +621,15 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
-  attachments, dates); bodies only with the local encrypted index on (Settings, Privacy). Without it a line over the
-  results says "Proton searches subjects, senders and recipients, not what messages say." (Proton's web app's own
-  search guide says the same of its search), with "Search message content in Settings." once the index and the
-  Settings window exist. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
+  attachments, dates); bodies only with the local encrypted index on (Preferences, Privacy and Security, Search
+  Message Content). Without it a line over the results says "Proton searches subjects, senders and recipients, not
+  what messages say." (Proton's web app's own search guide says the same of its search). **With it** (built on GNOME,
+  2026-12-28) the suggestions list the index's matches at once, below the messages already on this computer and
+  above Proton's, each message once; Return lists the index's matches first, then Proton's (the SDK's own search,
+  for words alone: a token such as From or a date sends the search to Proton alone, as the index knows only words),
+  and the line over the results says "Searching message content on this computer, and subjects, senders and
+  recipients at Proton." A pointer from the first line to the setting ("Search message content in Settings.") is
+  still to build. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
   conversation at the message.
 - **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
   people and filters the list as one types.
@@ -1613,6 +1618,17 @@ buttons. A click opens the right window at the message, event or account.
   Search. **On KDE Plasma:** a KRunner runner (`org.kde.krunner1`) beside it on the same connection, with the same
   rows. **On the Mac:** Spotlight through Core Spotlight, opt-in per kind, since its index lives outside Cera's
   encrypted store (maintainer, 2026-12-26).
+  **Built on GNOME (2026-12-28):** typing in the overview lists Cera's rows under its icon: contacts first, then
+  events, then messages, those whose title holds every word first in each; every word typed must begin a word of the
+  row (its title, or a contact's address, a message's sender). An event is each event of a shown calendar once, its
+  next occurrence still to come, else its last; a message is one of each account's newest on this computer, drafts
+  left out. The second line is a contact's address, an event's day and time ("Tue 29 Dec, 14:00", the day alone for
+  all day), a message's sender and day, and with two or more accounts the account's label after it; the icon says the
+  kind. A click opens a message in the Mail window and an event in the Calendar window with its popover, as their
+  notifications do, and a contact in Contacts; Cera's icon opens Go To over the Mail window with the words typed.
+  Nothing typed there asks Proton anything: every row comes from the accounts' stores, read once and kept for 30
+  seconds while one types. With Cera not running the overview shows none of its rows (there is no D-Bus activation
+  of its own, so a search never starts Cera). Checked on the GNOME VM with both lab accounts (2026-12-28).
 - **Default apps:** Cera can be the handler for `mailto:` (a composer), `webcal:` (Subscribe to Calendar…), `.ics`
   (import or the invitation) and `.vcf` (import). **On GNOME and KDE Plasma** through the desktop file, chosen in
   the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's.
@@ -1641,7 +1657,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
-| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (the local encrypted index: size, Delete Index) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, off; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
 
@@ -1690,7 +1706,15 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   confirm; Vox Nubis instead keeps one value for all and writes it to every account). Proton refusing a change puts
   the row back and a toast says why. The Mail window follows at once: the lists in the other mode, the pictures drawn
   again, the conversation shown loading what it now may. Categories waits for the Inbox's switcher (a switch with
-  nothing to show in Cera yet), Hover Actions for hover actions. **Go To finds every setting the window shows** by
+  nothing to show in Cera yet), Hover Actions for hover actions. **Search Message Content** (Privacy and Security,
+  Message Content; built 2026-12-28) is off for every account until the person turns it on, with Proton's own words
+  under it ("To search your messages' content, Cera downloads a copy of them to this computer. The first download may
+  take a while."), one switch with one account and one per account with two or more, as Proton's settings are; it is
+  Cera's own, kept in the account's store. Under a switch that is on, a row says how far the download is in the web
+  app's words ("Downloading messages: 4,210 of 10,000", "About 20 minutes left"), then "Every message is searchable",
+  "New mail is added as it comes" and the index's size; Pause stops the download until Resume or Cera's next start,
+  and the row says why one waits (offline, a metered connection or Power Saver, no window open). Turning it off asks
+  first ("Delete the Index?", Delete Index or Cancel, no default) and deletes the index. **Go To finds every setting the window shows** by
   its name and a few words people use for it ("trackers", "telemetry", "oldest"), as a row of kind Setting whose
   second line says where it is ("Mail · Reading", and "· Proton" for one of Proton's); Enter opens Preferences on its
   page, the row scrolled to, focused and lit in the accent colour for two seconds, a per-account row opened, and

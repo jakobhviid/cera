@@ -6,6 +6,7 @@
 #   libexec/cera             the window
 #   share/applications/      the desktop entry, `Exec=cera` and its actions' `Exec=cera --calendar`, which the cask writes its own path into
 #   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
+#   share/gnome-shell/       the search provider's file, for GNOME Shell's overview
 #   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
 #   share/doc/cera/          the license, and every crate the window links with its license
 #
@@ -45,6 +46,10 @@ grep -qx 'Exec=cera' "$stage/share/applications/dev.hviid.Cera.desktop"
 # Every action's line begins `Exec=cera --`, which the cask rewrites; one that does not would stay a bare name.
 ! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.desktop" | grep -qvE '^Exec=cera( --[a-z-]+)?$'
 install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/metainfo/dev.hviid.Cera.metainfo.xml"
+# GNOME Shell's search provider (DESIGN.md, "The desktop's integration"): the Shell reads it from the system's data
+# folders only, so it answers where the prefix's share/ is among them (XDG_DATA_DIRS).
+install -D -m 0644 linux/packaging/dev.hviid.Cera.search-provider.ini \
+    "$stage/share/gnome-shell/search-providers/dev.hviid.Cera.search-provider.ini"
 install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
 # The symbolic icon and the tray's three states (a dot, an exclamation mark, faded).
 for state in "" -unread -sign-in -offline; do

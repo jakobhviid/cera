@@ -30,6 +30,7 @@ use gtk::glib;
 
 mod account;
 mod blocked;
+mod index;
 
 use crate::mail_window::MailWindow;
 use crate::{settings, tasks};
@@ -841,6 +842,9 @@ fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage 
         add_proton(&messages, mail, accounts, SettingId::EmbeddedImages, Value::Switch(|now| now.embedded_images, ProtonSetting::EmbeddedImages));
         add_proton(&messages, mail, accounts, SettingId::BlockTrackers, Value::Switch(|now| now.block_trackers, ProtonSetting::BlockTrackers));
         page.add(&messages);
+    }
+    if let Some(content) = index::group(mail, accounts) {
+        page.add(&content);
     }
     let links = adw::PreferencesGroup::builder().title(LINKS).build();
     links.add(&own_choice(SettingId::AskLinks, &AskLinks::ALL, AskLinks::title, |kept| kept.ask_links, |kept, choice| {
