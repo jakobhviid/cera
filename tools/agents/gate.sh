@@ -12,15 +12,18 @@ set -u
 DIR=.; HELD=
 for a in "$@"; do case $a in --held) HELD=1 ;; *) DIR=$a ;; esac; done
 W=$(cd "$DIR" && git rev-parse --show-toplevel) || exit 1
-# Two gate slots, each its own toolbox (the task limit is per container), so two gates run at once: slot 1 is the
-# toolbox `cera` under gate.lock (the lock every older script takes), slot 2 the toolbox `cera-2`, a clone of it
-# (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`), under gate-2.lock.
+# Two gate slots, each its own toolbox (the task limit is per container), so two gates run at once and never share a
+# toolbox with an agent's own builds, which run in `cera`: slot 1 is the toolbox `cera-2` under gate-2.lock, slot 2
+# `cera-3` under gate-3.lock, both clones of `cera` (`podman container commit cera <image>`, `toolbox create -i <image>
+# cera-2`, the same for cera-3). Without the clones the gate runs in `cera` under gate.lock.
 DIRL=$HOME/scratch/cera-away
 mkdir -p "$DIRL"
-slot_lock() { [ "$1" = 1 ] && echo "${CERA_GATE_LOCK:-$DIRL/gate.lock}" || echo "$DIRL/gate-$1.lock"; }
-slot_box() { [ "$1" = 1 ] && echo cera || echo "cera-$1"; }
-SLOTS=1
-toolbox list --containers 2>/dev/null | grep -qw cera-2 && SLOTS=2
+BOXES=()
+for b in cera-2 cera-3; do toolbox list --containers 2>/dev/null | grep -qw "$b" && BOXES+=("$b"); done
+[ ${#BOXES[@]} -gt 0 ] || BOXES=(cera)
+SLOTS=${#BOXES[@]}
+slot_box() { echo "${BOXES[$(($1 - 1))]}"; }
+slot_lock() { local b; b=$(slot_box "$1"); [ "$b" = cera ] && echo "${CERA_GATE_LOCK:-$DIRL/gate.lock}" || echo "$DIRL/gate-${b#cera-}.lock"; }
 TB=cera
 if [ -z "$HELD" ]; then
     got=

@@ -75,9 +75,10 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
 
 - The toolbox `cera` allows 2048 tasks per container and 8 MiB of locked memory per process: the core tests at
   fourteen threads beside other builds ran out of both (EAGAIN, SQLCipher's mlock). Hence six test threads, and one
-  gate per toolbox: `tools/agents/gate.sh` takes whichever of two slots is free, the toolbox `cera` (gate.lock) or
-  its clone `cera-2` (gate-2.lock), so two gates run at once; merges go one at a time under merge.lock. Remake the
-  clone after a package is added to `cera` (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`).
+  gate per toolbox: `tools/agents/gate.sh` takes whichever of two slots is free, the toolboxes `cera-2` (gate-2.lock)
+  and `cera-3` (gate-3.lock), clones of `cera`, so two gates run at once and never beside an agent's own builds (in
+  `cera`, where a gate once died of EAGAIN); merges go one at a time under merge.lock. Remake the clones after a package
+  is added to `cera` (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`, the same for cera-3).
 - A clean build is about 15 GB and 7 minutes (split debug info and line tables, measured 2026-12-28); a worktree grows
   to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
   heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
