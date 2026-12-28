@@ -111,20 +111,28 @@ pub fn install(split: &adw::NavigationSplitView) -> gtk::Overlay {
     }
     // Dragging.
     let drag = gtk::GestureDrag::new();
-    let start = Rc::new(Cell::new(chosen));
+    // The pointer is measured in the split view's own coordinates: a gesture's offset is in the handle's, and the
+    // handle moves with the edge, so the list would follow half as far as the pointer went.
+    let start = Rc::new(Cell::new((chosen, 0.0)));
+    let pointer_x = |state: &State, gesture: &gtk::GestureDrag| -> f64 {
+        let at = gesture.point(None::<&gdk::EventSequence>).map_or(0.0, |(x, _)| x);
+        state.handle.compute_point(&state.split, &gtk::graphene::Point::new(at as f32, 0.0)).map_or(at, |point| f64::from(point.x()))
+    };
     {
         let (state, start) = (Rc::clone(&state), Rc::clone(&start));
-        drag.connect_drag_begin(move |_, _, _| {
-            start.set(state.shown.get());
+        drag.connect_drag_begin(move |gesture, _, _| {
+            start.set((state.shown.get(), pointer_x(&state, gesture)));
             state.handle.add_css_class("dragging");
         });
     }
     {
         let (state, start) = (Rc::clone(&state), Rc::clone(&start));
-        drag.connect_drag_update(move |_, dx, _| {
+        drag.connect_drag_update(move |gesture, _, _| {
             let rtl = state.handle.direction() == gtk::TextDirection::Rtl;
+            let (width, from) = start.get();
+            let dx = pointer_x(&state, gesture) - from;
             let moved = if rtl { -dx } else { dx };
-            state.apply(start.get() + moved.round() as i32);
+            state.apply(width + moved.round() as i32);
         });
     }
     {
