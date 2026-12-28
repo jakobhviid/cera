@@ -5,8 +5,9 @@
 #
 #   tools/agents/merge.sh <worktree> [<worktree> ...]     # one after another; a refused one is skipped
 #
-# Prints, per worktree, `MERGED <branch> at <commit>` or `MERGE-REFUSED: <why>`. A branch that does not rebase
-# cleanly is left as it was (the rebase aborted): resolve its conflicts by hand, then run this again.
+# Prints, per worktree, `MERGED <branch> at <commit>` or `MERGE-REFUSED: <why>`. Conflicts tools/agents/resolve.py
+# has a rule for (the parity sheet, appended budget tests, ROADMAP's package rows) are resolved and listed as
+# `AUTO-RESOLVED`; any other leaves the branch as it was (the rebase aborted): resolve by hand, then run this again.
 # Pushing develop is the maintainer's standing permission; main, tags and releases never come from here.
 set -u
 MAIN=${CERA_MAIN:-/var/home/jakob/developer/Private/cera}
@@ -20,7 +21,29 @@ merge_one() {
     BR=$(git branch --show-current)
     [ -n "$BR" ] || { echo "MERGE-REFUSED: $W is on no branch"; return 1; }
     [ -z "$(git status --porcelain)" ] || { echo "MERGE-REFUSED: $W has uncommitted changes"; return 1; }
-    if ! git rebase -q develop; then git rebase --abort; echo "MERGE-REFUSED: $BR does not rebase cleanly onto develop"; return 2; fi
+    if ! git rebase -q develop >/dev/null 2>&1; then
+        # Conflicts with a rule (tools/agents/resolve.py) are resolved and listed; any other stops the merge.
+        while :; do
+            local f left=""
+            for f in $(git diff --name-only --diff-filter=U); do
+                case $f in
+                    docs/parity.md) python3 "$HERE/resolve.py" parity >/dev/null || left="$left $f" ;;
+                    shared/cera-core/tests/core/guard.rs) python3 "$HERE/resolve.py" guard >/dev/null || left="$left $f" ;;
+                    ROADMAP.md) python3 "$HERE/resolve.py" rows ROADMAP.md >/dev/null || left="$left $f" ;;
+                    *) left="$left $f" ;;
+                esac
+                [ -n "$left" ] || echo "AUTO-RESOLVED: $f in $(git rev-parse --short REBASE_HEAD)"
+            done
+            if [ -n "$left" ]; then
+                git rebase --abort
+                echo "MERGE-REFUSED: $BR conflicts with develop in:$left (resolve by hand, then run this again)"
+                return 2
+            fi
+            git add -A
+            GIT_EDITOR=true git rebase --continue >/dev/null 2>&1 && break
+            [ -n "$(git diff --name-only --diff-filter=U)" ] || { git rebase --abort; echo "MERGE-REFUSED: the rebase of $BR stopped for another reason"; return 2; }
+        done
+    fi
     # The gate, without taking the lock again (this process holds it).
     if ! "$HERE/gate.sh" "$W" --held; then echo "MERGE-REFUSED: the gate failed"; return 3; fi
     cd "$MAIN" || return 1
@@ -34,6 +57,6 @@ for W in "$@"; do
     (
         exec 9>"$LOCK"
         flock 9
-        merge_one "$W" 2>&1 | tee "$HOME/scratch/cera-away/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED)|FAILED|panicked'
+        merge_one "$W" 2>&1 | tee "$HOME/scratch/cera-away/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED|AUTO-RESOLVED)|FAILED|panicked'
     )
 done
