@@ -89,6 +89,9 @@ means no key on purpose.
 |---|---|---|---|---|
 | Next, previous row; extend | Down, Up; Shift+Down, Shift+Up | ↓, ↑; ⇧↓, ⇧↑ | both platforms' lists | GNOME verified (VM, 2026-12-26) |
 | Select all; clear selection | Ctrl+A; Escape | ⌘A; Escape | both HIGs | verified |
+| Leave touch selection (a long press enters it) | Escape, or Cancel | N/A | the mode's own; the pointer's keys are unchanged | GNOME built (the VM has no touchscreen) |
+| Move the divider between the list and the reading pane, with it focused | Left, Right (16); Shift+Left, Shift+Right (64); a double click resets | the system's split view | Proton's web divider (arrow keys; a double click resets) | GNOME built |
+| A hover button's act | its command's own key (named in its tooltip: Ctrl+U, Ctrl+D, Ctrl+H, Ctrl+Shift+M, Ctrl+E, Delete, Ctrl+J) | the same commands' keys | no key of its own: the buttons are for the pointer and never take the keyboard's focus | GNOME built |
 | The selection's context menu | Menu, Shift+F10, right click | Control-click, right click | GNOME HIG; secondary click | GNOME verified (VM, 2026-12-27) |
 | Next, previous message, from any area | Alt+Down, Alt+Up | ⌃⌘↓, ⌃⌘↑ | Vox Nubis's on GNOME (Geary's Ctrl+period is GTK's emoji key in text); on the Mac not Vox Nubis's ⌃Tab, which is the system's Show Next Tab in Mail's tabbed viewers | GNOME verified (VM, 2026-12-26) |
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | Vox Nubis | unverified |

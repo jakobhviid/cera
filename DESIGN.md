@@ -202,7 +202,18 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
 
 **Layout:** three columns, sidebar, list, conversation. No list-above-message layout in the first release.
 - **On GNOME:** `AdwOverlaySplitView` (sidebar) around `AdwNavigationSplitView` (list, message); at most 1000sp the
-  sidebar overlays, at most 700sp one pane at a time.
+  sidebar overlays, at most 700sp one pane at a time. **The places are 200 to 260 wide** (fraction 0.22: 242 at 1100,
+  260 at 1280; 2026-12-28). **The divider is a handle of Cera's own** over the list's trailing edge (a 6 pixel hit
+  area over the 1 pixel separator, the `col-resize` cursor), not a `GtkPaned`: it pins the split view's minimum and
+  maximum sidebar width to the list's width, so the breakpoints and the one tree stay and nobody "fixes" the divider
+  by changing the widget (maintainer, 2026-12-28, review-mail-list.md, E2). **The list is 380 wide until the person
+  drags it, 320 to 560, and never so wide that the reading pane keeps under 420** (`cera_core::preferences::list_width_in`);
+  in a window too small for both the list holds 320 and the pane takes the rest. The window growing or shrinking
+  changes the pane alone. The width is kept across runs in Cera's settings, one for the window, not per place. A
+  drag, Left and Right on the focused handle (16, with Shift 64) and a double click (back to 380) move it; it is a
+  separator to a screen reader, with its value. It is hidden while the split view shows one pane. **On the Mac** the
+  three-column `NavigationSplitView` is resizable by the system; the width is remembered across runs the same way
+  (how, with an `NSSplitView` autosave name or a stored ideal width, to check).
 - **On the Mac:** `NavigationSplitView` of three columns; below about 860 points the sidebar hides by itself, as
   Mail's.
 
@@ -229,7 +240,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   the Mail window). A view kept on this computer, never state.
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested, with each
   folder's colour where Proton has one) and **Labels** (a dot in the label's colour). The heading is a section's
-  title, not a place: never selected, no leading arrow, its rows lined up with the places above; a click or Return
+  title, not a place (drawn as `AdwSidebarSection` draws its titles: a caption heading, dim, so a heading is never
+  the boldest text in the column; 2026-12-28): never selected, no leading arrow, its rows lined up with the places above; a click or Return
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
   its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
   of its label (so "W" once named "Work"), in its tint when it has one.
@@ -281,14 +293,28 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   loaded. Until that sync has finished the list says so ("Sorting 1,200 of 3,400 messages, the rest still
   coming"). Merged places sort across accounts. Subjects sort without "Re:" and "Fwd:"; senders by name, else
   address; a conversation by its first sender, its subject, its size together, its newest date.
-- **A row:** an avatar (32 points; "Sender pictures" below), sender
+- **A row, in two densities (maintainer, 2026-12-28, review-mail-list.md).** Preferences, Mail, List Density:
+  **Comfortable** (the default) and **Compact**, Cera's own setting, not Proton's `Density` (a merged list spans
+  accounts whose Proton settings may differ; density is a view, like the sort order). The same numbers in logical
+  pixels and in points: Comfortable is **72 high** (14 above, the sender's line 20, 4, the subject's line 20, 14 below)
+  with a **40 picture**, 12 at the start, 12 to the text and 12 at the end, 2 between rows; with label chips a third
+  line of 20 after a gap of 4 makes it **96**. Compact is **56 high** (6, 20, 4, 20, 6) with a **32 picture**, and
+  its chips are one inline at the subject's end, then "+N", so Compact rows keep one height. The verified mark grows
+  with the picture (12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
+  bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
+  line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
+  rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in its account's
+  tint, and left out when too little is left to read. The attachment mark is for files a person would look for
+  (Proton's `is_listable`: pictures, documents, sheets, slides, PDFs, audio and video), never for an invitation's
+  `.ics` or a public key. The row as before: an avatar ("Sender pictures" below), sender
   (recipients in Sent and Drafts) with the conversation's count beside it as a pill (a bare number would read as
   an unread count; Proton's and Apple's mail apps draw it so), time at the end in the desktop's clock format (GNOME's
   setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac): the time
   today, then "Yesterday", the weekday within the week, the day, the date. Time and account label small and dim.
   Then the subject with the marks at its end, in fixed places: attachment, expiring (hourglass with the time left),
-  snoozed or scheduled (clock with the time), star (maintainer, 2026-12-26); label chips under the subject, the first two then "+3"; "Not Sent" with
-  Retry for a failed send; a clock for an action still queued.
+  snoozed or scheduled (clock with the time), star (maintainer, 2026-12-26); label chips (Comfortable: a line under
+  the subject, 20 tall and 8 apart, the first two then "+3"; Compact: one inline at the subject's end, then "+N");
+  "Not Sent" with Retry for a failed send; a clock for an action still queued.
 - **No preview** of the body: Proton's list carries none, since bodies are end-to-end encrypted, and fetching and
   decrypting every body would go against PRINCIPLES.md, 13 (checked 2026-12-26). Rows have none, on both, as in
   Proton's apps.
@@ -296,8 +322,29 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   them: the Inbox shows them as a switcher above the list, as Apple Mail places its own; hidden when no account uses
   them. Proton's setting decides which show. Only the Inbox has them. Free accounts have them too, on by default
   (both lab accounts, 2026-12-26).
-- **Hover actions** (Spark, Gmail; neither GNOME nor Mail has them): Archive, Trash, Snooze, Mark as Read or Unread
-  replace the time on hover and on keyboard focus, with tooltips naming their keys. A setting turns them off.
+- **Hover actions** (Spark, Gmail, Proton's web app; neither GNOME nor Mail has them; maintainer, 2026-12-28): up to
+  **three buttons at the row's top right**, over the first line's trailing end where the time is, as an overlay that
+  never moves the text (a short fade over the text behind it). They show once the pointer has stayed on the row
+  **120 ms** and hide at once when it leaves; never on keyboard focus (a person moving down the list with the arrows
+  would lose the time of every row they pass, and the keys already do the acts), never on touch (a long press is
+  selection). **Which three is the person's choice** (Preferences, Mail, Hover Actions: one switch for the whole
+  feature, and a switch for each action, at most three on: a fourth is insensitive until one is turned off, with
+  "Up to three" under it; Go To finds the page). **Their order is fixed**, left to right: Mark as Read or Unread, Star,
+  Snooze, Move to…, Archive, Move to Trash, Move to Spam (Not Spam in Spam); whatever three are chosen show in that
+  order, so Unread is always before Snooze and Trash after Archive. The default is Mark as Read or Unread, Archive and
+  Trash. **An action that does not apply to the row is not shown at all** (not dimmed): Snooze only in the Inbox and
+  only for a conversation (Proton snoozes from the Inbox alone, and a snoozed conversation comes back to the Inbox by
+  design), no Archive in Archive, no Trash in Trash; the rest keep the fixed order, so fewer buttons can show in some
+  places. The hover actions are mainly for the Inbox. Tooltips name the action and its key. Each button **acts on that
+  one row**, never the selection even inside a multi-selection, as its key would, with the toast and Ctrl+Z the key
+  gives; it never selects or opens the row and never marks it read. If the row is the one being read, the row After
+  Archiving or Deleting names is followed as the keys do; otherwise the selection is left as it is. **Move to…** opens
+  the Go To bar narrowed to Move (the same picker as Ctrl+Shift+M, "Move to… and Label As… are searchable pickers"),
+  acting on the hovered row only. As that row is not selected, the bar names what Enter will move in its title and its
+  placeholder ("Move “Lunch on Friday” to…"), which passes Go To's test: from what is on the screen, the person can
+  tell exactly what Enter will do, without remembering anything done earlier in the list. Escape leaves with nothing
+  moved and the focus on the list. **Snooze** opens its times the same way, naming the row. The order, the default
+  and which actions apply belong to the core (`cera_core::hover`), which the Mac reads; GNOME draws them.
 - **The row being read keeps the selection when it moves** (a new message in its conversation, a conversation read
   under Unread First, a reply sent from Sent or All Mail): the pane, a narrow window's page and an inline reply being
   typed stay as they are, and the keyboard's focus goes with the row if it was in the list. A row that leaves the list
@@ -317,8 +364,13 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   unselected row selects it alone first. A right click never marks mail read. Snooze… (and Unsnooze in Snoozed),
   Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; Open in New Window
   (first) joins it when built.
-- **On GNOME:** unread is bold, no dot (GNOME's mail and chat apps, Vox Nubis). Selection mode with check buttons
-  and a bottom action bar for touch. No swipes: GTK lists have no swipe-action pattern.
+- **On GNOME:** unread is bold on the sender and the time, no dot (GNOME's mail and chat apps, Vox Nubis). **Touch
+  selection has no check buttons** (maintainer, 2026-12-28; a checkbox column is the same kind of mode-in-a-list the
+  Go To rules forbid, and libadwaita's selection colour says "selected" without one): a long press on a row enters
+  selection mode and selects it; taps then add and remove rows, which take the accent selection colour; the header
+  says "3 Selected" with Cancel, and a bottom bar carries the actions for them (Archive, Move to Trash, Mark as Read
+  or Unread, Move to…); Escape and Cancel leave it. With the pointer nothing changes: click, Ctrl and Shift click,
+  Ctrl+A. No swipes: GTK lists have no swipe-action pattern.
 - **On the Mac:** unread is semibold with Mail's blue dot. Mail's two-finger swipes (right: read or unread; left:
   archive or trash; chosen in Settings; never deletes for good).
 
@@ -1709,7 +1761,8 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Hover Actions · Use Dark Backgrounds for Messages |
+| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
+| List | List Density (Comfortable, Compact) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, off; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
@@ -1761,7 +1814,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   confirm; Vox Nubis instead keeps one value for all and writes it to every account). Proton refusing a change puts
   the row back and a toast says why. The Mail window follows at once: the lists in the other mode, the pictures drawn
   again, the conversation shown loading what it now may. Categories waits for the Inbox's switcher (a switch with
-  nothing to show in Cera yet), Hover Actions for hover actions. **Search Message Content** (Privacy and Security,
+  nothing to show in Cera yet). **List** (built 2026-12-28) holds List Density and Hover Actions: the switch for the whole feature and, under it, a switch for each action in the order the buttons show in, at most three on. **Search Message Content** (Privacy and Security,
   Message Content; built 2026-12-28) is off for every account until the person turns it on, with Proton's own words
   under it ("To search your messages' content, Cera downloads a copy of them to this computer. The first download may
   take a while."), one switch with one account and one per account with two or more, as Proton's settings are; it is
@@ -1970,6 +2023,9 @@ Ctrl+Z and the toast's Undo as any triage:
   a place has been picked, is marked "Suggested": ⇧⌘M or Ctrl+Shift+M then Return is Move to Suggested Folder. The
   last row is "New Folder “…”" for the text typed, which makes the folder and moves into it. Favorites come first
   once Favorites are built.
+  **From a row's hover button (maintainer, 2026-12-28)** it opens over that one row, not the selection, and since
+  that row is not selected the bar names what Enter will move, in its title and placeholder ("Move “Lunch on
+  Friday” to…"); Escape leaves with nothing moved and the focus on the list.
 - **Label As…** (⌃⌘L, Ctrl+B; on GNOME also in the header bar and menu) the same over the labels, each row saying
   what Enter does to the rows selected (rule 5): "Label As Travel" where none has it, "Remove Label Travel" where all
   have it, both where some have it, each with how many it changes. Enter (or a click) does it, as one change with one

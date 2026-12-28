@@ -629,7 +629,9 @@ opened, a week never fetched) pretends to work.
 Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may keep itself"):
 - **Cera's own** (`cera_core::preferences`): how this computer's windows behave, each a view of mail Proton keeps
   (the conversation's order, what is selected after a move, when a message opened is marked read, the bodies'
-  colours, the Reply button's default, replying in a window, asking before links), and whether the Calendar window's
+  colours, the Reply button's default, replying in a window, asking before links; the list's density and width, and
+  which hover actions show, at most three: `Density`, `list_width_in`, `cera_core::hover`, which also decides which
+  buttons apply to a row, so the window only draws them), and whether the Calendar window's
   checks follow Proton (Show and Hide Calendars on Every Device, off). One file, `settings.json` in the
   app's data folder, read once per process and written whole beside itself, then renamed into place; a value that
   cannot be read (a newer Cera's, a file edited by hand) costs that setting alone. None speaks of an account, so one

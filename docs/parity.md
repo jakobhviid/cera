@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 113 | 0 |
+| Built | 117 | 0 |
 | Partly | 48 | 0 |
-| Designed | 46 | 181 |
+| Designed | 44 | 183 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 220 rows, 148 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 47 of them differ **on purpose** too), 1 **not planned**, 46 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 18 are the same on both. No gaps.
+Of the 222 rows, 151 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 47 of them differ **on purpose** too), 1 **not planned**, 46 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 17 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -136,15 +136,17 @@ Of the 220 rows, 148 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Partly | Designed | not yet: built on GNOME (Unread by Proton's own filter, the rest, To Me by each account's own addresses, and every other order over the store, kept per mailbox); the Mac's in M3 |
-| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders) and star built on GNOME; the rest, and the Mac's in M3 |
+| Row marks: account, attachment, expiring, snoozed or scheduled, count, star, label chips (two and "+3") | Partly | Not built | not yet: account, attachment, count (a pill beside the senders), star and label chips built on GNOME (the attachment mark only for files a person would look for, never an invitation's `.ics`; the chips a line under the subject in Comfortable, one inline then "+N" in Compact; the account's label gives way to the sender, at most 14 characters); expiring and snoozed or scheduled, and the Mac's, in M3 |
+| List density: Comfortable (72 high, 40 picture) and Compact (56, 32), the sender and the time bold when unread and the subject never bold | Built | Designed | not yet: the Mac (M3), with the same numbers in points; on GNOME Preferences, Mail, List, List Density, followed at once |
+| The divider between the list and the reading pane, dragged, kept across runs (380, 320 to 560, the pane keeps 420) | Built | Designed | not yet: the Mac (M3: the system's split view is resizable; keeping the width across runs to check); on GNOME a handle of Cera's own over the list's edge (a drag, Left and Right, a double click to reset, a separator to a screen reader); the places are 200 to 260 wide |
 | Row avatars: sender pictures by DESIGN.md's rules (contact photo, Proton's logo with the verified mark, a known domain's website icon, initials) | Built | Designed | not yet: the Mac; the rules are the core's (`cera_core::senders`); Show Sender Images (Proton's) in Preferences, Mail, Reading on GNOME, followed at once |
 | A lookalike sender's warning in the conversation | Built | Designed | not yet: the Mac |
 | Rows dated: the time today, Yesterday, the weekday, the day, the date | Built | Not built | not yet (M3) |
 | Body preview lines | N/A | N/A | Proton's list carries no preview: bodies are end-to-end encrypted (checked 2026-12-26) |
 | Categories (Primary, Social, Promotions, Newsletters, Transactions, Updates) | Designed | Designed | on purpose: an `AdwToggleGroup` on GNOME; Mail's category buttons and View ▸ Show Mail Categories on the Mac |
-| Hover actions: Archive, Trash, Snooze, Read or Unread | Designed | Designed | |
+| Hover actions: up to three buttons at a row's top right, chosen in Preferences, in a fixed order (Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam), those that do not apply to the row not shown | Built | Designed | not yet: the Mac (M3: `.onHover`; the order, the default and which apply are the core's, `cera_core::hover`); on GNOME Preferences, Mail, List, Hover Actions; Move to… and Snooze open Go To's bar naming the row |
 | Swipes on rows | N/A | Designed | on purpose: GTK lists have no swipe-action pattern; Mail's trackpad swipes on the Mac |
-| Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
+| Selection mode for touch: a long press selects, taps add and remove, "3 Selected" with Cancel, a bottom bar of actions (no check buttons) | Built | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys (not driven by touch on the VM: no touchscreen) |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
 | Row context menu, grouped by meaning | Built | Designed | not yet: the Mac. On GNOME for list rows, the Mail sidebar's rows and the Calendar sidebar's rows (Show Only This Calendar, Calendar Settings…, Share… for one's own calendar, Import…, Export…, Delete Calendar…) |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
