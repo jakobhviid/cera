@@ -11,6 +11,7 @@ use std::sync::Arc;
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::views::feed::{Feed, FeedRow, Taken};
+use cera_core::states::ListState;
 use cera_core::views::live::MergedView;
 use cera_core::finding::{CONTENT_NOTE, CONTENT_NOTE_ON, Query};
 use cera_core::views::shape::Shape;
@@ -18,6 +19,7 @@ use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
 
 use crate::mail_window::MailWindow;
+use crate::states;
 use crate::tasks;
 
 /// Rows asked for at a time: about two screens of a tall window.
@@ -67,21 +69,6 @@ pub struct MessageList {
     /// answer has no such row.
     keeping: Rc<RefCell<Option<Keeping>>>,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
-}
-
-/// What the banner over a list says of a hold on it (empty and hidden when there is none).
-fn say_held(banner: &adw::Banner, held: Option<cera_core::views::live::Held>) {
-    use cera_core::views::live::Held;
-    match held {
-        Some(Held::Offline) => {
-            banner.set_title("Offline: showing what this computer has. More loads once Cera is back online.");
-        }
-        Some(Held::Stopped) => {
-            banner.set_title("Cera stopped asking Proton for a while: showing what this computer has.");
-        }
-        None => {}
-    }
-    banner.set_revealed(held.is_some());
 }
 
 impl MessageList {
@@ -138,22 +125,18 @@ impl MessageList {
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
         let empty = match &source {
-            Source::Search { narrow: true, .. } => adw::StatusPage::builder()
-                .icon_name("system-search-symbolic")
-                .title("No Results")
-                .description("Proton searched the subjects, senders and recipients here.")
-                .build(),
-            Source::Search { .. } => adw::StatusPage::builder()
-                .icon_name("system-search-symbolic")
-                .title("No Results")
-                .description("Proton searched the subjects, senders and recipients of every mailbox.")
-                .build(),
-            Source::Places(shape) if !shape.is_default() => adw::StatusPage::builder()
-                .icon_name("mail-unread-symbolic")
-                .title("No Messages")
-                .description("Nothing here matches the filter.")
-                .build(),
-            Source::Places(_) => adw::StatusPage::builder().icon_name("mail-unread-symbolic").title("No Messages").build(),
+            Source::Search { narrow: true, .. } => {
+                states::page("system-search-symbolic", "No Results", Some("Proton searched the subjects, senders and recipients here."))
+            }
+            Source::Search { .. } => states::page(
+                "system-search-symbolic",
+                "No Results",
+                Some("Proton searched the subjects, senders and recipients of every mailbox."),
+            ),
+            Source::Places(shape) if !shape.is_default() => {
+                states::page("mail-unread-symbolic", "No Messages", Some("Nothing here matches the filter."))
+            }
+            Source::Places(_) => states::page("mail-unread-symbolic", "No Messages", None),
         };
         // A list read from the store before it holds the whole place says so, so a partial order is never taken for
         // the whole (DESIGN.md, "Sorting is Cera's").
@@ -201,15 +184,14 @@ impl MessageList {
                 },
             );
         }
-        // Offline, or Proton stopped by Cera's own guard: the list shows what this computer has, said once here rather
-        // than in a toast for each failed page (DESIGN.md, "Offline, and when Cera stops asking").
-        let held_banner = adw::Banner::builder().revealed(false).build();
+        // Offline, or Proton stopped by Cera's own guard: the list shows what this computer has, said once by the
+        // window's banner (`MailWindow::hold`) rather than in a toast for each failed page (DESIGN.md, "Offline, and
+        // when Cera stops asking").
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        column.append(&held_banner);
         column.append(&note);
         column.append(&scrolled);
         let widget = gtk::Stack::new();
-        widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
+        widget.add_named(&crate::states::waiting("Loading…"), Some("loading"));
         widget.add_named(&column, Some("list"));
         widget.add_named(&empty, Some("empty"));
         // The list's page at once, empty; the spinner only if the store has said nothing after a moment, so a list that
@@ -218,6 +200,11 @@ impl MessageList {
         let answered = Rc::new(Cell::new(false));
         crate::mail_window::spinner_unless_answered(&widget, &answered);
 
+        // A list made anew starts with no hold and no indicator of the one before.
+        window.hold(None);
+        window.updating(false);
+        let first_asked = Rc::new(Cell::new(false));
+        let places_failed = Rc::clone(&places);
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
         let keeping: Rc<RefCell<Option<Keeping>>> = Rc::default();
@@ -288,9 +275,18 @@ impl MessageList {
                                     note.set_visible(searching);
                                 }
                             }
-                            say_held(&held_banner, held);
+                            window.hold(held);
+                            // Asked afresh over rows the store held: "Updating…" once it is slow. Only the first ask:
+                            // more rows on scrolling have their own spinner at the foot.
+                            window.updating(taken.asking && store.n_items() > 0 && !first_asked.get());
+                            if !taken.asking {
+                                first_asked.set(true);
+                            }
                             for failed in &taken.failed {
-                                window.toast(&format!("Some mail could not load: {}", failed.error));
+                                let said = places_failed.get(failed.account).is_some_and(|(account, _)| window.note(account, &failed.error));
+                                if !said {
+                                    window.toast(&format!("Some mail could not load: {}", failed.error));
+                                }
                             }
                             // A list at its top stays there as rows come in above the ones shown.
                             let at_top = view.vadjustment().is_none_or(|adjustment| adjustment.value() <= 0.0);
@@ -318,12 +314,18 @@ impl MessageList {
                                 tell_after(&selection_after);
                             }
                             // Rows still to come: the page stays as it is (the spinner if it came, else the empty list).
-                            match (store.n_items(), complete) {
-                                // Held (offline), a list with nothing yet is not "No Messages": the banner says why.
-                                (0, true) if held.is_none() => shown.set_visible_child_name("empty"),
-                                (0, true) => shown.set_visible_child_name("list"),
-                                (0, false) => {}
-                                _ => shown.set_visible_child_name("list"),
+                            match ListState::of(store.n_items() as usize, complete, held) {
+                                ListState::Empty => shown.set_visible_child_name("empty"),
+                                // Held (offline), a list with nothing yet is not "No Messages": it says why.
+                                ListState::Held(held) => {
+                                    if let Some(old) = shown.child_by_name("held") {
+                                        shown.remove(&old);
+                                    }
+                                    shown.add_named(&crate::states::held_page(held), Some("held"));
+                                    shown.set_visible_child_name("held");
+                                }
+                                ListState::Loading => {}
+                                ListState::Rows => shown.set_visible_child_name("list"),
                             }
                             if store.n_items() > 0 || complete {
                                 // The first look, timed from the process's start, for measuring it (the log only).
@@ -1024,6 +1026,7 @@ mod tests {
             failed: Vec::new(),
             partial: None,
             held: None,
+            asking: false,
             late: Vec::new(),
         };
         apply(&store, first);
@@ -1038,6 +1041,7 @@ mod tests {
             failed: Vec::new(),
             partial: None,
             held: None,
+            asking: false,
             late: Vec::new(),
         };
         apply(&store, next);
@@ -1045,7 +1049,7 @@ mod tests {
     }
 
     fn taken(changes: Changes, rows: Vec<(usize, FeedRow)>, count: usize) -> Taken {
-        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None, held: None, late: Vec::new() }
+        Taken { changes, rows, count, complete: true, failed: Vec::new(), partial: None, held: None, asking: false, late: Vec::new() }
     }
 
     /// A row being read that moves (removed from its old place, inserted at its new one) stays selected, and the

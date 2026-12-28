@@ -204,11 +204,11 @@ fn show(window: &CalendarWindow) {
 fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
     let loaded = state.loaded.borrow();
     let Some(loaded) = loaded.as_ref() else {
-        return crate::mail_window::waiting("Reading the events on this computer…").upcast();
+        return crate::states::waiting("Reading the events on this computer…").upcast();
     };
     let note = scope_note(loaded);
     let Some(query) = Query::new(&state.entry.text()) else {
-        let page = adw::StatusPage::builder().icon_name("system-search-symbolic").title("Search Events").description(note).build();
+        let page = crate::states::page("system-search-symbolic", "Search Events", Some(&note));
         return leave_on_escape(page.upcast());
     };
     let zone = window.zone_of();
@@ -221,7 +221,7 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
         })
         .collect();
     if finds.is_empty() {
-        let page = adw::StatusPage::builder().icon_name("system-search-symbolic").title("No Events Found").description(note).build();
+        let page = crate::states::page("system-search-symbolic", "No Events Found", Some(&note));
         return leave_on_escape(page.upcast());
     }
     let days: Vec<Date> = finds.iter().map(|item| views::first_day(&item.occurrence.occurrence.when, &zone)).collect();

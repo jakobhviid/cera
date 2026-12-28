@@ -93,6 +93,8 @@ pub struct Entry {
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
+    /// An account's problem, on its heading: what is wrong with it (offline, Proton asking to wait), in words.
+    problem: Option<String>,
 }
 
 /// A row's entry as an object of its own, which changes in place and says so with `changed`, and holds the store of
@@ -161,6 +163,20 @@ impl EntryObject {
             store
         });
         Some(store.clone())
+    }
+
+    /// The row's problem, changed in place (and said so) when it differs.
+    fn set_problem(&self, problem: Option<String>) {
+        let changed = {
+            let mut current = self.imp().entry.borrow_mut();
+            let Some(current) = current.as_mut() else { return };
+            let changed = current.problem != problem;
+            current.problem = problem;
+            changed
+        };
+        if changed {
+            self.emit_by_name::<()>("changed", &[]);
+        }
     }
 
     /// Takes `entry`, the same row as it stands now: its own line changes in place (and says so), its children are
@@ -240,6 +256,8 @@ pub struct Sidebar {
     /// Building anew: selection changes are the sidebar's own, not the person's.
     building: Rc<Cell<bool>>,
     menus: Rc<Menus>,
+    /// Each account's problem, by the account's place, as last told: kept to put back when the rows are made again.
+    problems: Rc<RefCell<Vec<Option<String>>>>,
 }
 
 impl Sidebar {
@@ -279,6 +297,7 @@ impl Sidebar {
             known: Rc::default(),
             building: Rc::default(),
             menus,
+            problems: Rc::default(),
         };
         // The Menu key and Shift+F10 open the menu of the row selected.
         {
@@ -340,6 +359,7 @@ impl Sidebar {
         // The rows of the keys that stay keep their objects, and so their widgets and GTK's rows: a count that changed
         // is changed in place; only a row that came or went is made or dropped.
         sync(&self.root, entries);
+        self.apply_problems();
         // Open each row as before, or as it opens at first; children come in after their row, so one pass reaches
         // every level.
         let mut at = 0;
@@ -374,6 +394,22 @@ impl Sidebar {
             self.current.replace(Some(chosen.key.clone()));
         }
         chosen
+    }
+
+    /// Says each account's problem on its heading (a warning mark with the words as its tooltip), `problems[i]` for the
+    /// account at place `i`: what is wrong with the account, in words, or nothing. Changes the rows in place.
+    pub fn set_problems(&self, problems: Vec<Option<String>>) {
+        self.problems.replace(problems);
+        self.apply_problems();
+    }
+
+    fn apply_problems(&self) {
+        let problems = self.problems.borrow();
+        for at in 0..self.root.n_items() {
+            let Some(object) = self.root.item(at).and_downcast::<EntryObject>() else { continue };
+            let Some(account) = object.key().strip_prefix("account/").and_then(|account| account.parse::<usize>().ok()) else { continue };
+            object.set_problem(problems.get(account).cloned().flatten());
+        }
     }
 
     /// The row selected, as it lists now; none while none is.
@@ -472,6 +508,7 @@ impl Entry {
             && self.recipients == other.recipients
             && self.kind == other.kind
             && self.colour == other.colour
+            && self.problem == other.problem
     }
 
     fn selected(self) -> Selected {
@@ -523,6 +560,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         colour: None,
                         children: Vec::new(),
                         open_at_first: false,
+                        problem: None,
                     })
                     .collect()
             } else {
@@ -540,6 +578,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 colour: None,
                 children,
                 open_at_first: false,
+                problem: None,
                 key,
             }
         })
@@ -562,6 +601,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             colour: None,
             children,
             open_at_first: true,
+            problem: None,
         });
     }
     entries
@@ -586,6 +626,7 @@ fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
         colour: place.color.clone(),
         children: place.children.iter().map(|child| place_entry(account, child, whose)).collect(),
         open_at_first: true,
+        problem: None,
     }
 }
 
@@ -832,6 +873,10 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
         line.append(&count);
         line.append(&add);
         line.append(&toggle);
+        // An account's problem, on its heading (`Sidebar::set_problems`).
+        let problem = gtk::Image::builder().icon_name("dialog-warning-symbolic").visible(false).build();
+        problem.add_css_class("warning");
+        line.append(&problem);
         let expander = gtk::TreeExpander::builder().child(&line).indent_for_icon(true).build();
         {
             let (expander, menus) = (expander.downgrade(), Rc::clone(&menus));
@@ -963,6 +1008,11 @@ fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     count.set_label(&entry.count.to_string());
     count.set_visible(shown);
     toggle.set_visible(heading && row.is_expandable());
+    if let Some(mark) = line.last_child().and_downcast::<gtk::Image>() {
+        mark.set_visible(heading && entry.problem.is_some());
+        mark.set_tooltip_text(entry.problem.as_deref());
+        mark.set_icon_name(Some(if entry.problem.as_deref() == Some("Offline") { "network-offline-symbolic" } else { "dialog-warning-symbolic" }));
+    }
     toggle.set_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" });
     toggle.set_tooltip_text(Some(if open { "Close Section" } else { "Open Section" }));
     if open {
@@ -977,7 +1027,12 @@ fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     };
     expander.update_property(&[gtk::accessible::Property::Label(&label)]);
     if heading {
-        let description = if shown { format!("{} unread", entry.count) } else { String::new() };
+        let unread = if shown { format!("{} unread", entry.count) } else { String::new() };
+        let description = match &entry.problem {
+            Some(problem) if shown => format!("{problem}, {unread}"),
+            Some(problem) => problem.clone(),
+            None => unread,
+        };
         expander.update_property(&[gtk::accessible::Property::Description(&description)]);
     }
 }

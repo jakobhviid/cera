@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 106 | 0 |
-| Partly | 46 | 0 |
-| Designed | 54 | 180 |
+| Built | 108 | 0 |
+| Partly | 48 | 0 |
+| Designed | 51 | 181 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 219 rows, 139 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 44 of them differ **on purpose** too), 1 **not planned**, 50 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 22 are the same on both. No gaps.
+Of the 220 rows, 143 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 45 of them differ **on purpose** too), 1 **not planned**, 48 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 21 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -75,6 +75,7 @@ Of the 219 rows, 139 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Several rows selected (Shift and Ctrl with arrows or clicks), the pane saying how many, the commands acting on all | Built | Designed | not yet: the Mac |
 | No single-letter keys; every command on a key with a modifier | Designed | Designed | |
 | Tray or menu bar menu: next event with Join, today, invitations, unread, New Message, Event, Contact, windows, sign in again, Quit | Built | Designed | seen in GNOME 50's top bar with the AppIndicator extension: the next event with Join, the unread line, every action, the focus a click's window takes. Unseen live: the invitations and sign-in lines (tested only). The events come from the store, while the Calendar window is open and 30 minutes after |
+| "Updating…" in a pane's header while a look the person made is asked of Proton afresh and slow | Built (unchecked) | Designed | not yet: the Mac (M3); on GNOME a spinner in the header of Mail (a list's first page) and the Calendar (a period the store holds), after a second (docs/design/caching.md, step 4) |
 | Tray or menu bar icon states: unread, must sign in, offline | Built | Designed | on purpose: the family's exclamation mark on GNOME, a key on the Mac. Seen in GNOME 50's top bar with the AppIndicator extension: the unread dot from the real item; the sign-in and offline icons through a stand-in item with Cera's icon files (no account is signed out for a check). Their colour versions wait for the tray's colour option |
 | Next event's title as text in the bar (option, off) | N/A | Designed | on purpose: GNOME's tray shows icons only; the Background portal's status line shows the next event instead |
 | Status line in GNOME's Background Apps | Designed | N/A | on purpose: GNOME's way for an app with no tray; the menu bar item covers it on the Mac. Not yet: the Flatpak, since GNOME 50's portal refuses `SetStatus` to a program outside a sandbox (checked 2026-12-27); the tray's tooltip carries the line meanwhile |
@@ -100,8 +101,8 @@ Of the 219 rows, 139 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Notification content hidden on the lock screen | Built | Designed | on purpose: GNOME Shell's own (a notification's words show on the lock screen only with the app's Show Details on in GNOME Settings, off by default; GNotification cannot pass the portal's display hint), so no setting of Cera's on GNOME; the system's previews setting on the Mac |
 | Keyboard shortcuts list | Built | Designed | not yet VM-checked on GNOME; on purpose: GNOME uses `AdwShortcutsDialog` (Ctrl+?), built from the core's command tables; Help ▸ Keyboard Shortcuts read from the menus on the Mac. VM check pending |
 | Undo of the last action | Built | Designed | not yet: the Mac; on purpose: a toast with Undo and Ctrl+Z on GNOME (moves and marks; Delete Forever asks instead); ⌘Z alone on the Mac (no toasts in the Mac's look). Both: ten minutes at most, refused with its reason when the rows moved or were deleted elsewhere since (`OpenAccount::undoable`, the core's) |
-| Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Designed | Designed | on purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
-| Empty, loading, offline and error states as DESIGN.md says | Designed | Designed | |
+| Window-level notices (offline, Proton waiting, version refused, auto-reply on) | Partly | Designed | not yet: the Mac (M3); on GNOME one banner in Mail, Calendar and Contacts, the most pressing, from the core (`cera_core::states`); offline seen on the VM in all three and gone when the line came back, the others only in tests (Proton waiting and a refused version cannot be made on a lab account); auto-reply on is built but waits for the rules page (3C) to tell it, since Cera reads no auto-reply setting yet. On purpose: one `AdwBanner` on GNOME; rows in the list and the sidebar's foot on the Mac |
+| Empty, loading, offline and error states as DESIGN.md says | Partly (unchecked) | Designed | not yet: the Mac (M3); on GNOME every status page and banner of Mail, Calendar and Contacts is made by `states.rs`; a list held out of reach says "Offline", not "No Messages"; an empty Contacts offers New Contact…. Left: the message's generic row, which DESIGN.md does not describe |
 | A kind of request the core's request guard stops (a loop in Cera), said once with the account and the counts | Built | Not built | not yet: the Mac (M3); a toast in the window in use on GNOME (Mail's, the Calendar's or the Contacts', whichever is in front) (ARCHITECTURE.md, "The request guard") |
 | Password-scoped actions open Proton's page | Partly | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons. not yet: the Mac (M3); on GNOME Security in the account's page (Password and Two-Factor Authentication…, Recovery Methods…) and Edit on Proton… for a signature; Delete Calendar… still asks first and shows no icon or toast (2B, which owns the calendar sidebar's menu) |
 | Sign Out asks, with no default button | Built | Designed | not yet: the Mac (M3); the dialog seen on the VM (Cancel leaves the account signed in) and tested for having no default response |
@@ -131,7 +132,7 @@ Of the 219 rows, 139 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Folder and label management: new, subfolder, rename, colour, delete | Built | Designed | not yet: the Mac. On GNOME: New Folder… and New Label… at the section headers, in Go To and from Move to…'s and Label As…'s last row; New Subfolder…, Rename…, Colour and Delete… in the sidebar's row menu |
 | Empty Spam, Empty Trash, Mark All as Read | Built | Designed | not yet: the Mac. On GNOME in the sidebar's row menu and Go To; Mark All as Read is one request to Proton and is undone |
 | Drop a message on a folder to move, on a label to add it | Designed | Designed | |
-| Account problem shown in the sidebar | Designed | Designed | on purpose: in the banner on GNOME; a symbol at the account's header on the Mac |
+| Account problem shown in the sidebar | Built | Designed | not yet: the Mac (M3); on GNOME a mark at the account's heading with the problem as its tooltip, as well as the banner (seen offline on the VM); a symbol at the account's header on the Mac |
 | Smart Mailboxes (saved searches kept on this computer) | Not built | Not built | not planned: far down the list; allowed by ARCHITECTURE.md, "What Cera may keep itself" |
 | List header: place, unread count, New Message, Search, filter | Designed | Designed | |
 | Filter: Unread, Starred, With Attachments, To Me, one account; Sort By Date, Sender, Subject, Size, Unread First (Cera's own, over the store), per mailbox | Partly | Designed | not yet: built on GNOME (Unread by Proton's own filter, the rest, To Me by each account's own addresses, and every other order over the store, kept per mailbox); the Mac's in M3 |

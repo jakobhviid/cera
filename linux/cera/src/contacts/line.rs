@@ -12,12 +12,10 @@ use super::ContactsWindow;
 /// How often the window looks, asking nothing, whether the account is offline.
 const LOOK: u32 = 3;
 
-/// The banner's words: the contacts shown are what this computer holds, and a change needs the line.
-pub(super) const OFFLINE: &str = "Offline: showing what this computer has. Contacts can be edited once Cera is back online.";
-
-/// The banner under the list's header, hidden until the account is offline.
-pub(super) fn banner() -> adw::Banner {
-    adw::Banner::builder().title(OFFLINE).revealed(false).build()
+/// The banner under the list's header, hidden until there is something to say: offline, which says that the contacts
+/// shown are what this computer holds and a change needs the line, or Proton asking Cera to wait.
+pub(super) fn banner() -> crate::states::NoticeBanner {
+    crate::states::NoticeBanner::new(cera_core::states::Window::Contacts)
 }
 
 impl ContactsWindow {
@@ -53,7 +51,7 @@ impl ContactsWindow {
     pub(super) fn say_line(&self, offline: bool) {
         let inner = self.inner();
         let was = inner.was_offline.replace(offline);
-        inner.line_banner.set_revealed(offline);
+        inner.line_banner.hold(offline.then_some(cera_core::views::live::Held::Offline));
         if was && !offline && self.shown_read().is_some_and(|read| read.worth_retrying()) && !self.is_editing() {
             // A moment, for the SDK's own first requests after the line is back.
             let this = self.clone();
@@ -82,14 +80,13 @@ mod tests {
         crate::gtk_test::run("offline_is_one_banner_that_goes_when_the_account_is_back", || {
             let window = window("dk.hviid.cera.test.contacts.line");
             let banner = window.inner().line_banner.clone();
-            assert!(!banner.is_revealed(), "online, nothing said");
+            assert!(!banner.widget().is_revealed(), "online, nothing said");
             window.say_line(true);
             window.say_line(true);
-            assert!(banner.is_revealed());
-            assert_eq!(banner.title().as_str(), OFFLINE);
-            assert!(OFFLINE.starts_with("Offline: showing what this computer has"), "in words");
+            assert!(banner.widget().is_revealed());
+            assert!(banner.widget().title().starts_with("Offline: showing what this computer has. Contacts can be edited"), "in words");
             window.say_line(false);
-            assert!(!banner.is_revealed(), "back online, the banner goes");
+            assert!(!banner.widget().is_revealed(), "back online, the banner goes");
         });
     }
 

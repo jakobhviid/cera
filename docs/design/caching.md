@@ -62,7 +62,7 @@ metered. It keeps the contact list and addresses across reloads, and fetches a c
 
 **Reused as-is:** the SDK's stores, its prefetch, its event loops (mail, contacts), the calendar warm fill and change
 log, the request guard, and, for step 5, `mail-search` and its hybrid search. **Cera adds:** the contacts' fill
-(step 1), attachments kept encrypted across runs (step 2), a wider calendar fill (step 3, built), the refresh indicator (step 4), the content-search switch, a paced body
+(step 1), attachments kept encrypted across runs (step 2), a wider calendar fill (step 3, built), the refresh indicator (step 4, built), the content-search switch, a paced body
 fetch for its fill and its progress (step 5, built), and the body cap (step 6).
 
 ## Pacing every background fill
@@ -99,6 +99,8 @@ account's `attachments` folder, `0700`, cleared as before. A draft's own files a
 no packet of Proton's to keep, so they stay decrypted in that folder for the run, as before.
 
 ## The refresh indicator (step 4)
+
+Built 2026-12-28 on GNOME (`states::Updating`, `cera_core::views::feed::Taken::asking`): in Mail's header while the list's first page is asked afresh over rows the store held, and in the Calendar's while a period the store holds is read. Not built: the Contacts card (no signal in the core for an event loop's fetch of one card).
 
 Only when it is slow and only for what is on screen: when a view shows what the store had and Proton is asked
 for something newer (a card opened whose contact the event loop is fetching, a list's first page asked afresh, a

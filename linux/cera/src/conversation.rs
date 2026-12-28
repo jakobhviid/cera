@@ -189,7 +189,7 @@ pub struct Opening {
 impl ConversationView {
     pub fn new(window: &MailWindow, opening: Opening, skip_read: bool) -> Self {
         let widget = gtk::Stack::new();
-        widget.add_named(&crate::mail_window::waiting("Loading…"), Some("loading"));
+        widget.add_named(&crate::states::waiting("Loading…"), Some("loading"));
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -574,12 +574,8 @@ fn say_gone(pane: &Rc<RefCell<Pane>>) {
         button.add_css_class("pill");
         let window = pane.window.clone();
         button.connect_clicked(move |_| window.back_to_list());
-        let page = adw::StatusPage::builder()
-            .icon_name("user-trash-symbolic")
-            .title(title)
-            .description(description)
-            .child(&button)
-            .build();
+        let page = crate::states::page("user-trash-symbolic", title, Some(description));
+        page.set_child(Some(&button));
         if let Some(old) = pane.stack.child_by_name("gone") {
             pane.stack.remove(&old);
         }
@@ -892,11 +888,12 @@ fn open_words(error: &MailError) -> String {
 /// help. Offline, it tries once by itself when the account is back online, if the pane is still shown.
 fn failed_page(window: &MailWindow, account: &Arc<OpenAccount>, error: &MailError, closed: &Rc<Cell<bool>>) -> adw::StatusPage {
     let offline = matches!(error, MailError::Proton(cera_core::problem::Problem::Offline));
-    let page = adw::StatusPage::builder()
-        .icon_name(if offline { "network-offline-symbolic" } else { "dialog-warning-symbolic" })
-        .title(if offline { "Offline" } else { "The Message Could Not Open" })
-        .description(open_words(error))
-        .build();
+    window.note(account, error);
+    let page = crate::states::page(
+        if offline { "network-offline-symbolic" } else { "dialog-warning-symbolic" },
+        if offline { "Offline" } else { "The Message Could Not Open" },
+        Some(&open_words(error)),
+    );
     if retry_helps(error) {
         let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Center).build();
         again.add_css_class("pill");
@@ -958,6 +955,7 @@ fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showi
                 crate::attachments::add(&reading.window, &reading.account, id, &area);
             }
             Err(error) => {
+                reading.window.note(&reading.account, &error);
                 let label = gtk::Label::builder()
                     .label(format!("The message could not open: {}", open_words(&error)))
                     .wrap(true)

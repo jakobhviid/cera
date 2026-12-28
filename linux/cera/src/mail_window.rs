@@ -25,6 +25,7 @@ use cera_core::finding::{Query, Scope, Token};
 use crate::model::{Model, label, shown_name};
 use crate::place_menus;
 use crate::sidebar::{Selected, Sidebar};
+use crate::states::{NoticeBanner, Updating, waiting};
 use crate::triage::{Undo, Verb};
 use crate::{sender, sign_in, snooze, tasks, triage};
 use cera_core::actions::Act;
@@ -55,6 +56,11 @@ struct Content {
     scope: adw::ToggleGroup,
     /// The banner naming the accounts that must sign in again, while there is one.
     banner: Rc<RefCell<Option<adw::Banner>>>,
+    /// The one banner for what is true of the window (offline, Proton waiting, version refused, a list that cannot
+    /// ask for more), under the one naming the accounts that must sign in again.
+    notice: NoticeBanner,
+    /// "Updating…" in the header, while the list shows what the store held and Proton is asked afresh and slow.
+    updating: Updating,
 }
 
 /// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
@@ -1055,6 +1061,33 @@ impl MailWindow {
     }
 
     /// Runs `with` on the list shown, if one is.
+    /// What the list shown cannot ask Proton for (offline, or Cera's own stop), told to the window's one banner, so it
+    /// is said once and not by the list as well.
+    pub fn hold(&self, held: Option<cera_core::views::live::Held>) {
+        if let Some(content) = &*self.content.borrow() {
+            content.notice.hold(held);
+        }
+    }
+
+    /// The list is asking Proton for a page while it shows what the store held: "Updating…" in the header if it takes
+    /// more than a second.
+    pub fn updating(&self, asking: bool) {
+        if let Some(content) = &*self.content.borrow() {
+            content.updating.follow(asking);
+        }
+    }
+
+    /// The error a request of `account` came to, for its notices (an account's problem is said once, by the banner
+    /// and the sidebar, not in a toast for each request).
+    /// Whether a notice says it (the window then toasts nothing).
+    pub fn note(&self, account: &OpenAccount, error: &cera_core::mail::MailError) -> bool {
+        let said = account.note(error);
+        if let Some(content) = &*self.content.borrow() {
+            content.notice.refresh();
+        }
+        said
+    }
+
     pub fn with_list<T>(&self, with: impl FnOnce(&MessageList) -> T) -> Option<T> {
         self.list.borrow().as_ref().map(with)
     }
@@ -1481,8 +1514,7 @@ impl MailWindow {
         let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
         reading.title.set_title("");
         reading.page.set_title(&title);
-        let page = adw::StatusPage::builder().icon_name("mail-read-symbolic").title(&title).build();
-        reading.toolbar.set_content(Some(&page));
+        reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", &title, None)));
     }
 
     /// A draft selected in Drafts: the pane offers to open it in the composer, where it is written (DESIGN.md, "The
@@ -1500,7 +1532,8 @@ impl MailWindow {
         button.add_css_class("pill");
         button.add_css_class("suggested-action");
         let to = if row.to.is_empty() { "No recipients yet".to_owned() } else { format!("To {}", row.to) };
-        let page = adw::StatusPage::builder().icon_name("document-edit-symbolic").title(&subject).description(&to).child(&button).build();
+        let page = crate::states::page("document-edit-symbolic", &subject, Some(&to));
+        page.set_child(Some(&button));
         reading.toolbar.set_content(Some(&page));
         self.draft.replace(Some((account, open, row)));
         self.enable("open-draft", true);
@@ -2031,8 +2064,7 @@ impl MailWindow {
         if let Some(reading) = &*self.reading.borrow() {
             reading.title.set_title("");
             reading.page.set_title("Message");
-            let empty = adw::StatusPage::builder().icon_name("mail-read-symbolic").title("No Message Selected").build();
-            reading.toolbar.set_content(Some(&empty));
+            reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", "No Message Selected", None)));
         }
         self.zoom_actions_follow();
     }
@@ -2068,11 +2100,7 @@ impl MailWindow {
 
     /// The core would not open: the window says why, and that nothing was changed.
     pub fn cannot_open(&self, problem: &str) {
-        let page = adw::StatusPage::builder()
-            .icon_name("dialog-warning-symbolic")
-            .title("Cera Could Not Start")
-            .description(problem)
-            .build();
+        let page = crate::states::page("dialog-warning-symbolic", "Cera Could Not Start", Some(problem));
         self.set_page(&page, None);
     }
 
@@ -2186,6 +2214,8 @@ impl MailWindow {
             .tooltip_text(crate::tooltips::mail("filter", "Filter and Sort"))
             .build();
         content_header.pack_end(&filter);
+        let updating = Updating::new();
+        content_header.pack_end(updating.widget());
         // The search field, always in sight over the list, its suggestions under it (DESIGN.md, "Search").
         let field = SearchField::new(Hooks {
             targets: Box::new({
@@ -2238,6 +2268,17 @@ impl MailWindow {
         if let Some(banner) = &banner {
             content_toolbar.add_top_bar(banner);
         }
+        let notice = NoticeBanner::new(cera_core::states::Window::Mail);
+        content_toolbar.add_top_bar(notice.widget());
+        {
+            let opened = Rc::clone(&self.opened);
+            notice.follow(move || opened.borrow().iter().map(|(_, account)| Arc::clone(account)).collect());
+            // An account's problem is named on its heading in the sidebar, beside its name (DESIGN.md, "States").
+            let sidebar = places.clone();
+            notice.each_account(move |each| {
+                sidebar.set_problems(each.into_iter().map(|notice| notice.and_then(cera_core::states::Notice::problem).map(str::to_owned)).collect());
+            });
+        }
         content_toolbar.set_content(Some(&waiting("Loading…")));
         let content = adw::NavigationPage::builder().title("Mail").tag("messages").child(&content_toolbar).build();
         self.content.replace(Some(Content {
@@ -2249,6 +2290,8 @@ impl MailWindow {
             scope_bar,
             scope,
             banner: Rc::new(RefCell::new(banner)),
+            notice,
+            updating,
         }));
 
         let reading_title = adw::WindowTitle::new("", "");
@@ -2399,11 +2442,6 @@ fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences
     answers.append(Some("Forward"), Some("win.forward"));
     answers.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
     button.set_menu_model(Some(&answers));
-}
-
-/// A page saying Cera is at work, with a spinner.
-pub fn waiting(title: &str) -> adw::StatusPage {
-    adw::StatusPage::builder().title(title).paintable(&adw::SpinnerPaintable::new(None::<&gtk::Widget>)).build()
 }
 
 /// About Cera, with the non-affiliation notice (DESIGN.md, principle 10).

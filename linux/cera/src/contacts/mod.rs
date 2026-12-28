@@ -215,7 +215,7 @@ pub struct Inner {
     undos: RefCell<Vec<edit::Kept>>,
     undo_toast: RefCell<Option<adw::Toast>>,
     /// Says the account is offline (`line.rs`), and the look, every few seconds and asking nothing, that tells.
-    line_banner: adw::Banner,
+    line_banner: crate::states::NoticeBanner,
     line_check: RefCell<Option<glib::SourceId>>,
     was_offline: Cell<bool>,
     /// The header bar's buttons of the card, which editing turns around.
@@ -479,12 +479,21 @@ impl ContactsWindow {
         let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
         search_bar.append(&inner.search);
         list_toolbar.add_top_bar(&search_bar);
-        list_toolbar.add_top_bar(&inner.line_banner);
+        list_toolbar.add_top_bar(inner.line_banner.widget());
+        {
+            let weak = Rc::downgrade(&self.0);
+            inner.line_banner.follow(move || {
+                weak.upgrade()
+                    .and_then(|inner| inner.model.borrow().as_ref().map(|model| model.open_accounts().into_iter().map(|(_, open)| open).collect()))
+                    .unwrap_or_default()
+            });
+        }
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&inner.view).build();
-        let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").title("No Contacts").build();
+        let empty = crate::states::page("system-users-symbolic", "No Contacts", None);
+        crate::states::with_button(&empty, "New Contact…", "win.new-contact");
         inner.stack.add_named(&scrolled, Some("list"));
         inner.stack.add_named(&empty, Some("empty"));
-        inner.stack.add_named(&crate::mail_window::waiting("Opening…"), Some("waiting"));
+        inner.stack.add_named(&crate::states::waiting("Opening…"), Some("waiting"));
         inner.stack.set_visible_child_name("waiting");
         list_toolbar.set_content(Some(&inner.stack));
         inner.list_page.set_child(Some(&list_toolbar));
@@ -861,11 +870,7 @@ impl ContactsWindow {
         if let Some(old) = inner.stack.child_by_name("accounts") {
             inner.stack.remove(&old);
         }
-        let page = adw::StatusPage::builder()
-            .icon_name("system-users-symbolic")
-            .title("No Accounts")
-            .description("Sign in to a Proton account from the Mail window.")
-            .build();
+        let page = crate::states::page("system-users-symbolic", "No Accounts", Some("Sign in to a Proton account from the Mail window."));
         inner.stack.add_named(&page, Some("accounts"));
         inner.stack.set_visible_child_name("accounts");
         if self.is_editing() {
@@ -1247,7 +1252,7 @@ impl ContactsWindow {
             (shown, total) if shown == total => format!("{total} {}", if total == 1 { "contact" } else { "contacts" }),
             (shown, total) => format!("{shown} of {total}"),
         });
-        let empty = adw::StatusPage::builder().icon_name("system-users-symbolic").build();
+        let empty = crate::states::page("system-users-symbolic", "", None);
         if count == 0 {
             let in_group = matches!(&*inner.filter.borrow(), Filter::Group { .. });
             empty.set_title(match (query.trim().is_empty(), in_group) {
@@ -1260,6 +1265,9 @@ impl ContactsWindow {
                 (true, true) => "Add a contact to it from the contact's card.",
                 (true, false) => "Contacts made in Proton appear here.",
             }));
+            if query.trim().is_empty() && !in_group {
+                crate::states::with_button(&empty, "New Contact…", "win.new-contact");
+            }
             if let Some(old) = inner.stack.child_by_name("empty") {
                 inner.stack.remove(&old);
             }

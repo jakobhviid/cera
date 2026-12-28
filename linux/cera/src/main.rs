@@ -38,6 +38,7 @@ mod shortcuts;
 mod sidebar;
 mod snooze;
 mod sign_in;
+mod states;
 mod tasks;
 mod tooltips;
 mod tray;

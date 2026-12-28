@@ -57,7 +57,7 @@ pub struct Card {
 
 impl Card {
     pub fn new() -> Self {
-        let status = adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No Contact Selected").build();
+        let status = crate::states::page("avatar-default-symbolic", "No Contact Selected", None);
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(24).margin_bottom(24).build();
         let clamp = adw::Clamp::builder().maximum_size(520).tightening_threshold(400).margin_start(12).margin_end(12).child(&body).build();
         let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
@@ -66,9 +66,9 @@ impl Card {
         stack.add_named(&scrolled, Some("card"));
         let editing = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
         stack.add_named(&editing, Some("edit"));
-        let many = adw::StatusPage::builder().icon_name("system-users-symbolic").build();
+        let many = crate::states::page("system-users-symbolic", "", None);
         stack.add_named(&many, Some("many"));
-        let gone = adw::StatusPage::builder().icon_name("user-trash-symbolic").build();
+        let gone = crate::states::page("user-trash-symbolic", "", None);
         stack.add_named(&gone, Some("gone"));
         Self { stack, body, status, scrolled, editing, many, gone, drawn: RefCell::default() }
     }

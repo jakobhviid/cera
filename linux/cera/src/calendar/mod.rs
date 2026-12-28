@@ -40,6 +40,7 @@ use cera_calendar::view::{Period, View, event_of, mini_month};
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
 use cera_core::calendar::{Background, CalendarInfo, CalendarSettings, EventOccurrence, Follower, HeldBack, Wants};
 use cera_core::core::{Account, OpenAccount};
+use cera_core::views::live::Held;
 use gtk::{gio, glib};
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -171,6 +172,8 @@ pub struct Inner {
     asked: Cell<Option<(Date, Date)>>,
     /// Said in the header while a period the window holds nothing of is read, after a moment.
     loading: adw::Spinner,
+    /// "Updating…" beside it: the days shown are the store's and Proton is asked for newer, slowly (caching step 4).
+    updating: crate::states::Updating,
     followers: RefCell<Vec<Follower>>,
     watching: RefCell<Vec<tokio::task::AbortHandle>>,
     goto: Rc<GoTo>,
@@ -200,7 +203,7 @@ pub struct Inner {
     /// The search's finds are in the grid's place (`search`): the grid is not drawn until it closes.
     searching: Cell<bool>,
     /// Says the period shows only what this computer holds, Proton out of reach (R3 of the robustness review).
-    held_banner: adw::Banner,
+    notice: crate::states::NoticeBanner,
     /// While offline: the check, every few seconds and asking nothing, for the account to be back, to read again.
     back_online: RefCell<Option<glib::SourceId>>,
     /// When the calendars were last listed: the window lists them again when it comes back into use after a while.
@@ -382,6 +385,7 @@ impl CalendarWindow {
             covered: Cell::new(None),
             asked: Cell::new(None),
             loading: adw::Spinner::builder().visible(false).tooltip_text("Reading the Events").build(),
+            updating: crate::states::Updating::new(),
             followers: RefCell::default(),
             watching: RefCell::default(),
             goto: GoTo::new(),
@@ -399,7 +403,7 @@ impl CalendarWindow {
             invitations_waiting: Cell::new(false),
             invitations: RefCell::default(),
             searching: Cell::new(false),
-            held_banner: adw::Banner::new(""),
+            notice: crate::states::NoticeBanner::new(cera_core::states::Window::Calendar),
             back_online: RefCell::default(),
             wanted: Arc::default(),
             listed_at: Cell::new(None),
@@ -509,6 +513,7 @@ impl CalendarWindow {
         inner.period.add_overlay(&inner.period_label);
         inner.header.pack_start(&inner.period);
         inner.header.pack_start(&inner.loading);
+        inner.header.pack_start(inner.updating.widget());
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
         self.fill_toggle();
         inner.header.set_title_widget(Some(&inner.toggle));
@@ -529,18 +534,20 @@ impl CalendarWindow {
         }
         quick::attach(self);
         inner.content.add_top_bar(&inner.header);
-        inner.content.add_top_bar(&inner.held_banner);
+        inner.content.add_top_bar(inner.notice.widget());
+        {
+            let weak = Rc::downgrade(&self.0);
+            inner.notice.follow(move || {
+                weak.upgrade().map(|inner| inner.accounts.borrow().iter().map(|calendars| Arc::clone(&calendars.open)).collect()).unwrap_or_default()
+            });
+        }
         search::attach(self);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
         inner.host.add_overlay(&inner.ghost_layer);
         inner.host.set_measure_overlay(&inner.ghost_layer, false);
         inner.host.set_clip_overlay(&inner.ghost_layer, true);
-        let none = adw::StatusPage::builder()
-            .icon_name("x-office-calendar-symbolic")
-            .title("No Accounts")
-            .description("Sign in to a Proton account from the Mail window.")
-            .build();
+        let none = crate::states::page("x-office-calendar-symbolic", "No Accounts", Some("Sign in to a Proton account from the Mail window."));
         inner.body.add_named(&inner.host, Some("grid"));
         inner.body.add_named(&none, Some("none"));
         inner.content.set_content(Some(&inner.body));
@@ -1275,6 +1282,11 @@ impl CalendarWindow {
             self.render();
         }
         let holds = move |covered: Option<(Date, Date)>| covered.is_some_and(|(from, to)| from <= period.first && period.last() <= to);
+        // The days shown are the store's: the read still asks Proton for newer, and says "Updating…" if that is slow.
+        let began = holds(inner.covered.get());
+        if began {
+            inner.updating.begin();
+        }
         if !holds(inner.covered.get()) {
             let this = self.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
@@ -1335,6 +1347,7 @@ impl CalendarWindow {
                     match read {
                         Ok(read) => {
                             if let Some(why) = &read.held_only {
+                                calendars.open.note(why);
                                 let offline = matches!(why, cera_core::mail::MailError::Proton(cera_core::problem::Problem::Offline)) || calendars.open.offline();
                                 held = Some(held.unwrap_or(false) || offline);
                             }
@@ -1350,13 +1363,20 @@ impl CalendarWindow {
                                 });
                             }
                         }
-                        Err(error) => problems.push(format!("The calendars of {} could not be read: {error}", label(&calendars.account))),
+                        Err(error) => {
+                            if !calendars.open.note(&error) {
+                                problems.push(format!("The calendars of {} could not be read: {error}", label(&calendars.account)));
+                            }
+                        }
                     }
                 }
                 (items, problems, renamed, held)
             },
             move |read: Answer| {
                 let (items, problems, renamed, held) = read;
+                if began {
+                    this.inner().updating.end();
+                }
                 if let Some(then) = then {
                     // Once this answer is drawn.
                     let this = this.clone();
@@ -1404,23 +1424,18 @@ impl CalendarWindow {
     }
 
     /// Says whether the period shows only what this computer holds (`held`: Proton out of reach for some calendar,
-    /// `true` for being offline), in one banner rather than a toast for each read; offline, it reads again once the
+    /// `true` for being offline), in the window's one banner rather than a toast for each read; offline, it reads again once the
     /// account is back, checking every few seconds and asking Proton nothing.
     fn say_held(&self, held: Option<bool>) {
         let inner = self.inner();
         let Some(offline) = held else {
-            inner.held_banner.set_revealed(false);
+            inner.notice.hold(None);
             if let Some(check) = inner.back_online.take() {
                 check.remove();
             }
             return;
         };
-        inner.held_banner.set_title(if offline {
-            "Offline: showing what this computer has. Changes are sent when Cera is back online."
-        } else {
-            "Proton cannot be asked now: showing what this computer has"
-        });
-        inner.held_banner.set_revealed(true);
+        inner.notice.hold(Some(if offline { Held::Offline } else { Held::Stopped }));
         if offline && inner.back_online.borrow().is_none() {
             let this = self.clone();
             let check = glib::timeout_add_seconds_local(5, move || {

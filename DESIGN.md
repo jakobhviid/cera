@@ -1998,6 +1998,25 @@ Show what is there, say what is awaited, never block.
 - **Proton slow or refusing:** "Proton asked Cera to wait. Trying again at 14:05", no repeated attempts in the
   person's face; in maintenance, the same with no button; Proton refusing this version: "Proton no longer accepts this
   version of Cera" with Update.
+- **One banner, said once (GNOME, 2026-12-28):** a window has one banner, for the most pressing of what is true of it:
+  Proton refusing this version ("Proton no longer accepts this version of Cera", with Update, which opens Cera's
+  releases), offline, Cera's own stop, Proton asking Cera to wait ("Proton asked Cera to wait. Trying again at 14:05",
+  no button), Proton not answering ("Proton is not answering as it should. Cera tries again by itself."), and the
+  account's auto-reply being on. The core decides which (`cera_core::states`), from the SDK's network monitor and what
+  Proton last answered an account's request; it asks Proton nothing, so a window may look as often as it likes (the
+  banners look every two seconds). The words differ by window only where what the window can do does (Mail: more
+  loads once back online; Calendar: changes are sent; Contacts: edited once back online). A list that cannot ask for
+  more says so through its window's banner, never a banner of its own, and one with nothing on this computer yet is
+  the status page "Offline" (or "Cera Stopped Asking Proton"), never "No Messages", which would say what is not known.
+  An error that a notice says is not also a toast. The auto-reply notice is built and waits for the rules page
+  (package 3C) to tell it, as Cera reads no auto-reply setting yet.
+- **An account's problem in the sidebar (GNOME, 2026-12-28):** a mark at the account's heading, in the warning colour
+  (the offline symbol when offline), with the words as its tooltip and its accessible description; the same word the
+  banner says, shorter.
+- **"Updating…" (GNOME, 2026-12-28):** a small spinner in a pane's header, "Updating…" as its tooltip, only while
+  what the pane shows from the store is being asked of Proton afresh by the person's own look (a list's first page,
+  a calendar period the store already holds) and the answer takes more than a second; gone when the store rings.
+  Never for a background fill, never a full-pane spinner. An empty list of contacts offers New Contact….
 - **One item failed:** undone in place, with its reason and Retry (a message: Retry, Edit, Delete; an event: Try
   Again, Undo Change).
 - **Signed out:** as "Sign-in and accounts". **No keyring:** Cera keeps nothing and signs in each time, and says so.
