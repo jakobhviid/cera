@@ -946,8 +946,8 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   the fake Proton (an answer sent once, mailed from the calendar's address, read again, Proton's refusal said; what a
   change mails; a second look asking nothing). Checked on the GNOME VM with lab accounts A and B (DESIGN.md has the
   steps). Left: a note with an answer (Proton keeps one; an SDK patch would send it); an invitation from outside
-  Proton answered with a choice of calendar; Email Attendees…; the card's day strip, Update Calendar and Remove from
-  Calendar; the Mac.
+  Proton answered with a choice of calendar; Email Attendees…; the card's calendar chosen and Update Calendar (a port
+  of the web app's write of an update into the person's copy, which the SDK's invitations lack); the Mac.
 - **When Mail is taken up again** (maintainer, 2026-12-27; not before Calendar, Contacts and the tray): a more relaxed
   list, as today's can feel overwhelming, with room for quick actions on hover (Move, Archive, Trash, Star and the
   like) and larger sender pictures; and the list and the reading pane resized by a divider, the list keeping its width

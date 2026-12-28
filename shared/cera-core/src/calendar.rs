@@ -23,6 +23,7 @@ use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, sdk};
 
 mod changes;
+mod day;
 mod draft;
 mod edit;
 mod follow;

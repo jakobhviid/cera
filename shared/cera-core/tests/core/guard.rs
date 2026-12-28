@@ -131,6 +131,9 @@ const FOLLOWING_UNDONE: Budget = Budget { first: 1, again: 1 };
 /// An event on screen dragged out of the window as an `.ics`, twice: read from the store, decrypted with the keys the
 /// grid already used, nothing asked of Proton.
 const EVENT_DRAGGED_OUT: Budget = Budget { first: 0, again: 0 };
+/// Remove from Calendar on a cancelled invitation the grid shows: the one sync that deletes it, no mail, no answer;
+/// asked for an event the person organises (`again`), refused before anything is asked.
+const CANCELLED_REMOVED: Budget = Budget { first: 1, again: 0 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -2484,6 +2487,78 @@ async fn an_event_dragged_out_asks_nothing() {
         asked.push(settled_count(&fake).await - before);
     }
     within("an event dragged out", &EVENT_DRAGGED_OUT, asked[0], asked[1]);
+}
+
+/// Remove from Calendar on a cancelled invitation's card deletes the event in one request and mails no one: no
+/// decline to the organiser, no answer at Proton, as the web mail app removes one (DESIGN.md, "Moving between the
+/// windows", 2). An event the person organises is refused, asking nothing: Delete in the grid cancels it for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_cancelled_invitation_is_one_request_and_mails_no_one() {
+    use cera_core::calendar::{CalendarInfo, CalendarKind};
+    use crate::calendar::{kept_event, next_made};
+    use serde_json::json;
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [{
+            "ID": CALENDAR, "Type": 0,
+            "Members": [{ "ID": "member1", "Name": "My calendar", "Color": "#273EB2", "Email": email, "Display": 1, "Permissions": 127 }],
+        }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    next_made(&fake, "ev5", serde_json::Value::Null).await;
+    account.create_event(CALENDAR, &fields("Offsite", 10, 11)).await.expect("made");
+    let made = sent(&fake, 0).await;
+    let mut invited = kept_event(&made["Events"][0]["Event"], &made["Events"][0]["Event"]["SharedKeyPacket"]);
+    invited["ID"] = json!("ev5");
+    invited["IsOrganizer"] = json!(0);
+    let mut own = invited.clone();
+    own["ID"] = json!("ev6");
+    own["UID"] = json!("own-uid");
+    own["IsOrganizer"] = json!(1);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [invited, own], "More": 0 })))
+        .up_to_n_times(4)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let info = CalendarInfo {
+        id: CALENDAR.to_owned(),
+        name: "My calendar".to_owned(),
+        color: "#273EB2".to_owned(),
+        kind: CalendarKind::Mine,
+        email: email.clone(),
+        owner: email.clone(),
+        shown_at_proton: true,
+        member_id: "member1".to_owned(),
+        description: String::new(),
+        writable: true,
+    };
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    account.period(&[info], &week.0, &week.1).await.expect("shown");
+    account.calendars().await.expect("listed");
+    // The card's strip of the day around it: from the store, nothing asked; no strip for a day the store lacks.
+    let before = settled_count(&fake).await;
+    let day = account.kept_day(&at(8), &at(14)).await.expect("read").expect("the day is kept");
+    assert!(day.iter().any(|(colour, shown)| shown.event_id == "ev6" && colour.starts_with('#')), "the day's events with their colours");
+    let far = at(8).checked_add(jiff::Span::new().days(200)).expect("later");
+    assert!(account.kept_day(&far, &far.checked_add(jiff::Span::new().hours(6)).expect("later")).await.expect("read").is_none());
+    assert_eq!(settled_count(&fake).await - before, 0, "the day's strip asks Proton nothing");
+    let before = settled_count(&fake).await;
+    assert!(account.remove_cancelled(CALENDAR, "ev6").await.is_err(), "the organiser's own is refused");
+    let refused = settled_count(&fake).await - before;
+    let before = settled_count(&fake).await;
+    account.remove_cancelled(CALENDAR, "ev5").await.expect("removed");
+    let removed = settled_count(&fake).await - before;
+    let deleted = sent(&fake, 1).await;
+    assert_eq!(deleted["Events"], json!([{ "ID": "ev5", "DeletionReason": 0 }]), "deleted, nothing else");
+    assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty(), "no one mailed");
+    assert!(fake.requests("PUT", "/attendees/ev5").await.is_empty(), "no answer given");
+    within("a cancelled invitation removed", &CANCELLED_REMOVED, removed, refused);
 }
 
 /// Messages asked for from Proton as lists (not one message's body): the pages a list asks.

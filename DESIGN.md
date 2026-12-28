@@ -1344,9 +1344,16 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    the place, "Organised by" and how many attendees, the calendar it is in, the person's answer in words with Accept,
    Maybe and Decline as one toggle group, and Show in Calendar (the Calendar window at the event, its popover open);
    a cancelled, outdated or reminder message says so instead of the answers. An outside attendee's answer to an event
-   the person organises is put in the event as the message opens, and a line says it ("Anna accepted “Lunch”"). Left:
-   the strip of the person's own day, the organiser's zone, the calendar chosen, Update Calendar and Remove from
-   Calendar.
+   the person organises is put in the event as the message opens, and a line says it ("Anna accepted “Lunch”"). Under a
+   timed event's time, its time in its own zone where that is not the person's ("15:00 to 16:00 in New York"), and a
+   strip of the person's own day from two hours before to two after, within the day: their events in their
+   calendars' colours, the invitation outlined over them, those overlapping it outlined in red and named under it
+   ("Overlaps “Design review”", else "Nothing else in your calendar then"), read from the store only, so a day the
+   store has not filled shows no strip (built 2026-12-28). A cancellation still in the calendar offers Remove from
+   Calendar, which takes it out (with a series' changed occurrences) and mails no one, as the web mail app does; the
+   button gives way to "Removed from your calendar". Left: the calendar chosen, and Update Calendar, which waits for
+   a port of the web app's write of an update into the person's copy (the SDK's invitations answer only; Proton
+   applies an update by itself where Add Invitations Automatically is on).
 3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,
    2026-12-27: the newest of Proton's invitation and update mails from the organiser for the event, opened in Mail); Show Message on
    an event made from a message; Email Attendees… opens a composer to every invitee, subject the event's title.

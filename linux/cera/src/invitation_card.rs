@@ -3,7 +3,10 @@
 //! calendar it is in, and Accept, Maybe and Decline with the answer given chosen, and Show in Calendar. A cancellation
 //! or an invitation that cannot be answered says why instead of offering the answers. An outside attendee's answer to
 //! an event the person organizes is put into the event as the message opens, as the web mail app does, and the card
-//! says it ("Anna accepted").
+//! says it ("Anna accepted"). Under the time, where the event is timed, a strip of the person's own day around it,
+//! read from the store only, with what overlaps outlined and said ("Overlaps “Design review”"); where its zone is not
+//! the person's, the time there too. A cancellation still in the calendar offers Remove from Calendar, which mails no
+//! one.
 //!
 //! What it shows is the core's (`OpenAccount::invitation`, read through the SDK's RSVP support, which asks nothing of
 //! Proton for a message that is no invitation; `apply_reply`).
@@ -147,6 +150,13 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
         when = format!("{when}\n{repeats}");
     }
     inner.append(&dim(&when));
+    if let Some(there) = organiser_time(&invitation.when) {
+        inner.append(&dim(&there));
+    }
+    if let When::Timed { start, end } = &invitation.when {
+        let own = invitation.calendar_event().map(|(_, event_id)| event_id);
+        inner.append(&day_strip(account, start, end, own));
+    }
     if let Some(place) = invitation.location.as_deref().filter(|place| !place.trim().is_empty()) {
         inner.append(&dim(place));
     }
@@ -207,6 +217,9 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
         });
         buttons.append(&group);
     }
+    if let (InvitationState::Cancelled { outdated: false }, Some((calendar_id, event_id))) = (invitation.state, invitation.calendar_event()) {
+        buttons.append(&remove_button(account, &calendar_id, &event_id, &title));
+    }
     if let Some((calendar_id, event_id)) = invitation.calendar_event() {
         let show = gtk::Button::builder().label("Show in Calendar").halign(gtk::Align::End).hexpand(true).build();
         let user_id = account.user_id.clone();
@@ -217,6 +230,180 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     inner.append(&buttons);
     frame.append(&inner);
     frame.update_property(&[gtk::accessible::Property::Label(&format!("Invitation: {title}, {when}"))]);
+}
+
+/// "15:00 to 16:00 in New York" where the event's zone is not the person's; none where it is, or for all day.
+fn organiser_time(when: &When) -> Option<String> {
+    let When::Timed { start, end } = when else { return None };
+    let here = jiff::tz::TimeZone::system();
+    let (zone, ours) = (start.time_zone().iana_name()?, here.iana_name());
+    if ours == Some(zone) || start.with_time_zone(here.clone()).offset() == start.offset() && end.with_time_zone(here).offset() == end.offset() {
+        return None;
+    }
+    let place = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
+    let end = end.with_time_zone(start.time_zone().clone());
+    let clock = |at: &jiff::Zoned| crate::calendar::clock_text(at.time());
+    Some(if start.date() == end.date() {
+        format!("{} to {} in {place}", clock(start), clock(&end))
+    } else {
+        format!("{} {} to {} {} in {place}", start.strftime("%A"), clock(start), end.strftime("%A"), clock(&end))
+    })
+}
+
+/// How far either side of the event the day's strip reaches.
+const STRIP_AROUND: i64 = 2;
+
+/// The strip of the person's own day around `start` to `end`, filled from the store once read: the events there in
+/// their calendars' colours, those overlapping outlined and named under it. Empty where the store has not that day.
+/// `own` is the invitation's own event, left out.
+fn day_strip(account: &Arc<OpenAccount>, start: &jiff::Zoned, end: &jiff::Zoned, own: Option<String>) -> gtk::Box {
+    let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+    let here = jiff::tz::TimeZone::system();
+    let (start, end) = (start.with_time_zone(here.clone()), end.with_time_zone(here.clone()));
+    let Some((from, to)) = strip_span(&start, &end) else { return holder };
+    let reading = Arc::clone(account);
+    let (shown_from, shown_to) = (from.clone(), to.clone());
+    let filling = holder.clone();
+    tasks::run(async move { reading.kept_day(&from, &to).await }, move |read| {
+        let day = match read {
+            Ok(Some(day)) => day,
+            Ok(None) => return,
+            Err(problem) => {
+                glib::g_warning!("cera", "The day around the invitation could not be read: {problem}");
+                return;
+            }
+        };
+        let span = (start.timestamp().as_second(), end.timestamp().as_second());
+        let others: Vec<(String, String, (i64, i64))> = day
+            .into_iter()
+            .filter(|(_, occurrence)| own.as_deref() != Some(occurrence.event_id.as_str()) && !occurrence.cancelled)
+            .filter(|(_, occurrence)| !occurrence.invited.as_ref().is_some_and(|invited| invited.answer == Some(Answer::No)))
+            .filter_map(|(colour, occurrence)| match &occurrence.occurrence.when {
+                Times::Timed { start, end } => Some((colour, occurrence.summary.clone(), (start.timestamp().as_second(), end.timestamp().as_second()))),
+                Times::AllDay { .. } => None,
+            })
+            .collect();
+        fill_strip(&filling, (shown_from.timestamp().as_second(), shown_to.timestamp().as_second()), span, others, (&shown_from, &shown_to));
+    });
+    holder
+}
+
+/// The strip's time: whole hours from two before the start to two after the end, within the start's day.
+fn strip_span(start: &jiff::Zoned, end: &jiff::Zoned) -> Option<(jiff::Zoned, jiff::Zoned)> {
+    let day_start = start.start_of_day().ok()?;
+    let day_end = day_start.tomorrow().ok()?.start_of_day().ok()?;
+    let hour = |at: &jiff::Zoned| at.with().minute(0).second(0).subsec_nanosecond(0).build().ok();
+    let from = hour(start)?.checked_sub(jiff::Span::new().hours(STRIP_AROUND)).ok()?;
+    let to = hour(end)?.checked_add(jiff::Span::new().hours(STRIP_AROUND + i64::from(end.minute() > 0))).ok()?;
+    let (from, to) = (from.max(day_start), to.min(day_end));
+    (from < to).then_some((from, to))
+}
+
+/// The events that overlap `span`, of `others`.
+fn overlapping(span: (i64, i64), others: &[(String, String, (i64, i64))]) -> Vec<String> {
+    others.iter().filter(|(_, _, (from, to))| *from < span.1 && *to > span.0).map(|(_, title, _)| title.clone()).collect()
+}
+
+/// "Overlaps “Design review”", "Overlaps “A” and “B”", "Overlaps “A”, “B” and 2 more".
+fn overlap_words(titles: &[String]) -> Option<String> {
+    let named: Vec<String> = titles.iter().map(|title| if title.trim().is_empty() { "an event".to_owned() } else { format!("“{}”", title.trim()) }).collect();
+    Some(match named.as_slice() {
+        [] => return None,
+        [one] => format!("Overlaps {one}"),
+        [one, two] => format!("Overlaps {one} and {two}"),
+        [one, two, rest @ ..] => format!("Overlaps {one}, {two} and {} more", rest.len()),
+    })
+}
+
+fn fill_strip(holder: &gtk::Box, shown: (i64, i64), span: (i64, i64), others: Vec<(String, String, (i64, i64))>, ends: (&jiff::Zoned, &jiff::Zoned)) {
+    let clashes = overlapping(span, &others);
+    let area = gtk::DrawingArea::builder().content_height(22).hexpand(true).margin_top(4).build();
+    let clash_set: Vec<bool> = others.iter().map(|(_, _, (from, to))| *from < span.1 && *to > span.0).collect();
+    area.set_draw_func(move |area, cr, width, height| {
+        let (width, height) = (f64::from(width), f64::from(height));
+        let x = |at: i64| (at - shown.0) as f64 / (shown.1 - shown.0).max(1) as f64 * width;
+        let fg = area.color();
+        let set = |colour: &gtk::gdk::RGBA, alpha: f32| cr.set_source_rgba(f64::from(colour.red()), f64::from(colour.green()), f64::from(colour.blue()), f64::from(alpha));
+        // The hours, faint.
+        set(&fg, 0.08);
+        cr.rectangle(0.0, 0.0, width, height);
+        let _ = cr.fill();
+        set(&fg, 0.2);
+        let mut hour = shown.0;
+        while hour < shown.1 {
+            cr.rectangle(x(hour).round(), 0.0, 1.0, height);
+            hour += 3600;
+        }
+        let _ = cr.fill();
+        for ((colour, _, (from, to)), clash) in others.iter().zip(&clash_set) {
+            let colour = gtk::gdk::RGBA::parse(colour.as_str()).unwrap_or(fg);
+            set(&colour, 0.75);
+            let (left, right) = (x(*from).max(0.0), x(*to).min(width));
+            cr.rectangle(left, 3.0, (right - left).max(2.0), height - 6.0);
+            let _ = cr.fill();
+            if *clash {
+                cr.set_source_rgba(0.88, 0.11, 0.14, 1.0);
+                cr.set_line_width(2.0);
+                cr.rectangle(left + 1.0, 4.0, (right - left - 2.0).max(1.0), height - 8.0);
+                let _ = cr.stroke();
+            }
+        }
+        // The invitation itself, outlined over the rest.
+        let (left, right) = (x(span.0).max(0.0), x(span.1).min(width));
+        set(&fg, 0.25);
+        cr.rectangle(left, 0.0, (right - left).max(2.0), height);
+        let _ = cr.fill();
+        set(&fg, 0.9);
+        cr.set_line_width(2.0);
+        cr.rectangle(left + 1.0, 1.0, (right - left - 2.0).max(1.0), height - 2.0);
+        let _ = cr.stroke();
+    });
+    let clock = |at: &jiff::Zoned| crate::calendar::clock_text(at.time());
+    let words = overlap_words(&clashes).unwrap_or_else(|| "Nothing else in your calendar then".to_owned());
+    area.update_property(&[gtk::accessible::Property::Label(&format!("Your day from {} to {}: {words}", clock(ends.0), clock(ends.1)))]);
+    holder.append(&area);
+    let scale = gtk::Box::builder().build();
+    scale.append(&gtk::Label::builder().label(clock(ends.0)).xalign(0.0).hexpand(true).css_classes(["caption", "dimmed"]).build());
+    scale.append(&gtk::Label::builder().label(clock(ends.1)).xalign(1.0).css_classes(["caption", "dimmed"]).build());
+    holder.append(&scale);
+    let said = gtk::Label::builder().label(&words).xalign(0.0).wrap(true).css_classes(["caption"]).build();
+    if !clashes.is_empty() {
+        said.add_css_class("warning");
+    } else {
+        said.add_css_class("dimmed");
+    }
+    holder.append(&said);
+}
+
+/// Remove from Calendar, for a cancelled invitation still in the calendar: taken out with nothing mailed to anyone
+/// (`OpenAccount::remove_cancelled`), and the button gives way to the words.
+fn remove_button(account: &Arc<OpenAccount>, calendar_id: &str, event_id: &str, title: &str) -> gtk::Widget {
+    let holder = gtk::Box::builder().build();
+    let button = gtk::Button::builder().label("Remove from Calendar").build();
+    button.update_property(&[gtk::accessible::Property::Description("Takes the cancelled event out of your calendar; no one is told")]);
+    holder.append(&button);
+    let (account, calendar_id, event_id, title) = (Arc::clone(account), calendar_id.to_owned(), event_id.to_owned(), title.to_owned());
+    let shown = holder.clone();
+    button.connect_clicked(move |button| {
+        button.set_sensitive(false);
+        let writing = Arc::clone(&account);
+        let (calendar_id, event_id, title, shown, button) = (calendar_id.clone(), event_id.clone(), title.clone(), shown.clone(), button.clone());
+        tasks::run(async move { writing.remove_cancelled(&calendar_id, &event_id).await }, move |done| match done {
+            Ok(()) => {
+                shown.remove(&button);
+                shown.append(&gtk::Label::builder().label("Removed from your calendar").css_classes(["dimmed"]).build());
+                toast(&format!("Removed “{title}” from your calendar"));
+                if let Some(window) = crate::calendar::open_window() {
+                    window.read();
+                }
+            }
+            Err(problem) => {
+                button.set_sensitive(true);
+                toast(&format!("The event was not removed: {problem}"));
+            }
+        });
+    });
+    holder.upcast()
 }
 
 fn name_of(answer: Answer) -> &'static str {
@@ -244,5 +431,45 @@ fn show_in_calendar(user_id: &str, calendar_id: &str, event_id: &str, when: &Whe
     }
     if let Some(window) = crate::calendar::open_window() {
         window.open_occurrence(&format!("{user_id}/{calendar_id}/{event_id}/{start}"), date);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_strip_reaches_two_hours_either_side_within_the_day() {
+        let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let at = |hour: i8, minute: i8| jiff::civil::date(2027, 2, 1).at(hour, minute, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let (from, to) = strip_span(&at(14, 30), &at(15, 15)).expect("a span");
+        assert_eq!((from.time(), to.time()), (jiff::civil::time(12, 0, 0, 0), jiff::civil::time(18, 0, 0, 0)));
+        let (from, to) = strip_span(&at(0, 30), &at(23, 0)).expect("a span");
+        assert_eq!((from, to.time()), (at(0, 0), jiff::civil::time(0, 0, 0, 0)), "within the start's day");
+    }
+
+    #[test]
+    fn what_overlaps_is_said() {
+        let others = vec![
+            ("#ff0000".to_owned(), "Standup".to_owned(), (0, 10)),
+            ("#00ff00".to_owned(), "Design review".to_owned(), (15, 30)),
+            ("#00ff00".to_owned(), "".to_owned(), (25, 26)),
+        ];
+        assert_eq!(overlapping((10, 20), &others), ["Design review"], "touching is no overlap");
+        assert_eq!(overlap_words(&overlapping((10, 28), &others)).as_deref(), Some("Overlaps “Design review” and an event"));
+        assert_eq!(overlap_words(&[]), None);
+        let many: Vec<String> = ["A", "B", "C", "D"].iter().map(|title| (*title).to_owned()).collect();
+        assert_eq!(overlap_words(&many).as_deref(), Some("Overlaps “A”, “B” and 2 more"));
+    }
+
+    #[test]
+    fn the_organisers_time_shows_only_where_it_differs() {
+        let here = jiff::tz::TimeZone::system();
+        let at = |zone: &jiff::tz::TimeZone, hour: i8| jiff::civil::date(2027, 2, 1).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        assert_eq!(organiser_time(&When::Timed { start: at(&here, 10), end: at(&here, 11) }), None);
+        let far = if here.iana_name() == Some("Asia/Tokyo") { "America/New_York" } else { "Asia/Tokyo" };
+        let far_zone = jiff::tz::TimeZone::get(far).expect("a zone");
+        let words = organiser_time(&When::Timed { start: at(&far_zone, 10), end: at(&far_zone, 11) }).expect("its time");
+        assert!(words.starts_with("10:00 to 11:00 in ") || words.contains(" in "), "{words}");
     }
 }

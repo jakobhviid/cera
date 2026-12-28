@@ -1,0 +1,36 @@
+//! The person's own day around an invitation, for its card in Mail (DESIGN.md, "Moving between the windows", 2: a
+//! strip of the day with what overlaps outlined and said). Read from the store only: a message opened is no reason to
+//! fetch a week of events, so a day the store has not filled shows no strip (the store keeps the weeks around today,
+//! where most invitations fall).
+
+use jiff::Zoned;
+
+use super::{CalendarKind, EventOccurrence, store};
+use crate::core::OpenAccount;
+use crate::mail::MailError;
+
+impl OpenAccount {
+    /// The occurrences from `from` to `to` in every calendar of the person's that the store has filled for all of that
+    /// time, those of Proton's that are their own or shared with them and shown at Proton (never a subscribed or
+    /// holiday one), each with its calendar's colour (`#rrggbb`), sorted by start; none, not an empty day, where no
+    /// calendar has that time. Asks Proton nothing.
+    pub async fn kept_day(&self, from: &Zoned, to: &Zoned) -> Result<Option<Vec<(String, EventOccurrence)>>, MailError> {
+        let (start, end) = (from.timestamp().as_second(), to.timestamp().as_second());
+        let mut found = Vec::new();
+        let mut any = false;
+        for calendar in self.kept_calendars().await {
+            if !matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) || !calendar.shown_at_proton {
+                continue;
+            }
+            let covered = store::covered(&mut self.context().user_stash().connection(), &calendar.id).await?;
+            if !covered.iter().any(|(first, last)| *first <= start && end <= *last) {
+                continue;
+            }
+            any = true;
+            let occurrences = self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, false).await?;
+            found.extend(occurrences.into_iter().map(|occurrence| (calendar.color.clone(), occurrence)));
+        }
+        found.sort_by_key(|(_, found)| found.occurrence.moment);
+        Ok(any.then_some(found))
+    }
+}
