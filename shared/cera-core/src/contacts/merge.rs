@@ -9,7 +9,9 @@
 //! **Merged:** the first contact of a set is kept, with everything it has; from each of the others what it has that the
 //! first lacks is added: an address, number, postal address, note or any property that may be there more than once
 //! when its value is new, a property the first lacks altogether (a birthday), and an address's own settings (its
-//! pinned key, its encryption preferences, its groups) with the address. The name is the first's. Proton is sent the
+//! pinned key, its encryption preferences, its groups) with the address. A property in a group that no address of its
+//! card shares loses the group and is compared with every value of its name, as the web app does, so merging a merged
+//! card again adds nothing. The name is the first's. Proton is sent the
 //! merged card in place of the first (`POST contacts/v4/contacts` with `Overwrite`, by its UID), ten merged contacts
 //! to a request, and the others deleted in one request after each, as the web app does; the store keeps the merged
 //! contact from Proton's answer, and the cards the store already holds are not fetched again.
@@ -134,6 +136,9 @@ pub(crate) fn merge_cards(contacts: &[Vec<Property>]) -> Vec<Property> {
     let mut out: Vec<Property> = Vec::new();
     // What is in the merged contact: each property's values by its name and, for an address's settings, its group.
     let mut seen: HashMap<(String, Option<String>), Vec<String>> = HashMap::new();
+    // The same by name alone, whatever the group: the web app compares a later contact's property with every value of its
+    // name (`mergedProperties[field]`), so a property that lost its group is not added again beside its own copy.
+    let mut seen_by_name: HashMap<String, Vec<String>> = HashMap::new();
     let mut prefs: HashMap<String, usize> = HashMap::new();
     // Each address merged, with its group; and every group used.
     let mut address_group: HashMap<String, Option<String>> = HashMap::new();
@@ -175,8 +180,13 @@ pub(crate) fn merge_cards(contacts: &[Vec<Property>]) -> Vec<Property> {
             let in_group = group.is_some() && name != "EMAIL";
             let key = (name.clone(), if in_group { group.as_ref().map(|group| group.to_ascii_uppercase()) } else { None });
             let first = n == 0;
-            let unseen = !seen.contains_key(&key);
-            let is_new = seen.get(&key).is_none_or(|values| !values.contains(&value));
+            // A later contact's property outside a group is compared with its name's values from every group; an address's
+            // settings (in a group) with that address's alone.
+            let (unseen, is_new) = if first || in_group {
+                (!seen.contains_key(&key), seen.get(&key).is_none_or(|values| !values.contains(&value)))
+            } else {
+                (!seen_by_name.contains_key(&name), seen_by_name.get(&name).is_none_or(|values| !values.contains(&value)))
+            };
             let several = !ONCE.contains(&name.as_str());
             let take = if first {
                 // The first contact is kept whole, but for a property it repeats exactly (two cards that both say it).
@@ -212,6 +222,7 @@ pub(crate) fn merge_cards(contacts: &[Vec<Property>]) -> Vec<Property> {
                     }
                 }
             }
+            seen_by_name.entry(name).or_default().push(value.clone());
             seen.entry(key).or_default().push(value);
             out.push(property);
         }
@@ -573,6 +584,28 @@ mod tests {
         let merged = merge_cards(&[first, second]);
         assert_eq!(merge_cards(std::slice::from_ref(&merged)), merged);
         assert_eq!(merge_cards(&[merged.clone(), merged.clone()]), merged);
+    }
+
+    #[test]
+    fn a_grouped_property_with_no_address_in_its_group_is_not_added_twice() {
+        // The web app drops the group of a property no address shares a group with, and compares it with every value of
+        // its name, so merging a card with itself, or with a card that says the same, adds nothing.
+        let first = card(
+            "FN:Anna\r\nUID:a\r\nITEM1.EMAIL:anna@example.com\r\nITEM7.X-ABLABEL:odd\r\nITEM8.NOTE:grouped\r\n\
+             ITEM9.TEL:+45 1234\r\n",
+        );
+        let merged = merge_cards(std::slice::from_ref(&first));
+        assert_eq!(merge_cards(&[merged.clone(), merged.clone()]), merged);
+        assert_eq!(merge_cards(&[first.clone(), first.clone()]), first);
+        let again = merge_cards(&[merged.clone(), merged.clone(), merged.clone()]);
+        assert_eq!(again, merged);
+        // A value the first lacks is still added, once, without its group.
+        let other = card("FN:B\r\nITEM3.X-ABLABEL:new\r\nITEM4.X-ABLABEL:odd\r\n");
+        let both = merge_cards(&[first.clone(), other.clone()]);
+        let words = lines(&both);
+        assert_eq!(words.iter().filter(|line| line.ends_with("X-ABLABEL:odd")).count(), 1);
+        assert!(words.contains(&"X-ABLABEL:new".to_owned()));
+        assert_eq!(merge_cards(&[both.clone(), both.clone()]), both);
     }
 
     #[test]
