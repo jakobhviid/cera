@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use adw::prelude::*;
-use cera_core::goto::{Creates, Row, creation, search_row};
+use cera_core::goto::{Creates, Note, Row, creation, search_row};
 use gtk::{gdk, gio, glib};
 use quickpick::{Candidate, FileStore, Hit, Query, Ranker};
 
@@ -96,8 +96,8 @@ pub struct Level {
     pub header: Option<(String, String)>,
     pub rows: Vec<Row>,
     pub before: Before,
-    /// The creation row (rule 9): what it makes, and the names it must not match.
-    pub create: Option<(Creates, Vec<String>)>,
+    /// The creation row (rule 9).
+    pub create: Option<Create>,
     /// A creation row made from what is typed, where the text reads as the thing (the Calendar's "New Event “…”",
     /// rule 8: it says what the text was read as; text that reads as nothing gives none), last before the search row.
     pub reads: Option<Reads>,
@@ -107,6 +107,20 @@ pub struct Level {
     pub suggest: bool,
     pub learned: Rc<Learned>,
     pub act: Act,
+}
+
+/// The creation row a level offers (rule 9): what it makes, the names it must not match, and its note where Enter
+/// would do nothing (an account the selection touches at its plan's limit).
+pub struct Create {
+    pub creates: Creates,
+    pub names: Vec<String>,
+    pub note: Option<Note>,
+}
+
+impl Create {
+    pub fn new(creates: Creates, names: Vec<String>) -> Self {
+        Create { creates, names, note: None }
+    }
 }
 
 /// A row as shown: the row, the word at its end (its kind's, or "Suggested"), and for a message the search field
@@ -289,10 +303,10 @@ impl Open {
         {
             first.kind = "Suggested";
         }
-        if let Some((creates, names)) = &level.create
-            && let Some(row) = creation(text, names.iter().map(String::as_str), *creates)
+        if let Some(create) = &level.create
+            && let Some(row) = creation(text, create.names.iter().map(String::as_str), create.creates)
         {
-            shown.push(Shown::of(row));
+            shown.push(Shown::of(row.note(create.note.clone())));
         }
         if let Some(reads) = &level.reads
             && !query.commands_only
@@ -449,6 +463,11 @@ impl GoTo {
                 (Rc::clone(&levels), list.clone(), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
             move |at: u32| {
                 let Some(shown) = list.shown(at) else { return };
+                // A held row does nothing, never half (its note says why: an account at its plan's limit).
+                if shown.row.is_held() {
+                    entry.error_bell();
+                    return;
+                }
                 let typed = entry.text().to_string();
                 let (learned, act) = {
                     let levels = levels.borrow();
@@ -581,6 +600,33 @@ impl GoTo {
     }
 }
 
+/// A row's note at its end, the accounts it names each in its tint; hidden when the row has none.
+fn show_note(label: &gtk::Label, note: Option<&Note>) {
+    let Some(note) = note else {
+        label.set_visible(false);
+        return;
+    };
+    label.set_label(&note.words);
+    label.set_tooltip_text(Some(&note.words));
+    label.set_visible(true);
+    let attributes = gtk::pango::AttrList::new();
+    for account in &note.accounts {
+        let Some(tint) = crate::account_names::tint_of_label(account) else { continue };
+        let Ok(colour) = gdk::RGBA::parse(tint.hex()) else { continue };
+        let channel = |value: f32| (value * 65535.0) as u16;
+        let mut from = 0;
+        while let Some(found) = note.words[from..].find(account.as_str()) {
+            let start = from + found;
+            let mut attribute = gtk::pango::AttrColor::new_foreground(channel(colour.red()), channel(colour.green()), channel(colour.blue()));
+            attribute.set_start_index(start as u32);
+            attribute.set_end_index((start + account.len()) as u32);
+            attributes.insert(attribute);
+            from = start + account.len();
+        }
+    }
+    label.set_attributes(Some(&attributes));
+}
+
 /// A row: the title (with its second line under it), then dimly its kind and its key, and GNOME's go-next arrow where
 /// Enter opens a list in the same place (rule 2's "›", as GNOME reads it).
 fn factory() -> gtk::SignalListItemFactory {
@@ -594,6 +640,11 @@ fn factory() -> gtk::SignalListItemFactory {
         let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
         texts.append(&title);
         texts.append(&detail);
+        // What else Enter does ("new in Work"), or why it does nothing, the accounts named in their tints; cut in
+        // the middle, since a long address would otherwise hide the words that matter at its end ("folder limit").
+        let note = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(36).build();
+        note.add_css_class("dimmed");
+        note.add_css_class("caption");
         let kind = gtk::Label::new(None);
         kind.add_css_class("dimmed");
         kind.add_css_class("caption");
@@ -605,6 +656,7 @@ fn factory() -> gtk::SignalListItemFactory {
         opens.add_css_class("dimmed");
         let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         row.append(&texts);
+        row.append(&note);
         row.append(&kind);
         row.append(&key);
         row.append(&opens);
@@ -617,11 +669,17 @@ fn factory() -> gtk::SignalListItemFactory {
         let texts = child.first_child();
         let title = texts.as_ref().and_then(gtk::Widget::first_child).and_downcast::<gtk::Label>();
         let detail = title.as_ref().and_then(|title| title.next_sibling()).and_downcast::<gtk::Label>();
-        let kind = texts.as_ref().and_then(gtk::Widget::next_sibling).and_downcast::<gtk::Label>();
+        let note = texts.as_ref().and_then(gtk::Widget::next_sibling).and_downcast::<gtk::Label>();
+        let kind = note.as_ref().and_then(|note| note.next_sibling()).and_downcast::<gtk::Label>();
         let key = kind.as_ref().and_then(|kind| kind.next_sibling()).and_downcast::<gtk::Label>();
         let opens = key.as_ref().and_then(|key| key.next_sibling()).and_downcast::<gtk::Image>();
-        let (Some(title), Some(detail), Some(kind), Some(key), Some(opens)) = (title, detail, kind, key, opens) else { return };
+        let (Some(title), Some(detail), Some(note), Some(kind), Some(key), Some(opens)) = (title, detail, note, kind, key, opens) else { return };
         let row = &shown.row;
+        show_note(&note, row.note.as_ref());
+        // A held row is drawn dimmed: Enter does nothing there (rule 10's dimmed row, saying why).
+        if let Some(texts) = &texts {
+            texts.set_opacity(if row.is_held() { 0.55 } else { 1.0 });
+        }
         title.set_label(&row.title);
         detail.set_label(row.detail.as_deref().unwrap_or_default());
         detail.set_visible(row.detail.is_some());

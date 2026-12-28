@@ -122,6 +122,9 @@ means no key on purpose.
 | Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | unverified |
 | List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
 | New Folder… (New Label… has no key) | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | GNOME built (Go To and the header's button on the VM, 2026-12-27); key unverified |
+| Drop on a place as a copy (onto a folder refused: "Proton keeps a message in one folder; use a label") | Ctrl held at the drop | ⌥ | Files and Mutter; Apple's HIG (`docs/design/drag-and-drop.md`, rule 2) | GNOME built (2026-12-28; tested in the core, not tried on the VM) |
+| Drop on a label as a move (the label shown taken off) | Shift held at the drop | ⌘ | Files and Mutter; Mimestream's rule | GNOME built (2026-12-28; tested in the core, not tried on the VM) |
+| Ask what a drop on a place should do (a menu, with Cancel) | Alt held at the drop, or a drag begun with the middle button | none | Mutter's Ask | GNOME built (both on the VM, 2026-12-28) |
 
 After Archive, Move, Snooze, Trash or Spam the next message is selected (Settings: next, previous, the list), and
 ⌘Z or Ctrl+Z undoes it, so a run of mail is handled without leaving the keys.

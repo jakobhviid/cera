@@ -19,13 +19,15 @@ use crate::actions::{Pending, failed};
 use crate::mail::{MailError, sdk};
 
 /// An account's places, in the order Proton's apps show them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Places {
     pub system: Vec<Place>,
     pub folders: Vec<Place>,
     pub labels: Vec<Place>,
     /// How the account's folders are coloured (Proton's mail settings).
     pub folder_colours: FolderColours,
+    /// How many folders and labels the account's plan allows.
+    pub limits: Limits,
 }
 
 /// Proton's "Use folder colors" and "Inherit color from parent folder" (`EnableFolderColor`,
@@ -34,6 +36,25 @@ pub struct Places {
 pub struct FolderColours {
     pub shown: bool,
     pub inherited: bool,
+}
+
+/// How many folders (nested ones counted) and labels an account's plan allows, as Proton's web app checks before it
+/// makes one (`hasReachedFolderLimit`, `hasReachedLabelLimit`): three of each on a free plan, no limit on a paid Mail
+/// plan. None is no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub folders: Option<usize>,
+    pub labels: Option<usize>,
+}
+
+/// Proton's free plan's folders and labels (`FREE_USER_FOLDERS_LIMIT`, `FREE_USER_LABELS_LIMIT`).
+pub const FREE_PLACES: usize = 3;
+
+impl Limits {
+    /// A plan's limits: none on a paid Mail plan, else the free plan's.
+    pub fn of_plan(paid_mail: bool) -> Self {
+        if paid_mail { Limits::default() } else { Limits { folders: Some(FREE_PLACES), labels: Some(FREE_PLACES) } }
+    }
 }
 
 impl Places {
@@ -46,6 +67,24 @@ impl Places {
             return None;
         }
         if colours.inherited { root.color.as_deref() } else { folder.color.as_deref() }
+    }
+
+    /// How many folders the account has, nested ones counted, as Proton counts them against its limit.
+    pub fn folder_count(&self) -> usize {
+        fn count(places: &[Place]) -> usize {
+            places.iter().map(|place| 1 + count(&place.children)).sum()
+        }
+        count(&self.folders)
+    }
+
+    /// Whether the account can make `more` folders (`kind` Folder) or labels (`kind` Label) within its plan.
+    pub fn has_room(&self, kind: Kind, more: usize) -> bool {
+        let (have, limit) = if kind == Kind::Label {
+            (self.labels.len(), self.limits.labels)
+        } else {
+            (self.folder_count(), self.limits.folders)
+        };
+        limit.is_none_or(|limit| have + more <= limit)
     }
 }
 
@@ -128,8 +167,11 @@ impl OpenAccount {
         let labels = Sidebar.custom_labels(&tether).await.map_err(sdk)?;
         let settings = mail_common::models::MailSettings::get_or_default(&tether).await;
         let folder_colours = FolderColours { shown: settings.enable_folder_color, inherited: settings.inherit_parent_folder_color };
+        // The plan, from the store, asking Proton nothing.
+        let paid = self.context().user().await.map_err(sdk)?.has_paid_mail_plan();
         Ok(Places {
             folder_colours,
+            limits: Limits::of_plan(paid),
             system: system
                 .into_iter()
                 .map(|label| Place {
@@ -572,6 +614,96 @@ impl OpenAccount {
         self.edit_place(id, current.kind, name, colour_hex, parent, current.notify).await.map(Some)
     }
 
+    /// Makes the folders `path`, level by level, the first inside `parent` (the top when none) and each inside the one
+    /// before, each in Proton's colour for its name ([`crate::pickers::colour_for`]), waiting for each until mail can
+    /// go into it ([`OpenAccount::made`]): what a move into a folder an account lacks makes first (DESIGN.md, "A
+    /// selection spanning accounts"). The deepest's ID. Each level is one request, as Proton's web app makes it.
+    pub async fn make_folders(&self, parent: Option<u64>, path: &[String], wait: Duration) -> Result<u64, MailError> {
+        let mut inside = parent;
+        for name in path {
+            let created = self.create_folder(name.trim(), crate::pickers::colour_for(name), inside, true).await?;
+            inside = Some(self.made(created, wait).await?);
+        }
+        inside.ok_or_else(|| MailError::Sdk("no folder to make".into()))
+    }
+
+    /// Puts the folder `id` inside `parent` (the top when none), keeping its name, colour and notifications: a folder
+    /// dropped on a folder (`crate::drag`). One request, through the SDK's queue; a parent [`parent_choices`] would not
+    /// offer is refused unsent, as [`OpenAccount::move_folder`] does.
+    pub async fn nest_folder(&self, id: u64, parent: Option<u64>) -> Result<Pending, MailError> {
+        let current = self.editable(id).await?;
+        if current.kind != LabelType::Folder {
+            return Err(MailError::Unsupported("nesting a label"));
+        }
+        if current.parent == parent {
+            return Err(MailError::Unsupported("a folder where it is already"));
+        }
+        // The parents the web app's picker offers, from the store: never inside itself, or deeper than three levels.
+        if let Some(parent) = parent
+            && !parent_choices(&self.places().await?, Some(id)).iter().any(|choice| choice.id == parent)
+        {
+            return Err(MailError::Unsupported(NOT_A_PARENT));
+        }
+        self.edit_folder(id, &current.name, &current.colour, parent, current.notify).await
+    }
+
+    /// Orders the folders inside `parent` (the top when none), or the labels (`kind` Label), as `ids` lists them: a
+    /// folder or label dropped between two (`crate::drag`). The one request Proton's web app makes for it
+    /// (`PUT core/v4/labels/order`); the SDK has no action for it. The store takes the order at once, as Proton keeps
+    /// it, so the sidebar shows it with no poll; Proton's event says the same later.
+    pub async fn order_places(&self, kind: Kind, parent: Option<u64>, ids: &[u64]) -> Result<(), MailError> {
+        use mail_core_common::models::ModelIdExtension as _;
+        use mail_muon::http::HttpReqExt as _;
+        let tether = self.context().user_stash().connection();
+        let mut labels = Vec::new();
+        for &id in ids {
+            let label = Label::find_by_id(LocalLabelId::from(id), &tether)
+                .await
+                .map_err(sdk)?
+                .ok_or_else(|| MailError::Sdk(format!("the account has no place {id}")))?;
+            labels.push(label);
+        }
+        let remote: Vec<String> = labels
+            .iter()
+            .map(|label| label.remote_id().map(ToString::to_string).ok_or_else(|| MailError::Sdk(format!("{} is not at Proton yet", label.name))))
+            .collect::<Result<_, _>>()?;
+        let (type_code, parent_id) = match kind {
+            Kind::Label => (1, None),
+            _ => {
+                let parent_id = match parent {
+                    Some(parent) => {
+                        let label = Label::find_by_id(LocalLabelId::from(parent), &tether)
+                            .await
+                            .map_err(sdk)?
+                            .ok_or_else(|| MailError::Sdk(format!("the account has no place {parent}")))?;
+                        serde_json::Value::String(label.remote_id().map(ToString::to_string).unwrap_or_default())
+                    }
+                    // Proton's web app names the top as its root folder, 0.
+                    None => serde_json::Value::from(0),
+                };
+                (3, Some(parent_id))
+            }
+        };
+        let mut body = serde_json::json!({ "LabelIDs": remote, "Type": type_code });
+        if let Some(parent_id) = parent_id {
+            body["ParentID"] = parent_id;
+        }
+        let request = mail_muon::http::HttpReq::new(mail_muon::http::Method::PUT, "/core/v4/labels/order").body_json(body).map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+        response.ok().map_err(sdk)?;
+        let mut tether = self.context().user_stash().connection();
+        tether
+            .write_tx::<_, _, mail_stash::stash::StashError>(async |tx| {
+                for (at, label) in labels.iter_mut().enumerate() {
+                    label.display_order = u32::try_from(at + 1).unwrap_or(u32::MAX);
+                    label.save(tx).await?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(sdk)
+    }
+
     /// Deletes a folder (and the folders inside it) or a label; the messages in it stay, in their other places.
     pub async fn delete_place(&self, id: u64) -> Result<Pending, MailError> {
         self.queue_place(Delete::new(id.into())).await
@@ -598,7 +730,7 @@ mod tests {
     }
 
     fn places(system: Vec<Place>) -> Places {
-        Places { system, folders: Vec::new(), labels: Vec::new(), folder_colours: FolderColours::default() }
+        Places { system, ..Places::default() }
     }
 
     #[test]
@@ -609,7 +741,12 @@ mod tests {
             folders: vec![place(1, "Work", Kind::Folder, vec![place(2, "Clients", Kind::Folder, Vec::new())])],
             labels: vec![place(3, "Travel", Kind::Label, Vec::new())],
             folder_colours: FolderColours::default(),
+            limits: Limits::of_plan(false),
         };
+        assert_eq!(places.folder_count(), 2, "nested ones count");
+        assert!(places.has_room(Kind::Folder, 1) && !places.has_room(Kind::Folder, 2), "three on a free plan");
+        assert!(places.has_room(Kind::Label, 2) && !places.has_room(Kind::Label, 3));
+        assert!(Places { limits: Limits::of_plan(true), ..places.clone() }.has_room(Kind::Folder, 100), "none on a paid plan");
         assert_eq!(name_problem(&places, Kind::Folder, "  ", None), Some("A name is needed"));
         assert!(name_problem(&places, Kind::Folder, " work ", None).is_some(), "case and spaces do not make a new name");
         assert!(name_problem(&places, Kind::Folder, "CLIENTS", None).is_some(), "nor does nesting");

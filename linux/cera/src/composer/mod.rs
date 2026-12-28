@@ -1275,9 +1275,18 @@ impl Composer {
         });
         let weak = Rc::downgrade(self);
         self.files.connect_provide(move |id| weak.upgrade()?.file_dragged(id));
+        self.take_messages();
         // Before the text view's own drop of text, which would put a file's address in the text.
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        // Messages dragged from Cera's list are the drop of `take_messages`: their `.eml`s are written at the drop,
+        // never as the drag passes over (this target reads its files as they come).
+        target.connect_accept(|target, drop| {
+            if drop.formats().contain_mime_type(crate::drag::MIME) {
+                target.stop_signal_emission_by_name("accept");
+            }
+            false
+        });
         // The files are read as they come over the composer, so one over Proton's limits is refused while it hovers,
         // saying why, rather than at the drop (`docs/design/drag-and-drop.md`).
         target.set_preload(true);
@@ -1415,6 +1424,75 @@ impl Composer {
             }
         }
         self.drop_refused.replace(refused);
+    }
+
+    /// Messages dragged from the list onto the composer are attached as `.eml`s (`message/rfc822`), one for each message,
+    /// a conversation's each (`docs/design/drag-and-drop.md`, section 3), read and written only at the drop. A draft
+    /// is not a message yet: refused, saying why while it hovers.
+    fn take_messages(self: &Rc<Self>) {
+        let target = crate::drag::target();
+        target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let decide = {
+            let weak = Rc::downgrade(self);
+            move |drop: &gdk::Drop| -> gdk::DragAction {
+                let Some(this) = weak.upgrade() else { return gdk::DragAction::empty() };
+                let Some(crate::drag::What::Rows(rows)) = crate::drag::current().filter(|_| crate::drag::is_ours(drop)) else {
+                    return gdk::DragAction::empty();
+                };
+                if this.held.borrow().is_none() || this.closing.get() {
+                    return gdk::DragAction::empty();
+                }
+                if rows.dragged.drafts {
+                    crate::drag::say(Some("A draft is not a message yet"), true);
+                    this.show_drop(Some("A draft is not a message yet".to_owned()));
+                    this.drop_hint.set_visible(true);
+                    return gdk::DragAction::empty();
+                }
+                let words = cera_core::drag::attach_words(rows.rows.len(), rows.dragged.threads);
+                crate::drag::say(Some(&words), false);
+                this.show_drop(None);
+                this.drop_hint.set_visible(true);
+                crate::drag::offered(drop, gdk::DragAction::COPY)
+            }
+        };
+        let on_enter = decide.clone();
+        target.connect_drag_enter(move |_, drop, _, _| on_enter(drop));
+        target.connect_drag_motion(move |_, drop, _, _| decide(drop));
+        let weak = Rc::downgrade(self);
+        target.connect_drag_leave(move |_, _| {
+            crate::drag::say(None, false);
+            if let Some(this) = weak.upgrade() {
+                this.drop_hint.set_visible(false);
+                this.drop_refused.replace(None);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |_, drop, _, _| {
+            let Some(this) = weak.upgrade() else { return false };
+            this.drop_hint.set_visible(false);
+            let rows = match crate::drag::current() {
+                Some(crate::drag::What::Rows(rows)) if !rows.dragged.drafts && this.drop_refused.take().is_none() => rows,
+                _ => {
+                    drop.finish(gdk::DragAction::empty());
+                    return false;
+                }
+            };
+            drop.finish(crate::drag::offered(drop, gdk::DragAction::COPY));
+            let weak = Rc::downgrade(&this);
+            tasks::run(crate::drag::staged_emls(rows.rows, false), move |staged| {
+                let Some(this) = weak.upgrade() else { return };
+                match staged {
+                    Ok(paths) => {
+                        let words = cera_core::drag::attached_words(paths.len());
+                        this.attach(paths, None);
+                        crate::drag::announce(&this.root, &words);
+                    }
+                    Err(problem) => this.mail.toast(&format!("Could not attach the message: {problem}")),
+                }
+            });
+            true
+        });
+        self.root.add_controller(target);
     }
 
     /// A mark in the text at `x`, `y` of the composer, when that is over the text and the draft takes pictures in it.

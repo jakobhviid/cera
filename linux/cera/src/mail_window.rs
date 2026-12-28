@@ -749,7 +749,7 @@ impl MailWindow {
                 twins.extend(moves.iter().chain(&system).map(|target| fold_name(&target.name)));
                 twins.extend(targets.iter().map(|target| fold_name(&target.name)));
                 let labels = match selection.labels {
-                    Some(_) => label_rows(&targets, selection.keys.len()),
+                    Some(_) => label_rows(&targets, selection.keys.len(), &pickers::account_names(self)),
                     None => Vec::new(),
                 };
                 (moves, labels)
@@ -765,7 +765,7 @@ impl MailWindow {
         all.extend(people);
         // Events by title, from every window (rule 3), each opening its actions.
         all.extend(crate::calendar::goto::event_rows());
-        all.extend(move_rows(&moves, Platform::Linux));
+        all.extend(move_rows(&moves, Platform::Linux, &pickers::account_names(self)));
         all.extend(labels);
         all.extend(commands::rows(Platform::Linux, &context));
         // The settings, found by name; Enter opens Preferences at the row (DESIGN.md, "Go To and the keyboard").
@@ -1785,6 +1785,15 @@ impl MailWindow {
         let window = self.clone();
         let menus = window.clone();
         let sidebar = Sidebar::new(move |selected| window.open_list(selected, true), move |action, row| place_menus::run(&menus, action, row));
+        // Messages dropped on a place, folders and labels nested and reordered (`crate::drag`), as the sidebar's
+        // other callbacks hold the window.
+        {
+            let (over, dropped) = (self.clone(), self.clone());
+            sidebar.take_drops(crate::sidebar::Drops {
+                over: Box::new(move |selected, at, modifier| crate::drag::over_place(&over, selected, at, modifier)),
+                dropped: Box::new(move |selected, at, modifier, row, point| crate::drag::drop_on_place(&dropped, selected, at, modifier, row, point)),
+            });
+        }
         self.set_split(&sidebar, self.signed_out_banner(&model, &closed));
         self.sidebar.replace(Some(sidebar.clone()));
         self.follow_places(sidebar);

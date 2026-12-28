@@ -814,7 +814,7 @@ list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 
 
 fn style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&format!("{STYLE}{}{}", crate::calendar::STYLE, crate::sidebar::folder_style()));
+    provider.load_from_string(&format!("{STYLE}{}{}{}", crate::calendar::STYLE, crate::sidebar::folder_style(), crate::drag::STYLE));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

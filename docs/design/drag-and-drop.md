@@ -85,8 +85,21 @@ Facts and their sources are in section 12; anything not read there is marked unv
 - **On the Mac,** the system sidebar's outline, with AppKit's `NSOutlineView` where SwiftUI's sidebar cannot nest
   drops or spring-load a disclosure (unverified in SwiftUI on 26 and 27). Mail's own rules: ⌥ copies in Mail
   (Apple's Mail guide), which Proton's one-folder model cannot do, hence the refusal with its reason.
-- **On GNOME,** the sidebar's `GtkListView` rows each carry a `GtkDropTarget` for the private type, preferring MOVE
-  on folders and COPY on labels; a `GtkDropControllerMotion` opens a closed row after 1 second.
+- **On GNOME (built 2026-12-28),** the sidebar's `GtkListView` rows each carry a `GtkDropTargetAsync` for the
+  private type, answering MOVE on folders and the system places and COPY on labels and Starred; a
+  `GtkDropControllerMotion` opens a closed row after 1 second. What a drop means, and every refusal's words, are the
+  core's (`cera_core::drag::answer` for rows, `cera_core::drag::reorder` for a folder or label); the window draws
+  them. The private type's bytes name nothing: what is dragged is held in the app while the drag lasts. A list row
+  drags with any button but the secondary (its menu); one begun with the middle button asks, as Alt does, read from
+  the drag itself rather than the compositor's chosen action (on the VM, GNOME 50, a drag offering only Ask reached
+  no target). A drop
+  is one change with one Undo, in a toast and announced. A selection spanning accounts dropped on a per-account place
+  is refused whole; a drag makes no folder (Move to… does, DESIGN.md, "A selection spanning accounts"). A folder
+  between rows: the top or bottom quarter of a folder's row (half of a label's) puts it before or after, the middle
+  nests it, an account's heading puts it at the top level, last; Proton's order is the web app's request
+  (`PUT core/v4/labels/order`, the folders' parent with them), the SDK having none (ARCHITECTURE.md, "Using the
+  SDK"). Not yet: Favorites (they wait for Favorites), a message's head dragged onto a place, the drag image's "1
+  Conversation (4 Messages)" (the card says the subject and the count of rows).
 
 ## 3. The composer
 
@@ -99,7 +112,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | A contact onto the text | Attaches the card's `.vcf` (Mail's) | none | | Contacts' Export…, then attach |
 | An event onto the composer | Its details as text at the drop point (or at the end), its `.ics` attached | none | | Email Event… *new*, in the event's menu |
 | An event onto To, Cc or Bcc | Its invitees as tokens | none | No invitees | Email Attendees… |
-| A message onto the composer | Attached as `.eml` (`message/rfc822`), several as several | none | A draft | Forward as Attachment (built on GNOME, 2026-12-27; the drop waits for the list's drag of messages, section 8) |
+| A message onto the composer | Attached as `.eml` (`message/rfc822`), several as several, a conversation each of its messages | none | A draft | Forward as Attachment (built on GNOME, 2026-12-27); the drop built on GNOME 2026-12-28, into an inline reply or a composer window (a dialog composer takes no drag from behind it) |
 | An attachment card from a message | Attached (the file) | none | Over the limits | Forward |
 | Text or a link into the text | Inserted at the drop point; rich text kept as far as the core's model holds | ⌥, Ctrl within the composer: copies rather than moves | Into a quoted, forwarded or signature block: lands after it | Paste, Paste and Match Style |
 | Text dragged out of the composer | Text (plain and HTML) | | A quoted, forwarded or signature block drags out as a copy only, never moved | Copy ⌘C, Ctrl+C |
@@ -223,7 +236,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 
 | Drag | Gives | Formats offered, richest first |
 |---|---|---|
-| A message (head or row) | One `.eml` per message, named by subject; a conversation gives each of its messages | File (Mac: file promise; GNOME: file list, through the portal in a Flatpak); plain text "Budget for 2027 (Anna Berg, 26 December 2026)" |
+| A message (head or row) | One `.eml` per message, named by subject; a conversation gives each of its messages | File (Mac: file promise; GNOME: file list, through the portal in a Flatpak); plain text "Budget for 2027 (Anna Berg, 26 December 2026)" (on GNOME the file list only, built for the head and the row) |
 | An attachment card, an inline picture | The file | File; for a picture also image data |
 | An event | Its `.ics`, a repeating one with the whole series and its exceptions | File; plain text "Design review, Friday 2 January 14:00 to 15:00, Room 4" |
 | Cards, a group | One `.vcf` holding all (Contacts.app's) | File; plain text "Anna Berg <anna@example.com>" per card |
@@ -343,16 +356,16 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| Copy and move modifiers on drops | Designed | Designed | on purpose: Ctrl copies, Shift moves (Files, Mutter, KWin); ⌥ copies, ⌘ moves (Apple) |
-| A drop's other meaning asked in a menu | Designed | N/A | on purpose: Mutter's Alt or middle-button Ask; the Mac has none, so the context menu and Go To serve |
-| Refusal reason shown while dragging | Designed | Designed | on purpose: in GNOME's drag icon (GTK draws no refusal cursor); the not-allowed badge and the passing line on the Mac |
-| Spring-loading of folders, the sidebar, Calendar's views and periods | Designed | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
-| Drag images with a count | Designed | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
-| Message onto another account: refused, a copy once import exists | Designed | Designed | |
+| Copy and move modifiers on drops | Partly | Designed | on purpose: Ctrl copies, Shift moves (Files, Mutter, KWin); ⌥ copies, ⌘ moves (Apple) |
+| A drop's other meaning asked in a menu | Built | N/A | on purpose: Mutter's Alt or middle-button Ask; the Mac has none, so the context menu and Go To serve |
+| Refusal reason shown while dragging | Partly | Designed | on purpose: in GNOME's drag icon (GTK draws no refusal cursor); the not-allowed badge and the passing line on the Mac |
+| Spring-loading of folders, the sidebar, Calendar's views and periods | Partly | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
+| Drag images with a count | Partly | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |
+| Message onto another account: refused, a copy once import exists | Built | Designed | |
 | Cards and events onto another account: copied, never moved | Partly | Designed | not yet: built on GNOME for events (onto a calendar in the sidebar, 2026-12-28); cards; the Mac (M3) |
-| Folders nested and reordered by drag, Favorites by drag | Designed | Designed | |
+| Folders nested and reordered by drag, Favorites by drag | Partly | Designed | |
 | Recipient tokens dragged between fields | Built | Designed | not yet: the Mac (M3); built on GNOME with the token menu's Move to (2026-12-27) |
-| Message into a composer attached as `.eml`; event as details and `.ics` | Designed | Designed | |
+| Message into a composer attached as `.eml`; event as details and `.ics` | Partly | Designed | |
 | Calendar spring-loading over the views, ‹ ›, mini month, edges | Partly | Designed | not yet: on GNOME the grid's side, ‹ › and a day of the mini month; the view control and the Mac later |
 | Calendar copy-drag | Partly | Designed | on purpose: Ctrl on GNOME (Alt is Mutter's Ask and a window move on some desktops); ⌥ on the Mac. Not yet: built on GNOME; the Mac (M3) |
 | `.eml` and `.mbox` import by drop | Not built | Not built | depends on a check: an SDK import |
@@ -360,7 +373,7 @@ VoiceOver vo14056); proton.me/support/attaching-multiple-documents-to-a-message;
 | Expiring messages kept from drag out | Built (unchecked) | Designed | on GNOME for a card and a head; the toast says to use Save… |
 | Files dropped on the app's icon | Designed (Plasma, docks that pass files) | Designed | on purpose: GNOME's dash takes no file drops; the Dock does |
 | Tray and menu bar item as drop targets | N/A | N/A | neither protocol has drops |
-| Drops announced to screen readers | Designed | Designed | on purpose: `gtk_accessible_announce`; the Mac's announcement notification |
+| Drops announced to screen readers | Partly | Designed | on purpose: `gtk_accessible_announce`; the Mac's announcement notification |
 
 The existing rows "Drop a message on a folder to move, on a label to add it", "Drag to make, move, resize, copy",
 "Drag a contact to a composer, the grid or New Message" and "vCard import and export, drag out" keep their places;

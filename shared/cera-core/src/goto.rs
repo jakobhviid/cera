@@ -10,7 +10,7 @@
 use quickpick::{Entry, Kind as EntryKind};
 
 use crate::commands::{Platform, definition};
-use crate::pickers::{LabelChange, LabelTarget, Target, fold_name};
+use crate::pickers::{Blocked, LabelChange, LabelTarget, Target, fold_name};
 use crate::places::Kind as PlaceKind;
 
 /// What a row is, said dimly at its end (rule 2).
@@ -83,6 +83,19 @@ pub struct Row {
     pub destructive: bool,
     /// How many coarse tiers lower it ranks: a place with a move of the same name ranks below the move.
     pub rank_offset: u8,
+    /// Said dimly at the row's end, before its kind: what else Enter does ("new in Work"), or why it does nothing.
+    pub note: Option<Note>,
+}
+
+/// The words at a row's end ([`Row::note`]), and the accounts they name, each drawn in its tint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub words: String,
+    /// The accounts' labels as the words have them.
+    pub accounts: Vec<String>,
+    /// Enter does nothing (an account at its plan's limit, so a move is never half done): the row is drawn dimmed and
+    /// the words say why.
+    pub held: bool,
 }
 
 impl Row {
@@ -99,7 +112,18 @@ impl Row {
             aliases: Vec::new(),
             destructive: false,
             rank_offset: 0,
+            note: None,
         }
+    }
+
+    pub fn note(mut self, note: Option<Note>) -> Self {
+        self.note = note;
+        self
+    }
+
+    /// Enter does nothing on it ([`Note::held`]).
+    pub fn is_held(&self) -> bool {
+        self.note.as_ref().is_some_and(|note| note.held)
     }
 
     pub fn detail(mut self, detail: Option<String>) -> Self {
@@ -172,7 +196,9 @@ impl Row {
     /// (`key_label`), and the mark (as Vox's rule 2 has it: "Anna Berg, Person, opens a list").
     pub fn spoken(&self, key_label: Option<&str>) -> String {
         let mark = self.opens.then_some("opens a list");
-        [Some(self.title.as_str()), self.detail.as_deref(), Some(self.kind.word()), key_label, mark]
+        let note = self.note.as_ref().map(|note| note.words.as_str());
+        let held = self.is_held().then_some("unavailable");
+        [Some(self.title.as_str()), self.detail.as_deref(), note, Some(self.kind.word()), key_label, mark, held]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -223,7 +249,7 @@ fn changes(of: usize, words: String) -> Option<String> {
 /// Go To's and Label As…'s rows for the labels offered (`targets`, with how many of the `of` rows selected have each):
 /// "Label As Travel" where no row has it, "Remove Label Travel" where every row has it, both where some have it, each
 /// saying how many it changes. Their IDs are `add:` or `remove:` and the label's key ([`label_pick`]).
-pub fn label_rows(targets: &[LabelTarget], of: usize) -> Vec<Row> {
+pub fn label_rows(targets: &[LabelTarget], of: usize, accounts: &[String]) -> Vec<Row> {
     let mut rows = Vec::new();
     for target in targets {
         for (way, count) in ways(Held { have: target.have, of }) {
@@ -233,10 +259,68 @@ pub fn label_rows(targets: &[LabelTarget], of: usize) -> Vec<Row> {
                     (format!("remove:{}", target.key), format!("Remove Label {}", target.name), format!("removes from {count}"))
                 }
             };
-            rows.push(Row::new(id, RowKind::Label, title).detail(changes(of, words)).name(target.name.clone()).verb());
+            // Only adding makes a label where an account lacks it, or cannot.
+            let note = match way {
+                Way::Add => {
+                    let blocked: Vec<(usize, Blocked)> = target.blocked.iter().map(|&account| (account, Blocked::AtLimit)).collect();
+                    made_note(&target.make, &blocked, None, "label", accounts)
+                }
+                Way::Remove => None,
+            };
+            rows.push(Row::new(id, RowKind::Label, title).detail(changes(of, words)).name(target.name.clone()).verb().note(note));
         }
     }
     rows
+}
+
+/// "Work", "Work and Personal", "Work, Home and Personal".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The note of a target some accounts lack (`kind` "folder" or "label"): why Enter does nothing where an account
+/// cannot make it ("Work is at its folder limit"), else where Enter makes it first ("new in Work", with a nested
+/// folder's `path`, "new in Work: Shopping/Receipts"). `accounts` are the accounts' labels by their place.
+fn made_note(make: &[usize], blocked: &[(usize, Blocked)], path: Option<&str>, kind: &str, accounts: &[String]) -> Option<Note> {
+    let name = |account: usize| accounts.get(account).cloned().unwrap_or_else(|| format!("Account {}", account + 1));
+    if !blocked.is_empty() {
+        let full: Vec<String> = blocked.iter().filter(|(_, why)| *why == Blocked::AtLimit).map(|(account, _)| name(*account)).collect();
+        let taken: Vec<String> = blocked.iter().filter(|(_, why)| *why == Blocked::NameTaken).map(|(account, _)| name(*account)).collect();
+        let words = if !full.is_empty() {
+            let verb = if full.len() == 1 { "is at its" } else { "are at their" };
+            format!("{} {verb} {kind} limit", and_list(&full))
+        } else {
+            let verb = if taken.len() == 1 { "has" } else { "have" };
+            format!("{} {verb} a {kind} of that name elsewhere", and_list(&taken))
+        };
+        let mut named = full;
+        named.extend(taken);
+        return Some(Note { words, accounts: named, held: true });
+    }
+    if make.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = make.iter().map(|&account| name(account)).collect();
+    let words = match path {
+        Some(path) => format!("new in {}: {path}", and_list(&named)),
+        None => format!("new in {}", and_list(&named)),
+    };
+    Some(Note { words, accounts: named, held: false })
+}
+
+/// The note of the creation row where an account the selection touches has no room for one more folder or label
+/// (`without_room`, its accounts by place): Enter does nothing, and the words say why.
+pub fn creation_note(without_room: &[usize], creates: Creates, accounts: &[String]) -> Option<Note> {
+    let kind = match creates {
+        Creates::Folder => "folder",
+        Creates::Label => "label",
+    };
+    let blocked: Vec<(usize, Blocked)> = without_room.iter().map(|&account| (account, Blocked::AtLimit)).collect();
+    made_note(&[], &blocked, None, kind, accounts)
 }
 
 /// The label and the way of a label row's ID.
@@ -267,7 +351,7 @@ pub fn label_change(target: &LabelTarget, way: Way) -> Vec<(usize, LabelChange)>
 /// another; Move to Archive, Trash and Spam with the keys of the commands that do the same on `platform` (Archive,
 /// Move to Trash, Move to Spam: a target is offered only where the rows are not, so the key does the move). Their IDs
 /// are `move:` and the target's key.
-pub fn move_rows(targets: &[Target], platform: Platform) -> Vec<Row> {
+pub fn move_rows(targets: &[Target], platform: Platform, accounts: &[String]) -> Vec<Row> {
     targets
         .iter()
         .map(|target| {
@@ -280,11 +364,17 @@ pub fn move_rows(targets: &[Target], platform: Platform) -> Vec<Row> {
                 _ => None,
             };
             let key = command.and_then(definition).and_then(|command| command.key(platform));
+            let path = (!target.within.is_empty()).then(|| {
+                target.within.iter().chain([&target.name]).cloned().collect::<Vec<_>>().join("/")
+            });
+            let makes: Vec<usize> = target.make.iter().map(|make| make.account).collect();
+            let note = made_note(&makes, &target.blocked, path.as_deref(), "folder", accounts);
             Row::new(format!("move:{}", target.key), kind, format!("Move to {}", target.name))
                 .detail(within)
                 .key(key)
                 .name(target.name.clone())
                 .verb()
+                .note(note)
         })
         .collect()
 }
@@ -554,6 +644,8 @@ mod tests {
             color: None,
             have,
             each: vec![(0, 30), (1, 130)],
+            make: Vec::new(),
+            blocked: Vec::new(),
         }
     }
 
@@ -573,11 +665,11 @@ mod tests {
 
     #[test]
     fn label_rows_say_which_way_and_how_many() {
-        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 1)), [("Label As Travel", None)], "one row: no count");
-        assert_eq!(shown(&label_rows(&[target("Travel", 1)], 1)), [("Remove Label Travel", None)]);
-        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 3)), [("Label As Travel", Some("adds to 3"))]);
-        assert_eq!(shown(&label_rows(&[target("Travel", 3)], 3)), [("Remove Label Travel", Some("removes from 3"))]);
-        let some = label_rows(&[target("Travel", 2), target("Bills", 0)], 5);
+        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 1, &[])), [("Label As Travel", None)], "one row: no count");
+        assert_eq!(shown(&label_rows(&[target("Travel", 1)], 1, &[])), [("Remove Label Travel", None)]);
+        assert_eq!(shown(&label_rows(&[target("Travel", 0)], 3, &[])), [("Label As Travel", Some("adds to 3"))]);
+        assert_eq!(shown(&label_rows(&[target("Travel", 3)], 3, &[])), [("Remove Label Travel", Some("removes from 3"))]);
+        let some = label_rows(&[target("Travel", 2), target("Bills", 0)], 5, &[]);
         assert_eq!(
             shown(&some),
             [("Label As Travel", Some("adds to 3")), ("Remove Label Travel", Some("removes from 2")), ("Label As Bills", Some("adds to 5"))]
@@ -656,14 +748,64 @@ mod tests {
             kind: PlaceKind::Folder,
             color: None,
             each: vec![(0, 21)],
+            make: Vec::new(),
+            blocked: Vec::new(),
         };
-        let archive = Target { key: "archive".into(), name: "Archive".into(), within: vec![], kind: PlaceKind::Archive, color: None, each: vec![(0, 3)] };
-        let rows = move_rows(&[target, archive], Platform::Linux);
+        let archive = Target {
+            key: "archive".into(),
+            name: "Archive".into(),
+            within: vec![],
+            kind: PlaceKind::Archive,
+            color: None,
+            each: vec![(0, 3)],
+            make: Vec::new(),
+            blocked: Vec::new(),
+        };
+        let rows = move_rows(&[target, archive], Platform::Linux, &[]);
         assert_eq!(shown(&rows), [("Move to Clients", Some("in Work")), ("Move to Archive", None)]);
         assert_eq!(rows[0].entry().kind, EntryKind::Command, "a verb, listed by `>`");
         assert_eq!((rows[0].key.as_deref(), rows[1].key.as_deref()), (None, Some("<Control>e")), "Archive's key does the same");
         assert!(search_row(" ", None).is_none());
         assert_eq!(search_row("anna", Some("<Control><Shift>k".into())).expect("a row").title, "Search Mail for “anna”");
+    }
+
+    #[test]
+    fn a_move_or_label_an_account_lacks_says_where_it_is_made_or_why_it_waits() {
+        use crate::pickers::Make;
+        let accounts = ["Work".to_owned(), "Personal".to_owned()];
+        let mut receipts = Target {
+            key: "folder:shopping/receipts".into(),
+            name: "Receipts".into(),
+            within: vec!["Shopping".into()],
+            kind: PlaceKind::Folder,
+            color: None,
+            each: vec![(0, 21)],
+            make: vec![Make { account: 1, parent: None, path: vec!["Shopping".into(), "Receipts".into()] }],
+            blocked: Vec::new(),
+        };
+        let rows = move_rows(std::slice::from_ref(&receipts), Platform::Linux, &accounts);
+        assert_eq!(rows[0].title, "Move to Receipts", "the row stays the move");
+        let note = rows[0].note.clone().expect("a note");
+        assert_eq!((note.words.as_str(), note.held), ("new in Personal: Shopping/Receipts", false));
+        assert_eq!(note.accounts, ["Personal"]);
+        assert!(rows[0].spoken(None).contains("new in Personal"));
+
+        receipts.make.clear();
+        receipts.blocked = vec![(1, Blocked::AtLimit)];
+        let rows = move_rows(&[receipts], Platform::Linux, &accounts);
+        let note = rows[0].note.clone().expect("a note");
+        assert_eq!((note.words.as_str(), note.held), ("Personal is at its folder limit", true));
+        assert!(rows[0].is_held());
+
+        let mut travel = target("Travel", 1);
+        travel.make = vec![1];
+        let rows = label_rows(&[travel], 2, &accounts);
+        assert_eq!(rows[0].note.as_ref().map(|note| note.words.as_str()), Some("new in Personal"), "adding makes it");
+        assert_eq!(rows[1].note, None, "taking it off makes nothing");
+
+        let note = creation_note(&[0, 1], Creates::Label, &accounts).expect("held");
+        assert_eq!((note.words.as_str(), note.held), ("Work and Personal are at their label limit", true));
+        assert_eq!(creation_note(&[], Creates::Folder, &accounts), None);
     }
 
     #[test]
@@ -729,19 +871,19 @@ mod tests {
 
     #[test]
     fn label_rows_count_singular_and_plural_changes() {
-        let one = label_rows(&[target("Travel", 1)], 2);
+        let one = label_rows(&[target("Travel", 1)], 2, &[]);
         assert_eq!(
             shown(&one),
             [("Label As Travel", Some("adds to 1")), ("Remove Label Travel", Some("removes from 1"))]
         );
-        let many = label_rows(&[target("Travel", 25)], 50);
+        let many = label_rows(&[target("Travel", 25)], 50, &[]);
         assert_eq!(
             shown(&many),
             [("Label As Travel", Some("adds to 25")), ("Remove Label Travel", Some("removes from 25"))]
         );
-        let one_selected = label_rows(&[target("Travel", 0)], 1);
+        let one_selected = label_rows(&[target("Travel", 0)], 1, &[]);
         assert_eq!(shown(&one_selected), [("Label As Travel", None)]);
-        assert!(label_rows(&[target("Travel", 0)], 0).is_empty());
+        assert!(label_rows(&[target("Travel", 0)], 0, &[]).is_empty());
     }
 
     #[test]

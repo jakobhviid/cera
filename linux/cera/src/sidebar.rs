@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use cera_core::drag::{DraggedPlace, Modifier, Position};
 use cera_core::places::{Kind, Place, Places, merged, palette};
 use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gio, glib};
@@ -61,6 +62,19 @@ pub enum PlaceAction {
 
 /// What the window does with a menu's choice.
 type OnMenu = Rc<dyn Fn(PlaceAction, Selected)>;
+
+/// What the window does with a drag over a row and a drop on it (`crate::drag`): what the drop would do, in words, and
+/// the action (none when refused); and the drop itself, at the row's widget and the pointer there.
+pub struct Drops {
+    pub over: OnOver,
+    pub dropped: OnDropped,
+}
+
+/// A drag over a row: what its drop would do, in words, and the action, none when refused.
+pub type OnOver = Box<dyn Fn(&Selected, Position, Modifier) -> (String, gtk::gdk::DragAction)>;
+
+/// A drop on a row, at the row's widget and the pointer there: whether it was taken.
+pub type OnDropped = Box<dyn Fn(&Selected, Position, Modifier, &gtk::Widget, (f64, f64)) -> bool>;
 
 /// A row's mark before its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,6 +350,11 @@ impl Sidebar {
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {
         &self.widget
+    }
+
+    /// The rows take drops from now on, as `drops` says (`docs/design/drag-and-drop.md`, section 2).
+    pub fn take_drops(&self, drops: Drops) {
+        self.menus.drops.replace(Some(Rc::new(drops)));
     }
 
     /// Shows the accounts' places (named as given), keeping what was open and selected; selects the first place when
@@ -723,11 +742,13 @@ struct Menus {
     target: RefCell<Option<Selected>>,
     on: OnMenu,
     group: gio::SimpleActionGroup,
+    /// What drops on the rows do, once the window has said ([`Sidebar::take_drops`]).
+    drops: RefCell<Option<Rc<Drops>>>,
 }
 
 impl Menus {
     fn new(on: OnMenu) -> Rc<Self> {
-        let this = Rc::new(Self { target: RefCell::default(), on, group: gio::SimpleActionGroup::new() });
+        let this = Rc::new(Self { target: RefCell::default(), on, group: gio::SimpleActionGroup::new(), drops: RefCell::default() });
         let plain = [
             ("mark-all-read", PlaceAction::MarkAllRead),
             ("new-folder", PlaceAction::NewFolder),
@@ -966,6 +987,7 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
             });
             following.replace(Some((row, opened, entry, changed)));
         });
+        take_drags(&expander, &menus);
         item.set_child(Some(&expander));
     });
     factory.connect_bind(|_, item| {
@@ -974,6 +996,110 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
         }
     });
     factory
+}
+
+/// A row takes Cera's drops (messages, and folders and labels moved within the sidebar), opens after a second's hover
+/// while closed (spring-loading), and a folder or label drags (`crate::drag`).
+fn take_drags(expander: &gtk::TreeExpander, menus: &Rc<Menus>) {
+    let entry_now = {
+        let weak = expander.downgrade();
+        move || weak.upgrade().and_then(|expander| expander.list_row()).and_then(|row| entry_of(&row))
+    };
+    // Where a place is dropped on this row: its quarters or halves, by what it is.
+    let position_at = {
+        let weak = expander.downgrade();
+        let entry_now = entry_now.clone();
+        move |y: f64| {
+            let height = weak.upgrade().map_or(0.0, |expander| f64::from(expander.height()));
+            match entry_now() {
+                Some(entry) if entry.kind == Some(Kind::Label) => crate::drag::position(y, height, false),
+                Some(entry) if entry.kind == Some(Kind::Folder) => crate::drag::position(y, height, true),
+                _ => Position::Into,
+            }
+        }
+    };
+    let mark = {
+        let weak = expander.downgrade();
+        move |at: Option<Position>| {
+            let Some(expander) = weak.upgrade() else { return };
+            expander.remove_css_class("cera-drop-before");
+            expander.remove_css_class("cera-drop-after");
+            match at {
+                Some(Position::Before) => expander.add_css_class("cera-drop-before"),
+                Some(Position::After) => expander.add_css_class("cera-drop-after"),
+                _ => {}
+            }
+        }
+    };
+    let target = crate::drag::target();
+    let hover = {
+        let (menus, entry_now, position_at, mark) = (Rc::clone(menus), entry_now.clone(), position_at.clone(), mark.clone());
+        move |target: &gtk::DropTargetAsync, drop: &gtk::gdk::Drop, y: f64| -> gtk::gdk::DragAction {
+            let (Some(drops), Some(entry)) = (menus.drops.borrow().clone(), entry_now()) else { return gtk::gdk::DragAction::empty() };
+            if !crate::drag::is_ours(drop) {
+                return gtk::gdk::DragAction::empty();
+            }
+            let at = position_at(y);
+            let (words, action) = (drops.over)(&entry.selected(), at, crate::drag::modifier(target, Some(drop)));
+            crate::drag::say(Some(&words), action.is_empty());
+            let place = matches!(crate::drag::current(), Some(crate::drag::What::Place(_)));
+            mark((place && !action.is_empty()).then_some(at));
+            crate::drag::offered(drop, action)
+        }
+    };
+    let on_enter = hover.clone();
+    target.connect_drag_enter(move |target, drop, _, y| on_enter(target, drop, y));
+    target.connect_drag_motion(move |target, drop, _, y| hover(target, drop, y));
+    let on_leave = mark.clone();
+    target.connect_drag_leave(move |_, _| {
+        crate::drag::say(None, false);
+        on_leave(None);
+    });
+    {
+        let (menus, entry_now, weak) = (Rc::clone(menus), entry_now.clone(), expander.downgrade());
+        target.connect_drop(move |target, drop, x, y| {
+            mark(None);
+            let (Some(drops), Some(entry), Some(expander)) = (menus.drops.borrow().clone(), entry_now(), weak.upgrade()) else {
+                drop.finish(gtk::gdk::DragAction::empty());
+                return false;
+            };
+            let modifier = crate::drag::modifier(target, Some(drop));
+            let taken = (drops.dropped)(&entry.selected(), position_at(y), modifier, expander.upcast_ref(), (x, y));
+            drop.finish(if taken { crate::drag::offered(drop, gtk::gdk::DragAction::MOVE) } else { gtk::gdk::DragAction::empty() });
+            taken
+        });
+    }
+    expander.add_controller(target);
+    // A closed folder, merged place or section opens after a second's hover, so the drag goes on inside it.
+    {
+        let weak = expander.downgrade();
+        let can = move || weak.upgrade().and_then(|expander| expander.list_row()).is_some_and(|row| row.is_expandable() && !row.is_expanded());
+        let weak = expander.downgrade();
+        crate::drag::spring(expander, can, move || {
+            if let Some(row) = weak.upgrade().and_then(|expander| expander.list_row()) {
+                row.set_expanded(true);
+            }
+        });
+    }
+    // A folder or label drags, to nest or reorder it within its account; nothing else in the sidebar does.
+    let source = gtk::DragSource::builder().actions(gtk::gdk::DragAction::MOVE).build();
+    {
+        let entry_now = entry_now.clone();
+        source.connect_prepare(move |_, _, _| {
+            let entry = entry_now()?;
+            let kind = entry.kind.filter(|kind| matches!(kind, Kind::Folder | Kind::Label))?;
+            let &[(account, id)] = entry.places.as_slice() else { return None };
+            crate::drag::hold(crate::drag::What::Place(DraggedPlace { account, id, kind, name: entry.name.clone() }));
+            Some(crate::drag::provider(None))
+        });
+    }
+    source.connect_drag_begin(move |_, drag| {
+        if let Some(entry) = entry_now() {
+            crate::drag::Icon::show(drag, &entry.name, None);
+        }
+    });
+    source.connect_drag_end(|_, _, _| crate::drag::release());
+    expander.add_controller(source);
 }
 
 /// Fills a row's widgets from its entry, as it stands now.
@@ -1142,7 +1268,7 @@ mod tests {
             system: vec![place(inbox, Kind::Inbox, "Inbox", 2), place(inbox + 1, Kind::Sent, "Sent", 0)],
             folders: vec![Place { children: vec![place(inbox + 3, Kind::Folder, "2026", 0)], ..place(inbox + 2, Kind::Folder, "Receipts", 1) }],
             labels: vec![Place { color: Some("#179fd9".into()), ..place(inbox + 4, Kind::Label, "Travel", 0) }],
-            folder_colours: Default::default(),
+            ..Places::default()
         }
     }
 

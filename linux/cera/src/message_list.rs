@@ -590,6 +590,7 @@ impl RowMenus {
             });
             row.add_controller(tap);
         }
+        self.drag_rows(item, row);
         self.items.borrow_mut().insert(item.position(), item.downgrade());
         let weak = Rc::downgrade(self);
         item.connect_position_notify(move |item| {
@@ -610,6 +611,43 @@ impl RowMenus {
             }
         });
         row.add_controller(click);
+    }
+
+    /// A row drags the selection when it is selected, else itself alone, leaving the selection as it was (Files, Mail;
+    /// `docs/design/drag-and-drop.md`, rule 3): onto a folder or label in the sidebar, into a composer, or out to
+    /// another app as `.eml`s (`crate::drag`). The list itself takes no rows: Proton sorts them.
+    fn drag_rows(self: &Rc<Self>, item: &gtk::ListItem, row: &gtk::Overlay) {
+        // Any button but the secondary (the row's menu): the middle one drags asking what the drop should do
+        // (docs/design/drag-and-drop.md, "Modifiers").
+        let source = gtk::DragSource::builder()
+            .button(0)
+            .actions(gtk::gdk::DragAction::MOVE | gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::ASK)
+            .build();
+        let (weak, item_weak) = (Rc::downgrade(self), item.downgrade());
+        source.connect_prepare(move |source, _, _| {
+            let (this, item) = (weak.upgrade()?, item_weak.upgrade()?);
+            if this.window.is_selecting() || source.current_button() == gtk::gdk::BUTTON_SECONDARY {
+                return None;
+            }
+            let at = item.position();
+            let rows = if this.selection.is_selected(at) {
+                selected_rows(&this.selection)
+            } else {
+                vec![item.item().and_downcast::<RowObject>()?.row()]
+            };
+            let places = this.window.with_list(MessageList::places)?;
+            let held = crate::drag::hold_rows(&this.window, rows, &places)?;
+            crate::drag::begun_with(source.current_button());
+            Some(crate::drag::provider(crate::drag::out_to_apps(&held)))
+        });
+        source.connect_drag_begin(|_, drag| {
+            let Some(crate::drag::What::Rows(rows)) = crate::drag::current() else { return };
+            let Some(first) = rows.feed.first() else { return };
+            let (title, badge) = crate::drag::rows_icon(first, rows.feed.len());
+            crate::drag::Icon::show(drag, &title, badge.as_deref());
+        });
+        source.connect_drag_end(|_, _, _| crate::drag::release());
+        row.add_controller(source);
     }
 
     /// Shows the hover buttons on the row of `item`, as the row stands and the place shown allows.

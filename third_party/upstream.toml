@@ -162,6 +162,21 @@ paths = [
 # WebClients: what Cera ports or follows.
 
 [[uses]]
+cera = "shared/cera-core/src/places.rs"
+source = "webclients"
+how = "follows"
+# A plan's folder and label limits as the web app counts them (three of each on a free plan, nested folders counted;
+# none on a paid one), and the order of folders and labels as its settings send it after a drag (`PUT
+# core/v4/labels/order` with the label IDs, the kind and a folder's parent; a folder's new parent by `updateLabel`).
+paths = [
+    "packages/shared/lib/constants.ts",
+    "packages/shared/lib/helpers/folder.ts",
+    "packages/shared/lib/api/labels.ts",
+    "packages/mail-settings/labels/FolderTreeViewList.tsx",
+    "packages/mail-settings/labels/LabelsSection.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/contacts/fill.rs"
 source = "webclients"
 how = "follows"

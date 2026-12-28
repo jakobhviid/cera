@@ -16,21 +16,36 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cera_core::commands::Platform;
-use cera_core::goto::{Creates, Way, label_change, label_pick, label_rows, move_rows};
-use cera_core::pickers::{AccountLabels, LabelTarget, Target, fold_name, label_targets, move_targets};
+use cera_core::goto::{Creates, Way, creation_note, label_change, label_pick, label_rows, move_rows};
+use cera_core::pickers::{AccountLabels, LabelTarget, Target, fold_name, label_targets, move_targets, without_room};
 use cera_core::places::{Kind as PlaceKind, Places};
 
-use crate::goto::{Before, Level};
+use crate::goto::{Before, Create, Level};
 use crate::mail_window::MailWindow;
-use crate::triage::{self, Group, Selection, To, counted};
+use crate::triage::{self, Dest, Group, Selection, To, counted};
 
-/// Each group's place in a target, in the order of the groups.
-fn each_of(selection: &Selection, each: &[(usize, u64)]) -> Option<Vec<u64>> {
+/// Where each group goes for a target, in the order of the groups: the account's own folder, or the folder it makes
+/// first. None while an account cannot make it (the row is held).
+fn dests_of(selection: &Selection, target: &Target) -> Option<Vec<Dest>> {
+    if !target.blocked.is_empty() {
+        return None;
+    }
     selection
         .touched
         .iter()
-        .map(|touched| each.iter().find(|(account, _)| *account == touched.account).map(|(_, id)| *id))
+        .map(|touched| {
+            if let Some((_, id)) = target.each.iter().find(|(account, _)| *account == touched.account) {
+                return Some(Dest::Has(*id));
+            }
+            let make = target.make.iter().find(|make| make.account == touched.account)?;
+            Some(Dest::Make { parent: make.parent, path: make.path.clone() })
+        })
         .collect()
+}
+
+/// The open accounts' labels, by their place, as the rows' notes name them.
+pub fn account_names(window: &MailWindow) -> Vec<String> {
+    (0..window.open_account_count()).map(|at| window.account_label(at)).collect()
 }
 
 /// Where Move to… can move the rows selected.
@@ -60,18 +75,18 @@ pub fn label_targets_for(window: &MailWindow, selection: &Selection) -> Vec<Labe
                 .flatten()
                 .find(|(known, _)| *known == account)
                 .map_or(&none, |(_, counts)| counts);
-            places.get(account).map(|places| AccountLabels { account, labels: &places.labels, counts })
+            places.get(account).map(|places| AccountLabels { account, places, counts })
         })
         .collect();
     label_targets(&labels)
 }
 
-/// Moves the rows selected to `target`.
+/// Moves the rows selected to `target`, making it first in an account that lacks it.
 fn move_into(window: &MailWindow, selection: Selection, target: &Target) {
-    let Some(ids) = each_of(&selection, &target.each) else { return };
+    let Some(dests) = dests_of(&selection, target) else { return };
     let to = match target.kind {
         PlaceKind::Inbox | PlaceKind::Archive | PlaceKind::Spam | PlaceKind::Trash => To::System(target.kind),
-        _ => To::Each { ids, name: target.name.clone() },
+        _ => To::Each { dests, name: target.name.clone() },
     };
     triage::move_to(window, selection.groups, selection.keys, to, selection.threads);
 }
@@ -81,7 +96,11 @@ pub fn move_level(window: &MailWindow) -> Option<Level> {
     let selection = triage::selection(window)?;
     let targets = move_targets_for(window, &selection);
     let names = targets.iter().map(|target| target.name.clone()).collect();
-    let rows = move_rows(&targets, Platform::Linux);
+    let accounts = account_names(window);
+    let rows = move_rows(&targets, Platform::Linux, &accounts);
+    let places = window.account_places();
+    let full = without_room(&places.iter().collect::<Vec<_>>(), &selection.touched, PlaceKind::Folder);
+    let create = Create { note: creation_note(&full, Creates::Folder, &accounts), ..Create::new(Creates::Folder, names) };
     let (target_window, selection) = (window.clone(), RefCell::new(Some(selection)));
     Some(Level {
         title: "Move to…".to_owned(),
@@ -89,7 +108,7 @@ pub fn move_level(window: &MailWindow) -> Option<Level> {
         header: None,
         rows,
         before: Before::All,
-        create: Some((Creates::Folder, names)),
+        create: Some(create),
         reads: None,
         search: None,
         suggest: true,
@@ -113,7 +132,11 @@ pub fn label_level(window: &MailWindow, selection: Selection) -> Option<Level> {
     selection.labels.as_ref()?;
     let targets = label_targets_for(window, &selection);
     let names = targets.iter().map(|target| target.name.clone()).collect();
-    let rows = label_rows(&targets, selection.keys.len());
+    let accounts = account_names(window);
+    let rows = label_rows(&targets, selection.keys.len(), &accounts);
+    let places = window.account_places();
+    let full = without_room(&places.iter().collect::<Vec<_>>(), &selection.touched, PlaceKind::Label);
+    let create = Create { note: creation_note(&full, Creates::Label, &accounts), ..Create::new(Creates::Label, names) };
     let (target_window, selection) = (window.clone(), RefCell::new(Some(selection)));
     Some(Level {
         title: "Label As…".to_owned(),
@@ -121,7 +144,7 @@ pub fn label_level(window: &MailWindow, selection: Selection) -> Option<Level> {
         header: None,
         rows,
         before: Before::All,
-        create: Some((Creates::Label, names)),
+        create: Some(create),
         reads: None,
         search: None,
         suggest: false,
@@ -199,7 +222,12 @@ fn apply_label(window: &MailWindow, selection: Selection, target: &LabelTarget, 
         Way::Remove => format!("{} taken off {}", target.name, counted(count, threads, true).to_lowercase()),
     };
     let groups = grouped(&selection, &label_change(target, way));
-    triage::label(window, groups, None, selection.keys, words);
+    // An account that lacks the label makes it first, found by its name where the others have it.
+    let made = (way == Way::Add && !target.make.is_empty()).then(|| target.name.clone());
+    if way == Way::Add && !target.blocked.is_empty() {
+        return;
+    }
+    triage::label(window, groups, made, selection.keys, words);
 }
 
 /// New Label “…”: made in each account the selection touches (or found there by its name) and added to every row.

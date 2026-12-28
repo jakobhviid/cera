@@ -288,6 +288,27 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   reason shown while dragging. Folders nest and reorder by drag (at Proton; not built: until then a folder nests with
   Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here). A
   closed folder opens after a second's hover (the system's delay on the Mac).
+  **Built on GNOME (2026-12-28),** the meaning of every drop the core's (`cera_core::drag`), the window only drawing
+  it. A row, or the selection when the row is in it, drags with a card: its subject, a count badge past one, and under
+  it what the drop will do ("Move to Receipts", "Label Travel", "Star") or, in red, why it will not. Refused, with
+  the reason on the card: an account's own place for rows of another ("Proton can't move mail between accounts"; for
+  a mixed selection "1 of 2 conversations is in Work"); a merged place an account dragged from lacks; Drafts, Sent,
+  Scheduled, Outbox and All Mail ("Mail can't be moved to Sent"); Snoozed ("A snooze needs a time: use Snooze…"); a
+  draft anywhere but Trash; the place the rows are already in; Sent mail onto Inbox; and Ctrl (copy) onto a folder
+  ("Proton keeps a message in one folder; use a label"). A merged place (the top's Inbox, Archive) sends each
+  account's rows to its own. A label dropped on with a label shown offers a second meaning, "Move from Later to
+  Travel" (the label shown taken off), which Shift picks and Alt asks for. **Alt held at the drop, or a drag begun
+  with the middle button, asks:** a menu at the drop of every meaning with Cancel. A drop is one change with one
+  Undo, said in a toast and to the screen reader ("3 conversations moved to Receipts"). **A folder or label row
+  drags too:** onto the middle of a folder of its account it goes inside it; onto the top or bottom quarter of a row
+  (half for labels) it goes before or after it, a line showing where; onto the account's heading it goes to the top
+  level, last. Refused: another account, the other kind ("A folder stays among the folders"), a folder into itself
+  or below itself, and Trash ("Use Delete… to delete it"). The order is Proton's (its order request, as the web app
+  sends it), the toast saying "saved in your Proton account". A closed folder or section opens after a second's
+  hover. Not yet: Favorites (they wait for Favorites), a message's head in the conversation dragged onto a place.
+  Flatpak impact: none within Cera (the private type never leaves the app); a row dragged out to another app is
+  written as a head's is, to the sandbox's own staging folder when that app asks, the file-transfer portal still to
+  build with the Flatpak.
 - **Smart Mailboxes:** not planned; far down the list (maintainer, 2026-12-26). Allowed by the rules, should they
   ever come: saved searches kept on this computer as Favorites are, run as Proton's search each time, holding no
   mail (ARCHITECTURE.md, "What Cera may keep itself").
@@ -910,8 +931,12 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   "attached when the draft is saved" with no spinner until then, and is one the message began with, so closing with
   nothing written throws the message away; nothing goes to Proton until the draft is first saved (adding a recipient
   saves it), it holds no Send, and nothing is written to the disk in the clear. A message too large to send
-  attached is refused before anything is fetched, in the attachments' words. A message dragged from the list onto a
-  composer waits: the list offers no message as a drag yet (`docs/design/drag-and-drop.md`, sections 3 and 8).
+  attached is refused before anything is fetched, in the attachments' words. Rows dragged from the list onto a
+  composer (built 2026-12-28) attach as `.eml` files, one per message, a conversation each of its messages, written
+  when dropped and not while hovering; the card says "Attach as a file" (or "Attach its messages as files" for a
+  conversation), and a draft is refused ("A draft is not a message yet") (`docs/design/drag-and-drop.md`, sections
+  3 and 8). A composer that is a dialog over the window takes no drag from the list behind it; an inline reply or a
+  composer in its own window does.
 - **Request Read Receipt and Sign, left out (2026-12-27):** Proton's SDK saves every draft with no flags and keeps
   none on a draft, so it cannot ask for a read receipt (Proton's web app sets the draft's receipt flag; Cera would
   need a patch to the SDK; the maintainer chose to carry one, 2026-12-28, not built yet). Signing mail to outside recipients follows the account's
@@ -2219,17 +2244,24 @@ Ctrl+Z and the toast's Undo as any triage:
   row says is read from the store as it opens, so it holds after a change made a moment before. A label taken off
   the rows of its own list takes them out of it,
   and the next row is selected. The last row is "New Label “…”", made and added.
-- **A selection spanning accounts** (decided by the coordinator, 2026-12-26, for the maintainer to confirm): folders
-  and labels are offered merged by name, as the sidebar merges places, a name compared without case; each account's
+- **A selection spanning accounts** (decided by the coordinator, 2026-12-26; the missing folder made, the maintainer,
+  2026-12-28; built on GNOME, 2026-12-28): folders and labels are offered merged by name, as the sidebar merges places, a name compared without case; each account's
   rows go to its own folder or label of that name, never across accounts. A name any selected row's account has is
   offered, and where an account lacks it, the move makes it there first (the maintainer, 2026-12-28: accounts mostly
   share one structure, so a missing folder is an outlier, made plain and not warned of): the row stays "Move to
   Receipts" and its end, dim, says "new in Work" (the accounts named in their tints; a nested one with its path, "new
   in Work: Shopping/Receipts", made level by level). Label As… is the same. Where an account is at its plan's limit
   the row is dimmed with Proton's words ("Work is at its folder limit") and Enter does nothing, so Enter never does
-  half a move. Undo takes the move back and leaves a folder made, as Proton's web app does. New Folder and New Label
+  half a move. A folder of that name elsewhere in an account's tree (Proton's names are one per account) holds the row
+  the same way, "Work has a folder of that name elsewhere". The limit is the plan's as Proton's web app counts it:
+  three folders (nested ones counted) and three labels on a free plan, none on a paid one, read from the account as
+  the store holds it, no request. The note is cut in its middle where it is long, so its end ("folder limit") stays,
+  and is whole in the row's tooltip. Every folder is made before any row moves; one that fails leaves every row where
+  it was. Undo takes the move back and leaves a folder made, as Proton's web app does. New Folder and New Label
   make it in each account the selection touches, using an account's own of that name where it has one, in the same
-  colour in each.
+  colour in each. A selection from one account sees only that account's folders and labels; mail never moves between
+  accounts (Proton has no such move). A drag makes no folder: a drop names one place, and a selection spanning
+  accounts dropped on one account's folder is refused (the sidebar's Drops).
 - **In Go To,** with rows selected, typing a folder's name offers "Move to Receipts" before "Go to Receipts", and a
   label's name "Label As Travel" or "Remove Label Travel" (rule 5).
 

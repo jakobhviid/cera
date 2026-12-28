@@ -1187,7 +1187,7 @@ mod tests {
             system: vec![place(tag + 1, "Inbox", Kind::Inbox, vec![]), place(tag + 2, "All Mail", Kind::AllMail, vec![])],
             folders: vec![place(tag + 3, "Receipts", Kind::Folder, vec![place(tag + 4, "Taxes", Kind::Folder, vec![])])],
             labels: vec![place(tag + 5, "Travel", Kind::Label, vec![])],
-            folder_colours: Default::default(),
+            ..Places::default()
         }
     }
 

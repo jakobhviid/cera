@@ -90,16 +90,16 @@ fn cut(line: &str) -> String {
 /// not read (GTK reads it, and so do Qt's and Electron's file managers).
 pub const FILE_TRANSFER: &str = "application/vnd.portal.filetransfer";
 
-/// Hands `path` to the FileTransfer portal, read-only, and gives the key the receiving app asks the portal for: the
-/// file is then put in the document portal for that app alone, once, as GTK does for a drag of a file list in a sandbox.
-pub async fn transfer(path: &std::path::Path) -> Result<String, String> {
+/// Hands `paths` to the FileTransfer portal, read-only, and gives the key the receiving app asks the portal for: the
+/// files are then put in the document portal for that app alone, once, as GTK does for a drag of a file list in a sandbox.
+pub async fn transfer(paths: &[std::path::PathBuf]) -> Result<String, String> {
     use std::os::fd::AsFd;
-    let file = std::fs::File::open(path).map_err(failed)?;
+    let opened = paths.iter().map(std::fs::File::open).collect::<Result<Vec<_>, _>>().map_err(failed)?;
     let connection = zbus::Connection::session().await.map_err(failed)?;
     let portal = zbus::Proxy::new(&connection, DESKTOP, PATH, "org.freedesktop.portal.FileTransfer").await.map_err(failed)?;
     let start: HashMap<&str, Value<'_>> = HashMap::from([("writable", Value::from(false)), ("autostop", Value::from(true))]);
     let key: String = portal.call("StartTransfer", &(start,)).await.map_err(failed)?;
-    let files = vec![zbus::zvariant::Fd::from(file.as_fd())];
+    let files: Vec<_> = opened.iter().map(|file| zbus::zvariant::Fd::from(file.as_fd())).collect();
     let none: HashMap<&str, Value<'_>> = HashMap::new();
     portal.call::<_, _, ()>("AddFiles", &(key.as_str(), files, none)).await.map_err(failed)?;
     Ok(key)

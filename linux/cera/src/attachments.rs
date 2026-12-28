@@ -400,14 +400,17 @@ fn nothing(name: &str, _mime: &str) -> adw::StatusPage {
 /// app asks the portal for the file with it, which the document portal then shows it alone, read-only.
 pub type Make = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<PathBuf, String>> + Send>>>;
 
+/// Several files a drag out gives (messages dragged from the list, one `.eml` each), written as [`Make`]'s one is.
+pub type MakeAll = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<PathBuf>, String>> + Send>>>;
+
 mod imp {
     use super::*;
 
     #[derive(Default)]
     pub struct Staged {
-        pub make: RefCell<Option<Rc<Make>>>,
-        /// Where it was staged, once: an app may ask more than once (Files asks as the pointer enters it).
-        pub staged: RefCell<Option<PathBuf>>,
+        pub make: RefCell<Option<Rc<MakeAll>>>,
+        /// Where they were staged, once: an app may ask more than once (Files asks as the pointer enters it).
+        pub staged: RefCell<Option<Vec<PathBuf>>>,
     }
 
     #[glib::object_subclass]
@@ -442,23 +445,23 @@ mod imp {
                 let (true, Some(make)) = (wanted, make) else {
                     return Err(glib::Error::new(gio::IOErrorEnum::NotSupported, "only a file's address can be given"));
                 };
-                let path = match staged {
-                    Some(path) => path,
+                let paths = match staged {
+                    Some(paths) => paths,
                     None => {
                         let work = make();
-                        let path = tasks::runtime()
+                        let paths = tasks::runtime()
                             .spawn(work)
                             .await
                             .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?
                             .map_err(|why| glib::Error::new(gio::IOErrorEnum::Failed, &why))?;
-                        this.imp().staged.replace(Some(path.clone()));
-                        path
+                        this.imp().staged.replace(Some(paths.clone()));
+                        paths
                     }
                 };
                 let bytes = if portal {
                     // The key, ended by a NUL as GTK writes it.
                     let key = tasks::runtime()
-                        .spawn(async move { cera_linux::portal::transfer(&path).await })
+                        .spawn(async move { cera_linux::portal::transfer(&paths).await })
                         .await
                         .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?
                         .map_err(|why| glib::Error::new(gio::IOErrorEnum::Failed, &why))?;
@@ -466,7 +469,8 @@ mod imp {
                     bytes.push(0);
                     bytes
                 } else {
-                    format!("{}\r\n", gio::File::for_path(path).uri()).into_bytes()
+                    let line: String = paths.into_iter().map(|path| format!("{}\r\n", gio::File::for_path(path).uri())).collect();
+                    line.into_bytes()
                 };
                 stream.write_all_future(bytes, io_priority).await.map_err(|(_, error)| error)?;
                 Ok(())
@@ -483,6 +487,15 @@ glib::wrapper! {
 impl Staged {
     /// A file that `make` writes, at the first request of an app, and says where.
     pub fn new(make: Make) -> Self {
+        let make = Rc::new(make);
+        Self::all(Box::new(move || {
+            let work = make();
+            Box::pin(async move { work.await.map(|path| vec![path]) })
+        }))
+    }
+
+    /// Files that `make` writes together, at the first request of an app, and says where.
+    pub fn all(make: MakeAll) -> Self {
         let provider: Staged = glib::Object::new();
         provider.imp().make.replace(Some(Rc::new(make)));
         provider

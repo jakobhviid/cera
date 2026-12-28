@@ -5103,3 +5103,122 @@ async fn a_calendar_shown_later_is_filled_alone() {
     let calendars = account.calendars().await.expect("the list");
     assert!(account.calendars_filled(&calendars).await.expect("how far").whole);
 }
+
+/// Move to… over a selection from two accounts, Jane's having Receipts and John's not (DESIGN.md, "A selection spanning
+/// accounts"): what the picker offers is read from the stores, asking nothing; John's Receipts is made first, then each
+/// account's rows go into its own. Jane's move is the one request of any move (`PUT mail/v4/conversations/label`), as
+/// Proton's web app makes it. John's is the web app's three acts, New Folder, the event poll it makes after it
+/// (`call()`) and the move, as the SDK makes them: the folder (`POST core/v4/labels`); the one poll, which the SDK makes
+/// per product (core, mail, contacts) and asks mail again for, having had news (`mail/v6/events/1`), four requests
+/// where the web app's single `core/v5/events` is one; on its event the SDK's own fetch of the new folder
+/// (`labels/by-ids`) and the places' counts (`messages/count`, `conversations/count`), without which the SDK refuses a
+/// move into it (`OpenAccount::made`); and the move. Nine in all, nothing after.
+const MOVED_INTO_OWN: Budget = Budget { first: 1, again: 0 };
+const MOVED_MAKING_A_FOLDER: Budget = Budget { first: 9, again: 0 };
+
+/// What Proton was asked after the first `from` requests, as method and path, for a budget's note.
+async fn asked_since(fake: &FakeProton, from: usize) -> Vec<String> {
+    let all = fake.server().received_requests().await.expect("recorded");
+    all.iter().skip(from).map(|request| format!("{} {}", request.method, request.url.path())).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_across_two_accounts_making_a_folder_in_one_keeps_to_its_budget() {
+    use crate::pickers::{label, proton_makes, proton_tells_of, threads_with};
+    use cera_core::pickers::{Touched, move_targets};
+    use mail_core_api::services::proton::LabelType as ApiLabelType;
+    let jane = threads_with(vec![label("f-receipts", "Receipts", ApiLabelType::Folder)]).await;
+    let john = threads_with(Vec::new()).await;
+    proton_makes(&john, label("f-new", "Receipts", ApiLabelType::Folder)).await;
+    let ((_jane_core, jane_account), (_john_core, john_account)) = tokio::join!(jane.sign_in(), john.sign_in());
+    let jane_threads = jane_account.threads(10, WAIT).await.expect("Jane's threads");
+    let john_threads = john_account.threads(10, WAIT).await.expect("John's threads");
+    jane.proton.mock_label_conversation(&LabelId::from("f-receipts"), vec![ConversationId::from("c-1")], None, vec![]).await;
+    john.proton.mock_label_conversation(&LabelId::from("f-new"), vec![ConversationId::from("c-1")], None, vec![]).await;
+    proton_tells_of(&john, label("f-new", "Receipts", ApiLabelType::Folder)).await;
+    let jane_inbox = jane_account.system_place(Kind::Inbox).await.expect("the store").expect("an inbox");
+    let john_inbox = john_account.system_place(Kind::Inbox).await.expect("the store").expect("an inbox");
+    let first = |threads: &[cera_core::threads::ThreadRow]| threads.iter().find(|thread| thread.subject == "First").expect("First").id;
+    let before = (settled_count(&jane).await, settled_count(&john).await);
+
+    let plan = || async {
+        let (jane_places, john_places) = (jane_account.places().await.expect("Jane's"), john_account.places().await.expect("John's"));
+        let touched = [Touched { account: 0, shown_in: jane_inbox, threads: true }, Touched { account: 1, shown_in: john_inbox, threads: true }];
+        move_targets(&[&jane_places, &john_places], &touched).into_iter().find(|target| target.key == "folder:receipts").expect("offered")
+    };
+    let receipts = plan().await;
+    assert_eq!(receipts.each.len(), 1, "Jane's own");
+    let [make] = receipts.make.as_slice() else { panic!("made in John's: {receipts:?}") };
+    assert_eq!((make.account, make.parent, make.path.as_slice()), (1, None, ["Receipts".to_owned()].as_slice()));
+    let planned = (settled_count(&jane).await - before.0, settled_count(&john).await - before.1);
+    assert_eq!(planned, (0, 0), "the plan is read from the stores");
+
+    let made = john_account.make_folders(make.parent, &make.path, WAIT).await.expect("John's Receipts made");
+    jane_account.act_on_threads(Act::MoveTo(receipts.each[0].1), jane_inbox, &[first(&jane_threads)]).await.expect("moved").done(WAIT).await.expect("Proton has it");
+    john_account.act_on_threads(Act::MoveTo(made), john_inbox, &[first(&john_threads)]).await.expect("moved").done(WAIT).await.expect("Proton has it");
+    let after = (settled_count(&jane).await, settled_count(&john).await);
+    eprintln!("John's requests: {:?}", asked_since(&john, before.1).await);
+
+    // Asked again, the picker now finds Receipts in both, asking nothing.
+    let again = plan().await;
+    assert_eq!((again.each.len(), again.make.len()), (2, 0), "made, and found the next time");
+    let again_counts = (settled_count(&jane).await - after.0, settled_count(&john).await - after.1);
+    within("Jane's rows moved into her own Receipts", &MOVED_INTO_OWN, after.0 - before.0, again_counts.0);
+    within("John's Receipts made and his rows moved into it", &MOVED_MAKING_A_FOLDER, after.1 - before.1, again_counts.1);
+}
+
+/// A folder dropped on a folder nests in it: one request (`PUT core/v4/labels/{id}`, the SDK's update), where Proton's
+/// web app makes it and then polls for events. Folders or labels dropped between two are ordered with one request
+/// (`PUT core/v4/labels/order`), the store taking the order at once, where the web app also sends the folder's update
+/// and polls; Cera sends the update only when the parent changes.
+const FOLDER_NESTED: Budget = Budget { first: 1, again: 0 };
+const PLACES_ORDERED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_nested_and_labels_reordered_ask_once_each() {
+    use crate::pickers::{label, threads_with};
+    use mail_core_api::services::proton::LabelType as ApiLabelType;
+    let fake = threads_with(vec![label("f-work", "Work", ApiLabelType::Folder), label("f-receipts", "Receipts", ApiLabelType::Folder)]).await;
+    let mut nested = label("f-receipts", "Receipts", ApiLabelType::Folder);
+    nested.parent_id = Some(LabelId::from("f-work"));
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/labels/f-receipts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": nested })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/labels/order"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    account.threads(10, WAIT).await.expect("the threads");
+    let places = account.places().await.expect("the places");
+    let id_of = |list: &[cera_core::places::Place], name: &str| list.iter().find(|place| place.name == name).expect(name).id;
+    let (work, receipts) = (id_of(&places.folders, "Work"), id_of(&places.folders, "Receipts"));
+    let before = settled_count(&fake).await;
+
+    account.nest_folder(receipts, Some(work)).await.expect("nested").done(WAIT).await.expect("Proton has it");
+    let nested_count = settled_count(&fake).await - before;
+    let places = account.places().await.expect("the places");
+    let work_folder = places.folders.iter().find(|folder| folder.id == work).expect("Work");
+    assert_eq!(work_folder.children.iter().map(|child| child.id).collect::<Vec<_>>(), [receipts], "inside Work");
+
+    let labels: Vec<u64> = places.labels.iter().rev().map(|label| label.id).collect();
+    let names: Vec<String> = places.labels.iter().rev().map(|label| label.name.clone()).collect();
+    let ordering = settled_count(&fake).await;
+    account.order_places(Kind::Label, None, &labels).await.expect("ordered");
+    let ordered = settled_count(&fake).await - ordering;
+    let shown: Vec<String> = account.places().await.expect("the places").labels.into_iter().map(|label| label.name).collect();
+    assert_eq!(shown, names, "the store has the order at once");
+    let asked = fake.requests("PUT", "/core/v4/labels/order").await;
+    let body: Value = serde_json::from_slice(&asked[0].body).expect("a body");
+    assert_eq!(body["Type"], 1, "labels");
+    assert_eq!(body["LabelIDs"].as_array().map(Vec::len), Some(3));
+    assert!(body.get("ParentID").is_none(), "labels have no parent");
+    let again = settled_count(&fake).await - ordering - ordered;
+    within("a folder nested in another", &FOLDER_NESTED, nested_count, 0);
+    within("labels reordered", &PLACES_ORDERED, ordered, again);
+}

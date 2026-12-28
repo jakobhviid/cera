@@ -1,0 +1,531 @@
+//! What a drop does in Mail (`docs/design/drag-and-drop.md`, sections 1 and 2), decided here so that GNOME and the Mac
+//! cannot disagree; the windows only draw it. Messages dropped on a folder or a system place move, on a label gain it
+//! and keep their others, on Starred are starred; a folder dropped on a folder nests in it, and between rows reorders
+//! the folders or labels at Proton. What a drop cannot do it refuses with its reason in words, shown while the drag
+//! hovers (never a dialog). Nothing moves between two Proton accounts: a per-account row takes only that account's
+//! messages, and a selection with another account's is refused whole, never moved in part; a merged system row
+//! ("Inbox" over every account) sends each message to its own account's place.
+//!
+//! Modifiers are read at the drop (rule 2): Copy (Ctrl on GNOME and Plasma, ⌥ on the Mac), Move (Shift, ⌘), and on
+//! GNOME Ask (Alt or the middle button), which offers what the target can do in a menu.
+
+use crate::pickers::{Touched, fold_name};
+use crate::places::{Kind, Place, Places};
+
+/// The modifier held at the drop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modifier {
+    Plain,
+    /// Ctrl on GNOME and Plasma, ⌥ on the Mac.
+    Copy,
+    /// Shift on GNOME and Plasma, ⌘ on the Mac: forces a move where the default is to add.
+    Move,
+    /// Alt or the middle button on GNOME (Mutter's Ask): a menu of what the target can do.
+    Ask,
+}
+
+/// Rows dragged out of the list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dragged {
+    /// The rows' groups as the pickers take them: an account (by its place among the open accounts), the place the
+    /// rows are listed in, conversations or messages.
+    pub touched: Vec<Touched>,
+    /// How many rows each group has, in the order of `touched`.
+    pub counts: Vec<usize>,
+    /// Every row is a conversation.
+    pub threads: bool,
+    /// A row is a draft.
+    pub drafts: bool,
+    /// Every row is starred.
+    pub starred: bool,
+    /// The labels every row has, by name as [`fold_name`] compares them (the rows' chips).
+    pub labelled: Vec<String>,
+}
+
+impl Dragged {
+    pub fn count(&self) -> usize {
+        self.counts.iter().sum()
+    }
+
+    fn accounts(&self) -> Vec<usize> {
+        let mut accounts = Vec::new();
+        for group in &self.touched {
+            if !accounts.contains(&group.account) {
+                accounts.push(group.account);
+            }
+        }
+        accounts
+    }
+}
+
+/// A sidebar row as a target: what it is, as named there, and each account's place it lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Onto {
+    pub kind: Kind,
+    pub name: String,
+    /// Each account's place the row lists: the account and the place's ID.
+    pub each: Vec<(usize, u64)>,
+    /// The row merges every account's place of its kind ("Inbox", All Accounts).
+    pub merged: bool,
+}
+
+/// What a drop does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Moves each account's rows into its own place: the account and the place's ID.
+    Move { each: Vec<(usize, u64)> },
+    /// Adds a label in each account, and takes off the label the list shows (Move held while a label is shown).
+    Label { add: Vec<(usize, u64)>, remove: Vec<(usize, u64)> },
+    /// Stars the rows (Proton's Starred is a label).
+    Star,
+}
+
+/// A drop and its words: what it does, for the drag's icon, the toast and what a screen reader hears.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drop {
+    pub does: Does,
+    /// The act, as a menu or the drag icon names it: "Move to Receipts", "Label As Travel", "Star".
+    pub words: String,
+    /// The place's name, for the toast ("3 conversations moved to Receipts").
+    pub name: String,
+}
+
+/// The answer a target gives a drag over it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Drop(Drop),
+    /// Ask: a menu of what the target can do, the first being what a plain drop does.
+    Ask(Vec<Drop>),
+    /// Refused, with the reason shown while hovering.
+    Refused(String),
+}
+
+/// What Proton says of a message kept in one folder, for the Copy modifier on a folder.
+pub const ONE_FOLDER: &str = "Proton keeps a message in one folder; use a label";
+/// The reason any drop across accounts is refused.
+pub const ACROSS_ACCOUNTS: &str = "Proton can't move mail between accounts";
+
+/// "3 conversations", "1 message".
+fn rows_words(count: usize, threads: bool) -> String {
+    let noun = if threads { "conversation" } else { "message" };
+    if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
+}
+
+/// What a place is in `places`, searched through the folders' tree.
+fn kind_in(places: &Places, id: u64) -> Option<Kind> {
+    fn find(list: &[Place], id: u64) -> Option<Kind> {
+        list.iter().find_map(|place| if place.id == id { Some(place.kind) } else { find(&place.children, id) })
+    }
+    find(&places.system, id).or_else(|| find(&places.folders, id)).or_else(|| find(&places.labels, id))
+}
+
+/// What the rows `dragged` do dropped on `onto` with `modifier` held: `accounts[n]` is account n's places, `names[n]`
+/// its label (for "2 of 5 messages are in Personal").
+pub fn answer(dragged: &Dragged, onto: &Onto, modifier: Modifier, accounts: &[&Places], names: &[String]) -> Answer {
+    let refused = |why: &str| Answer::Refused(why.to_owned());
+    let mine = dragged.accounts();
+    if mine.is_empty() {
+        return refused("Nothing to move");
+    }
+    // A per-account row takes only its account's rows, never part of a selection.
+    let each: Vec<(usize, u64)> = if onto.merged {
+        onto.each.iter().copied().filter(|(account, _)| mine.contains(account)).collect()
+    } else {
+        let Some(&(account, _)) = onto.each.first() else { return refused("Nothing can be dropped here") };
+        if !mine.contains(&account) {
+            return refused(ACROSS_ACCOUNTS);
+        }
+        let others: usize =
+            dragged.touched.iter().zip(&dragged.counts).filter(|(group, _)| group.account != account).map(|(_, count)| count).sum();
+        if others > 0 {
+            let elsewhere = dragged.touched.iter().find(|group| group.account != account).map_or(0, |group| group.account);
+            let whose = names.get(elsewhere).cloned().unwrap_or_else(|| "another account".to_owned());
+            let are = if others == 1 { "is" } else { "are" };
+            return Answer::Refused(format!("{others} of {} {are} in {whose}", rows_words(dragged.count(), dragged.threads)));
+        }
+        onto.each.clone()
+    };
+    if mine.iter().any(|account| !each.iter().any(|(own, _)| own == account)) {
+        return Answer::Refused(format!("Not every account has {}", onto.name));
+    }
+    if dragged.drafts && onto.kind != Kind::Trash {
+        return refused("A draft goes only to Trash");
+    }
+    let drops = match onto.kind {
+        Kind::Snoozed => return refused("A snooze needs a time: use Snooze…"),
+        Kind::Drafts | Kind::Sent | Kind::Scheduled | Kind::Outbox | Kind::AllMail | Kind::OtherSystem => {
+            return Answer::Refused(format!("Mail can't be moved to {}", onto.name));
+        }
+        Kind::Starred if dragged.starred => return refused("Already starred"),
+        Kind::Starred => vec![Drop { does: Does::Star, words: "Star".to_owned(), name: onto.name.clone() }],
+        Kind::Inbox | Kind::Archive | Kind::Spam | Kind::Trash | Kind::Folder => {
+            if modifier == Modifier::Copy {
+                return refused(ONE_FOLDER);
+            }
+            let here = dragged.touched.iter().any(|group| each.iter().any(|&(account, id)| account == group.account && id == group.shown_in));
+            if here {
+                return Answer::Refused(format!("Already in {}", onto.name));
+            }
+            let from_sent = dragged.touched.iter().any(|group| {
+                !group.threads && accounts.get(group.account).and_then(|places| kind_in(places, group.shown_in)) == Some(Kind::Sent)
+            });
+            if from_sent && matches!(onto.kind, Kind::Inbox | Kind::Spam) {
+                return Answer::Refused(format!("Sent messages can't go to {}", onto.name));
+            }
+            vec![Drop { does: Does::Move { each }, words: format!("Move to {}", onto.name), name: onto.name.clone() }]
+        }
+        Kind::Label => {
+            if dragged.labelled.contains(&fold_name(&onto.name)) {
+                return Answer::Refused(format!("Already labelled {}", onto.name));
+            }
+            let add = Drop {
+                does: Does::Label { add: each.clone(), remove: Vec::new() },
+                words: format!("Label As {}", onto.name),
+                name: onto.name.clone(),
+            };
+            // The label the list shows, in each account, when it is not this one: Move takes it off.
+            let shown: Vec<(usize, u64)> = dragged
+                .touched
+                .iter()
+                .filter(|group| accounts.get(group.account).and_then(|places| kind_in(places, group.shown_in)) == Some(Kind::Label))
+                .filter(|group| !each.iter().any(|&(account, id)| account == group.account && id == group.shown_in))
+                .map(|group| (group.account, group.shown_in))
+                .collect();
+            let shown_name = dragged.touched.first().and_then(|group| {
+                let places = accounts.get(group.account)?;
+                places.labels.iter().find(|label| shown.iter().any(|&(account, id)| account == group.account && id == label.id))
+            });
+            match shown_name {
+                Some(from) => {
+                    let moved = Drop {
+                        does: Does::Label { add: each, remove: shown },
+                        words: format!("Move from {} to {}", from.name, onto.name),
+                        name: onto.name.clone(),
+                    };
+                    if modifier == Modifier::Move { vec![moved, add] } else { vec![add, moved] }
+                }
+                None => vec![add],
+            }
+        }
+    };
+    if modifier == Modifier::Ask {
+        Answer::Ask(drops)
+    } else {
+        drops.into_iter().next().map_or_else(|| refused("Nothing can be dropped here"), Answer::Drop)
+    }
+}
+
+/// The words a drop leaves in its toast and announcement: "3 conversations moved to Receipts".
+pub fn done_words(drop: &Drop, count: usize, threads: bool) -> String {
+    let rows = rows_words(count, threads);
+    let rows = format!("{}{}", rows[..1].to_uppercase(), &rows[1..]);
+    match &drop.does {
+        Does::Move { .. } => format!("{rows} moved to {}", drop.name),
+        Does::Label { remove, .. } if !remove.is_empty() => format!("{rows} moved to label {}", drop.name),
+        Does::Label { .. } => format!("{rows} labelled {}", drop.name),
+        Does::Star => format!("{rows} starred"),
+    }
+}
+
+/// What a drop onto a composer says while it hovers: each message becomes a file, a conversation each of its messages
+/// (docs/design/drag-and-drop.md, sections 3 and 8).
+pub fn attach_words(count: usize, threads: bool) -> String {
+    match (count, threads) {
+        (1, false) => "Attach as a file".to_owned(),
+        (1, true) => "Attach its messages as files".to_owned(),
+        (count, false) => format!("Attach {count} messages as files"),
+        (count, true) => format!("Attach the messages of {count} conversations as files"),
+    }
+}
+
+/// What the composer says once the files are attached, by the files made.
+pub fn attached_words(files: usize) -> String {
+    if files == 1 { "Message attached".to_owned() } else { format!("{files} messages attached") }
+}
+
+/// What a drag's icon shows: the first row's subject, and the count on a badge when there are more rows.
+pub fn icon_words(first_subject: &str, count: usize) -> (String, Option<String>) {
+    let subject = if first_subject.trim().is_empty() { "(No Subject)".to_owned() } else { first_subject.trim().to_owned() };
+    (subject, (count > 1).then(|| count.to_string()))
+}
+
+/// A folder or label dragged within the sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraggedPlace {
+    pub account: usize,
+    pub id: u64,
+    /// Folder or Label.
+    pub kind: Kind,
+    pub name: String,
+}
+
+/// Where a place is dropped, against the row under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    /// Above it, in its list.
+    Before,
+    /// Into it: a folder nested in the folder.
+    Into,
+    /// Below it, in its list.
+    After,
+}
+
+/// What a place dropped does at Proton.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reorder {
+    /// The folder goes inside `parent` (the top when none), at the end of its folders.
+    Nest { parent: Option<u64> },
+    /// The places inside `parent` (the top when none) take the order `ids`, the dragged one among them; `moved` when the
+    /// dragged folder changes parent too.
+    Order { parent: Option<u64>, ids: Vec<u64>, moved: bool },
+}
+
+/// The places in the same list as `id` (a folder's siblings, or the labels), in order, and their parent.
+fn siblings(places: &Places, kind: Kind, id: u64) -> Option<(Option<u64>, Vec<u64>)> {
+    fn find(list: &[Place], parent: Option<u64>, id: u64) -> Option<(Option<u64>, Vec<u64>)> {
+        if list.iter().any(|place| place.id == id) {
+            return Some((parent, list.iter().map(|place| place.id).collect()));
+        }
+        list.iter().find_map(|place| find(&place.children, Some(place.id), id))
+    }
+    if kind == Kind::Label { find(&places.labels, None, id) } else { find(&places.folders, None, id) }
+}
+
+/// Whether the folder `inner` is `outer` or inside it.
+fn within(places: &Places, outer: u64, inner: u64) -> bool {
+    fn find(list: &[Place], id: u64) -> Option<&Place> {
+        list.iter().find_map(|place| if place.id == id { Some(place) } else { find(&place.children, id) })
+    }
+    fn holds(place: &Place, id: u64) -> bool {
+        place.id == id || place.children.iter().any(|child| holds(child, id))
+    }
+    find(&places.folders, outer).is_some_and(|place| holds(place, inner))
+}
+
+/// What the place `dragged` does dropped `at` the row `onto` (one of the account's places, or a system place) of the
+/// account `onto_account`, `places` being the dragged place's account's: nested, reordered, or refused with the reason.
+pub fn reorder(
+    dragged: &DraggedPlace,
+    onto_account: usize,
+    onto: Option<(Kind, u64)>,
+    at: Position,
+    places: &Places,
+) -> Result<(Reorder, String), String> {
+    if onto_account != dragged.account {
+        let what = if dragged.kind == Kind::Label { "labels" } else { "folders" };
+        return Err(format!("Proton can't move {what} between accounts"));
+    }
+    let Some((kind, id)) = onto else {
+        // The account's heading: a folder to the top, last.
+        if dragged.kind != Kind::Folder {
+            return Err("Labels keep their order: drop it between two labels".to_owned());
+        }
+        let mut ids: Vec<u64> = places.folders.iter().map(|place| place.id).filter(|&known| known != dragged.id).collect();
+        ids.push(dragged.id);
+        let moved = !places.folders.iter().any(|place| place.id == dragged.id);
+        return Ok((Reorder::Order { parent: None, ids, moved }, format!("Move {} to the top", dragged.name)));
+    };
+    match kind {
+        Kind::Trash => return Err("Use Delete… to delete it".to_owned()),
+        Kind::Folder | Kind::Label if kind != dragged.kind => {
+            let what = if dragged.kind == Kind::Label { "A label stays among the labels" } else { "A folder stays among the folders" };
+            return Err(what.to_owned());
+        }
+        Kind::Folder | Kind::Label => {}
+        _ => return Err("Only mail can be dropped here".to_owned()),
+    }
+    if id == dragged.id {
+        return Err("It is here already".to_owned());
+    }
+    if dragged.kind == Kind::Folder && within(places, dragged.id, id) {
+        return Err("A folder can't go inside itself".to_owned());
+    }
+    let onto_name = {
+        fn name_of(list: &[Place], id: u64) -> Option<&str> {
+            list.iter().find_map(|place| if place.id == id { Some(place.name.as_str()) } else { name_of(&place.children, id) })
+        }
+        name_of(if kind == Kind::Label { &places.labels } else { &places.folders }, id).unwrap_or_default().to_owned()
+    };
+    if at == Position::Into && dragged.kind == Kind::Folder {
+        return Ok((Reorder::Nest { parent: Some(id) }, format!("Move {} into {onto_name}", dragged.name)));
+    }
+    let (parent, list) = siblings(places, kind, id).ok_or_else(|| "The place is gone".to_owned())?;
+    let moved = siblings(places, dragged.kind, dragged.id).is_none_or(|(was, _)| was != parent);
+    let mut ids: Vec<u64> = list.into_iter().filter(|&known| known != dragged.id).collect();
+    let at_index = ids.iter().position(|&known| known == id).unwrap_or(ids.len());
+    let index = if at == Position::Before { at_index } else { at_index + 1 };
+    ids.insert(index.min(ids.len()), dragged.id);
+    let side = if at == Position::Before { "above" } else { "below" };
+    Ok((Reorder::Order { parent, ids, moved }, format!("Put {} {side} {onto_name}", dragged.name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::places::Limits;
+
+    fn place(id: u64, kind: Kind, name: &str) -> Place {
+        Place { id, name: name.into(), kind, color: None, count: 0, children: Vec::new() }
+    }
+
+    fn account(base: u64) -> Places {
+        let mut work = place(base + 20, Kind::Folder, "Work");
+        work.children.push(place(base + 21, Kind::Folder, "Clients"));
+        Places {
+            system: vec![
+                place(base + 1, Kind::Inbox, "Inbox"),
+                place(base + 2, Kind::Sent, "Sent"),
+                place(base + 3, Kind::Archive, "Archive"),
+                place(base + 5, Kind::Trash, "Trash"),
+                place(base + 6, Kind::Starred, "Starred"),
+                place(base + 7, Kind::Snoozed, "Snoozed"),
+            ],
+            folders: vec![work, place(base + 22, Kind::Folder, "Receipts")],
+            labels: vec![place(base + 30, Kind::Label, "Travel"), place(base + 31, Kind::Label, "Later")],
+            limits: Limits::default(),
+            folder_colours: Default::default(),
+        }
+    }
+
+    fn from(account: usize, shown_in: u64, count: usize) -> Dragged {
+        Dragged {
+            touched: vec![Touched { account, shown_in, threads: true }],
+            counts: vec![count],
+            threads: true,
+            ..Dragged::default()
+        }
+    }
+
+    fn onto(kind: Kind, name: &str, each: Vec<(usize, u64)>) -> Onto {
+        Onto { kind, name: name.into(), merged: each.len() > 1, each }
+    }
+
+    fn names() -> Vec<String> {
+        vec!["Work".into(), "Personal".into()]
+    }
+
+    #[test]
+    fn a_folder_moves_and_refuses_a_copy_or_another_accounts_mail() {
+        let (jane, john) = (account(0), account(100));
+        let accounts = [&jane, &john];
+        let receipts = onto(Kind::Folder, "Receipts", vec![(0, 22)]);
+        let dragged = from(0, 1, 3);
+        let Answer::Drop(drop) = answer(&dragged, &receipts, Modifier::Plain, &accounts, &names()) else { panic!("a move") };
+        assert_eq!(drop.does, Does::Move { each: vec![(0, 22)] });
+        assert_eq!(drop.words, "Move to Receipts");
+        assert_eq!(done_words(&drop, 3, true), "3 conversations moved to Receipts");
+        assert_eq!(answer(&dragged, &receipts, Modifier::Copy, &accounts, &names()), Answer::Refused(ONE_FOLDER.into()));
+        assert_eq!(answer(&dragged, &receipts, Modifier::Move, &accounts, &names()), Answer::Drop(drop.clone()), "Shift is the move it is");
+        assert_eq!(answer(&from(1, 101, 2), &receipts, Modifier::Plain, &accounts, &names()), Answer::Refused(ACROSS_ACCOUNTS.into()));
+        let mixed = Dragged {
+            touched: vec![Touched { account: 0, shown_in: 1, threads: true }, Touched { account: 1, shown_in: 101, threads: true }],
+            counts: vec![3, 2],
+            threads: true,
+            ..Dragged::default()
+        };
+        assert_eq!(
+            answer(&mixed, &receipts, Modifier::Plain, &accounts, &names()),
+            Answer::Refused("2 of 5 conversations are in Personal".into()),
+            "never moved in part"
+        );
+        assert_eq!(answer(&from(0, 22, 1), &receipts, Modifier::Plain, &accounts, &names()), Answer::Refused("Already in Receipts".into()));
+        assert_eq!(answer(&dragged, &receipts, Modifier::Ask, &accounts, &names()), Answer::Ask(vec![drop]));
+    }
+
+    #[test]
+    fn a_merged_place_sends_each_account_to_its_own() {
+        let (jane, john) = (account(0), account(100));
+        let mixed = Dragged {
+            touched: vec![Touched { account: 0, shown_in: 1, threads: true }, Touched { account: 1, shown_in: 101, threads: true }],
+            counts: vec![1, 1],
+            threads: true,
+            ..Dragged::default()
+        };
+        let archive = onto(Kind::Archive, "Archive", vec![(0, 3), (1, 103)]);
+        let Answer::Drop(drop) = answer(&mixed, &archive, Modifier::Plain, &[&jane, &john], &names()) else { panic!("a move") };
+        assert_eq!(drop.does, Does::Move { each: vec![(0, 3), (1, 103)] });
+        let inbox = onto(Kind::Inbox, "Inbox", vec![(0, 1), (1, 101)]);
+        assert_eq!(answer(&mixed, &inbox, Modifier::Plain, &[&jane, &john], &names()), Answer::Refused("Already in Inbox".into()));
+        let jane_only = from(0, 1, 1);
+        let Answer::Drop(drop) = answer(&jane_only, &archive, Modifier::Plain, &[&jane, &john], &names()) else { panic!("a move") };
+        assert_eq!(drop.does, Does::Move { each: vec![(0, 3)] }, "only the accounts dragged from");
+    }
+
+    #[test]
+    fn a_label_adds_and_with_move_takes_the_shown_one_off() {
+        let jane = account(0);
+        let travel = onto(Kind::Label, "Travel", vec![(0, 30)]);
+        let in_later = from(0, 31, 2);
+        let Answer::Drop(drop) = answer(&in_later, &travel, Modifier::Plain, &[&jane], &names()) else { panic!("labelled") };
+        assert_eq!(drop.does, Does::Label { add: vec![(0, 30)], remove: vec![] }, "adds, keeping the others");
+        assert_eq!(done_words(&drop, 2, true), "2 conversations labelled Travel");
+        let Answer::Drop(moved) = answer(&in_later, &travel, Modifier::Move, &[&jane], &names()) else { panic!("moved") };
+        assert_eq!(moved.does, Does::Label { add: vec![(0, 30)], remove: vec![(0, 31)] });
+        assert_eq!(moved.words, "Move from Later to Travel");
+        let Answer::Ask(asked) = answer(&in_later, &travel, Modifier::Ask, &[&jane], &names()) else { panic!("asked") };
+        assert_eq!(asked.iter().map(|drop| drop.words.as_str()).collect::<Vec<_>>(), ["Label As Travel", "Move from Later to Travel"]);
+        let Answer::Drop(plain) = answer(&from(0, 1, 1), &travel, Modifier::Move, &[&jane], &names()) else { panic!("labelled") };
+        assert_eq!(plain.words, "Label As Travel", "no label shown: Move adds");
+        let labelled = Dragged { labelled: vec!["travel".into()], ..from(0, 1, 1) };
+        assert_eq!(answer(&labelled, &travel, Modifier::Plain, &[&jane], &names()), Answer::Refused("Already labelled Travel".into()));
+    }
+
+    #[test]
+    fn some_places_take_no_mail_and_say_why() {
+        let jane = account(0);
+        let dragged = from(0, 1, 1);
+        let refused = |kind, name: &str| answer(&dragged, &onto(kind, name, vec![(0, 99)]), Modifier::Plain, &[&jane], &names());
+        assert_eq!(refused(Kind::Snoozed, "Snoozed"), Answer::Refused("A snooze needs a time: use Snooze…".into()));
+        assert_eq!(refused(Kind::Sent, "Sent"), Answer::Refused("Mail can't be moved to Sent".into()));
+        let Answer::Drop(star) = refused(Kind::Starred, "Starred") else { panic!("starred") };
+        assert_eq!(star.does, Does::Star);
+        let starred = Dragged { starred: true, ..from(0, 1, 1) };
+        assert_eq!(answer(&starred, &onto(Kind::Starred, "Starred", vec![(0, 6)]), Modifier::Plain, &[&jane], &names()), Answer::Refused("Already starred".into()));
+        let draft = Dragged { drafts: true, ..from(0, 1, 1) };
+        assert_eq!(answer(&draft, &onto(Kind::Folder, "Receipts", vec![(0, 22)]), Modifier::Plain, &[&jane], &names()), Answer::Refused("A draft goes only to Trash".into()));
+        assert!(matches!(answer(&draft, &onto(Kind::Trash, "Trash", vec![(0, 5)]), Modifier::Plain, &[&jane], &names()), Answer::Drop(_)));
+        let sent = Dragged { touched: vec![Touched { account: 0, shown_in: 2, threads: false }], threads: false, ..from(0, 2, 1) };
+        assert_eq!(answer(&sent, &onto(Kind::Inbox, "Inbox", vec![(0, 1)]), Modifier::Plain, &[&jane], &names()), Answer::Refused("Sent messages can't go to Inbox".into()));
+    }
+
+    #[test]
+    fn folders_nest_and_reorder_within_their_account_and_kind() {
+        let jane = account(0);
+        let receipts = DraggedPlace { account: 0, id: 22, kind: Kind::Folder, name: "Receipts".into() };
+        assert_eq!(reorder(&receipts, 0, Some((Kind::Folder, 20)), Position::Into, &jane), Ok((Reorder::Nest { parent: Some(20) }, "Move Receipts into Work".into())));
+        assert_eq!(
+            reorder(&receipts, 0, Some((Kind::Folder, 20)), Position::Before, &jane),
+            Ok((Reorder::Order { parent: None, ids: vec![22, 20], moved: false }, "Put Receipts above Work".into()))
+        );
+        assert_eq!(
+            reorder(&receipts, 0, Some((Kind::Folder, 21)), Position::After, &jane),
+            Ok((Reorder::Order { parent: Some(20), ids: vec![21, 22], moved: true }, "Put Receipts below Clients".into())),
+            "beside a subfolder: into its parent"
+        );
+        let work = DraggedPlace { account: 0, id: 20, kind: Kind::Folder, name: "Work".into() };
+        assert_eq!(reorder(&work, 0, Some((Kind::Folder, 21)), Position::Into, &jane), Err("A folder can't go inside itself".into()));
+        assert_eq!(reorder(&work, 1, Some((Kind::Folder, 121)), Position::Into, &jane), Err("Proton can't move folders between accounts".into()));
+        assert_eq!(reorder(&work, 0, Some((Kind::Trash, 5)), Position::Into, &jane), Err("Use Delete… to delete it".into()));
+        assert_eq!(reorder(&work, 0, Some((Kind::Label, 30)), Position::Before, &jane), Err("A folder stays among the folders".into()));
+        let clients = DraggedPlace { account: 0, id: 21, kind: Kind::Folder, name: "Clients".into() };
+        assert_eq!(
+            reorder(&clients, 0, None, Position::Into, &jane),
+            Ok((Reorder::Order { parent: None, ids: vec![20, 22, 21], moved: true }, "Move Clients to the top".into()))
+        );
+        let later = DraggedPlace { account: 0, id: 31, kind: Kind::Label, name: "Later".into() };
+        assert_eq!(
+            reorder(&later, 0, Some((Kind::Label, 30)), Position::Before, &jane),
+            Ok((Reorder::Order { parent: None, ids: vec![31, 30], moved: false }, "Put Later above Travel".into()))
+        );
+    }
+
+    #[test]
+    fn a_composer_says_how_the_messages_are_attached() {
+        assert_eq!(attach_words(1, false), "Attach as a file");
+        assert_eq!(attach_words(1, true), "Attach its messages as files");
+        assert_eq!(attach_words(3, false), "Attach 3 messages as files");
+        assert_eq!(attach_words(2, true), "Attach the messages of 2 conversations as files");
+        assert_eq!(attached_words(1), "Message attached");
+        assert_eq!(attached_words(3), "3 messages attached");
+    }
+}

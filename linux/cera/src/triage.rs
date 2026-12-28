@@ -226,9 +226,10 @@ pub fn deletes_forever(here: Option<Kind>) -> bool {
 }
 
 thread_local! {
-    /// The one row a hover button acts on, while its action runs: the commands below read it where they read the
-    /// selection, so a hover action is the key's act on that row alone, never on the selection and never selecting.
-    static ON_ROW: std::cell::RefCell<Option<FeedRow>> = const { std::cell::RefCell::new(None) };
+    /// The rows a hover button or a drag acts on, while its action runs: the commands below read them where they read
+    /// the selection, so a hover action is the key's act on that row alone, never on the selection and never
+    /// selecting, and a drag of a row not selected moves that row alone.
+    static ON_ROW: std::cell::RefCell<Option<Vec<FeedRow>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The rows acted on, with the accounts and places they belong to.
@@ -237,16 +238,22 @@ type Acted = (Vec<FeedRow>, std::rc::Rc<Vec<(Arc<OpenAccount>, u64)>>);
 /// The rows the commands act on: the one a hover button was pressed on, else the window's (the list's selection).
 fn acting(window: &MailWindow) -> Option<Acted> {
     match ON_ROW.with_borrow(Clone::clone) {
-        Some(row) => Some((vec![row], window.with_list(|list| list.places())?)),
+        Some(rows) => Some((rows, window.with_list(|list| list.places())?)),
         None => window.acting(),
     }
 }
 
 /// Runs `command` over the one `row`: a hover button's act, which the selection never joins.
 pub fn on_row(row: FeedRow, command: impl FnOnce()) {
-    ON_ROW.replace(Some(row));
-    command();
-    ON_ROW.replace(None);
+    on_rows(vec![row], command);
+}
+
+/// Runs `command` over `rows`, not the selection (the rows a drag carries), and gives what it gave.
+pub fn on_rows<T>(rows: Vec<FeedRow>, command: impl FnOnce() -> T) -> T {
+    let before = ON_ROW.replace(Some(rows));
+    let done = command();
+    ON_ROW.replace(before);
+    done
 }
 
 /// Rows leave the list by the person's own act: the pane may clear as the selection empties, and the row Preferences'
@@ -353,9 +360,17 @@ pub enum To {
     /// Each account's own Inbox, Archive, Spam or Trash.
     System(Kind),
     /// A place for each group, in the order of the groups, `name` for the toast (Move to…).
-    Each { ids: Vec<u64>, name: String },
+    Each { dests: Vec<Dest>, name: String },
     /// A folder of this name in each account, made where the account has none (Move to…'s New Folder).
     New(String),
+}
+
+/// Where one group's rows go: its account's own folder, or one the account lacks, made first, level by level inside
+/// `parent` (`cera_core::pickers::Make`). Undo takes the move back and leaves the folder made, as Proton's web app does.
+#[derive(Clone, Debug)]
+pub enum Dest {
+    Has(u64),
+    Make { parent: Option<u64>, path: Vec<String> },
 }
 
 /// How long making a folder or label may take before the move or the labels wait no longer.
@@ -406,23 +421,37 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
             let mut pending = Vec::new();
             let mut failed = None;
             let mut made = Vec::new();
+            // Every group's place first, folders made where an account lacks one: a place that cannot be had moves
+            // nothing, so a move is never half done.
+            let mut targets = Vec::new();
             for (at, group) in groups.iter().enumerate() {
                 let target = match &to {
                     To::System(kind) => group.account.system_place(*kind).await.and_then(|found| {
                         found.ok_or_else(|| MailError::Sdk(format!("the account has no {kind:?} yet")))
                     }),
-                    To::Each { ids, .. } => {
-                        ids.get(at).copied().ok_or_else(|| MailError::Sdk("no place for the account".into()))
-                    }
+                    To::Each { dests, .. } => match dests.get(at) {
+                        Some(Dest::Has(id)) => Ok(*id),
+                        // Made once for the account, though it have two groups (conversations and messages).
+                        Some(Dest::Make { parent, path }) => match made.iter().find(|(known, _)| Arc::ptr_eq(known, &group.account)) {
+                            Some((_, id)) => Ok(*id),
+                            None => group.account.make_folders(*parent, path, MAKING).await.inspect(|&id| made.push((Arc::clone(&group.account), id))),
+                        },
+                        None => Err(MailError::Sdk("no place for the account".into())),
+                    },
                     To::New(name) => place_named(&group.account, Kind::Folder, name, &mut made).await,
                 };
-                let target = match target {
-                    Ok(target) => target,
+                match target {
+                    Ok(target) => targets.push(target),
                     Err(error) => {
                         failed = Some(error.to_string());
-                        continue;
+                        break;
                     }
-                };
+                }
+            }
+            if failed.is_some() {
+                return (back, pending, failed);
+            }
+            for (group, target) in groups.iter().zip(targets) {
                 match act(group, Act::MoveTo(target)).await {
                     Ok(mut done) => {
                         if let Some(take_back) = done.take_back() {
@@ -466,6 +495,8 @@ pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option
             let mut pending = Vec::new();
             let mut failed = None;
             let mut made = Vec::new();
+            // The label found or made in every account first: one that cannot be had labels nothing, never half.
+            let mut changes = Vec::new();
             for (group, mut change) in groups {
                 if let Some(name) = &new {
                     match place_named(&group.account, Kind::Label, name, &mut made).await {
@@ -473,10 +504,16 @@ pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option
                         Ok(_) => {}
                         Err(error) => {
                             failed = Some(error.to_string());
-                            continue;
+                            break;
                         }
                     }
                 }
+                changes.push((group, change));
+            }
+            if failed.is_some() {
+                return (back, pending, failed);
+            }
+            for (group, change) in changes {
                 match group.account.label_as(group.threads, group.place, &group.ids, &change.add, &change.remove).await {
                     Ok(mut done) => {
                         if let Some(take_back) = done.take_back() {

@@ -23,7 +23,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn label(id: &str, name: &str, kind: ApiLabelType) -> ApiLabel {
+pub(crate) fn label(id: &str, name: &str, kind: ApiLabelType) -> ApiLabel {
     ApiLabel {
         id: LabelId::from(id),
         name: name.to_owned(),
@@ -45,7 +45,15 @@ fn in_place(id: LabelId) -> ConversationLabel {
 
 /// Two threads in the inbox: "First" labelled Later and Bills, "Second" labelled Bills; the account has Travel too.
 async fn two_labelled_threads() -> FakeProton {
+    threads_with(Vec::new()).await
+}
+
+/// The two labelled threads of [`two_labelled_threads`], on an account that also has `folders`.
+pub(crate) async fn threads_with(folders: Vec<ApiLabel>) -> FakeProton {
     let mut labels = HashMap::new();
+    if !folders.is_empty() {
+        labels.insert(ApiLabelType::Folder, folders);
+    }
     labels.insert(
         ApiLabelType::Label,
         vec![
@@ -165,8 +173,8 @@ async fn a_label_row_adds_or_takes_off_its_label_and_leaves_the_rest_alone() {
     // The rows over both threads: Travel on none, Later on one, Bills on both.
     let places = account.places().await.expect("the places");
     let held = account.label_counts(true, &ids).await.expect("the counts");
-    let targets = label_targets(&[AccountLabels { account: 0, labels: &places.labels, counts: &held }]);
-    let rows = label_rows(&targets, ids.len());
+    let targets = label_targets(&[AccountLabels { account: 0, places: &places, counts: &held }]);
+    let rows = label_rows(&targets, ids.len(), &[]);
     let mut titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     let later = titles.iter().position(|title| *title == "Label As Later");
     assert_eq!(later.map(|at| titles[at + 1]), Some("Remove Label Later"), "a label on some rows: both, adding first");
@@ -206,23 +214,22 @@ async fn a_label_row_adds_or_takes_off_its_label_and_leaves_the_rest_alone() {
     nothing.done(WAIT).await.expect("nothing queued");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_folder_is_made_and_moved_into() {
-    let fake = two_labelled_threads().await;
-    let made = label("f-new", "Receipts", ApiLabelType::Folder);
-    let made_again = made.clone();
+/// Proton makes `made` (a folder or label) once, as `POST core/v4/labels`.
+pub(crate) async fn proton_makes(fake: &FakeProton, made: ApiLabel) {
     Mock::given(method("POST"))
         .and(path("/api/core/v4/labels"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": made })))
         .expect(1)
         .mount(fake.server())
         .await;
-    let (_core, account) = fake.sign_in().await;
-    let threads = account.threads(10, WAIT).await.expect("the threads");
-    fake.proton.mock_label_conversation(&LabelId::from("f-new"), vec![ConversationId::from("c-1")], None, vec![]).await;
+}
 
-    // Proton's next mail event tells of the new folder, which the SDK then fetches with every place's counts.
-    mock_event(fake.server(), "mail", "0", json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Labels": [{ "ID": "f-new", "Action": 1 }] })).await;
+/// Proton's next mail event tells of `made`, which the SDK then fetches with every place's counts. Mounted once the
+/// account is open, so the event loop's first polls do not hear of it early.
+pub(crate) async fn proton_tells_of(fake: &FakeProton, made: ApiLabel) {
+    let made_again = made;
+    let id = made_again.id.to_string();
+    mock_event(fake.server(), "mail", "0", json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Labels": [{ "ID": id, "Action": 1 }] })).await;
     for product in ["core", "contacts", "mail"] {
         mock_event(fake.server(), product, "1", quiet_event("1")).await;
     }
@@ -239,6 +246,16 @@ async fn a_new_folder_is_made_and_moved_into() {
             .mount(fake.server())
             .await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_folder_is_made_and_moved_into() {
+    let fake = two_labelled_threads().await;
+    proton_makes(&fake, label("f-new", "Receipts", ApiLabelType::Folder)).await;
+    let (_core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    fake.proton.mock_label_conversation(&LabelId::from("f-new"), vec![ConversationId::from("c-1")], None, vec![]).await;
+    proton_tells_of(&fake, label("f-new", "Receipts", ApiLabelType::Folder)).await;
 
     let places = account.places().await.expect("the places");
     assert_eq!(named(&places, Kind::Folder, "receipts"), None);

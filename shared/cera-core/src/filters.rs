@@ -612,6 +612,7 @@ mod tests {
             folders: vec![place(1, "Work", Kind::Folder, vec![place(2, "Clients", Kind::Folder, Vec::new())])],
             labels: vec![place(3, "Bills", Kind::Label, Vec::new())],
             folder_colours: Default::default(),
+            limits: Default::default(),
         };
         let (folders, labels) = targets(&places);
         let paths: Vec<_> = folders.iter().map(|target| (target.path.as_str(), target.level)).collect();
