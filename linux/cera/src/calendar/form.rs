@@ -44,9 +44,16 @@ pub struct WhenEditor {
 
 /// A date's button: its day, and a calendar to choose another.
 pub(super) fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
+    let button = gtk::MenuButton::builder().valign(gtk::Align::Center).build();
+    give_calendar(&button, on_day);
+    button
+}
+
+/// Gives `button` a calendar to choose a day with, `on_day` called with the day chosen.
+fn give_calendar(button: &gtk::MenuButton, on_day: impl Fn(Date) + 'static) {
     let calendar = gtk::Calendar::new();
     let popover = gtk::Popover::builder().child(&calendar).build();
-    let button = gtk::MenuButton::builder().popover(&popover).valign(gtk::Align::Center).build();
+    button.set_popover(Some(&popover));
     let popped = popover.clone();
     calendar.connect_day_selected(move |calendar| {
         let date = calendar.date();
@@ -56,7 +63,6 @@ pub(super) fn date_button(on_day: impl Fn(Date) + 'static) -> gtk::MenuButton {
             on_day(date);
         }
     });
-    button
 }
 
 pub(super) fn show_date(button: &gtk::MenuButton, date: Date) {
@@ -85,9 +91,9 @@ impl WhenEditor {
     pub fn new(when: &Times, zone: &TimeZone) -> Self {
         let editor = Self {
             all_day: gtk::Switch::builder().valign(gtk::Align::Center).build(),
-            start_date: gtk::MenuButton::new(),
+            start_date: gtk::MenuButton::builder().valign(gtk::Align::Center).build(),
             start_time: time_entry("Start time"),
-            end_date: gtk::MenuButton::new(),
+            end_date: gtk::MenuButton::builder().valign(gtk::Align::Center).build(),
             end_time: time_entry("End time"),
             when: Rc::new(RefCell::new(when.clone())),
             zone: Rc::new(RefCell::new(zone.clone())),
@@ -95,17 +101,13 @@ impl WhenEditor {
             changed: Rc::default(),
             quiet: Rc::new(Cell::new(false)),
         };
-        let editor = Self {
-            start_date: {
-                let this = editor.clone();
-                date_button(move |date| this.set_start_date(date))
-            },
-            end_date: {
-                let this = editor.clone();
-                date_button(move |date| this.set_end_date(date))
-            },
-            ..editor
-        };
+        // The day chosen shows on the buttons themselves: each calendar's callback holds the editor with them.
+        {
+            let this = editor.clone();
+            give_calendar(&editor.start_date, move |date| this.set_start_date(date));
+            let this = editor.clone();
+            give_calendar(&editor.end_date, move |date| this.set_end_date(date));
+        }
         editor.all_day.update_property(&[gtk::accessible::Property::Label("All Day")]);
         {
             let this = editor.clone();
@@ -959,6 +961,22 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A day chosen in a date button's calendar moves the event and shows on that button, the end moved with it.
+    #[test]
+    fn a_day_chosen_shows_on_its_button() {
+        crate::gtk_test::run("a_day_chosen_shows_on_its_button", || {
+            let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+            let at = |day, hour| jiff::civil::date(2027, 1, day).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let editor = WhenEditor::new(&Times::Timed { start: at(27, 16), end: at(27, 17) }, &zone);
+            let calendar = editor.start_date.popover().and_then(|popover| popover.child()).and_downcast::<gtk::Calendar>().expect("a calendar");
+            calendar.select_day(&glib::DateTime::from_local(2027, 1, 29, 12, 0, 0.0).expect("a day"));
+            let Times::Timed { start, end } = editor.when() else { panic!("timed") };
+            assert_eq!((start.day(), end.day(), start.hour()), (29, 29, 16), "moved by its days, its hours kept");
+            assert_eq!(editor.start_date.label().as_deref(), Some("Fri 29 Jan 2027"), "the button says the day chosen");
+            assert_eq!(editor.end_date.label().as_deref(), Some("Fri 29 Jan 2027"));
+        });
+    }
 
     /// A zone per end (DESIGN.md, "a time zone per end"): the start's zone moves the end with it while both are
     /// shown in one, the end's own zone changes the end alone, and each end is typed as its own zone's clock shows it.
