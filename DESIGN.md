@@ -690,9 +690,12 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
   attachments, dates), and bodies from the local encrypted index, on for every account by default (maintainer,
-  2026-12-28; Preferences, Privacy and Security, Search Message Content, to turn it off). Return lists the index's
-  matches first, then Proton's (the SDK's own search, for words alone: a token such as From or a date sends the search
-  to Proton alone, as the index knows only words), and the line over the results says "Searching message content on
+  2026-12-28; Preferences, Privacy and Security, Search Message Content, to turn it off). Return lists both in one
+  list, as the suggestions do (2026-12-28): the index's matches and Proton's, each message once, newest first across
+  every account searched, the tokens keeping what the index finds; Proton's come in pages as the list scrolls. Each
+  row says where it was found ("Found on this computer", "Found at Proton", "Found on this computer and at Proton") in
+  its tooltip and to a screen reader, never as a mark on the row (a row's marks say only what Enter does, "What Go To
+  is for, and its rules"). The line over the results says "Searching message content on
   this computer, and subjects, senders and recipients at Proton." With the index off for every account searched it
   says "Proton searches subjects, senders and recipients, not what messages say." (Proton's web app's own search
   guide says the same of its search). "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
@@ -1867,9 +1870,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   nothing to show in Cera yet). **List** (built 2026-12-28) holds List Density and Hover Actions: the switch for the whole feature and, under it, a switch for each action in the order the buttons show in, at most three on. **Search Message Content** (Privacy and Security,
   Message Content; built 2026-12-28) is on for every account by default (maintainer, 2026-12-28), with what Cera does
   under it ("Cera keeps a copy of your messages on this computer so search can find their content. Turn this off to
-  delete it."), one switch with one account and one per account with two or more, as Proton's settings are; it is
+  delete it."), one switch with one account and one per account with two or more, as Proton's settings are, the row
+  over them then saying each account's under the words ("On for every account", "On for Work, off for Private"); it is
   Cera's own, kept in the account's store. Under a switch that is on, a row says how far the download is in the web
-  app's words ("Downloading messages: 4,210 of 10,000", "About 20 minutes left"), then "Every message is searchable",
+  app's words ("Downloading messages: 4,210 of 10,000", "About 13 minutes left"), then "Every message is searchable",
   "New mail is added as it comes" and the index's size; Pause stops the download until Resume or Cera's next start,
   and the row says why one waits (offline, a metered connection or Power Saver, no window open). Turning it off asks
   first ("Delete the Index?", Delete Index or Cancel, no default) and deletes the index. **Go To finds every setting the window shows** by

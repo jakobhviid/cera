@@ -47,18 +47,34 @@ pub struct EphemeralHistoricLoadResult {
     pub timing: EphemeralTimingStats,
 }
 
+/// The messages a run of the fill has done (indexed, or skipped for a body it could not read), each in a sub-chunk
+/// already persisted: the walker's retry of a batch after a failure skips them, so no body is fetched twice in a run
+/// (Cera's patch 0020).
+#[derive(Debug, Default)]
+pub struct Done(std::sync::Mutex<HashSet<MessageId>>);
+
+impl Done {
+    fn contains(&self, id: &MessageId) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(id)
+    }
+
+    fn add(&self, messages: &[ApiMessageMetadata]) {
+        let mut done = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        done.extend(messages.iter().map(|message| message.id.clone()));
+    }
+}
+
 /// Ephemeral historic load (single batch): bodies → Foundation Search.
 ///
 /// Processes the pre-fetched batch of metadata produced by the
 /// [`mail_common::historic_mailbox_walker::HistoricMailboxWalker`]. Bodies are
-/// fetched/decrypted/indexed in sub-chunks of [`EPHEMERAL_BODY_SUBCHUNK_SIZE`]
-/// with incremental SQLite persist (checkpoint unchanged) so a retryable
-/// network failure mid-batch retains already-indexed messages. After every
-/// sub-chunk completes, the All Mail checkpoint and cumulative batch progress
-/// are persisted in one transaction. Message metadata is saved for indexed
-/// messages only (no bodies, index intents, or prefetch queue), atomically
-/// with Foundation Search blobs per sub-chunk persist. When nothing was
-/// indexed in the batch, the checkpoint row is left unchanged.
+/// fetched/decrypted/indexed in sub-chunks of [`EPHEMERAL_BODY_SUBCHUNK_SIZE`],
+/// each persisted in one transaction with the All Mail checkpoint (the oldest
+/// message indexed so far) and its cumulative progress, so a retryable
+/// network failure mid-batch retains already-indexed messages and a later run
+/// resumes after them. Message metadata is saved for indexed messages only (no
+/// bodies, index intents, or prefetch queue). When nothing was indexed in a
+/// sub-chunk, the checkpoint row is left unchanged.
 ///
 /// Each sub-chunk's bodies come in one request (`POST mail/v4/messages/batch`, as Proton's web app fetches them for
 /// its content search), sent after `pace` allows it (Cera's patch 0020): the SDK fetched each body by itself, eight at
@@ -77,6 +93,19 @@ pub async fn ephemeral_index_batch(
     mailbox_messages_total: Option<u64>,
     cancel: CancellationToken,
 ) -> Result<EphemeralHistoricLoadResult, EphemeralHistoricLoadError> {
+    ephemeral_index_batch_skipping(user_ctx, pace, messages, mailbox_messages_total, cancel, &Done::default()).await
+}
+
+/// As [`ephemeral_index_batch`], skipping the messages `done` holds (the run's earlier sub-chunks) and adding each
+/// sub-chunk's messages to it once persisted.
+pub async fn ephemeral_index_batch_skipping(
+    user_ctx: &Arc<MailUserContext>,
+    pace: Option<&HistoricPace>,
+    messages: Vec<ApiMessageMetadata>,
+    mailbox_messages_total: Option<u64>,
+    cancel: CancellationToken,
+    done: &Done,
+) -> Result<EphemeralHistoricLoadResult, EphemeralHistoricLoadError> {
     let mut timing = EphemeralTimingCollector::default();
     let search_service = user_ctx
         .search_service()
@@ -86,6 +115,8 @@ pub async fn ephemeral_index_batch(
     let session = user_ctx.session();
 
     let total_fetched = messages.len();
+    // A batch the walker retries after a failure: what this run has persisted already is not fetched again.
+    let messages: Vec<ApiMessageMetadata> = messages.into_iter().filter(|message| !done.contains(&message.id)).collect();
     info!(
         "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search",
         total_fetched
@@ -106,6 +137,7 @@ pub async fn ephemeral_index_batch(
             if cancel.is_cancelled() {
                 return Err(EphemeralHistoricLoadError::Cancelled);
             }
+            let skipped_before = total_skipped_missing_body;
 
             sync_missing_addresses_for_messages(user_ctx, session, subchunk).await?;
 
@@ -227,7 +259,11 @@ pub async fn ephemeral_index_batch(
                 );
             }
 
+            let skipped_here = total_skipped_missing_body - skipped_before;
             if subchunk_docs.is_empty() {
+                let progress = IndexingBatchProgressWrite::from_batch_totals(subchunk.len(), 0, skipped_here, mailbox_messages_total);
+                persist_batch_progress_only(user_ctx.user_stash(), progress).await?;
+                done.add(subchunk);
                 continue;
             }
 
@@ -265,16 +301,23 @@ pub async fn ephemeral_index_batch(
 
             let indexed_this_subchunk = refs.len();
             let persist_start = Instant::now();
+            let progress = IndexingBatchProgressWrite::from_batch_totals(
+                subchunk.len(),
+                indexed_this_subchunk,
+                skipped_here,
+                mailbox_messages_total,
+            );
             let saved = persist_ephemeral_page(
                 user_ctx.user_stash(),
                 user_ctx.action_queue(),
                 search_service,
                 prepared,
-                EphemeralPageCheckpointWrite::Unchanged,
+                EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone()),
                 metadata_to_save,
-                None,
+                Some(progress),
             )
             .await?;
+            done.add(subchunk);
             let persist_elapsed = persist_start.elapsed();
 
             metadata_save_elapsed += metadata_prep_elapsed + persist_elapsed;
@@ -285,34 +328,7 @@ pub async fn ephemeral_index_batch(
             total_indexed += indexed_this_subchunk;
         }
 
-        // Walker passes us the whole batch in one shot, so checkpoint +
-        // cumulative batch progress are written atomically once all
-        // sub-chunks are persisted. (Pre-walker code advanced the checkpoint
-        // once per API page within the rare 2-page batch; that intra-batch
-        // granularity is gone in the walker model.)
-        let batch_progress = IndexingBatchProgressWrite::from_batch_totals(
-            total_fetched,
-            total_indexed,
-            total_skipped_missing_body,
-            mailbox_messages_total,
-        );
-
-        let persist_start = Instant::now();
-        if total_indexed > 0 {
-            debug_assert!(
-                batch_oldest_indexed.is_some(),
-                "non-zero total_indexed implies batch oldest anchor"
-            );
-            let checkpoint =
-                EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone());
-            persist_page_checkpoint_only(user_ctx.user_stash(), checkpoint, Some(batch_progress))
-                .await?;
-        } else {
-            persist_batch_progress_only(user_ctx.user_stash(), batch_progress).await?;
-        }
-        metadata_save_elapsed += persist_start.elapsed();
-        index_elapsed += persist_start.elapsed();
-
+        // Each sub-chunk persisted its own checkpoint and progress with its blobs: nothing is left for the batch.
         info!(
             "Ephemeral batch: fetched={} metadata_saved={} indexed={} skipped={} | metadata_save={:.1}ms index={:.1}ms total={:.1}ms",
             total_fetched,
@@ -386,7 +402,9 @@ async fn persist_batch_progress_only(
         .await
 }
 
-/// Advance the All Mail checkpoint (and optional batch progress) after all sub-chunks on a page.
+/// Advance the All Mail checkpoint (and optional batch progress) with no blobs: each sub-chunk now persists its own,
+/// so only the tests use it.
+#[cfg(test)]
 pub(crate) async fn persist_page_checkpoint_only(
     mail_stash: &Stash<UserDb>,
     checkpoint: EphemeralPageCheckpointWrite,

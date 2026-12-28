@@ -122,10 +122,11 @@ impl HybridSearchScrollerSource {
         };
 
         // Try local search first for instant results; the on-device index knows only keywords, so a search that
-        // asks for more goes to the server alone.
+        // asks for more goes to the server alone, as does one that asks for Proton's search alone.
         if let Some(keywords) = &self.options.keywords
             && !keywords.trim().is_empty()
             && self.options.keywords_only()
+            && !self.options.proton_only
         {
             match Self::try_local_search(ctx, keywords, &mut tether).await {
                 Ok(true) => {

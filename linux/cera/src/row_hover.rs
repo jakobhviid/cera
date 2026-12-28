@@ -177,6 +177,7 @@ mod tests {
     fn feed(unread: bool) -> FeedRow {
         FeedRow {
             account: 0,
+            found: None,
             row: MessageRow {
                 id: 7,
                 conversation: true,

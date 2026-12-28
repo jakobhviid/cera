@@ -700,6 +700,7 @@ mod tests {
     fn row(unread: bool, starred: bool) -> FeedRow {
         FeedRow {
             account: 0,
+            found: None,
             row: MessageRow {
                 id: 1,
                 conversation: true,

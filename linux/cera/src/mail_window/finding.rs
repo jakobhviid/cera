@@ -27,8 +27,8 @@ impl MailWindow {
         self.with_list(crate::message_list::MessageList::unselect);
         let several = self.opened.borrow().len() > 1;
         let name = several.then(|| target.label.clone());
-        self.found.replace(Some(FeedRow { account: target.opened, row: row.clone() }));
-        self.triage_follows(&[FeedRow { account: target.opened, row: row.clone() }]);
+        self.found.replace(Some(FeedRow { account: target.opened, row: row.clone(), found: None }));
+        self.triage_follows(&[FeedRow { account: target.opened, row: row.clone(), found: None }]);
         self.open_at(target.opened, Arc::clone(&target.account), 0, row, name, true);
     }
 

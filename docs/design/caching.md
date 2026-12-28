@@ -42,7 +42,10 @@ to be indexed and deleting one removes it; `MailScroller::search` asks the local
 (`HybridSearchScrollerSource`). Its historic fill (`mail-historic-ephemeral-load`) walks All Mail newest first, twenty
 to a batch, fetching each body by itself (`GET mail/v4/messages/{id}`) eight at a time with no pace, and indexes them
 without keeping the bodies. Its provider is one for every account, and with it every stored body was queued whatever
-the account's switch said. Step 5 (built) changes both by patch 0020 and passes the provider (`core.rs`).
+the account's switch said. Step 5 (built) changes both by patch 0020 and passes the provider (`core.rs`). Its search,
+finding no index match the store can resolve, fetches each one by itself, up to a hundred, and an index match of a
+message deleted at Proton is never removed: Cera searches the index itself and asks the SDK's search for Proton's
+alone (patch 0021).
 
 **Proton's web app** downloads for content search only when the person enables it; its newer engine is the same
 foundation search compiled to WASM, fetching a metadata page of 60 then bodies twenty to a request (`POST
@@ -61,7 +64,7 @@ metered. It keeps the contact list and addresses across reloads, and fetches a c
 | Contact cards | every card | **step 1 (built):** the cards the store lacks, 30 s after start, by Proton's export pages of fifty (`contacts/v4/contacts/export`), or each by itself when fewer are missing than the pages would ask | the event loop, as now, at no extra request | only by Proton's Refresh, and filled again at the next start |
 
 **Reused as-is:** the SDK's stores, its prefetch, its event loops (mail, contacts), the calendar warm fill and change
-log, the request guard, and, for step 5, `mail-search` and its hybrid search. **Cera adds:** the contacts' fill
+log, the request guard, and, for step 5, `mail-search` and its search scroller for Proton's pages. **Cera adds:** the contacts' fill
 (step 1), attachments kept encrypted across runs (step 2), a wider calendar fill (step 3, built), the refresh indicator (step 4, built), the content-search switch, a paced body
 fetch for its fill and its progress (step 5, built), and the body cap (step 6).
 
@@ -122,12 +125,12 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
   nothing: the same SDK patch keeps a stored body out of the index while the account's switch is off (ARCHITECTURE.md,
   "Using the SDK").
 - **Its fill follows Proton's web app** (its content search, the engine the SDK's `mail-search` mirrors;
-  ARCHITECTURE.md, "Using the SDK", has the lines): bodies twenty to a request (`POST mail/v4/messages/batch`), one
-  request at a time, at the lowest priority (`Priority: u=7`), newest first from a checkpoint kept with each page;
-  SDK patch 0020 makes the SDK's fill do that rather than fetch one body per message eight at a time. The metadata
-  page is the SDK's own, twenty messages, which its fill keeps equal to its unit of indexing; the web app's is sixty.
-  So two requests per twenty messages, where the web app asks four per sixty: 10,000 messages measured at 1,001
-  requests on the fake Proton (the web app's way, about 668), some 35 minutes at 30 a minute, and an index of 2.1 MB.
+  ARCHITECTURE.md, "Using the SDK", has the lines): a metadata page of sixty messages, then their bodies twenty to a
+  request (`POST mail/v4/messages/batch`), one request at a time, at the lowest priority (`Priority: u=7`), newest
+  first from a checkpoint kept with each batch of twenty, so a failure fetches nothing again; SDK patch 0020 makes the
+  SDK's fill do that rather than fetch one body per message eight at a time from pages of twenty. Four requests per
+  sixty messages, the web app's count and Cera's budget: 10,000 messages are 667 requests (the web app's 668), some 22
+  minutes at 30 a minute, and an index of 2.1 MB.
   It starts after the first look (30 s after the core opens), at the pace above, which the web app has not (it asks
   the next as soon as one is answered): one pace for every account, so two accounts' fills take turns. It waits while
   no window is open and stops, its place kept, on a metered connection, with Power Saver on or once the request guard
@@ -135,12 +138,16 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
   `Retry-After`, as the web app's does). New mail needs nothing more: the SDK's prefetch of each new message stores
   its body, which queues it for the index.
 - **Progress** in Preferences beside the switch, the web app's words: "Downloading messages: 4,210 of 10,000",
-  "About 20 minutes left", Pause and Resume.
+  "About 13 minutes left", Pause and Resume; with several accounts, the row over their switches says each one's
+  ("On for every account").
 - **The search field** asks its sources through one search over them (`cera_core::searching`): this computer (the
   messages the store holds and the content index, no request) and Proton (subjects, senders and recipients, one page
   per account). A message found by both is one row; each says where it was found ("Found on this computer", "Found
-  at Proton"). Return's list is the SDK's own search of words alone, the index's matches first, then Proton's, with
-  the note "Searching message content on this computer, and subjects, senders and recipients at Proton."
+  at Proton", "Found on this computer and at Proton"). Return's list is the same search kept open: the index's matches
+  and Proton's pages (the SDK's search scroller, asked for Proton's search alone), each message once, newest first,
+  each row saying where it was found, with the note "Searching message content on this computer, and subjects,
+  senders and recipients at Proton." An index match is read from the store alone, never fetched; one whose message is
+  gone (deleted at Proton) is removed from the index.
 - Built on GNOME (2026-12-28), checked on the VM with one lab account: 27 messages filled with four requests.
 
 ## Each step's request budget (`tests/core/guard.rs`)
@@ -151,7 +158,7 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
 | 2. Attachments kept encrypted | as now (each file once, on opening or with a conversation's prefetch) | 0 after a restart for any file kept (today about 15 per newsletter per account) |
 | 3. Calendar's year (built) | per shown calendar, four kinds per 62-day part the store lacks: 32 for fifteen months at most (`CALENDAR_FILLED`, 64 for two calendars) | 0; the change log as now, and with no Calendar window at most 12 polls an hour per shown calendar read once, plus the events a change brings (`the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes`) |
 | 4. Refresh indicator | 0 | 0 |
-| 5. Content search (built, on by default) | about one per ten messages, newest first, once (`CONTENT_SEARCH_FILLED`: 10 for 95, the web app's way 8); a second account's the same from its own Proton; a search over the sources one page per account (`SEARCHED_OVER_ACCOUNTS`) | 0; new mail adds none |
+| 5. Content search (built, on by default) | four per sixty messages, newest first, once (`CONTENT_SEARCH_FILLED`: 7 for 95, held to the web app's 8); a second account's the same from its own Proton; a search over the sources one page per account (`SEARCHED_OVER_ACCOUNTS`), Return's list the same (`SEARCH_LISTED_FROM_BOTH`), an index match never fetched by itself (`SEARCH_LISTED_WITH_GONE_MATCHES`) | 0; new mail adds none |
 | 6. Body cap | 0 | 0; a dropped body opened again is 1, as any opening |
 
 ## Flatpak impact

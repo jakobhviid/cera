@@ -9,27 +9,29 @@
 //! [`ContentSearchIndexingOrchestrator`].
 //!
 //! Persists message metadata for successfully indexed messages only (no bodies, index intents,
-//! or prefetch queue), atomically with Foundation Search blobs per sub-chunk. The All Mail
-//! checkpoint and cumulative batch progress are persisted in one transaction at the end of each
-//! walker batch (same size as [`EPHEMERAL_BODY_SUBCHUNK_SIZE`]). Offline JSONL / remote fixture body substitution is intentionally not supported
+//! or prefetch queue), atomically with Foundation Search blobs, the All Mail checkpoint and the
+//! cumulative progress, per sub-chunk ([`EPHEMERAL_BODY_SUBCHUNK_SIZE`]). Offline JSONL / remote fixture body substitution is intentionally not supported
 //! here.
 
-/// Messages per historic-load walker batch (one All Mail metadata page).
-///
-/// Kept equal to [`EPHEMERAL_BODY_SUBCHUNK_SIZE`] so each metadata page is one body-fetch +
-/// index ACID unit (single sub-chunk, single persist transaction before checkpoint advance).
-pub const EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE: usize = 20;
+/// Messages per historic-load walker batch (one All Mail metadata page): sixty, as Proton's web app's content search
+/// reads its metadata pages (three of its body batches of twenty), so the fill asks for a page of headers per sixty
+/// messages, not per twenty (Cera's patch 0020).
+pub const EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE: usize = 60;
 
-/// Body fetch / decrypt / index persist unit within one walker batch.
+/// Body fetch / decrypt / index persist unit within one walker batch: the twenty bodies of one
+/// `POST mail/v4/messages/batch`.
 ///
-/// Must match [`EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`] (one sub-chunk per metadata page).
+/// Each sub-chunk is its own ACID unit: its index blobs, its messages' metadata, the All Mail checkpoint (the oldest
+/// message indexed so far) and its progress are persisted in one transaction, and its messages are remembered for the
+/// run ([`ephemeral::Done`]). A retryable body-fetch failure after an earlier sub-chunk has persisted therefore
+/// fetches nothing again: the walker's retry of the batch skips what this run has done, and a later run resumes from
+/// the checkpoint, after the last sub-chunk persisted. (The SDK kept one checkpoint per batch and so required the
+/// batch to be one sub-chunk.)
 pub const EPHEMERAL_BODY_SUBCHUNK_SIZE: usize = 20;
 
-// If batch size exceeds sub-chunk size, a retryable body-fetch failure after an earlier
-// sub-chunk has persisted would re-fetch bodies for messages already indexed in that page.
-// Implement body-fetch caching (or equivalent) before relaxing this invariant.
-const _BATCH_AND_SUBCHUNK_SIZES_MATCH: () =
-    assert!(EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE == EPHEMERAL_BODY_SUBCHUNK_SIZE);
+// A batch is whole sub-chunks, so no body batch is cut short but the mailbox's last.
+const _BATCH_IS_WHOLE_SUBCHUNKS: () =
+    assert!(EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE.is_multiple_of(EPHEMERAL_BODY_SUBCHUNK_SIZE));
 const _SUBCHUNK_IS_NONZERO: () = assert!(EPHEMERAL_BODY_SUBCHUNK_SIZE > 0);
 
 #[cfg(test)]
@@ -37,11 +39,12 @@ mod tests {
     use super::{EPHEMERAL_BODY_SUBCHUNK_SIZE, EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE};
 
     #[test]
-    fn ephemeral_batch_and_subchunk_sizes_match() {
+    fn a_batch_is_three_body_batches_as_the_web_app_reads_them() {
+        assert_eq!(EPHEMERAL_BODY_SUBCHUNK_SIZE, mail_api::MAX_MESSAGES_BATCH);
         assert_eq!(
-            EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE, EPHEMERAL_BODY_SUBCHUNK_SIZE,
-            "walker metadata page size and body ACID unit must stay aligned; \
-             if they diverge, add body-fetch caching before persisting partial sub-chunks"
+            EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE,
+            3 * EPHEMERAL_BODY_SUBCHUNK_SIZE,
+            "a metadata page is the web app's sixty, three batches of bodies; each sub-chunk is its own checkpoint"
         );
     }
 }
@@ -61,7 +64,7 @@ mod integration_tests;
 
 pub use checkpoint::{EphemeralPageCheckpointWrite, IndexingBatchProgressWrite};
 pub use continuation::{HistoricFetchContinuation, resolve_effective_continuation};
-pub use ephemeral::{EphemeralHistoricLoadResult, ephemeral_index_batch};
+pub use ephemeral::{Done, EphemeralHistoricLoadResult, ephemeral_index_batch, ephemeral_index_batch_skipping};
 pub use ephemeral_timing::{EphemeralTimingCollector, EphemeralTimingStats};
 pub use error::EphemeralHistoricLoadError;
 pub use historic_indexing_service::historic_indexing_provider;

@@ -241,7 +241,9 @@ impl MessageList {
                 };
                 let merged = match source {
                     Source::Places(shape) => MergedView::shaped(views, shape),
-                    Source::Search { .. } => MergedView::new(views),
+                    // The core's one search over the sources: this computer's matches and Proton's, newest first,
+                    // each row saying where it was found.
+                    Source::Search { .. } => MergedView::found(views),
                 };
                 Ok::<_, String>(Feed::new(merged, wake))
             },
@@ -973,6 +975,7 @@ mod tests {
     fn row(id: u64, subject: &str) -> FeedRow {
         FeedRow {
             account: 0,
+            found: None,
             row: MessageRow {
                 id,
                 conversation: false,

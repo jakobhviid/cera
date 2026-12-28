@@ -263,7 +263,8 @@ async fn a_large_address_book_is_measured() {
 /// Content search's index at 10,000 messages (docs/design/caching.md, step 5), measured rather than held: run by hand
 /// (`cargo test -p cera-core --test core -- --ignored the_content_index_at_ten_thousand`), it prints the requests,
 /// the time the fill took with no pace, the index's size and a search's time. At the pace (two seconds between
-/// requests) the requests alone take about 1,000 × 2 s, some 35 minutes.
+/// requests) the requests alone take about 670 × 2 s, some 22 minutes. The requests are held to Proton's web app's
+/// count for 10,000 messages: 167 pages of sixty and an empty one, and 500 batches of twenty bodies, 668.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, minutes long"]
 async fn the_content_index_at_ten_thousand_messages() {
@@ -309,5 +310,5 @@ async fn the_content_index_at_ten_thousand_messages() {
     let fill = mailbox.pages.load(std::sync::atomic::Ordering::SeqCst) + mailbox.batches.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(state.indexed, 10_000);
     assert_eq!(found.first().map(|found| found.row.subject.as_str()), Some("Subject 04321"));
-    assert!(fill <= 1_001, "{fill} requests to fill the index of 10,000 messages");
+    assert!(fill <= 668, "{fill} requests to fill the index of 10,000 messages, over the web app's 668");
 }

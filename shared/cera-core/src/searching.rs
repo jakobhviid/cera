@@ -195,12 +195,7 @@ impl Part {
     /// finds for the words in the place searched, kept to the tokens. The store alone; none for fewer than two letters
     /// or with content search off.
     pub async fn this_computer(&self, query: &Query, count: usize, now: &Zoned) -> Result<Vec<Found>, MailError> {
-        let words = query.text().trim();
-        if words.chars().count() < 2 {
-            return Ok(Vec::new());
-        }
-        let label = self.open.search_label(self.place).await?;
-        self.open.content_matches_where(words, Some(label.as_u64()), count, |found| query.keeps(found, now)).await
+        self.open.found_here(query, self.place, count, now).await
     }
 
     /// Proton's matches for `query` (as of `now`), one page of `count`, newest first: one request, given up after

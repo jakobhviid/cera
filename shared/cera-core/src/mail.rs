@@ -322,7 +322,7 @@ impl OpenAccount {
     /// include them), at most `count`: what the store has, and what Proton finds.
     pub async fn search(&self, words: &str, count: usize, wait: Duration) -> Result<Vec<MessageRow>, MailError> {
         let query = crate::finding::Query::new(words);
-        let (scroller, handle) = self.search_scroller(&query, None, count, &jiff::Zoned::now()).await?;
+        let (scroller, handle) = self.search_scroller(&query, None, count, &jiff::Zoned::now(), false).await?;
         let messages = crate::scroll::first_rows(&scroller, &handle, count, wait).await?;
         drop(scroller);
         Ok(messages.into_iter().take(count).map(row).collect())

@@ -24,6 +24,7 @@ use crate::core::OpenAccount;
 use crate::finding::Query;
 use crate::mail::{MailError, MessageRow, conversation_row, row, sdk};
 use crate::problem::Problem;
+use crate::searching::Origin;
 
 /// A message row's fingerprint: what a list shows of it, so a row whose look changed is changed in place.
 pub(crate) fn fingerprint(row: &MessageRow) -> u64 {
@@ -95,11 +96,18 @@ pub(crate) enum Change {
     Failed(MailError),
     /// A stored place read again: all its rows, shaped, and how many of the place's the store has of how many.
     Stored { rows: Vec<MessageRow>, have: u64, total: u64 },
+    /// A search's matches on this computer, read again from the store ([`OpenAccount::open_search`]).
+    Here(Vec<MessageRow>),
     /// Nothing the rows show (the scroller's status, its categories).
     Other,
 }
 
 impl Change {
+    /// Whether it is the scroller's answer to an ask: a search's matches read again from the store are not.
+    fn answers(&self) -> bool {
+        !matches!(self, Self::Here(_))
+    }
+
     fn of<T>(update: ScrollerUpdate<T>, to_row: fn(T) -> MessageRow) -> Self {
         let rows = |items: Vec<T>| items.into_iter().map(to_row).collect();
         match update {
@@ -124,6 +132,15 @@ fn forward<T: MailScrollerItem + Send + 'static>(
     to_row: fn(T) -> MessageRow,
 ) -> (mpsc::UnboundedReceiver<Change>, AbortHandle) {
     let (sender, receiver) = mpsc::unbounded_channel();
+    (receiver, forward_to(handle, to_row, sender))
+}
+
+/// As [`forward`], onto a channel of the caller's, which other changes may share.
+fn forward_to<T: MailScrollerItem + Send + 'static>(
+    handle: MailScrollerHandle<T>,
+    to_row: fn(T) -> MessageRow,
+    sender: mpsc::UnboundedSender<Change>,
+) -> AbortHandle {
     // The store's observer goes with the task by name: it is what keeps the rows current, and an async block that
     // only reads `handle.updates` would take that field alone and drop the observer here.
     let MailScrollerHandle { updates, source_db_handle } = handle;
@@ -135,7 +152,80 @@ fn forward<T: MailScrollerItem + Send + 'static>(
             }
         }
     });
-    (receiver, task.abort_handle())
+    task.abort_handle()
+}
+
+/// A search's two sources, merged into the view's rows ([`OpenAccount::open_search`]): Proton's rows as the SDK's
+/// search pages them, and this computer's, the content index's matches the store holds.
+#[derive(Default)]
+struct Sources {
+    proton: Vec<MessageRow>,
+    here: Vec<MessageRow>,
+}
+
+impl Sources {
+    /// The two as one list, each message once, newest first.
+    fn merged(&self) -> Vec<MessageRow> {
+        let mut rows = self.proton.clone();
+        rows.extend(self.here.iter().filter(|row| !self.proton.iter().any(|known| known.id == row.id)).cloned());
+        rows.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
+        rows
+    }
+
+    /// Where the message of store ID `id` was found, if it was.
+    fn origin(&self, id: u64) -> Option<Origin> {
+        let proton = self.proton.iter().any(|row| row.id == id);
+        let here = self.here.iter().any(|row| row.id == id);
+        match (here, proton) {
+            (true, true) => Some(Origin::Both),
+            (true, false) => Some(Origin::ThisComputer),
+            (false, true) => Some(Origin::Proton),
+            (false, false) => None,
+        }
+    }
+}
+
+/// Reads the rows of the messages `ids` again each time the store's messages change (a burst read once, a fifth of a
+/// second after it began), and sends them when they changed: a search's matches on this computer kept current, as the
+/// SDK keeps Proton's. The store alone, for as long as the channel is read.
+fn watch_here(context: Arc<mail_common::MailUserContext>, ids: Vec<u64>, mut shown: Vec<MessageRow>, sender: mpsc::UnboundedSender<Change>) -> AbortHandle {
+    let task = tokio::spawn(async move {
+        let Ok(watch) = Message::watch(context.user_stash()).await else { return };
+        while watch.receiver.recv_async().await.is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            while watch.receiver.try_recv().is_ok() {}
+            let rows = match stored_rows(&context, &ids).await {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::info!(%error, "a search's matches on this computer could not be read again");
+                    continue;
+                }
+            };
+            if rows != shown {
+                shown = rows.clone();
+                if sender.send(Change::Here(rows)).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    task.abort_handle()
+}
+
+/// The rows of the store's messages `ids` that are still there, in the order of `ids`.
+async fn stored_rows(context: &mail_common::MailUserContext, ids: &[u64]) -> Result<Vec<MessageRow>, MailError> {
+    use mail_stash::orm::Model as _;
+    use mail_stash::rusqlite::ToSql;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tether = context.user_stash().connection();
+    let marks = vec!["?"; ids.len()].join(", ");
+    let query = format!("WHERE messages.local_id IN ({marks}) AND messages.deleted = 0");
+    let params: Vec<Box<dyn ToSql + Send>> = ids.iter().map(|&id| Box::new(id as i64) as Box<dyn ToSql + Send>).collect();
+    let mut rows: Vec<MessageRow> = Message::find(&query, params, &tether).await.map_err(sdk)?.into_iter().map(row).collect();
+    rows.sort_by_key(|row| ids.iter().position(|&id| id == row.id));
+    Ok(rows)
 }
 
 /// One account's place, kept open.
@@ -164,6 +254,10 @@ pub struct PlaceView {
     cost: Option<Arc<StoredCost>>,
     /// For knowing whether the account is offline, without keeping it open.
     context: Weak<mail_common::MailUserContext>,
+    /// A search's two sources, whose merge `rows` is; none for a place.
+    found: Option<Sources>,
+    /// What keeps a search's matches on this computer current.
+    watcher: Option<AbortHandle>,
 }
 
 impl OpenAccount {
@@ -205,14 +299,33 @@ impl OpenAccount {
         Ok(PlaceView::new(scroller, updates, forwarder, Arc::downgrade(self.context())))
     }
 
-    /// Opens Proton's search for `query` (its dates read as of `now`) over every mailbox, or in `place` alone (the
-    /// SDK's search scroller), as a view kept current: the list Return shows (`cera_core::finding`).
+    /// Opens the search for `query` (its dates read as of `now`) over every mailbox, or in `place` alone, as a view
+    /// kept current: the list Return shows, on the one search over the sources (`crate::searching`). Its rows are
+    /// this computer's matches ([`OpenAccount::found_here`], [`crate::finding::LISTED_HERE`] at most, read at once)
+    /// and Proton's, paged as the SDK pages its search (its search scroller, asked for Proton's search alone,
+    /// `third_party/patches/0021`), each message once, newest first, each with where it was found
+    /// ([`PlaceView::origin`]). No request but Proton's pages, no more than the SDK's own search asks for the same
+    /// words (`guard.rs`, `a_search_listed_asks_no_more_than_the_sdks_own`).
     pub async fn open_search(&self, query: &Query, place: Option<u64>, page: usize, now: &Zoned) -> Result<PlaceView, MailError> {
-        let (scroller, handle) = self.search_scroller(query, place, page, now).await?;
+        let (scroller, handle) = self.search_scroller(query, place, page, now, true).await?;
+        let here: Vec<MessageRow> = match self.found_here(query, place, crate::finding::LISTED_HERE, now).await {
+            Ok(found) => found.into_iter().map(|found| found.row).collect(),
+            Err(error) => {
+                tracing::info!(%error, "the content index could not be searched");
+                Vec::new()
+            }
+        };
+        let (sender, updates) = mpsc::unbounded_channel();
+        let forwarder = forward_to(handle, row, sender.clone());
+        let ids: Vec<u64> = here.iter().map(|row| row.id).collect();
+        let watcher = (!ids.is_empty()).then(|| watch_here(Arc::clone(self.context()), ids, here.clone(), sender.clone()));
+        let _ = sender.send(Change::Here(here));
         let scroller = Scroller::Messages(scroller);
-        let (updates, forwarder) = forward(handle, row);
         scroller.fetch_more()?;
-        Ok(PlaceView::new(scroller, updates, forwarder, Arc::downgrade(self.context())))
+        let mut view = PlaceView::new(scroller, updates, forwarder, Arc::downgrade(self.context()));
+        view.found = Some(Sources::default());
+        view.watcher = watcher;
+        Ok(view)
     }
 }
 
@@ -263,6 +376,9 @@ fn read_stored(
 impl Drop for PlaceView {
     fn drop(&mut self) {
         self.forwarder.abort();
+        if let Some(watcher) = &self.watcher {
+            watcher.abort();
+        }
     }
 }
 
@@ -288,7 +404,24 @@ impl PlaceView {
             again: false,
             cost: None,
             context,
+            found: None,
+            watcher: None,
         }
+    }
+
+    /// Where a search's row of store ID `id` was found ("Found on this computer", "Found at Proton"); none for a
+    /// place's rows.
+    pub fn origin(&self, id: u64) -> Option<Origin> {
+        self.found.as_ref().and_then(|found| found.origin(id))
+    }
+
+    /// The rows as the scroller pages them, which say what the last ask brought: Proton's alone for a search.
+    fn paged(&self) -> &[MessageRow] {
+        self.found.as_ref().map_or(&self.rows, |found| &found.proton)
+    }
+
+    fn paged_keyed(&self) -> Vec<(u64, u64)> {
+        self.paged().iter().map(|row| (row.id, fingerprint(row))).collect()
     }
 
     /// What a stored place has read from the store so far: the rows built as models and the signatures read (none for
@@ -352,9 +485,12 @@ impl PlaceView {
     pub async fn next_change(&mut self) -> Result<Changes, MailError> {
         let update = self.updates.recv().await.ok_or_else(|| MailError::Sdk("the place's list closed".into()))?;
         let before = self.keyed();
+        let (paged, asked) = (self.paged_keyed(), update.answers());
         self.take(update).await?;
         let found = changes(&before, &self.keyed());
-        self.answered(&found);
+        if asked {
+            self.answered(&changes(&paged, &self.paged_keyed()));
+        }
         if self.again {
             self.load_more().await?;
         }
@@ -384,8 +520,28 @@ impl PlaceView {
         self.asking = false;
     }
 
-    /// Applies one of the scroller's updates.
+    /// Applies one of the scroller's updates; a search's go to its sources, merged into the rows.
     async fn take(&mut self, update: Change) -> Result<(), MailError> {
+        let Some(mut found) = self.found.take() else { return self.take_paged(update).await };
+        let taken = match update {
+            Change::Here(rows) => {
+                found.here = rows;
+                Ok(())
+            }
+            update => {
+                std::mem::swap(&mut self.rows, &mut found.proton);
+                let taken = self.take_paged(update).await;
+                std::mem::swap(&mut self.rows, &mut found.proton);
+                taken
+            }
+        };
+        self.rows = found.merged();
+        self.found = Some(found);
+        taken
+    }
+
+    /// Applies one of the scroller's updates to the rows it pages.
+    async fn take_paged(&mut self, update: Change) -> Result<(), MailError> {
         match update {
             Change::Append(rows) => self.rows.extend(rows),
             Change::List { at, to: None, rows } => {
@@ -414,7 +570,7 @@ impl PlaceView {
                 self.rows = rows;
                 self.partial = (have < total).then_some((have, total));
             }
-            Change::Other => {}
+            Change::Here(_) | Change::Other => {}
         }
         self.complete = !self.scroller.has_more().await?;
         Ok(())
@@ -505,6 +661,20 @@ impl MergedView {
             .collect();
         let late = Late { waived: vec![false; places.len()], floor: None };
         Self { places, late, shape: (!shape.paged()).then_some(shape), updates, forwarders }
+    }
+
+    /// Merges a search's views, one per account ([`OpenAccount::open_search`]): every account's rows sorted together,
+    /// newest first, each with where it was found ([`MergedView::origin`]). Each account pages as the SDK pages its
+    /// search, asked for its next page by the list as a place's is.
+    pub fn found(places: Vec<PlaceView>) -> Self {
+        let mut view = Self::shaped(places, Shape::default());
+        view.shape = Some(Shape::default());
+        view
+    }
+
+    /// Where account `account`'s row of store ID `id` was found, in a search's view; none in a place's.
+    pub fn origin(&self, account: usize, id: u64) -> Option<Origin> {
+        self.places.get(account).and_then(|place| place.origin(id))
     }
 
     /// The stored places the store does not hold whole yet: how many rows they have, of how many, together.
@@ -618,10 +788,12 @@ impl MergedView {
     /// Applies an update [`MergedView::next_update`] gave; not to be dropped halfway.
     pub(crate) async fn apply(&mut self, Update { account, update }: Update) -> Result<Changes, AccountFailed> {
         let before = self.keyed();
-        let place_before = self.places[account].keyed();
+        let (place_before, asked) = (self.places[account].paged_keyed(), update.answers());
         let taken = self.places[account].take(update).await;
-        let place_found = changes(&place_before, &self.places[account].keyed());
-        self.places[account].answered(&place_found);
+        if asked {
+            let place_found = changes(&place_before, &self.places[account].paged_keyed());
+            self.places[account].answered(&place_found);
+        }
         // A late account's first rows: it holds the others back again, below the rows already shown.
         if !self.places[account].rows.is_empty() {
             self.late.waived[account] = false;
@@ -673,7 +845,8 @@ impl MergedView {
     /// Asks the account holding the list back for its next page: one whose rows stop above the rows shown first.
     /// Whether one was asked.
     pub async fn load_more(&mut self) -> Result<bool, AccountFailed> {
-        let rows: Vec<Vec<MessageRow>> = self.places.iter().map(PlaceView::rows).collect();
+        // As each account pages: a search's matches on this computer say nothing of how far Proton's pages reach.
+        let rows: Vec<Vec<MessageRow>> = self.places.iter().map(|place| place.paged().to_vec()).collect();
         let short = below_floor(&self.loaded(), time_of, &self.late).first().copied();
         let Some(account) = short.or(self.merged(&rows).next_to_load) else { return Ok(false) };
         self.places[account].load_more().await.map_err(|error| AccountFailed { account, error })

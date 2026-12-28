@@ -368,8 +368,13 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     let starred = if row.starred { "Starred. " } else { "" };
     let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
     let attachment = if row.attachments { ", with attachments" } else { "" };
+    // A search's row says where it was found in its tooltip and to a screen reader, never as a mark: a row's marks say
+    // only what Enter does (DESIGN.md, "What Go To is for, and its rules").
+    let found = feed.found.map(cera_core::searching::Origin::words);
+    child.set_tooltip_text(found);
+    let found = found.map(|words| format!(". {words}")).unwrap_or_default();
     child.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{unread}{starred}{} {}, {}{messages}{attachment}, {}",
+        "{unread}{starred}{} {}, {}{messages}{attachment}, {}{found}",
         if recipients { "To" } else { "From" },
         parts.from.label(),
         parts.subject.label(),
@@ -386,6 +391,7 @@ mod tests {
     fn sample(from: &str, subject: &str, unread: bool) -> FeedRow {
         FeedRow {
             account: 0,
+            found: None,
             row: MessageRow {
                 id: 1,
                 conversation: true,

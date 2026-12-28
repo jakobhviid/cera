@@ -4,7 +4,7 @@
 //! 10,000", "About 20 minutes left") and the index's size, with Pause and Resume. Turning it off asks first, as it
 //! deletes the index.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::content_search::{ContentState, FILL_GAP, Phase, left_words, size_words};
 use cera_core::core::OpenAccount;
-use cera_core::settings_rows::{MESSAGE_CONTENT, SettingId, SettingRow};
+use cera_core::settings_rows::{MESSAGE_CONTENT, SettingId, SettingRow, per_account};
 use gtk::glib;
 
 use super::{Accounts, searchable, toast};
@@ -22,7 +22,8 @@ use crate::tasks;
 /// How often the rows read the account's progress from its store while the window shows them.
 const READ_EVERY: Duration = Duration::from_secs(2);
 
-/// The group: one switch with one account, an expander with a switch per account with two or more.
+/// The group: one switch with one account, an expander with a switch per account with two or more, its second line
+/// saying each account's ("On for every account", "On for Work, off for Private"), as Proton's settings' rows say.
 pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesGroup> {
     if accounts.is_empty() {
         return None;
@@ -31,7 +32,7 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
     let meaning = SettingRow::of(SettingId::SearchContent).meaning;
     match accounts.as_slice() {
         [_] => {
-            let (switch, status) = account_rows(mail, accounts, 0);
+            let (switch, status) = account_rows(mail, accounts, 0, None);
             searchable(switch.clone(), SettingId::SearchContent);
             switch.set_subtitle(&format!("{meaning}."));
             group.add(&switch);
@@ -40,8 +41,30 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
         _ => {
             let expander = searchable(adw::ExpanderRow::new(), SettingId::SearchContent);
             expander.set_subtitle(&format!("{meaning}."));
+            // Each account's switch as last read, the summary drawn once every account's is known.
+            let known: Rc<RefCell<Vec<Option<bool>>>> = Rc::new(RefCell::new(vec![None; accounts.len()]));
+            let told: Told = {
+                let (expander, accounts, known) = (expander.downgrade(), Rc::clone(accounts), Rc::clone(&known));
+                Rc::new(move |at: usize, on: bool| {
+                    let Some(expander) = expander.upgrade() else { return };
+                    let each: Option<Vec<(String, String)>> = {
+                        let mut known = known.borrow_mut();
+                        if let Some(slot) = known.get_mut(at) {
+                            *slot = Some(on);
+                        }
+                        known
+                            .iter()
+                            .zip(accounts.iter())
+                            .map(|(on, held)| on.map(|on| (held.label.clone(), (if on { "On" } else { "Off" }).to_owned())))
+                            .collect()
+                    };
+                    if let Some(each) = each {
+                        expander.set_subtitle(&format!("{meaning}.\n{}", glib::markup_escape_text(&per_account(&each))));
+                    }
+                })
+            };
             for at in 0..accounts.len() {
-                let (switch, status) = account_rows(mail, accounts, at);
+                let (switch, status) = account_rows(mail, accounts, at, Some(Rc::clone(&told)));
                 switch.set_title(&glib::markup_escape_text(&accounts[at].label));
                 switch.set_subtitle("");
                 expander.add_row(&switch);
@@ -53,13 +76,18 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
     Some(group)
 }
 
-/// One account's switch and the row under it that says how far its index is, kept current while shown.
-fn account_rows(mail: &MailWindow, accounts: &Accounts, at: usize) -> (adw::SwitchRow, adw::ActionRow) {
+/// Told each account's switch as it is read: its place among the accounts, and whether it is on.
+type Told = Rc<dyn Fn(usize, bool)>;
+
+/// One account's switch and the row under it that says how far its index is, kept current while shown; `told` hears
+/// the switch each time it is read.
+fn account_rows(mail: &MailWindow, accounts: &Accounts, at: usize, told: Option<Told>) -> (adw::SwitchRow, adw::ActionRow) {
     let switch = adw::SwitchRow::builder().title(SettingRow::of(SettingId::SearchContent).title).build();
     let status = adw::ActionRow::builder().visible(false).build();
     let pause = gtk::Button::builder().label("Pause").valign(gtk::Align::Center).build();
     status.add_suffix(&pause);
-    let rows = Rc::new(Rows { switch: switch.downgrade(), status: status.downgrade(), pause: pause.downgrade(), quiet: Cell::new(true) });
+    let told = told.map(|told| Rc::new(move |on: bool| told(at, on)) as Rc<dyn Fn(bool)>);
+    let rows = Rc::new(Rows { switch: switch.downgrade(), status: status.downgrade(), pause: pause.downgrade(), quiet: Cell::new(true), told });
     let account = Arc::clone(&accounts[at].account);
     read(&rows, &account);
     {
@@ -106,6 +134,8 @@ struct Rows {
     pause: glib::WeakRef<gtk::Button>,
     /// Set while the rows are drawn from the store, so the switch's change is not taken for the person's.
     quiet: Cell<bool>,
+    /// Hears the switch as read: the summary over several accounts.
+    told: Option<Rc<dyn Fn(bool)>>,
 }
 
 /// Reads the account's index from its store (no request) and draws it.
@@ -126,6 +156,9 @@ fn draw(rows: &Rows, state: &ContentState) {
     rows.quiet.set(true);
     switch.set_active(state.on());
     rows.quiet.set(false);
+    if let Some(told) = &rows.told {
+        told(state.on());
+    }
     status.set_visible(state.on());
     let (title, subtitle) = words(state);
     status.set_title(&title);
@@ -205,7 +238,7 @@ mod tests {
     fn the_status_says_how_far_and_how_long_in_the_web_apps_words() {
         assert_eq!(
             words(&state(Phase::Downloading, 4_210, None)),
-            ("Downloading messages: 4,210 of 10,000".to_owned(), "About 20 minutes left · 12.4 MB".to_owned())
+            ("Downloading messages: 4,210 of 10,000".to_owned(), "About 13 minutes left · 12.4 MB".to_owned())
         );
         assert_eq!(words(&state(Phase::Paused, 4_210, None)).1, "Paused · 12.4 MB");
         assert_eq!(words(&state(Phase::Done, 10_000, None)).0, "Every message is searchable");

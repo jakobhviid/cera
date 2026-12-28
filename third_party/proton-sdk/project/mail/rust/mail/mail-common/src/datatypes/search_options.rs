@@ -13,6 +13,9 @@ pub struct SearchOptions {
     pub begin: Option<u64>,
     /// Only messages at or before this time (seconds since the Unix epoch).
     pub end: Option<u64>,
+    /// Proton's search alone: the on-device index is not asked, for a client that searches it itself and shows
+    /// where each result was found. The index's matches the store cannot resolve are then never fetched one by one.
+    pub proton_only: bool,
 }
 
 impl SearchOptions {

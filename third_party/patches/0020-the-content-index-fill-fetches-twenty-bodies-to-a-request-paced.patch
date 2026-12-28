@@ -228,7 +228,7 @@ index ec6fac2..3d9c773 100644
  mail-action-queue = { workspace = true }
  mail-api = { workspace = true }
 diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
-index 05c73e2..f4e490a 100644
+index 05c73e2..5b101ff 100644
 --- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
 +++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
 @@ -3,22 +3,24 @@ use std::sync::Arc;
@@ -258,29 +258,84 @@ index 05c73e2..f4e490a 100644
  use mail_crypto_inbox::proton_crypto_account::keys::AddressKeySelector;
  use mail_html_transformer::html_to_text_fast;
  use mail_search::{MessageMetadata, PreparedIndexCommit, save_blobs_in_write_tx};
-@@ -58,6 +60,10 @@ pub struct EphemeralHistoricLoadResult {
- /// with Foundation Search blobs per sub-chunk persist. When nothing was
- /// indexed in the batch, the checkpoint row is left unchanged.
+@@ -45,18 +47,38 @@ pub struct EphemeralHistoricLoadResult {
+     pub timing: EphemeralTimingStats,
+ }
+ 
++/// The messages a run of the fill has done (indexed, or skipped for a body it could not read), each in a sub-chunk
++/// already persisted: the walker's retry of a batch after a failure skips them, so no body is fetched twice in a run
++/// (Cera's patch 0020).
++#[derive(Debug, Default)]
++pub struct Done(std::sync::Mutex<HashSet<MessageId>>);
++
++impl Done {
++    fn contains(&self, id: &MessageId) -> bool {
++        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(id)
++    }
++
++    fn add(&self, messages: &[ApiMessageMetadata]) {
++        let mut done = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++        done.extend(messages.iter().map(|message| message.id.clone()));
++    }
++}
++
+ /// Ephemeral historic load (single batch): bodies → Foundation Search.
  ///
+ /// Processes the pre-fetched batch of metadata produced by the
+ /// [`mail_common::historic_mailbox_walker::HistoricMailboxWalker`]. Bodies are
+-/// fetched/decrypted/indexed in sub-chunks of [`EPHEMERAL_BODY_SUBCHUNK_SIZE`]
+-/// with incremental SQLite persist (checkpoint unchanged) so a retryable
+-/// network failure mid-batch retains already-indexed messages. After every
+-/// sub-chunk completes, the All Mail checkpoint and cumulative batch progress
+-/// are persisted in one transaction. Message metadata is saved for indexed
+-/// messages only (no bodies, index intents, or prefetch queue), atomically
+-/// with Foundation Search blobs per sub-chunk persist. When nothing was
+-/// indexed in the batch, the checkpoint row is left unchanged.
++/// fetched/decrypted/indexed in sub-chunks of [`EPHEMERAL_BODY_SUBCHUNK_SIZE`],
++/// each persisted in one transaction with the All Mail checkpoint (the oldest
++/// message indexed so far) and its cumulative progress, so a retryable
++/// network failure mid-batch retains already-indexed messages and a later run
++/// resumes after them. Message metadata is saved for indexed messages only (no
++/// bodies, index intents, or prefetch queue). When nothing was indexed in a
++/// sub-chunk, the checkpoint row is left unchanged.
++///
 +/// Each sub-chunk's bodies come in one request (`POST mail/v4/messages/batch`, as Proton's web app fetches them for
 +/// its content search), sent after `pace` allows it (Cera's patch 0020): the SDK fetched each body by itself, eight at
 +/// a time with no pace. A message the answer leaves out is skipped as one whose body is missing.
-+///
+ ///
  /// `cancel` is observed at cooperative yield points: around each sub-chunk
  /// body fetch and between per-message decrypt iterations. A signal while a
- /// sub-chunk is in flight aborts cleanly with
-@@ -66,7 +72,7 @@ pub struct EphemeralHistoricLoadResult {
+@@ -66,10 +88,23 @@ pub struct EphemeralHistoricLoadResult {
  /// blobs and leave the checkpoint unchanged until the batch completes.
  pub async fn ephemeral_index_batch(
      user_ctx: &Arc<MailUserContext>,
 -    concurrent_body_fetches: usize,
 +    pace: Option<&HistoricPace>,
++    messages: Vec<ApiMessageMetadata>,
++    mailbox_messages_total: Option<u64>,
++    cancel: CancellationToken,
++) -> Result<EphemeralHistoricLoadResult, EphemeralHistoricLoadError> {
++    ephemeral_index_batch_skipping(user_ctx, pace, messages, mailbox_messages_total, cancel, &Done::default()).await
++}
++
++/// As [`ephemeral_index_batch`], skipping the messages `done` holds (the run's earlier sub-chunks) and adding each
++/// sub-chunk's messages to it once persisted.
++pub async fn ephemeral_index_batch_skipping(
++    user_ctx: &Arc<MailUserContext>,
++    pace: Option<&HistoricPace>,
      messages: Vec<ApiMessageMetadata>,
      mailbox_messages_total: Option<u64>,
      cancel: CancellationToken,
-@@ -81,8 +87,8 @@ pub async fn ephemeral_index_batch(
++    done: &Done,
+ ) -> Result<EphemeralHistoricLoadResult, EphemeralHistoricLoadError> {
+     let mut timing = EphemeralTimingCollector::default();
+     let search_service = user_ctx
+@@ -80,9 +115,11 @@ pub async fn ephemeral_index_batch(
+     let session = user_ctx.session();
  
      let total_fetched = messages.len();
++    // A batch the walker retries after a failure: what this run has persisted already is not fetched again.
++    let messages: Vec<ApiMessageMetadata> = messages.into_iter().filter(|message| !done.contains(&message.id)).collect();
      info!(
 -        "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search (concurrency={})",
 -        total_fetched, concurrent_body_fetches
@@ -289,7 +344,12 @@ index 05c73e2..f4e490a 100644
      );
  
      let mut total_metadata_saved = 0usize;
-@@ -104,36 +110,25 @@ pub async fn ephemeral_index_batch(
+@@ -100,40 +137,30 @@ pub async fn ephemeral_index_batch(
+             if cancel.is_cancelled() {
+                 return Err(EphemeralHistoricLoadError::Cancelled);
+             }
++            let skipped_before = total_skipped_missing_body;
+ 
              sync_missing_addresses_for_messages(user_ctx, session, subchunk).await?;
  
              let message_ids: Vec<_> = subchunk.iter().map(|m| m.id.clone()).collect();
@@ -342,7 +402,7 @@ index 05c73e2..f4e490a 100644
  
              let pgp = proton_crypto::new_pgp_provider();
              let mut subchunk_docs: Vec<(MessageId, String, MessageMetadata)> =
-@@ -143,28 +138,28 @@ pub async fn ephemeral_index_batch(
+@@ -143,28 +170,28 @@ pub async fn ephemeral_index_batch(
                  if cancel.is_cancelled() {
                      return Err(EphemeralHistoricLoadError::Cancelled);
                  }
@@ -382,7 +442,92 @@ index 05c73e2..f4e490a 100644
                          ..Default::default()
                      },
                  };
-@@ -567,39 +562,17 @@ fn push_doc(
+@@ -232,7 +259,11 @@ pub async fn ephemeral_index_batch(
+                 );
+             }
+ 
++            let skipped_here = total_skipped_missing_body - skipped_before;
+             if subchunk_docs.is_empty() {
++                let progress = IndexingBatchProgressWrite::from_batch_totals(subchunk.len(), 0, skipped_here, mailbox_messages_total);
++                persist_batch_progress_only(user_ctx.user_stash(), progress).await?;
++                done.add(subchunk);
+                 continue;
+             }
+ 
+@@ -270,16 +301,23 @@ pub async fn ephemeral_index_batch(
+ 
+             let indexed_this_subchunk = refs.len();
+             let persist_start = Instant::now();
++            let progress = IndexingBatchProgressWrite::from_batch_totals(
++                subchunk.len(),
++                indexed_this_subchunk,
++                skipped_here,
++                mailbox_messages_total,
++            );
+             let saved = persist_ephemeral_page(
+                 user_ctx.user_stash(),
+                 user_ctx.action_queue(),
+                 search_service,
+                 prepared,
+-                EphemeralPageCheckpointWrite::Unchanged,
++                EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone()),
+                 metadata_to_save,
+-                None,
++                Some(progress),
+             )
+             .await?;
++            done.add(subchunk);
+             let persist_elapsed = persist_start.elapsed();
+ 
+             metadata_save_elapsed += metadata_prep_elapsed + persist_elapsed;
+@@ -290,34 +328,7 @@ pub async fn ephemeral_index_batch(
+             total_indexed += indexed_this_subchunk;
+         }
+ 
+-        // Walker passes us the whole batch in one shot, so checkpoint +
+-        // cumulative batch progress are written atomically once all
+-        // sub-chunks are persisted. (Pre-walker code advanced the checkpoint
+-        // once per API page within the rare 2-page batch; that intra-batch
+-        // granularity is gone in the walker model.)
+-        let batch_progress = IndexingBatchProgressWrite::from_batch_totals(
+-            total_fetched,
+-            total_indexed,
+-            total_skipped_missing_body,
+-            mailbox_messages_total,
+-        );
+-
+-        let persist_start = Instant::now();
+-        if total_indexed > 0 {
+-            debug_assert!(
+-                batch_oldest_indexed.is_some(),
+-                "non-zero total_indexed implies batch oldest anchor"
+-            );
+-            let checkpoint =
+-                EphemeralPageCheckpointWrite::from_indexed_page(batch_oldest_indexed.clone());
+-            persist_page_checkpoint_only(user_ctx.user_stash(), checkpoint, Some(batch_progress))
+-                .await?;
+-        } else {
+-            persist_batch_progress_only(user_ctx.user_stash(), batch_progress).await?;
+-        }
+-        metadata_save_elapsed += persist_start.elapsed();
+-        index_elapsed += persist_start.elapsed();
+-
++        // Each sub-chunk persisted its own checkpoint and progress with its blobs: nothing is left for the batch.
+         info!(
+             "Ephemeral batch: fetched={} metadata_saved={} indexed={} skipped={} | metadata_save={:.1}ms index={:.1}ms total={:.1}ms",
+             total_fetched,
+@@ -391,7 +402,9 @@ async fn persist_batch_progress_only(
+         .await
+ }
+ 
+-/// Advance the All Mail checkpoint (and optional batch progress) after all sub-chunks on a page.
++/// Advance the All Mail checkpoint (and optional batch progress) with no blobs: each sub-chunk now persists its own,
++/// so only the tests use it.
++#[cfg(test)]
+ pub(crate) async fn persist_page_checkpoint_only(
+     mail_stash: &Stash<UserDb>,
+     checkpoint: EphemeralPageCheckpointWrite,
+@@ -567,39 +580,17 @@ fn push_doc(
      page_docs.push((remote_id, body, metadata));
  }
  
@@ -433,7 +578,7 @@ index 05c73e2..f4e490a 100644
  }
  
  #[cfg(test)]
-@@ -705,81 +678,16 @@ mod tests {
+@@ -705,81 +696,16 @@ mod tests {
          assert_eq!(id, MessageId::from("msg-a"));
      }
  
@@ -526,10 +671,81 @@ index 05c73e2..f4e490a 100644
      }
  }
 diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
-index 8e35b8e..362b047 100644
+index 8e35b8e..3b8c9e1 100644
 --- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
 +++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
-@@ -69,6 +69,6 @@ pub use mail_search::ContentSearchStartOutcome;
+@@ -9,27 +9,29 @@
+ //! [`ContentSearchIndexingOrchestrator`].
+ //!
+ //! Persists message metadata for successfully indexed messages only (no bodies, index intents,
+-//! or prefetch queue), atomically with Foundation Search blobs per sub-chunk. The All Mail
+-//! checkpoint and cumulative batch progress are persisted in one transaction at the end of each
+-//! walker batch (same size as [`EPHEMERAL_BODY_SUBCHUNK_SIZE`]). Offline JSONL / remote fixture body substitution is intentionally not supported
++//! or prefetch queue), atomically with Foundation Search blobs, the All Mail checkpoint and the
++//! cumulative progress, per sub-chunk ([`EPHEMERAL_BODY_SUBCHUNK_SIZE`]). Offline JSONL / remote fixture body substitution is intentionally not supported
+ //! here.
+ 
+-/// Messages per historic-load walker batch (one All Mail metadata page).
+-///
+-/// Kept equal to [`EPHEMERAL_BODY_SUBCHUNK_SIZE`] so each metadata page is one body-fetch +
+-/// index ACID unit (single sub-chunk, single persist transaction before checkpoint advance).
+-pub const EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE: usize = 20;
++/// Messages per historic-load walker batch (one All Mail metadata page): sixty, as Proton's web app's content search
++/// reads its metadata pages (three of its body batches of twenty), so the fill asks for a page of headers per sixty
++/// messages, not per twenty (Cera's patch 0020).
++pub const EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE: usize = 60;
+ 
+-/// Body fetch / decrypt / index persist unit within one walker batch.
++/// Body fetch / decrypt / index persist unit within one walker batch: the twenty bodies of one
++/// `POST mail/v4/messages/batch`.
+ ///
+-/// Must match [`EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`] (one sub-chunk per metadata page).
++/// Each sub-chunk is its own ACID unit: its index blobs, its messages' metadata, the All Mail checkpoint (the oldest
++/// message indexed so far) and its progress are persisted in one transaction, and its messages are remembered for the
++/// run ([`ephemeral::Done`]). A retryable body-fetch failure after an earlier sub-chunk has persisted therefore
++/// fetches nothing again: the walker's retry of the batch skips what this run has done, and a later run resumes from
++/// the checkpoint, after the last sub-chunk persisted. (The SDK kept one checkpoint per batch and so required the
++/// batch to be one sub-chunk.)
+ pub const EPHEMERAL_BODY_SUBCHUNK_SIZE: usize = 20;
+ 
+-// If batch size exceeds sub-chunk size, a retryable body-fetch failure after an earlier
+-// sub-chunk has persisted would re-fetch bodies for messages already indexed in that page.
+-// Implement body-fetch caching (or equivalent) before relaxing this invariant.
+-const _BATCH_AND_SUBCHUNK_SIZES_MATCH: () =
+-    assert!(EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE == EPHEMERAL_BODY_SUBCHUNK_SIZE);
++// A batch is whole sub-chunks, so no body batch is cut short but the mailbox's last.
++const _BATCH_IS_WHOLE_SUBCHUNKS: () =
++    assert!(EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE.is_multiple_of(EPHEMERAL_BODY_SUBCHUNK_SIZE));
+ const _SUBCHUNK_IS_NONZERO: () = assert!(EPHEMERAL_BODY_SUBCHUNK_SIZE > 0);
+ 
+ #[cfg(test)]
+@@ -37,11 +39,12 @@ mod tests {
+     use super::{EPHEMERAL_BODY_SUBCHUNK_SIZE, EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE};
+ 
+     #[test]
+-    fn ephemeral_batch_and_subchunk_sizes_match() {
++    fn a_batch_is_three_body_batches_as_the_web_app_reads_them() {
++        assert_eq!(EPHEMERAL_BODY_SUBCHUNK_SIZE, mail_api::MAX_MESSAGES_BATCH);
+         assert_eq!(
+-            EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE, EPHEMERAL_BODY_SUBCHUNK_SIZE,
+-            "walker metadata page size and body ACID unit must stay aligned; \
+-             if they diverge, add body-fetch caching before persisting partial sub-chunks"
++            EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE,
++            3 * EPHEMERAL_BODY_SUBCHUNK_SIZE,
++            "a metadata page is the web app's sixty, three batches of bodies; each sub-chunk is its own checkpoint"
+         );
+     }
+ }
+@@ -61,7 +64,7 @@ mod integration_tests;
+ 
+ pub use checkpoint::{EphemeralPageCheckpointWrite, IndexingBatchProgressWrite};
+ pub use continuation::{HistoricFetchContinuation, resolve_effective_continuation};
+-pub use ephemeral::{EphemeralHistoricLoadResult, ephemeral_index_batch};
++pub use ephemeral::{Done, EphemeralHistoricLoadResult, ephemeral_index_batch, ephemeral_index_batch_skipping};
+ pub use ephemeral_timing::{EphemeralTimingCollector, EphemeralTimingStats};
+ pub use error::EphemeralHistoricLoadError;
+ pub use historic_indexing_service::historic_indexing_provider;
+@@ -69,6 +72,6 @@ pub use mail_search::ContentSearchStartOutcome;
  pub use observer::ContentSearchHistoricObserver;
  pub use orchestrator::{
      ContentSearchIndexingOrchestrator, ContentSearchIndexingOrchestratorConfig,
@@ -538,10 +754,29 @@ index 8e35b8e..362b047 100644
      DEFAULT_RETRY_COOL_DOWN, IndexingRunOutcome, StartDecision, persist_run_outcome,
  };
 diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
-index 43b7231..b2c72dc 100644
+index 43b7231..4765957 100644
 --- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
 +++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
-@@ -22,7 +22,7 @@ use async_trait::async_trait;
+@@ -5,13 +5,14 @@
+ //! plugs the content-search-specific per-batch work into that loop:
+ //!
+ //! - Body fetch + decrypt + HTML→text (`ephemeral_index_batch`)
+-//! - Foundation Search index prepare + persist (per sub-chunk)
+-//! - All Mail checkpoint advance + cumulative batch progress (per batch)
++//! - Foundation Search index prepare + persist, All Mail checkpoint advance
++//!   and cumulative progress (per sub-chunk, one transaction each)
+ //! - Walker outcome mapping (continue / stop completed / stop incomplete)
+ //!
+-//! Retryable body-fetch failures inside [`ephemeral_index_batch`] surface as
++//! Retryable body-fetch failures inside [`ephemeral_index_batch_skipping`] surface as
+ //! [`HistoricMailboxObserverError::RetryableApi`] so the walker re-runs the
+-//! batch after waiting for connectivity. Other batch failures surface as
++//! batch after waiting for connectivity; the sub-chunks the run has persisted
++//! already are skipped then ([`Done`]), so no body is fetched twice. Other batch failures surface as
+ //! [`HistoricMailboxObserverError::FatalApi`] / [`HistoricMailboxObserverError::Fatal`]
+ //! and feed into the walker's retry
+ //! budget / cool-down policy.
+@@ -22,26 +23,27 @@ use async_trait::async_trait;
  use mail_common::MailUserContext;
  use mail_common::historic_mailbox_walker::{
      HistoricBatchOutcome, HistoricMailboxBatch, HistoricMailboxObserverError,
@@ -550,13 +785,19 @@ index 43b7231..b2c72dc 100644
  };
  use tokio_util::sync::CancellationToken;
  use tracing::warn;
-@@ -33,15 +33,14 @@ use crate::error::EphemeralHistoricLoadError;
+ 
+-use crate::ephemeral::ephemeral_index_batch;
++use crate::ephemeral::{Done, ephemeral_index_batch_skipping};
+ use crate::error::EphemeralHistoricLoadError;
+ 
  /// Observer that drives content-search indexing for every batch yielded by
  /// the historic mailbox walker.
  pub struct ContentSearchHistoricObserver {
 -    concurrent_body_fetches: usize,
 +    /// Asked before each batch of bodies is fetched.
 +    pace: Option<HistoricPace>,
++    /// The messages of the sub-chunks this run has persisted.
++    done: Done,
  }
  
  impl ContentSearchHistoricObserver {
@@ -566,19 +807,26 @@ index 43b7231..b2c72dc 100644
 -            concurrent_body_fetches,
 -        }
 +    pub fn new(pace: Option<HistoricPace>) -> Self {
-+        Self { pace }
++        Self { pace, done: Done::default() }
      }
  }
  
-@@ -61,7 +60,7 @@ impl HistoricMailboxWalkerObserver for ContentSearchHistoricObserver {
+@@ -59,12 +61,13 @@ impl HistoricMailboxWalkerObserver for ContentSearchHistoricObserver {
+             is_last_batch,
+         } = batch;
  
-         let result = ephemeral_index_batch(
+-        let result = ephemeral_index_batch(
++        let result = ephemeral_index_batch_skipping(
              ctx,
 -            self.concurrent_body_fetches,
 +            self.pace.as_ref(),
              messages,
              mailbox_messages_total,
              cancel,
++            &self.done,
+         )
+         .await;
+ 
 diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs
 index 9d5b647..e1c39cc 100644
 --- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs

@@ -51,6 +51,9 @@ pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 pub const PROTON_PAGE: usize = 10;
 /// How many of the newest messages on this computer the suggestions search, per account.
 pub const GATHERED: usize = 2000;
+/// How many of this computer's matches the list Return shows has, per account, best first
+/// ([`OpenAccount::found_here`]): read from the store at once, beside Proton's pages.
+pub const LISTED_HERE: usize = 250;
 /// At most this many rows of each kind are suggested.
 const PEOPLE_SHOWN: usize = 5;
 pub const MESSAGES_SHOWN: usize = 8;
@@ -301,13 +304,13 @@ impl Query {
         })
     }
 
-    /// The question as the SDK's search and Proton take it, as of `now`.
-    /// Whether the SDK's search looks in the account's content index too (Search Message Content on): for words
-    /// alone, since the index knows only words; a token (From, a date, With Attachments) sends it to Proton alone.
-    pub fn searches_index(&self, now: &Zoned) -> bool {
-        !self.text().trim().is_empty() && self.options(now).keywords_only()
+    /// Whether this computer's content index is searched for it too (Search Message Content on,
+    /// [`OpenAccount::found_here`]): words of two letters or more, the tokens keeping what it finds.
+    pub fn searches_index(&self, _now: &Zoned) -> bool {
+        self.text().trim().chars().count() >= 2
     }
 
+    /// The question as the SDK's search and Proton take it, as of `now`.
     pub fn options(&self, now: &Zoned) -> SearchOptions {
         let mut options = SearchOptions { keywords: (!self.text().is_empty()).then(|| self.text().to_owned()), ..SearchOptions::default() };
         for token in &self.tokens {
@@ -824,7 +827,8 @@ impl Said {
 pub const CONTENT_NOTE: &str = "Proton searches subjects, senders and recipients, not what messages say.";
 
 /// The note with Search Message Content on for an account searched, for words alone (docs/design/caching.md, step
-/// 5): the SDK's search lists the index's matches first, then Proton's ([`Query::searches_index`]).
+/// 5): the list has the content index's matches and Proton's, newest first, each saying where it was found
+/// ([`Query::searches_index`]).
 pub const CONTENT_NOTE_ON: &str = "Searching message content on this computer, and subjects, senders and recipients at Proton.";
 
 impl OpenAccount {
@@ -845,19 +849,35 @@ impl OpenAccount {
             .ok_or_else(|| MailError::Sdk("the account's All Mail is not in the store yet".into()))
     }
 
-    /// Proton's search for `query` (as of `now`) over every mailbox or in `place`, as the SDK pages it: the list
-    /// Return shows. One search per account at a time: the SDK keeps a search's results in one table, which the next
-    /// search clears (ARCHITECTURE.md, "Using the SDK"), so a window holds one search list and the suggestions ask
-    /// Proton apart ([`OpenAccount::ask_proton`]).
+    /// Proton's search for `query` (as of `now`) over every mailbox or in `place`, as the SDK pages it. One search
+    /// per account at a time: the SDK keeps a search's results in one table, which the next search clears
+    /// (ARCHITECTURE.md, "Using the SDK"), so a window holds one search list and the suggestions ask Proton apart
+    /// ([`OpenAccount::ask_proton`]). With `proton_only`, Proton's search alone (`third_party/patches/0021`): the list
+    /// Return shows asks the content index itself ([`OpenAccount::found_here`]), so the SDK's never fetches a match
+    /// one by one; without it, the SDK's own search, the index's matches first.
     pub(crate) async fn search_scroller(
         &self,
         query: &Query,
         place: Option<u64>,
         page: usize,
         now: &Zoned,
+        proton_only: bool,
     ) -> Result<(MailScroller<Message>, mail_common::MailScrollerHandle<Message>), MailError> {
         let label = self.search_label(place).await?;
-        MailScroller::search_in(Arc::downgrade(self.context()), query.options(now), label, page, None).await.map_err(sdk)
+        let options = SearchOptions { proton_only, ..query.options(now) };
+        MailScroller::search_in(Arc::downgrade(self.context()), options, label, page, None).await.map_err(sdk)
+    }
+
+    /// This computer's matches for `query` (as of `now`) over every mailbox or in `place`, `count` at most, best first:
+    /// what the account's content index finds for the words, kept to the tokens. The store alone, no request; none for
+    /// fewer than two letters or with content search off.
+    pub async fn found_here(&self, query: &Query, place: Option<u64>, count: usize, now: &Zoned) -> Result<Vec<Found>, MailError> {
+        let words = query.text().trim();
+        if words.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        let label = self.search_label(place).await?;
+        self.content_matches_where(words, Some(label.as_u64()), count, |found| query.keeps(found, now)).await
     }
 
     /// What the suggestions search on this computer for the scope (`place`, or every mailbox): the newest messages,

@@ -1,0 +1,31 @@
+diff --git a/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs b/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
+index 136ca02..daabd61 100644
+--- a/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
++++ b/project/mail/rust/mail/mail-common/src/datatypes/search_options.rs
+@@ -13,6 +13,9 @@ pub struct SearchOptions {
+     pub begin: Option<u64>,
+     /// Only messages at or before this time (seconds since the Unix epoch).
+     pub end: Option<u64>,
++    /// Proton's search alone: the on-device index is not asked, for a client that searches it itself and shows
++    /// where each result was found. The index's matches the store cannot resolve are then never fetched one by one.
++    pub proton_only: bool,
+ }
+ 
+ impl SearchOptions {
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
+index 56c73fc..faf8067 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs
+@@ -122,10 +122,11 @@ impl HybridSearchScrollerSource {
+         };
+ 
+         // Try local search first for instant results; the on-device index knows only keywords, so a search that
+-        // asks for more goes to the server alone.
++        // asks for more goes to the server alone, as does one that asks for Proton's search alone.
+         if let Some(keywords) = &self.options.keywords
+             && !keywords.trim().is_empty()
+             && self.options.keywords_only()
++            && !self.options.proton_only
+         {
+             match Self::try_local_search(ctx, keywords, &mut tether).await {
+                 Ok(true) => {

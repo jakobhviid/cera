@@ -788,6 +788,18 @@ paths = [
 
 [[uses]]
 cera = "shared/cera-core/src/views/live.rs"
+source = "sdk"
+how = "follows"
+# Return's list on the one search over the sources: the SDK's search scroller for Proton's pages, asked for Proton's
+# search alone (patch 0021), beside the index's matches Cera reads itself.
+paths = [
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/search.rs",
+    "project/mail/rust/mail/mail-common/src/datatypes/search_options.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/views/live.rs"
 source = "webclients"
 how = "follows"
 # The scroller's cap on pages that bring nothing (patch 0018) follows the web client's cap on loading a list again.
@@ -806,9 +818,13 @@ cera = "shared/cera-core/src/content_search.rs"
 source = "sdk"
 how = "follows"
 # Search Message Content: the SDK's index and its historic fill (patch 0020), the per-account switch that the store's
-# queueing honours, the bodies fetched twenty to a request, one request at a time at the pace Cera gives, the state
-# Preferences reads, and the search over the index.
+# queueing honours, the metadata pages of sixty with each batch of twenty bodies its own checkpoint, one request at a
+# time at the pace Cera gives, the state Preferences reads, and the search over the index, each match resolved from
+# the store and a deleted message's removed (the SDK's own search fetches unresolved matches one by one,
+# local_search.rs; its index keeps a deleted message's entry, worker.rs).
 paths = [
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/local_search.rs",
+    "project/mail/rust/mail/mail-search/src/worker.rs",
     "project/mail/rust/mail/mail-search/src/service.rs",
     "project/mail/rust/mail/mail-search/src/indexing_state.rs",
     "project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs",
@@ -842,8 +858,8 @@ how = "follows"
 # `GET mail/v4/messages/{id}` per body, twenty at once, packages/encrypted-search/lib/constants.ts:28). The newer asks a
 # page of sixty messages' metadata newest first from an anchor, then the bodies twenty to a `POST
 # mail/v4/messages/batch`, one request at a time with no pause (IndexApi.ts:12-13, 54-84), each at `Priority: u=7`
-# (MailApiBridge.ts:143-153), a 429 waiting `Retry-After` (withApiHandlers.ts:121-125). Cera takes the batch of twenty,
-# the priority and one request at a time; the page stays the SDK's twenty, and Cera's pace adds a gap. Also the body as
+# (MailApiBridge.ts:143-153), a 429 waiting `Retry-After` (withApiHandlers.ts:121-125). Cera takes the page of sixty,
+# the batch of twenty, the priority and one request at a time, and its count is the budget; Cera's pace adds a gap. Also the body as
 # binary OpenPGP read again as armour, the progress in its words, and when it is on without being asked
 # (EncryptedSearchProvider.tsx:220-263: a new account's welcome flow on a desktop browser).
 paths = [
@@ -854,6 +870,8 @@ paths = [
     "applications/mail/src/app/contentSearch/indexation/MailApiBridge.ts",
     "applications/mail/src/app/contentSearch/indexation/batchBodyDecryptor.ts",
     "applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts",
+    "applications/mail/src/app/contentSearch/indexation/worker/tasks/HistoricIndexer.ts",
+    "applications/mail/src/app/contentSearch/search/Search.ts",
 ]
 
 [[uses]]

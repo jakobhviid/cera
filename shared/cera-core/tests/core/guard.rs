@@ -202,14 +202,26 @@ const REMINDERS_KEPT: Budget = Budget { first: 1, again: 0 };
 /// events and messages: the store alone, nothing asked of Proton, however often it is asked, whichever asks.
 const DESKTOP_SEARCHED: Budget = Budget { first: 0, again: 0 };
 
-/// Content search's fill (docs/design/caching.md, step 5), on by default, 95 messages: per twenty messages a page of
-/// All Mail (the SDK's page, `EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`) and one `POST mail/v4/messages/batch` for the twenty
-/// bodies (`third_party/patches/0020`), ten in all, about one per ten messages, once. Proton's web app (content search,
-/// `applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts:12-13, 54-84`) asks the same batches of
-/// twenty, one request at a time, from pages of sixty: for 95 messages two pages and an empty one that ends it, and
-/// five batches, eight in all. Started again once done, in the same run and after a restart: nothing. Turned off:
-/// nothing at all. A second account's fill asks its own Proton the same, and nothing more of the first's.
-const CONTENT_SEARCH_FILLED: Budget = Budget { first: 10, again: 0 };
+/// Content search's fill (docs/design/caching.md, step 5), on by default, 95 messages: per sixty messages a page of
+/// All Mail (`EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`) and its bodies twenty to a `POST mail/v4/messages/batch`
+/// (`third_party/patches/0020`): two pages and five batches, seven, once. The budget is Proton's web app's count for the
+/// same mailbox (content search, `applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts:12-13, 54-84`):
+/// the same batches of twenty, one request at a time, from pages of sixty, for 95 messages two pages and an empty one
+/// that ends it, and five batches, eight in all. Started again once done, in the same run and after a restart:
+/// nothing. Turned off: nothing at all. A second account's fill asks its own Proton the same, and nothing more of the
+/// first's.
+const CONTENT_SEARCH_FILLED: Budget = Budget { first: 8, again: 0 };
+
+/// Return's list (`OpenAccount::open_search` in `MergedView::found`), the content index filled: this computer's matches
+/// from the store, asking nothing, and Proton's first page, one request, since its answer is shorter than a page.
+/// Opened again, Proton's page is asked afresh. Never more than the SDK's own search for the same words, which asks
+/// that page and the next one ahead once the index has matched.
+const SEARCH_LISTED_FROM_BOTH: Budget = Budget { first: 1, again: 1 };
+
+/// Return's list for a word only deleted messages said, their entries still in the content index: Proton's page alone,
+/// never a request for a match the store cannot resolve (the SDK's own search asks one for each, up to a hundred);
+/// opened again, Proton's page again and nothing else.
+const SEARCH_LISTED_WITH_GONE_MATCHES: Budget = Budget { first: 1, again: 1 };
 
 /// Preferences' filters, read: the web app's settings page asks `GET mail/v4/filters` once; kept a few minutes, so
 /// again nothing.
@@ -4184,6 +4196,172 @@ async fn a_second_accounts_fill_doubles_nothing_for_the_first() {
     within("the second account's fill", &CONTENT_SEARCH_FILLED, asked.1, 0);
 }
 
+/// Proton finds message 3 for "zebra3" in `fake`'s account, as if its subject said it (Proton's search reads no
+/// bodies): one result, shorter than a page.
+async fn proton_finds_three(fake: &FakeProton, account: &cera_core::core::OpenAccount) {
+    use wiremock::matchers::query_param;
+    let row = account.found_message("c-3").await.expect("the fill kept its metadata");
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple().metadata;
+    message.id = MessageId::from("c-3");
+    message.conversation_id = ConversationId::from("conversation-c-3");
+    message.subject = row.subject.clone();
+    message.time = row.time;
+    message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+    let body = GetMessagesResponse { total: 1, messages: vec![message], tasks_running: RunningTasks::none(), stale: false };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(query_param("Keyword", "zebra3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+}
+
+/// Return's list for `query` over every mailbox of `account`, as the window opens it, once Proton's page has come: its
+/// rows in the list's order, each with where it was found.
+async fn search_listed(account: &cera_core::core::OpenAccount, query: &Query) -> Vec<(cera_core::mail::MessageRow, Option<cera_core::searching::Origin>)> {
+    let view = account.open_search(query, None, 50, &Zoned::now()).await.expect("the search");
+    let mut merged = MergedView::found(vec![view]);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            merged.next_change().await.expect("a change");
+            if merged.complete() && !merged.asking() {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the list in time");
+    merged.rows().into_iter().map(|(at, row)| (merged.origin(at, row.id), row)).map(|(origin, row)| (row, origin)).collect()
+}
+
+/// The requests for one message by its Proton ID (`GET mail/v4/messages/{id}`) that `fake` has had.
+async fn one_by_one(fake: &FakeProton) -> usize {
+    let requests = fake.server().received_requests().await.expect("recorded");
+    requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().starts_with("/api/mail/v4/messages/c-")).count()
+}
+
+/// Return's list on the one search over the sources (`cera_core::searching`): this computer's matches (the content
+/// index) and Proton's in one list, each message once, newest first, each saying where it was found; the message both
+/// found is one row, found by both. No more requests than the SDK's own search for the same words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_listed_asks_no_more_than_the_sdks_own() {
+    use crate::content_search::{Mailbox, until_done};
+    use cera_core::searching::Origin;
+    let mailbox = Mailbox::of(30);
+    let fake = FakeProton::new().await;
+    mailbox.serve(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    core.content_pace().set_gap(Duration::ZERO);
+    account.start_content_search().await.expect("started");
+    until_done(&account, Duration::from_secs(60)).await;
+    proton_finds_three(&fake, &account).await;
+    let query = Query::new("zebra3");
+
+    let before = settled_count(&fake).await;
+    let rows = search_listed(&account, &query).await;
+    let first = settled_count(&fake).await - before;
+    let threes: Vec<_> = rows.iter().filter(|(row, _)| row.subject == "Subject 00003").collect();
+    assert_eq!(threes.len(), 1, "the message both found is one row: {rows:?}");
+    assert_eq!(threes[0].1, Some(Origin::Both));
+    assert!(rows.iter().any(|(_, origin)| *origin == Some(Origin::ThisComputer)), "a word only a body says is found here: {rows:?}");
+    assert!(rows.iter().all(|(_, origin)| origin.is_some()), "every row says where it was found");
+    assert!(rows.windows(2).all(|pair| pair[0].0.time >= pair[1].0.time), "newest first: {rows:?}");
+
+    let again_before = settled_count(&fake).await;
+    search_listed(&account, &query).await;
+    let again = settled_count(&fake).await - again_before;
+    within("a search listed from both sources", &SEARCH_LISTED_FROM_BOTH, first, again);
+
+    // The SDK's own search for the same words, its index matches first.
+    let sdk_before = settled_count(&fake).await;
+    account.search("zebra3", 50, WAIT).await.expect("the SDK's search");
+    let sdk = settled_count(&fake).await - sdk_before;
+    eprintln!("the SDK's own search for the same words: {sdk} requests; the list on the one search: {first}");
+    assert!(first <= sdk, "the list asked Proton {first} times, the SDK's own search {sdk}");
+}
+
+/// An SDK trap, guarded (ARCHITECTURE.md, "Using the SDK"): messages deleted at Proton leave their entries in the
+/// content index, and the SDK's own search, finding that none of its matches resolves to a stored message, fetches each
+/// one by its ID. Return's list asks for none of them, and drops them from the index, so the SDK's search no longer
+/// asks for them either.
+#[tokio::test(flavor = "multi_thread")]
+async fn matches_of_deleted_messages_are_never_fetched_one_by_one() {
+    use crate::common::{mock_event, quiet_event};
+    use crate::content_search::{Mailbox, until_done};
+    use mail_api::services::proton::response_data::MailMessageEventV6;
+    let mailbox = Mailbox::of(30);
+    let fake = FakeProton::new().await;
+    mailbox.serve(&fake).await;
+    let empty = GetMessagesResponse { total: 0, messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (core, account) = fake.sign_in().await;
+    core.content_pace().set_gap(Duration::ZERO);
+    account.start_content_search().await.expect("started");
+    until_done(&account, Duration::from_secs(60)).await;
+
+    // Every message deleted at Proton: the events take the store's rows away; the index keeps their entries.
+    let deleted = serde_json::to_value(MailEventV6 {
+        event_id: "1".to_owned().into(),
+        labels: None,
+        conversations: None,
+        incoming_defaults: None,
+        mail_settings: None,
+        messages: Some((0..30).map(|n| MailMessageEventV6 { id: MessageId::from(format!("c-{n}")), action: Action::Delete }).collect()),
+        refresh: false,
+        has_more: false,
+    })
+    .expect("JSON");
+    mock_event(fake.server(), "mail", "0", deleted).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(fake.server(), product, "1", quiet_event("1")).await;
+    }
+    // An event that changes messages has the SDK read the counters again (a v6 event carries none).
+    for counters in ["messages", "conversations"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/{counters}/count")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Counts": [] })))
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+    account.catch_up(WAIT).await.expect("caught up");
+
+    // The trap, as it stands in the SDK: its own search asks for each match it cannot resolve, one request each.
+    // (Asked first: Cera's own reading of the index, `content_matches` too, drops the entries it cannot resolve.)
+    let before = one_by_one(&fake).await;
+    let _ = account.search("quarterly", 10, WAIT).await;
+    let _ = settled_count(&fake).await;
+    let trapped = one_by_one(&fake).await - before;
+    eprintln!("the SDK's own search, every match deleted: {trapped} requests for single messages");
+    assert!(trapped > 0, "the SDK's search no longer fetches unresolved matches: the guard may go");
+
+    // Return's list: Proton's page alone, nothing for the deleted matches.
+    let query = Query::new("quarterly");
+    let (before, singles) = (settled_count(&fake).await, one_by_one(&fake).await);
+    let rows = search_listed(&account, &query).await;
+    let first = settled_count(&fake).await - before;
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(one_by_one(&fake).await, singles, "a deleted match was fetched");
+    assert!(account.content_matches("quarterly", 5).await.expect("matches").is_empty(), "a deleted message was found");
+    let again_before = settled_count(&fake).await;
+    search_listed(&account, &query).await;
+    let again = settled_count(&fake).await - again_before;
+    within("a search listed with deleted matches", &SEARCH_LISTED_WITH_GONE_MATCHES, first, again);
+
+    // Their entries are gone from the index: the SDK's own search asks for none of them now.
+    let singles = one_by_one(&fake).await;
+    let _ = account.search("quarterly", 10, WAIT).await;
+    let _ = settled_count(&fake).await;
+    assert_eq!(one_by_one(&fake).await, singles, "the SDK's search fetched a deleted match after the guard dropped it");
+}
+
 /// The requests for messages with a `Keyword` that `fake` has had: searches.
 async fn keyword_asks(fake: &FakeProton) -> usize {
     let requests = fake.server().received_requests().await.expect("recorded");
@@ -4197,7 +4375,6 @@ async fn keyword_asks(fake: &FakeProton) -> usize {
 async fn a_search_over_two_accounts_asks_each_proton_once() {
     use crate::content_search::{Mailbox, until_done};
     use cera_core::searching::{self, Origin, Part, Source};
-    use wiremock::matchers::query_param;
 
     let mut accounts = Vec::new();
     for mailbox in [Mailbox::of(30), Mailbox::of(30)] {
@@ -4211,21 +4388,7 @@ async fn a_search_over_two_accounts_asks_each_proton_once() {
     }
     // Proton finds message 3 for "zebra3", as if its subject said it (Proton's search reads no bodies).
     for (fake, _, account) in &accounts {
-        let row = account.found_message("c-3").await.expect("the fill kept its metadata");
-        let mut message = mail_common::test_utils::message_body::message_body_test_message_simple().metadata;
-        message.id = MessageId::from("c-3");
-        message.conversation_id = ConversationId::from("conversation-c-3");
-        message.subject = row.subject.clone();
-        message.time = row.time;
-        message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
-        let body = GetMessagesResponse { total: 1, messages: vec![message], tasks_running: RunningTasks::none(), stale: false };
-        Mock::given(method("GET"))
-            .and(path("/api/mail/v4/messages"))
-            .and(query_param("Keyword", "zebra3"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .with_priority(1)
-            .mount(fake.server())
-            .await;
+        proton_finds_three(fake, account).await;
     }
     let parts: Vec<Part> = accounts
         .iter()

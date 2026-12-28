@@ -11,12 +11,16 @@ use tokio::task::AbortHandle;
 use super::diff::{Changes, changes};
 use super::live::{AccountFailed, Held, MergedView, fingerprint};
 use crate::mail::MessageRow;
+use crate::searching::Origin;
 
 /// One row of a feed, with its account (its place in the views the feed was made from).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeedRow {
     pub account: usize,
     pub row: MessageRow,
+    /// Where a search's row was found, said in its tooltip and to a screen reader, never as a mark (DESIGN.md,
+    /// "Search"); none for a place's rows.
+    pub found: Option<Origin>,
 }
 
 /// What changed since the last take ([`Feed::take`]).
@@ -130,7 +134,17 @@ impl Drop for Feed {
 }
 
 fn keyed(rows: &[FeedRow]) -> Vec<((usize, u64), u64)> {
-    rows.iter().map(|feed| ((feed.account, feed.row.id), fingerprint(&feed.row))).collect()
+    // Where a row was found is part of what it shows: a row of this computer's that Proton finds too is drawn again.
+    rows.iter().map(|feed| ((feed.account, feed.row.id), fingerprint(&feed.row) ^ origin_mark(feed.found))).collect()
+}
+
+fn origin_mark(found: Option<Origin>) -> u64 {
+    match found {
+        None => 0,
+        Some(Origin::ThisComputer) => 1,
+        Some(Origin::Proton) => 2,
+        Some(Origin::Both) => 3,
+    }
 }
 
 async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut asked: mpsc::UnboundedReceiver<()>) {
@@ -177,7 +191,8 @@ async fn run(mut view: MergedView, shared: Arc<Mutex<Shared>>, wake: Wake, mut a
 
 /// Puts the view's rows where the window takes them, and wakes it if they moved and it is not woken already.
 fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Option<AccountFailed>) {
-    let latest: Vec<FeedRow> = view.rows().into_iter().map(|(account, row)| FeedRow { account, row }).collect();
+    let latest: Vec<FeedRow> =
+        view.rows().into_iter().map(|(account, row)| FeedRow { account, found: view.origin(account, row.id), row }).collect();
     let complete = view.complete();
     let partial = view.partial();
     let held = view.held();

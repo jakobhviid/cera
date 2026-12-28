@@ -4,13 +4,13 @@
 //! first and indexes every body without keeping it.
 //!
 //! **The fill's pace** ([`ContentPace`]): one pace for every account, asked before each request a fill sends (its
-//! metadata pages and its bodies, twenty to a request, `third_party/patches/0020`), so the accounts' fills together
-//! ask at most once per [`FILL_GAP`], 30 a minute, as the other fills keep to. It waits while no window is in use
-//! (Run in Background) and stops the fill when held back (the request guard has stopped anything; the platform adds a
-//! metered connection and Power Saver), the checkpoint kept: [`OpenAccount::start_content_search`] goes on from there,
-//! asking only for what is not indexed yet. About one request per ten messages, once (20 messages: a metadata page
-//! and a batch of bodies); new mail adds none, since the SDK's prefetch stores each new body, which queues it for the
-//! index.
+//! metadata pages of sixty and its bodies, twenty to a request, as Proton's web app's content search reads them,
+//! `third_party/patches/0020`), so the accounts' fills together ask at most once per [`FILL_GAP`], 30 a minute, as
+//! the other fills keep to. It waits while no window is in use (Run in Background) and stops the fill when held back
+//! (the request guard has stopped anything; the platform adds a metered connection and Power Saver), the checkpoint
+//! kept after each batch of bodies: [`OpenAccount::start_content_search`] goes on from there, asking only for what is
+//! not indexed yet. Four requests per sixty messages, once (a metadata page and three batches of bodies), the web
+//! app's count; new mail adds none, since the SDK's prefetch stores each new body, which queues it for the index.
 //!
 //! **On by default** ([`OpenAccount::content_search_by_default`]): the SDK's switch starts off in a new store, so the
 //! core turns it on once when the account opens, and keeps a record of that in the account's store
@@ -38,11 +38,12 @@ use crate::mail::{MailError, sdk};
 /// docs/design/caching.md, "Pacing every background fill").
 pub const FILL_GAP: Duration = crate::contacts::FILL_GAP;
 
-/// The messages one round of a fill indexes: a metadata page and a batch of bodies, two requests
-/// (`mail_api::MAX_MESSAGES_BATCH`, the web app's batch).
-pub const MESSAGES_PER_ROUND: u64 = mail_api::MAX_MESSAGES_BATCH as u64;
-/// The requests a round sends.
-pub const REQUESTS_PER_ROUND: u64 = 2;
+/// The messages one round of a fill indexes: a metadata page of sixty
+/// (`mail_historic_ephemeral_load::EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`, the web app's page).
+pub const MESSAGES_PER_ROUND: u64 = mail_historic_ephemeral_load::EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE as u64;
+/// The requests a round sends: the page, and its bodies twenty to a request (`mail_api::MAX_MESSAGES_BATCH`, the web
+/// app's batch).
+pub const REQUESTS_PER_ROUND: u64 = 1 + MESSAGES_PER_ROUND.div_ceil(mail_api::MAX_MESSAGES_BATCH as u64);
 
 /// Whether a fill must stop now: the request guard has stopped anything, a metered connection, Power Saver.
 pub type HeldBack = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -181,7 +182,7 @@ impl ContentState {
         Some(format!("Downloading messages: {} of {}", thousands(self.fetched.min(total)), thousands(total)))
     }
 
-    /// How long what is left takes at `gap` between requests: two requests per twenty messages.
+    /// How long what is left takes at `gap` between requests: four requests per sixty messages.
     pub fn left(&self, gap: Duration) -> Option<Duration> {
         let total = self.total?;
         if self.phase == Phase::Done {
@@ -347,6 +348,14 @@ impl OpenAccount {
     }
 
     /// As [`Self::content_matches`], only the messages in the local label `label` (none for any) that `keep` keeps.
+    ///
+    /// **A trap of the SDK's guarded here** (ARCHITECTURE.md, "Using the SDK"): a message deleted at Proton leaves its
+    /// entry in the index (the SDK queues its removal by the store's ID and deletes the row in the same write, so the
+    /// index worker finds no Proton ID to remove), and the SDK's own search fetches each match the store cannot
+    /// resolve, one request each, up to a hundred, when none of them resolves. Here a match is resolved from the store
+    /// alone, never fetched, and one whose message the store no longer has (the fill keeps every indexed message's
+    /// metadata, so only a deleted message is missing) is removed from the index, as Proton's web app drops a match
+    /// its message cache lacks.
     pub(crate) async fn content_matches_where(
         &self,
         words: &str,
@@ -354,35 +363,56 @@ impl OpenAccount {
         count: usize,
         keep: impl Fn(&crate::finding::Found) -> bool,
     ) -> Result<Vec<crate::finding::Found>, MailError> {
+        use mail_api::services::proton::common::MessageId;
         use mail_common::models::Message;
-        use mail_core_common::models::ModelExtension as _;
+        use mail_core_common::models::ModelIdExtension as _;
 
         let Some(service) = self.context().search_service() else { return Ok(Vec::new()) };
         if words.trim().is_empty() || !service.load_indexing_state().await.is_ok_and(|state| state.enabled) {
             return Ok(Vec::new());
         }
         let tether = self.context().user_stash().connection();
-        let hits = mail_common::search::search_local_with_keywords(service, &tether, words).await.map_err(sdk)?;
+        let mut hits: Vec<(f64, String)> = service
+            .search_local_with_metadata(words)
+            .await
+            .map_err(sdk)?
+            .into_iter()
+            .map(|hit| (f64::from(hit.score()), hit.identifier().to_string()))
+            .collect();
+        // Best first, as the SDK's search orders them; ties by Proton ID, so the order is the same each time.
+        hits.sort_by(|(score_a, id_a), (score_b, id_b)| score_b.total_cmp(score_a).then_with(|| id_a.cmp(id_b)));
         let mut found = Vec::new();
+        let mut gone = Vec::new();
         // Best first: a filter that keeps few looks at a bounded number, so a word in every message stays quick.
-        for hit in hits.into_iter().take(count.saturating_mul(LOOKED_AT_PER_KEPT)) {
+        for (_, remote) in hits.into_iter().take(count.saturating_mul(LOOKED_AT_PER_KEPT)) {
             if found.len() >= count {
                 break;
             }
-            let Some(message) = Message::find_by_id(hit.local_message_id, &tether).await.map_err(sdk)?
-            else {
+            let Some(message) = Message::find_by_remote_id(MessageId::from(remote.clone()), &tether).await.map_err(sdk)? else {
+                gone.push(remote);
                 continue;
             };
+            if message.deleted {
+                continue;
+            }
             if let Some(label) = label
-                && !labelled(&tether, hit.local_message_id.as_u64(), label).await?
+                && !labelled(&tether, message.local_id.map_or(0, |id| id.as_u64()), label).await?
             {
                 continue;
             }
-            let remote = message.remote_id.as_ref().map(ToString::to_string);
-            let candidate = crate::finding::Found { row: crate::mail::row(message), remote };
+            let candidate = crate::finding::Found { remote: Some(remote), row: crate::mail::row(message) };
             if keep(&candidate) {
                 found.push(candidate);
             }
+        }
+        drop(tether);
+        for remote in &gone {
+            if let Err(error) = service.remove_message(&MessageId::from(remote.clone())).await {
+                tracing::info!(%error, "a deleted message's entry could not be removed from the content index");
+            }
+        }
+        if !gone.is_empty() {
+            tracing::info!(removed = gone.len(), "content index: entries of messages no longer on this computer removed");
         }
         Ok(found)
     }
@@ -504,8 +534,10 @@ mod tests {
             stopped: None,
         };
         assert_eq!(state.progress().as_deref(), Some("Downloading messages: 4,210 of 10,000"));
-        // 5,790 left: 290 rounds of two requests, 2 s apart.
-        assert_eq!(state.left(FILL_GAP), Some(Duration::from_secs(1160)));
+        // 5,790 left: 97 rounds of four requests, 2 s apart.
+        assert_eq!(REQUESTS_PER_ROUND, 4);
+        assert_eq!(state.left(FILL_GAP), Some(Duration::from_secs(776)));
+        assert_eq!(left_words(Duration::from_secs(776)), "About 13 minutes left");
         assert_eq!(left_words(Duration::from_secs(1160)), "About 20 minutes left");
         assert_eq!(left_words(Duration::from_secs(30)), "Less than a minute left");
         assert_eq!(left_words(Duration::from_secs(3600)), "About an hour left");

@@ -5,13 +5,14 @@
 //! plugs the content-search-specific per-batch work into that loop:
 //!
 //! - Body fetch + decrypt + HTML→text (`ephemeral_index_batch`)
-//! - Foundation Search index prepare + persist (per sub-chunk)
-//! - All Mail checkpoint advance + cumulative batch progress (per batch)
+//! - Foundation Search index prepare + persist, All Mail checkpoint advance
+//!   and cumulative progress (per sub-chunk, one transaction each)
 //! - Walker outcome mapping (continue / stop completed / stop incomplete)
 //!
-//! Retryable body-fetch failures inside [`ephemeral_index_batch`] surface as
+//! Retryable body-fetch failures inside [`ephemeral_index_batch_skipping`] surface as
 //! [`HistoricMailboxObserverError::RetryableApi`] so the walker re-runs the
-//! batch after waiting for connectivity. Other batch failures surface as
+//! batch after waiting for connectivity; the sub-chunks the run has persisted
+//! already are skipped then ([`Done`]), so no body is fetched twice. Other batch failures surface as
 //! [`HistoricMailboxObserverError::FatalApi`] / [`HistoricMailboxObserverError::Fatal`]
 //! and feed into the walker's retry
 //! budget / cool-down policy.
@@ -27,7 +28,7 @@ use mail_common::historic_mailbox_walker::{
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::ephemeral::ephemeral_index_batch;
+use crate::ephemeral::{Done, ephemeral_index_batch_skipping};
 use crate::error::EphemeralHistoricLoadError;
 
 /// Observer that drives content-search indexing for every batch yielded by
@@ -35,12 +36,14 @@ use crate::error::EphemeralHistoricLoadError;
 pub struct ContentSearchHistoricObserver {
     /// Asked before each batch of bodies is fetched.
     pace: Option<HistoricPace>,
+    /// The messages of the sub-chunks this run has persisted.
+    done: Done,
 }
 
 impl ContentSearchHistoricObserver {
     #[must_use]
     pub fn new(pace: Option<HistoricPace>) -> Self {
-        Self { pace }
+        Self { pace, done: Done::default() }
     }
 }
 
@@ -58,12 +61,13 @@ impl HistoricMailboxWalkerObserver for ContentSearchHistoricObserver {
             is_last_batch,
         } = batch;
 
-        let result = ephemeral_index_batch(
+        let result = ephemeral_index_batch_skipping(
             ctx,
             self.pace.as_ref(),
             messages,
             mailbox_messages_total,
             cancel,
+            &self.done,
         )
         .await;
 
