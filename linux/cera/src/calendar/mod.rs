@@ -23,6 +23,7 @@ mod properties;
 mod quick;
 mod repeat;
 mod search;
+mod share;
 mod sidebar;
 mod style;
 mod views;
@@ -828,6 +829,19 @@ impl CalendarWindow {
             });
         }
         self.inner().window.add_action(&settings);
+        // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
+        let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            share.connect_activate(move |_, key| {
+                if let Some(key) = key.and_then(|key| key.get::<String>())
+                    && let Some((user, calendar)) = key.split_once('/')
+                {
+                    share::show(&this, user, calendar);
+                }
+            });
+        }
+        self.inner().window.add_action(&share);
         plain("go-to", |this| {
             if this.inner().goto.is_open() {
                 this.inner().goto.close();

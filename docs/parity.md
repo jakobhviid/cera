@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 109 | 0 |
+| Built | 110 | 0 |
 | Partly | 48 | 0 |
-| Designed | 50 | 181 |
+| Designed | 49 | 181 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 220 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 45 of them differ **on purpose** too), 1 **not planned**, 48 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 20 are the same on both. No gaps.
+Of the 220 rows, 145 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 46 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 20 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -146,7 +146,7 @@ Of the 220 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Swipes on rows | N/A | Designed | on purpose: GTK lists have no swipe-action pattern; Mail's trackpad swipes on the Mac |
 | Selection mode with check buttons for touch | Designed | N/A | on purpose: GNOME's selection mode; the Mac selects with the pointer and keys |
 | "3 Messages Selected" with batch actions | Designed | Designed | |
-| Row context menu, grouped by meaning | Built | Designed | not yet: the Mac. On GNOME for list rows, the Mail sidebar's rows and the Calendar sidebar's rows (Show Only This Calendar, Calendar Settings…, Delete Calendar…; Share… and Export… wait for their windows) |
+| Row context menu, grouped by meaning | Built | Designed | not yet: the Mac. On GNOME for list rows, the Mail sidebar's rows and the Calendar sidebar's rows (Show Only This Calendar, Calendar Settings…, Share… for one's own calendar, Delete Calendar…; Export… waits for its window) |
 | Conversation newest at the top (Mail's default), oldest first as a setting | Built | Designed | not yet (M3): on GNOME read ones folded, Preferences, Mail, Reading, Show Newest Message at the Top; oldest first, the view goes to the first unread and the inline reply sits at the foot |
 | A long thread opens its newest and four unread messages, the other unread ones behind "N more unread messages"; a body that cannot be decrypted shows its text under a notice; a body that crashes the web view says so with Try Again | Built | Not built | not yet (M3); on GNOME the bodies are read four at a time and the web views made near the view |
 | A conversation shown follows its thread: new messages added at the newest end, flags changed in place, a deleted conversation said so in words with the way back to the list | Built | Not built | not yet (M3); on GNOME a banner over what was read, or a page when it was never read, in place with no request |
@@ -196,7 +196,7 @@ Of the 220 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or lat
 
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
-| The Calendar window | Partly | Designed | not yet: reading, making and changing, and invitations built on GNOME (every open account's calendars merged, followed from Proton within a poll; events made, moved, copied, changed and deleted, each undone; invitations answered, the Invitations row, attendees invited and removed; Year; the weeks around today filled ten seconds after start-up, so it opens on its events, then three months back and twelve ahead paced in the background; Calendar Settings… and Search, in their rows; a zone per end of an event and Repeat's Custom… in the form; drags onto a calendar, to another account and out of the window; events waiting offline or refused marked). Left on GNOME: Share… and Export… of a calendar, springing over the view control, a timed event's end dragged past midnight; the Mac (M3) |
+| The Calendar window | Partly | Designed | not yet: reading, making and changing, and invitations built on GNOME (every open account's calendars merged, followed from Proton within a poll; events made, moved, copied, changed and deleted, each undone; invitations answered, the Invitations row, attendees invited and removed; Year; the weeks around today filled ten seconds after start-up, so it opens on its events, then three months back and twelve ahead paced in the background; Calendar Settings…, Share… and Search, in their rows; a zone per end of an event and Repeat's Custom… in the form; drags onto a calendar, to another account and out of the window; events waiting offline or refused marked). Left on GNOME: Export… of a calendar, springing over the view control, a timed event's end dragged past midnight; the Mac (M3) |
 | Sidebar: mini month, calendars by account with checks, shared, subscribed, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the calendars grouped per account as the web calendar groups them, a person mark for shared and a feed mark for subscribed, checks remembered on this computer (a calendar not yet chosen shows as Proton's web calendar shows it), or with Show and Hide Calendars on Every Device read from and written to Proton's `Display` (maintainer, 2026-12-27); week numbers before the mini month's days with Proton's setting; a row's menu comes with the calendars' settings |
 | Show only one calendar | Built | Designed | on purpose: Ctrl+click on GNOME (and Go To's Show Only); Calendar.app's ⌥⌘-click on the Mac. Not yet: the Mac (M3) |
 | Day, Week (7 or 5 days), Month, Year | Partly | Designed | on purpose: a toggle group moving to a bottom bar when narrow on GNOME; Calendar.app's segmented control on the Mac. Not yet: Day, Week (7 days, or 5 from Preferences' Days per Week: Monday to Friday), Month and Year built on GNOME, with the core's layout (a busy week capped at three all-day rows and four columns, the rest counted and opening the day; Year's twelve mini months, the days shaded by how many events they hold, a click on a day opening Day and on a month's name Month, its events read from the store with a year's first look asking Proton once; the header's short title from the core, `Period::short_title`, in the locale's names, which the Mac will take from its date formatter; a view drawn again in place); the Mac (M3) |
@@ -226,7 +226,7 @@ Of the 220 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | An invitation in Mail is a calendar card; Show in Calendar; Show Invitation in Mail | Partly | Designed | not yet: built on GNOME (the card above the body with the event, the answers and Show in Calendar; an outside attendee's answer applied as it opens and said; Show Invitation in Mail from the popover, Go To and the Invitations row; the day's strip from the store with what overlaps named, the time in the event's own zone, Remove from Calendar for a cancellation, mailing no one); the calendar chosen and Update Calendar later; the Mac (M3) |
 | New Event from Message…, Show Message, Email Attendees… | Built | Designed | not yet: the Mac (M3). On GNOME New Event from Message… in the conversation's menu and Go To opens the full form unsaved (the subject without Re: as title, a time to come read from it, sender, To and Cc invited, a line naming the message in the notes); Show Message and Email Attendees… in the event's popover and Go To list, Email Attendees… also in the form; all from the store, Proton asked only on Save or Send |
 | A note with an answer | Designed | Designed | not yet: Proton keeps one (the attendee's encrypted comment); the SDK's answering sends none |
-| Share a calendar: people and links, in Proton's words | Designed | Designed | on purpose: a dialog on GNOME; a sheet on the Mac |
+| Share a calendar: people and links, in Proton's words | Built (unchecked) | Designed | on purpose: a dialog on GNOME; a sheet on the Mac. not yet: the Mac (M3). On GNOME people invited, changed and removed, and links made, labelled, copied and deleted, as the web calendar does them; a free plan's upgrade notice checked on the VM, sharing itself waits for a paid lab account |
 | New calendar, subscribe by URL, holidays | Built | Designed | not yet: the Mac (M3); on GNOME the main menu's Add Calendar and Go To, New Calendar… (Ctrl+Shift+N) with the web calendar's defaults, Subscribe to Calendar… (Ctrl+Alt+S; an address and a colour, Proton checking the address first and naming the calendar), Add Holidays… from Proton's directory (the time zone's country first); removing a subscription goes to Proton's page, as it needs the password |
 | Delete a calendar on Proton's page | Designed | Designed | |
 | Booking pages: listed with Copy Booking Link, booked events marked, editing where Proton's API allows | Designed | Designed | the first step after the basics, on both (maintainer, 2026-12-26) |

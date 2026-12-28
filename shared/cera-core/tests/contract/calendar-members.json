@@ -1,0 +1,18 @@
+{
+  "Code": "number",
+  "Members": [
+    {
+      "AddressID": "string",
+      "CalendarID": "string",
+      "Color": "string",
+      "Description": "string",
+      "Display": "number",
+      "Email": "string",
+      "Flags": "number",
+      "ID": "string",
+      "Name": "string",
+      "Permissions": "number",
+      "Priority": "number"
+    }
+  ]
+}

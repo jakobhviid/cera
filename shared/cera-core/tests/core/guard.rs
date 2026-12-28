@@ -4076,3 +4076,58 @@ async fn holidays_added_keep_to_their_budget() {
     let again = settled_count(&fake).await;
     within("holidays added", &HOLIDAYS_ADDED, added - before, again - added);
 }
+
+/// Share… opened: the calendar's members, its invitations and its links, read afresh each time as the web calendar's
+/// settings read them; the calendar itself comes from the list the window has.
+const SHARING_READ: Budget = Budget { first: 3, again: 3 };
+/// An invitation: the people (to refuse anyone already invited), the calendar's keys once (a calendar whose events
+/// were never read has none kept), the invitee's keys and the invitation; one the person's own address is refused with
+/// nothing asked.
+const INVITED: Budget = Budget { first: 5, again: 0 };
+/// A full link: the calendar's passphrase ID with its settings, whose answer gives its keys too (kept), and the link;
+/// the next asks only the link.
+const LINK_MADE: Budget = Budget { first: 2, again: 1 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sharing_read_keeps_to_its_budget() {
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    let (_core, account) = fake.sign_in().await;
+    account.calendars().await.expect("listed");
+    let before = settled_count(&fake).await;
+    account.calendar_sharing(crate::calendar::CALENDAR).await.expect("read");
+    let read = settled_count(&fake).await;
+    account.calendar_sharing(crate::calendar::CALENDAR).await.expect("read");
+    let again = settled_count(&fake).await;
+    within("sharing read", &SHARING_READ, read - before, again - read);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_keeps_to_its_budget() {
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+    crate::sharing::invitee_key(&fake, &pgp).await;
+    let (_core, account) = fake.sign_in().await;
+    account.calendars().await.expect("listed");
+    let before = settled_count(&fake).await;
+    let calendar = crate::calendar::CALENDAR;
+    account.share_calendar(calendar, &[crate::sharing::INVITEE.to_owned()], cera_core::calendar::Access::SeeAll).await.expect("shared");
+    let invited = settled_count(&fake).await;
+    let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();
+    account.share_calendar(calendar, &[me], cera_core::calendar::Access::SeeAll).await.expect_err("one's own");
+    let again = settled_count(&fake).await;
+    within("an invitation", &INVITED, invited - before, again - invited);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_made_keeps_to_its_budget() {
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    let (_core, account) = fake.sign_in().await;
+    account.calendars().await.expect("listed");
+    let before = settled_count(&fake).await;
+    let full = cera_core::calendar::LinkAccess::Full;
+    account.make_link(crate::calendar::CALENDAR, full, "").await.expect("made");
+    let made = settled_count(&fake).await;
+    account.make_link(crate::calendar::CALENDAR, full, "Family").await.expect("made");
+    let again = settled_count(&fake).await;
+    within("a link made", &LINK_MADE, made - before, again - made);
+}

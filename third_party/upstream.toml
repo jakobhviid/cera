@@ -395,6 +395,34 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/sharing.rs"
+source = "webclients"
+how = "ported"
+# One's own calendar shared as the web calendar's settings share it: people invited with the passphrase's session key
+# encrypted to their key and signed in the context calendar.sharing.invite, their permissions changed and removed;
+# links made with an encrypted cache key and its salted hash, a full one's passphrase sealed with the link's key, read
+# back from Proton's answer, labelled and deleted; a paid Mail plan only, else the upgrade notice. Its dialog is
+# linux/cera/src/calendar/share.rs, in the web calendar's words.
+paths = [
+    "packages/calendar-settings/settings/CalendarShareSection.tsx",
+    "packages/calendar-settings/settings/CalendarMemberAndInvitationList.tsx",
+    "packages/calendar-settings/settings/CalendarMemberRow.tsx",
+    "packages/calendar-settings/shareProton/ShareCalendarModal.tsx",
+    "packages/calendar-settings/shareURL/CalendarShareUrlSection.tsx",
+    "packages/calendar-settings/shareURL/ShareLinkModal.tsx",
+    "packages/calendar-settings/shareURL/ShareLinkSuccessModal.tsx",
+    "packages/calendar/sharing/shareProton/shareProton.ts",
+    "packages/calendar/sharing/shareUrl/shareUrl.ts",
+    "packages/calendar/permissions.ts",
+    "packages/shared/lib/calendar/constants.ts",
+    "packages/shared/lib/calendar/crypto/keys/calendarKeys.ts",
+    "packages/shared/lib/calendar/crypto/helpers.ts",
+    "packages/shared/lib/helpers/crypto.ts",
+    "packages/shared/lib/helpers/email.ts",
+    "packages/shared/lib/api/calendars.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/edit.rs"
 source = "webclients"
 how = "ported"

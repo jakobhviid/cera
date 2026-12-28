@@ -88,6 +88,9 @@ usage:
                                 joins one of Proton's holiday calendars
   cera-dev remove-holidays <account> <calendar>
                                 removes a holiday calendar (Proton asks no password for it)
+  cera-dev sharing <account> <calendar>
+                                who and what one's own calendar is shared with, as Share… reads it
+                                (on a free plan, the web calendar's upgrade notice, asking nothing)
   cera-dev week <account> [<from> <days>]
                                 this week's occurrences in every calendar, in the local zone,
                                 or those of <days> days from the day <from>, each calendar caught up first
@@ -304,6 +307,7 @@ fn command(args: &[&str]) -> ExitCode {
         ["holidays", account] => run(holidays(account, None)),
         ["add-holidays", account, calendar] => run(holidays(account, Some(calendar))),
         ["remove-holidays", account, calendar] => run(remove_holidays(account, calendar)),
+        ["sharing", account, calendar] => run(sharing(account, calendar)),
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
@@ -1284,6 +1288,24 @@ async fn holidays(which: &str, join: Option<&str>) -> Result<(), String> {
     let found = directory.iter().find(|calendar| calendar.calendar_id == id).ok_or("no such holiday calendar")?;
     let colour = cera_core::calendar::CALENDAR_COLOURS[13];
     println!("{}", account.add_holidays(found, colour, &[], false).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn sharing(which: &str, calendar: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    if !account.can_share_calendars().await.map_err(|error| error.to_string())? {
+        println!("{}", cera_core::calendar::UPGRADE_TO_SHARE);
+        return Ok(());
+    }
+    let sharing = account.calendar_sharing(calendar).await.map_err(|error| error.to_string())?;
+    for person in &sharing.people {
+        println!("{}  {}  {}", person.email, person.access.words(), person.status().unwrap_or(""));
+    }
+    for link in &sharing.links {
+        println!("{}  {}  {}", link.label.as_deref().unwrap_or("Unlabeled"), link.access.words(), link.id);
+    }
+    println!("{} people, {} links", sharing.people.len(), sharing.links.len());
     Ok(())
 }
 

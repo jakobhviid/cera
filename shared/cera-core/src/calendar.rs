@@ -35,6 +35,7 @@ mod own_settings;
 mod poll;
 mod reminders;
 mod setup;
+mod sharing;
 pub mod shown;
 mod store;
 mod user_settings;
@@ -46,6 +47,7 @@ pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, Refus
 pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};
 pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
+pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, SharedLink, SharedWith, Sharing, Standing, UPGRADE_TO_SHARE};
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};
 pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
@@ -112,6 +114,9 @@ pub(crate) struct KeptList {
     holidays: tokio::sync::Mutex<Option<(Instant, Vec<HolidaysCalendar>)>>,
     /// Each calendar's own settings (its default event length and reminders), kept as the list is (`own_settings`).
     details: tokio::sync::Mutex<HashMap<String, (Instant, CalendarDetails)>>,
+    /// Each calendar's passphrase ID, read with its own settings: the SDK's bootstrap drops it, and a full link to the
+    /// calendar names it (`sharing`).
+    passphrase_ids: std::sync::Mutex<HashMap<String, String>>,
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
     /// for every follower and warm-up of the account to go by (`poll`, `warm`).
     polled: std::sync::Mutex<HashMap<String, Instant>>,

@@ -894,8 +894,8 @@ dragging mail in.
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
-  browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings… and Delete Calendar…;
-  Share… and Export… join the menu with the windows they open (ROADMAP.md).
+  browser; password-scoped). Built on GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of
+  the person's own) and Delete Calendar…; Export… joins the menu with the window it opens (ROADMAP.md).
 - **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
   2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
   header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
@@ -1186,7 +1186,19 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   calendar's settings; Proton fetches and keeps a subscription's and a holiday calendar's), with the kind, the
   owner and, for a shared one, what the person may do with it.
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
-  and **Links** (Full view or Limited view, Copy Link, Delete Link).
+  and **Links** (Full view or Limited view, Copy Link, Delete Link). **Built on GNOME (2026-12-28):** an `AdwDialog`
+  from a calendar row's menu, for a calendar of the person's own, with the web calendar's two sections. "Share with
+  Proton Users" lists each person (a member, or "Invite sent" or "Declined") with a Permissions choice ("See all event
+  details" or "Edit event details") and Remove, Revoke or Delete; under them, addresses separated by commas, a
+  Permissions row ("View (see all event details)" first, as the web calendar starts, or "Edit (view, create or edit
+  event details)"; "You can change or remove permissions at any time.") and Share. An address that is not a Proton
+  account, one's own, one already invited, or past the 49 people a calendar may have is refused under the header in
+  the web calendar's words, with nothing sent. "Share with Anyone" lists each link by its label ("Unlabeled") and its
+  view, with Copy Link, Add Label… or Edit Label… and Delete Link… (asking first, in the web calendar's words); under
+  them, an Access row (Limited view first, its subtitle saying what the link shows), the label ("only you can see
+  the label") and Create Link, which copies the new link. Five links at most. Each change is said in a toast in the
+  web calendar's words ("Member added", "Permissions changed for…", "Link deleted"). On a free plan Share… is the web
+  calendar's notice, "Upgrade to a Mail paid plan to share your calendar.", with Open in Browser for Proton's page.
 - **New Calendar…, Subscribe to Calendar…** (a URL and a colour; read-only), **Add Holidays…** (country, language,
   colour, reminders). **Built on GNOME (2026-12-28):** the main menu's Add Calendar submenu and Go To hold all three,
   each an `AdwDialog` with an Account row when more than one account is open (the chosen calendar's account first).

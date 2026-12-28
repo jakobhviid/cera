@@ -119,6 +119,16 @@ impl OpenAccount {
         }
         let answer = self.calendar_get(&format!("/calendar/v1/{calendar_id}/bootstrap")).await?;
         let details = details_of(&answer["CalendarSettings"]);
+        if let Some(id) = answer["Passphrase"]["ID"].as_str() {
+            self.calendar_list().passphrase_ids.lock().expect("not poisoned").insert(calendar_id.to_owned(), id.to_owned());
+        }
+        // The same answer is the calendar's bootstrap: kept when the store has none, its keys are not asked again.
+        let mut tether = self.context().user_stash().connection();
+        if super::store::bootstrap(&mut tether, calendar_id).await?.is_none()
+            && let Ok(bootstrap) = serde_json::from_value::<mail_calendar_api_v1::CalendarBootstrap>(answer.clone())
+        {
+            super::store::keep_bootstrap(&mut tether, calendar_id, &serde_json::to_value(&bootstrap).map_err(sdk)?).await?;
+        }
         kept.insert(calendar_id.to_owned(), (Instant::now(), details.clone()));
         Ok(details)
     }

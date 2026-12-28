@@ -24,6 +24,7 @@ mod recipients;
 mod places;
 mod public_key;
 mod sender;
+mod sharing;
 mod senders;
 mod scale;
 mod sending;

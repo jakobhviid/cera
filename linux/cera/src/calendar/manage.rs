@@ -131,7 +131,7 @@ fn follow_limit(frame: &Rc<Frame>, accounts: &[(String, String, Arc<OpenAccount>
 }
 
 /// The words of Proton's refusal, without the code the core keeps for itself.
-fn said(problem: &cera_core::mail::MailError) -> String {
+pub(super) fn said(problem: &cera_core::mail::MailError) -> String {
     match problem {
         cera_core::mail::MailError::Proton(cera_core::problem::Problem::Refused { message, .. }) if !message.is_empty() => message.clone(),
         other => other.to_string(),

@@ -156,8 +156,8 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (twelve reads at most: Proton's SRP modulus, a page of the
-    /// contacts' cards, the holiday directory, and the nine one look at a calendar makes) and gives each answer's shape and whether Cera
+    /// Makes each request Cera builds itself once (fifteen reads at most: Proton's SRP modulus, a page of the
+    /// contacts' cards, the holiday directory, the nine one look at a calendar makes, and the three Share… makes) and gives each answer's shape and whether Cera
     /// read it; with `writes`, an event made and deleted in the first calendar too, and a Proton Meet link made,
     /// checked and deleted with an event a month ahead (`check_meet_link`). For lab accounts only (AGENTS.md).
     pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
@@ -194,6 +194,27 @@ impl OpenAccount {
         let bootstrap = self.calendar_get(&format!("/calendar/v1/{calendar}/bootstrap")).await?;
         let read = reads::<CalendarBootstrap>(&bootstrap);
         probes.push(probe("calendar-bootstrap", "GET calendar/v1/{id}/bootstrap", &bootstrap, read));
+
+        // Who and what the first calendar of the person's own is shared with, as Share… reads it (`calendar::sharing`).
+        // A free plan may be refused them: what Proton answers is recorded, a refusal only logged.
+        let own = calendars["Calendars"].as_array().into_iter().flatten().find(|listed| {
+            listed["Type"].as_u64() == Some(0) && listed["Members"][0]["Permissions"].as_u64() == Some(127)
+        });
+        if let Some(own) = own.and_then(|own| own["ID"].as_str()) {
+            for (name, request, at, list) in [
+                ("calendar-members", "GET calendar/v1/{id}/members/all", "members/all", "Members"),
+                ("calendar-invitations", "GET calendar/v1/{id}/invitations", "invitations", "Invitations"),
+                ("calendar-urls", "GET calendar/v1/{id}/urls", "urls", "CalendarUrls"),
+            ] {
+                match self.calendar_get(&format!("/calendar/v1/{own}/{at}")).await {
+                    Ok(answer) => {
+                        let read = answer[list].is_array().not_then(&format!("no {list}"));
+                        probes.push(probe(name, request, &answer, read));
+                    }
+                    Err(error) => tracing::info!("{request} was refused: {error}"),
+                }
+            }
+        }
 
         let now = Timestamp::now();
         let start = now.checked_sub(SignedDuration::from_hours(24 * 30)).map_err(sdk)?.as_second().to_string();
