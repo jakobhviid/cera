@@ -76,6 +76,11 @@ or in violet wax, so thirty-two looks, all offered under App Icon. The drawings 
 `linux/packaging/icons/dev.hviid.Cera.svg` and `dev.hviid.Cera-<look>.svg`, written by
 `linux/packaging/icons/draw.py`, which also lays them side by side at 192, 48 and 16 pixels on light and dark
 (`--sheet`). The maintainer chose them from prototypes (2026-12-26); a change to the drawings needs the maintainer.
+`draw.py` also draws Calendar's and Contacts' launchers in every look (`dev.hviid.Cera.Calendar-<look>.svg`,
+`.Contacts-<look>.svg`: on a tablet a page of days or a person's card lies on the board, sealed at its lower right;
+from an envelope the page or card rises out of it behind the sealed flap), and a ninth design for all three, Rounded
+Tablet (`tablet-rounded`: the tablet's board as Apple's rounded square on Apple's grid, with its depth and a raised,
+glassy seal), drawn for the maintainer's choice (2026-12-28) and not yet offered under App Icon.
 
 - **Never Proton's shapes** (PRINCIPLES.md, 9): no gradient envelope like Proton Mail's, no calendar page, nothing
   like Proton's mark (a P), no P in the seal. Proton's violet is used only as the alternative wax, its colour and
@@ -1857,7 +1862,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    of their own** (built 2026-12-28; `linux/packaging/dev.hviid.Cera.Calendar.desktop` and `.Contacts.desktop`): "Cera
    Calendar" and "Cera Contacts" in the app grid and the overview's search, each with its own icon (the Tablet's wood
    with a page of days, or a card with a person, sealed in red wax; `icons/dev.hviid.Cera.Calendar.svg` and
-   `.Contacts.svg`), running `cera --calendar` and `cera --contacts`, with New Event and New Contact as their own
+   `.Contacts.svg`, drawn by `draw.py`), running `cera --calendar` and `cera --contacts`, with New Event and New Contact as their own
    actions. Their icons are fixed: App Icon changes the main entry's alone. **Each window is its own app in the dock**
    (maintainer, 2026-12-28; `linux/cera/src/dock.rs`, ARCHITECTURE.md, "The app ID of each window"): the Calendar window
    tells the desktop it is `dev.hviid.Cera.Calendar`, the Contacts window `dev.hviid.Cera.Contacts`, and Mail (with the

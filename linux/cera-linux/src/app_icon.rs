@@ -414,6 +414,8 @@ mod tests {
             name.starts_with("dev.hviid.Cera") && name.ends_with(".svg") && !name.contains("symbolic") && !name.contains("-tray")
                 // The Calendar and Contacts launchers' icons are fixed, not looks of the App Icon choice.
                 && !name.starts_with("dev.hviid.Cera.Calendar") && !name.starts_with("dev.hviid.Cera.Contacts")
+                // Rounded Tablet is drawn for the maintainer's approval and not yet offered (draw.py, PROPOSED).
+                && !name.contains("-tablet-rounded")
         });
         assert_eq!(drawn.count(), 48, "every drawing draw.py makes is carried");
     }

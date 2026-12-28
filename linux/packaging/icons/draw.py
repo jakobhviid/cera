@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """Draws Cera's icons (DESIGN.md, "The icon"): a letter closed with wax, Cera being Latin for wax. Eight designs, four
 of a sealed Roman tablet and four of a sealed envelope, each by day and by night and with its seal in red wax or in
-violet, all offered under App Icon in Settings; and the one-colour icon for the top bar, the menu bar and
+violet, all offered under App Icon in Settings, and a ninth proposed (Rounded Tablet, the Mac's way on Linux); each
+drawn for Mail, Calendar and Contacts, the three launchers; and the one-colour icon for the top bar, the menu bar and
 notifications. On the family's pattern (Vox Nubis's draw.py, Verso's app-icon.py): SVG written as text on the 128
 grid, no fonts, the symbolic icon one path.
 
     linux/packaging/icons/draw.py [OUT_DIR]          (default: this folder)
-    linux/packaging/icons/draw.py --sheet FILE.png   every look side by side, for looking at a change
+    linux/packaging/icons/draw.py --sheet FILE.png [mail|calendar|contacts ...]   every look of the launchers named
+                                                     (all three by default) side by side, for looking at a change
 
 writes:
     dev.hviid.Cera.svg                 the Linux app icon: Tablet by day, its seal red (GNOME's way, the object alone)
-    dev.hviid.Cera-<look>.svg          the other thirty-one looks: a design's name, with -night for its night drawing
+    dev.hviid.Cera-<look>.svg          the other looks: a design's name, with -night for its night drawing
                                        and -violet for its violet seal (tablet-night, tablet-violet,
                                        tablet-night-violet, tablet-square, ...)
-    dev.hviid.Cera.Dev.svg, dev.hviid.Cera.Dev-<design>[-night].svg   the Dev build's sixteen: the same drawings with
-                                       a blue seal, which marks a build run from the checkout
+    dev.hviid.Cera.Calendar.svg, dev.hviid.Cera.Calendar-<look>.svg, and .Contacts the same: Calendar's and
+                                       Contacts' launchers in every look, a page of days or a person's card on the
+                                       tablet's board or rising out of the envelope
+    dev.hviid.Cera.Dev.svg, dev.hviid.Cera.Dev-<design>[-night].svg   the Dev build's: Mail's drawings with a blue
+                                       seal, which marks a build run from the checkout
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
     dev.hviid.Cera-tray.svg, dev.hviid.Cera-tray-{unread,sign-in,offline}.svg   the same in colour, for Preferences,
@@ -129,13 +134,43 @@ def copperplate_c(cx, cy, r):
     return path_of(pen(line, 0.27 * r, 0.055 * r, 40, taper).simplify(0.02))
 
 
-def seal(cx, cy, r, uid, wax="red"):
+def seal(cx, cy, r, uid, wax="red", glass=False):
     """The seal: the wax, its gloss, and the C pressed in, with a bevel inside the letter's edges drawn in the
-    drawing's own units (so it is the same at every size and in every renderer, as SVG's lighting filters are not)."""
+    drawing's own units (so it is the same at every size and in every renderer, as SVG's lighting filters are not).
+    `glass` is the rounded looks' seal (Apple's depth): raised higher off what it is on, lit from within at its foot,
+    a glassy light across its top and a bright rim, in place of the gloss's stroke."""
     light, base, dark, deep, glint, shadow = WAXES[wax]
     gloss = [(cx + 0.86 * r * math.cos(math.radians(a)), cy + 0.86 * r * math.sin(math.radians(a))) for a in range(198, 262, 4)]
     gloss_d = "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in gloss)
     shift, soft = 0.035 * r, 0.018 * r
+    blob = smooth_path(blob_points(cx, cy, r))
+    if glass:
+        lift, spread, opacity = 0.17 * r, 0.15 * r, 0.6
+        under = f'''
+  <g clip-path="url(#{uid}-in)"><ellipse cx="{cx:.2f}" cy="{cy + 0.95 * r:.2f}" rx="{0.95 * r:.2f}" ry="{0.75 * r:.2f}" fill="url(#{uid}-glow)"/></g>'''
+        over = f'''
+  <g clip-path="url(#{uid}-in)">
+    <ellipse cx="{cx - 0.06 * r:.2f}" cy="{cy - 0.52 * r:.2f}" rx="{0.74 * r:.2f}" ry="{0.40 * r:.2f}" fill="url(#{uid}-spec)"/>
+    <path d="{blob}" fill="none" stroke="url(#{uid}-rim)" stroke-width="{0.10 * r:.2f}"/>
+  </g>'''
+        glass_defs = f'''
+    <clipPath id="{uid}-in"><path d="{blob}"/></clipPath>
+    <linearGradient id="{uid}-spec" gradientUnits="userSpaceOnUse" x1="0" y1="{cy - 0.92 * r:.2f}" x2="0" y2="{cy - 0.12 * r:.2f}">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="{uid}-rim" gradientUnits="userSpaceOnUse" x1="0" y1="{cy - r:.2f}" x2="0" y2="{cy + r:.2f}">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.8" stop-color="{glint}" stop-opacity="0"/><stop offset="1" stop-color="{glint}" stop-opacity="0.6"/>
+    </linearGradient>
+    <radialGradient id="{uid}-glow" gradientUnits="userSpaceOnUse" cx="{cx:.2f}" cy="{cy + 0.95 * r:.2f}" r="{0.95 * r:.2f}">
+      <stop offset="0" stop-color="{glint}" stop-opacity="0.45"/><stop offset="1" stop-color="{glint}" stop-opacity="0"/>
+    </radialGradient>'''
+        gloss_line = ""
+    else:
+        lift, spread, opacity = 0.09 * r, 0.08 * r, 0.45
+        under = over = glass_defs = ""
+        gloss_line = f'''
+  <path d="{gloss_d}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="{0.07 * r:.2f}" stroke-linecap="round"/>'''
     return f'''
   <defs>
     <radialGradient id="{uid}-wax" gradientUnits="userSpaceOnUse" cx="{cx - 0.32 * r:.2f}" cy="{cy - 0.38 * r:.2f}" r="{1.5 * r:.2f}">
@@ -144,9 +179,9 @@ def seal(cx, cy, r, uid, wax="red"):
     <linearGradient id="{uid}-groove" gradientUnits="userSpaceOnUse" x1="{cx}" y1="{cy - 0.5 * r:.2f}" x2="{cx}" y2="{cy + 0.5 * r:.2f}">
       <stop offset="0" stop-color="{dark}"/><stop offset="1" stop-color="{base}"/>
     </linearGradient>
-    <filter id="{uid}-drop" x="-30%" y="-30%" width="160%" height="170%">
-      <feDropShadow dx="0" dy="{0.09 * r:.2f}" stdDeviation="{0.08 * r:.2f}" flood-color="{shadow}" flood-opacity="0.45"/>
-    </filter>
+    <filter id="{uid}-drop" x="-30%" y="-30%" width="160%" height="{"190%" if glass else "170%"}">
+      <feDropShadow dx="0" dy="{lift:.2f}" stdDeviation="{spread:.2f}" flood-color="{shadow}" flood-opacity="{opacity}"/>
+    </filter>{glass_defs}
     <filter id="{uid}-pressed" x="-20%" y="-20%" width="140%" height="140%">
       <feOffset in="SourceAlpha" dx="{shift:.2f}" dy="{shift:.2f}" result="down"/>
       <feComposite in="SourceAlpha" in2="down" operator="out" result="upper"/>
@@ -163,9 +198,8 @@ def seal(cx, cy, r, uid, wax="red"):
       <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/><feMergeNode in="light"/></feMerge>
     </filter>
   </defs>
-  <path d="{smooth_path(blob_points(cx, cy, r))}" fill="url(#{uid}-wax)" filter="url(#{uid}-drop)"/>
-  <path d="{gloss_d}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="{0.07 * r:.2f}" stroke-linecap="round"/>
-  <path d="{copperplate_c(cx, cy, r)}" fill-rule="evenodd" fill="url(#{uid}-groove)" filter="url(#{uid}-pressed)"/>'''
+  <path d="{blob}" fill="url(#{uid}-wax)" filter="url(#{uid}-drop)"/>{under}{gloss_line}
+  <path d="{copperplate_c(cx, cy, r)}" fill-rule="evenodd" fill="url(#{uid}-groove)" filter="url(#{uid}-pressed)"/>{over}'''
 
 
 # ------------------------------------------------------------------------------------------------------------ the tile
@@ -276,10 +310,11 @@ def handwriting(x0, x1, base, size, seed):
     return " ".join(paths)
 
 
-def tablet(x, y, w, h, rx, wood, wax, uid="t", depth=None, address=True, seal_r=None, cord_at=0.5):
+def tablet(x, y, w, h, rx, wood, wax, uid="t", depth=None, address=True, seal_r=None, cord_at=0.5, face=None):
     """The front board of a shut tablet, w by h, the two boards' edges and the wax between them showing below it, a
     cord across it and the seal on the cord. No hinge (holes on one side make it a book), one cord (two crossed make
-    it a parcel)."""
+    it a parcel). `face` is drawn on the board in place of the cord, the address and the seal (Calendar's page of
+    days, Contacts' card, each with its own seal)."""
     p = dict(WOOD[wood])
     if wood == "box":
         p["cord"], p["twist"] = RED_CORDS[wax]
@@ -296,10 +331,15 @@ def tablet(x, y, w, h, rx, wood, wax, uid="t", depth=None, address=True, seal_r=
         f'<line x1="{tx:.2f}" y1="{cy - cord / 2 + 0.3:.2f}" x2="{tx + cord * 0.55:.2f}" y2="{cy + cord / 2 - 0.3:.2f}"/>'
         for tx in [x - 1 + i * cord * 0.62 for i in range(int((w + 2) / (cord * 0.62)) + 1)])
     ink = ""
-    if address:
+    if address and face is None:
         ink = f'''<g fill="none" stroke="{p["ink"][0]}" stroke-opacity="{p["ink"][1]}" stroke-width="{h * 0.010:.2f}" stroke-linecap="round" stroke-linejoin="round">
       <path d="{handwriting(x + w * 0.16, x + w * 0.58, y + h * 0.20, h * 0.022, 0.3)}"/>
       <path d="{handwriting(x + w * 0.16, x + w * 0.44, y + h * 0.31, h * 0.022, 1.7)}"/></g>'''
+    cord_shadow = "" if face is not None else f'''
+    <rect x="{x - 1}" y="{cy - cord / 2 + h * 0.025:.2f}" width="{w + 2}" height="{cord:.2f}" fill="#000000" fill-opacity="0.35" filter="url(#{uid}-blur)"/>'''
+    on_face = face if face is not None else f'''<rect x="{x - 1}" y="{cy - cord / 2:.2f}" width="{w + 2}" height="{cord:.2f}" rx="{cord / 2:.2f}" fill="url(#{uid}-cord)"/>
+  <g clip-path="url(#{uid}-cordclip)" stroke="{p["twist"]}" stroke-width="{cord * 0.16:.2f}" stroke-opacity="0.7">{twists}</g>
+  {seal(x + w / 2, cy, seal_r, uid + "-seal", wax)}'''
     return f'''
   <defs>
     <linearGradient id="{uid}-face" gradientUnits="userSpaceOnUse" x1="0" y1="{y}" x2="0" y2="{y + h}">
@@ -318,14 +358,92 @@ def tablet(x, y, w, h, rx, wood, wax, uid="t", depth=None, address=True, seal_r=
   <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="url(#{uid}-face)"/>
   <g clip-path="url(#{uid}-clip)">
     <g fill="none" stroke="{p["grain"][0]}" stroke-opacity="{p["grain"][1]}" stroke-width="{h * 0.011:.2f}">{"".join(f'<path d="{g}"/>' for g in grain)}</g>
-    {ink}
-    <rect x="{x - 1}" y="{cy - cord / 2 + h * 0.025:.2f}" width="{w + 2}" height="{cord:.2f}" fill="#000000" fill-opacity="0.35" filter="url(#{uid}-blur)"/>
+    {ink}{cord_shadow}
   </g>
   <rect x="{x + 0.5}" y="{y + 0.5}" width="{w - 1}" height="{h - 1}" rx="{rx - 0.5}" fill="none" stroke="url(#{uid}-light)"/>
   <rect x="{x + 0.5}" y="{y + 0.5}" width="{w - 1}" height="{h + depth - 1:.2f}" rx="{rx - 0.5}" fill="none" stroke="{p["edge"][0]}" stroke-opacity="{p["edge"][1]}"/>
-  <rect x="{x - 1}" y="{cy - cord / 2:.2f}" width="{w + 2}" height="{cord:.2f}" rx="{cord / 2:.2f}" fill="url(#{uid}-cord)"/>
-  <g clip-path="url(#{uid}-cordclip)" stroke="{p["twist"]}" stroke-width="{cord * 0.16:.2f}" stroke-opacity="0.7">{twists}</g>
-  {seal(x + w / 2, cy, seal_r, uid + "-seal", wax)}'''
+  {on_face}'''
+
+
+# ------------------------------------------------------------------------------- Calendar's page and Contacts' card
+#
+# Cera Calendar's and Cera Contacts' launchers (DESIGN.md, "Calendar and Contacts have launchers of their own") come
+# in every look Mail's does, drawn with what each holds: on a tablet, a page of days or a person's card lying on the
+# board, sealed at its lower right; from an envelope, the same page or card rising out of it behind its sealed flap.
+
+# The page's paper by day (ivory, whiter than the envelope's) and by night (slate, a shade lighter than the night
+# envelope's), top to bottom; the marks on it (the days, the portrait and the card's lines) and their opacity; the
+# person in the portrait; the binding rings; the page's own shadow.
+PAGE = {
+    "day": {"paper": ("#fffaf0", "#f1e6cc"), "mark": ("#c8935a", "0.55"), "person": ("#8a5a2b", "0.8"),
+            "ring": "#f3ead6", "shadow": ("#3b2412", 0.30)},
+    "night": {"paper": ("#66646b", "#4c4a51"), "mark": ("#ffffff", "0.24"), "person": ("#ece4d3", "0.72"),
+              "ring": "#d8ccb0", "shadow": ("#000000", 0.50)},
+}
+
+
+def page_filter(uid, paper, lift):
+    colour, opacity = PAGE[paper]["shadow"]
+    return (f'<filter id="{uid}-ps" x="-20%" y="-20%" width="140%" height="150%">'
+            f'<feDropShadow dx="0" dy="{lift:.2f}" stdDeviation="{lift:.2f}" flood-color="{colour}" flood-opacity="{opacity}"/></filter>')
+
+
+def page_of_days(x, y, w, h, paper, wax, uid, seal_r=None, glass=False, lift=0.6):
+    """Cera Calendar's page, w by h on the 88 by 64 it was drawn on: a band at its head in the seal's wax, two
+    binding rings, and a month's days, the last weeks' under the seal at its lower right. No day's number (Calendar's
+    and Proton's pages carry one), nothing like Proton's page."""
+    p, (_, base, dark, *_) = PAGE[paper], WAXES[wax]
+    sx, sy = w / 88, h / 64
+    s, rx, band = min(sx, sy), 4 * min(sx, sy), 14 * sy
+    days = [(column, row, 4 if row == 3 else 7) for row, columns in enumerate(((0, 1, 2, 3, 4, 5), (0, 1, 2, 3, 5), (0, 1, 2), (0, 1)))
+            for column in columns]
+    cells = "".join(f'<rect x="{x + (6 + 14 * c) * sx:.2f}" y="{y + (20 + 12 * r) * sy:.2f}" width="{9 * sx:.2f}" height="{tall * sy:.2f}" rx="{1.5 * s:.2f}"/>'
+                    for c, r, tall in days)
+    rings = "".join(f'<circle cx="{x + at * sx:.2f}" cy="{y:.2f}" r="{3.6 * s:.2f}"/>' for at in (20, 68))
+    sealed = seal(x + 60 * sx, y + 45 * sy, seal_r, uid + "-seal", wax, glass) if seal_r else ""
+    return f'''
+  <defs>
+    <linearGradient id="{uid}-page" gradientUnits="userSpaceOnUse" x1="0" y1="{y:.2f}" x2="0" y2="{y + h:.2f}">
+      <stop offset="0" stop-color="{p["paper"][0]}"/><stop offset="1" stop-color="{p["paper"][1]}"/></linearGradient>
+    {page_filter(uid, paper, lift)}
+  </defs>
+  <rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" rx="{rx:.2f}" fill="url(#{uid}-page)" filter="url(#{uid}-ps)"/>
+  <path d="M {x:.2f} {y + rx:.2f} a {rx:.2f} {rx:.2f} 0 0 1 {rx:.2f} {-rx:.2f} h {w - 2 * rx:.2f} a {rx:.2f} {rx:.2f} 0 0 1 {rx:.2f} {rx:.2f} v {band - rx:.2f} h {-w:.2f} z" fill="{base}"/>
+  <g stroke="{dark}" stroke-width="{1.2 * s:.2f}" fill="{p["ring"]}">{rings}</g>
+  <g fill="{p["mark"][0]}" fill-opacity="{p["mark"][1]}">{cells}</g>{sealed}'''
+
+
+def person_card(x, y, w, h, paper, wax, uid, seal_r=None, glass=False, lift=0.6):
+    """Cera Contacts' card, w by h on the 88 by 64 it was drawn on: a portrait of a person at its left, their name and
+    two lines beside it, a line under it, the seal at its lower right."""
+    p = PAGE[paper]
+    sx, sy = w / 88, h / 64
+    s = min(sx, sy)
+    px, py, pw, ph = x + 8 * sx, y + 8 * sy, 30 * sx, 40 * sy
+    lines = "".join(f'<rect x="{x + lx * sx:.2f}" y="{y + ly * sy:.2f}" width="{lw * sx:.2f}" height="{lh * s:.2f}" rx="{lh * s / 2:.2f}" fill-opacity="{o}"/>'
+                    for lx, ly, lw, lh, o in ((46, 10, 34, 5, 0.7), (46, 22, 26, 4, 0.7), (46, 32, 30, 4, 0.7), (8, 54, 26, 4, 0.45)))
+    sealed = seal(x + 60 * sx, y + 45 * sy, seal_r, uid + "-seal", wax, glass) if seal_r else ""
+    return f'''
+  <defs>
+    <linearGradient id="{uid}-page" gradientUnits="userSpaceOnUse" x1="0" y1="{y:.2f}" x2="0" y2="{y + h:.2f}">
+      <stop offset="0" stop-color="{p["paper"][0]}"/><stop offset="1" stop-color="{p["paper"][1]}"/></linearGradient>
+    <clipPath id="{uid}-photo"><rect x="{px:.2f}" y="{py:.2f}" width="{pw:.2f}" height="{ph:.2f}" rx="{3 * s:.2f}"/></clipPath>
+    {page_filter(uid, paper, lift)}
+  </defs>
+  <rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" rx="{4 * s:.2f}" fill="url(#{uid}-page)" filter="url(#{uid}-ps)"/>
+  <rect x="{px:.2f}" y="{py:.2f}" width="{pw:.2f}" height="{ph:.2f}" rx="{3 * s:.2f}" fill="{p["mark"][0]}" fill-opacity="{float(p["mark"][1]) * 0.8:.2f}"/>
+  <g clip-path="url(#{uid}-photo)" fill="{p["person"][0]}" fill-opacity="{p["person"][1]}">
+    <circle cx="{px + pw / 2:.2f}" cy="{py + 15 * sy:.2f}" r="{7.5 * s:.2f}"/><ellipse cx="{px + pw / 2:.2f}" cy="{py + 41 * sy:.2f}" rx="{14 * s:.2f}" ry="{13 * s:.2f}"/></g>
+  <g fill="{p["mark"][0]}">{lines}</g>{sealed}'''
+
+
+HOLDS = {"calendar": page_of_days, "contacts": person_card}
+
+
+def on_board(what, x, y, w, h, paper, wax, seal_r, uid="p"):
+    """Calendar's page or Contacts' card lying on a tablet's board x, y, w by h, inset as on the Tablet's 112 by 78."""
+    mx, my = w * 12 / 112, h * 8 / 78
+    return HOLDS[what](x + mx, y + my, w - 2 * mx, h - 2 * my, paper, wax, uid, seal_r)
 
 
 # ---------------------------------------------------------------------------------------------------------- the looks
@@ -339,49 +457,151 @@ def svg(body):
 EDGE = 'transform="translate(-9.142857 -9.142857) scale(1.142857)"'
 
 
-def envelope_object(night, wax):
+def envelope_object(night, wax, what="mail"):
     """Envelope: the envelope alone, GNOME's way, its paper's edge below it."""
-    return svg(envelope(6, 24, 116, 80, 4, "night" if night else "day", wax, seal_r=19))
+    paper = "night" if night else "day"
+    if what == "mail":
+        return svg(envelope(6, 24, 116, 80, 4, paper, wax, seal_r=19))
+    return svg(HOLDS[what](20, 10, 88, 64, paper, wax, "p") + envelope(6, 42, 116, 70, 4, paper, wax, seal_r=18))
 
 
-def envelope_square(night, wax):
-    """Square Envelope: a square envelope is the icon, edge to edge, as Verso's print is."""
-    return svg(f'<g {EDGE}>' + envelope(8, 8, 112, 112, 20, "night" if night else "day", wax, tip=0.6, apex=0.47, seal_r=23, lip=False) + "</g>")
+def envelope_square(night, wax, what="mail"):
+    """Square Envelope: a square envelope is the icon, edge to edge, as Verso's print is; for Calendar and Contacts
+    the page or card stands out of its top, so the envelope is the square's lower part."""
+    paper = "night" if night else "day"
+    if what == "mail":
+        return svg(f'<g {EDGE}>' + envelope(8, 8, 112, 112, 20, paper, wax, tip=0.6, apex=0.47, seal_r=23, lip=False) + "</g>")
+    return svg(f'<g {EDGE}>' + HOLDS[what](18, 13, 92, 66, paper, wax, "p")
+               + envelope(8, 46, 112, 74, 16, paper, wax, tip=0.6, apex=0.47, seal_r=21, lip=False) + "</g>")
 
 
-def envelope_tile(night, wax):
+def envelope_tile(night, wax, what="mail"):
     """Envelope on a Tile: on Vox Nubis's tile; by night the tile goes charcoal and the envelope stays ivory."""
-    return svg(tile(night) + envelope(16, 32, 96, 64, 4, "day", wax, seal_r=16))
+    if what == "mail":
+        return svg(tile(night) + envelope(16, 32, 96, 64, 4, "day", wax, seal_r=16))
+    return svg(tile(night) + HOLDS[what](27, 20, 74, 54, "day", wax, "p") + envelope(16, 44, 96, 60, 4, "day", wax, seal_r=15))
 
 
-def envelope_blue(night, wax):
+def envelope_blue(night, wax, what="mail"):
     """Blue Envelope: turned a little, in Mist's blue-grey paper, fresher than ivory."""
-    return svg('<g transform="rotate(-8 64 64)">' + envelope(10, 30, 108, 72, 4, "night" if night else "mist", wax, seal_r=19) + "</g>")
+    paper = "night" if night else "mist"
+    if what == "mail":
+        return svg('<g transform="rotate(-8 64 64)">' + envelope(10, 30, 108, 72, 4, paper, wax, seal_r=19) + "</g>")
+    return svg('<g transform="rotate(-8 64 64)">' + HOLDS[what](22, 12, 84, 62, "night" if night else "day", wax, "p")
+               + envelope(10, 42, 108, 66, 4, paper, wax, seal_r=18) + "</g>")
 
 
-def tablet_object(night, wax):
+def tablet_object(night, wax, what="mail"):
     """Tablet: a shut Roman tablet alone, GNOME's way, its two boards' edges below it, an address in ink. The Linux
     app icon."""
-    return svg(tablet(8, 20, 112, 78, 7, "night" if night else "day", wax, depth=10, seal_r=19, cord_at=0.55))
+    wood = "night" if night else "day"
+    if what == "mail":
+        return svg(tablet(8, 20, 112, 78, 7, wood, wax, depth=10, seal_r=19, cord_at=0.55))
+    return svg(tablet(8, 20, 112, 78, 7, wood, wax, depth=10, face=on_board(what, 8, 20, 112, 78, wood, wax, 13)))
 
 
-def tablet_square(night, wax):
+def tablet_square(night, wax, what="mail"):
     """Square Tablet: the board is the icon, edge to edge. The Mac's app icon."""
-    return svg(f'<g {EDGE}>' + tablet(8, 8, 112, 102, 20, "night" if night else "day", wax, depth=10, seal_r=23, cord_at=0.56) + "</g>")
+    wood = "night" if night else "day"
+    if what == "mail":
+        return svg(f'<g {EDGE}>' + tablet(8, 8, 112, 102, 20, wood, wax, depth=10, seal_r=23, cord_at=0.56) + "</g>")
+    return svg(f'<g {EDGE}>' + tablet(8, 8, 112, 102, 20, wood, wax, depth=10, face=on_board(what, 8, 8, 112, 102, wood, wax, 17)) + "</g>")
 
 
-def tablet_tile(night, wax):
+def tablet_tile(night, wax, what="mail"):
     """Tablet on a Tile: on Vox Nubis's tile, no address; by night the tile goes charcoal and the wood stays."""
-    return svg(tile(night) + tablet(17, 30, 94, 60, 6, "day", wax, depth=7, seal_r=16, address=False))
+    if what == "mail":
+        return svg(tile(night) + tablet(17, 30, 94, 60, 6, "day", wax, depth=7, seal_r=16, address=False))
+    return svg(tile(night) + tablet(17, 30, 94, 60, 6, "day", wax, depth=7, face=on_board(what, 17, 30, 94, 60, "day", wax, 12)))
 
 
-def tablet_boxwood(night, wax):
+def tablet_boxwood(night, wax, what="mail"):
     """Boxwood Tablet: turned a little, pale boxwood, the cord in the seal's colour."""
-    return svg('<g transform="rotate(-8 64 64)">' + tablet(12, 26, 104, 70, 7, "night" if night else "box", wax, depth=9, seal_r=18, cord_at=0.55) + "</g>")
+    wood = "night" if night else "box"
+    if what == "mail":
+        return svg('<g transform="rotate(-8 64 64)">' + tablet(12, 26, 104, 70, 7, wood, wax, depth=9, seal_r=18, cord_at=0.55) + "</g>")
+    return svg('<g transform="rotate(-8 64 64)">' + tablet(12, 26, 104, 70, 7, wood, wax, depth=9, face=on_board(
+        what, 12, 26, 104, 70, "night" if night else "day", wax, 13)) + "</g>")
+
+
+# Apple's grid: the rounded square 824 wide on a 1024 canvas (DESIGN.md, "On the Mac"), here its centre and half its
+# side on the 128 grid.
+APPLE = (64.0, 64.0, 51.5)
+
+
+def squircle(cx, cy, half, n=5.0, k=192):
+    """Apple's rounded square, a superellipse of degree five (its corners a continuous curve, not a circle's arc), as
+    SVG path data."""
+    points = []
+    for i in range(k):
+        t = 2 * math.pi * i / k
+        c, s = math.cos(t), math.sin(t)
+        points.append((cx + half * math.copysign(abs(c) ** (2 / n), c), cy + half * math.copysign(abs(s) ** (2 / n), s)))
+    return "M " + " L ".join(f"{x:.2f} {y:.2f}" for x, y in points) + " Z"
+
+
+def tablet_rounded(night, wax, what="mail"):
+    """Rounded Tablet: the Mac's way, made for Linux. The tablet's board is Apple's rounded square on Apple's grid, with
+    Apple's depth: a soft light from above and a bright rim at the top, the boards' edges and the black wax between
+    them at its foot, the shadow of what lies on it and of the square itself, and the seal raised and glassy. Cera's
+    tablet and seal: never Apple's own icons (not Mail's stamp, not Calendar's page) and never Proton's shapes."""
+    p = dict(WOOD["night" if night else "day"])
+    cx, cy, half = APPLE
+    top, bottom, left, right = cy - half, cy + half, cx - half, cx + half
+    depth = 7.0
+    face_h = bottom - depth - top
+    d = squircle(cx, cy, half)
+    grain = []
+    for i, fy in enumerate((0.12, 0.27, 0.36, 0.71, 0.86, 0.94)):
+        gy, wob = top + face_h * fy, face_h * 0.02
+        grain.append(f'M {left - 2} {gy:.2f} C {left + 2 * half * 0.3:.2f} {gy - wob:.2f} {left + 2 * half * 0.55:.2f} '
+                     f'{gy + wob * (1.5 if i % 2 else -1):.2f} {right + 2} {gy + wob * 0.5:.2f}')
+    if what == "mail":
+        ky, cord = top + face_h * 0.56, 7.5
+        twists = "".join(
+            f'<line x1="{tx:.2f}" y1="{ky - cord / 2 + 0.3:.2f}" x2="{tx + cord * 0.55:.2f}" y2="{ky + cord / 2 - 0.3:.2f}"/>'
+            for tx in [left - 1 + i * cord * 0.62 for i in range(int((2 * half + 2) / (cord * 0.62)) + 1)])
+        on = f'''
+    <rect x="{left - 1}" y="{ky - cord / 2 + 2.2:.2f}" width="{2 * half + 2}" height="{cord:.2f}" fill="#000000" fill-opacity="0.35" filter="url(#r-blur)"/>
+    <rect x="{left - 1}" y="{ky - cord / 2:.2f}" width="{2 * half + 2}" height="{cord:.2f}" fill="url(#r-cord)"/>
+    <g clip-path="url(#r-cordclip)" stroke="{p["twist"]}" stroke-width="{cord * 0.16:.2f}" stroke-opacity="0.7">{twists}</g>
+  </g>{seal(cx, ky, 22, "r-seal", wax, glass=True)}'''
+        cord_defs = f'''
+    <linearGradient id="r-cord" gradientUnits="userSpaceOnUse" x1="0" y1="{ky - cord / 2:.2f}" x2="0" y2="{ky + cord / 2:.2f}">
+      <stop offset="0" stop-color="{p["cord"][0]}"/><stop offset="1" stop-color="{p["cord"][1]}"/></linearGradient>
+    <clipPath id="r-cordclip"><rect x="{left - 1}" y="{ky - cord / 2:.2f}" width="{2 * half + 2}" height="{cord:.2f}"/></clipPath>
+    <filter id="r-blur" x="-10%" y="-50%" width="120%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>'''
+    else:
+        paper = "night" if night else "day"
+        x, y, w, h = (22, 24, 84, 68) if what == "calendar" else (22, 28, 84, 62)
+        on = f'''
+  </g>{HOLDS[what](x, y, w, h, paper, wax, "p", seal_r=16, glass=True, lift=1.6)}'''
+        cord_defs = ""
+    return svg(f'''
+  <defs>
+    <clipPath id="r-clip"><path d="{d}"/></clipPath>
+    <linearGradient id="r-face" gradientUnits="userSpaceOnUse" x1="0" y1="{top}" x2="0" y2="{top + face_h:.2f}">
+      <stop offset="0" stop-color="{p["face"][0]}"/><stop offset="1" stop-color="{p["face"][1]}"/></linearGradient>
+    <linearGradient id="r-light" gradientUnits="userSpaceOnUse" x1="0" y1="{top}" x2="0" y2="{bottom}">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="{float(p["light"]) + (0.04 if night else 0.1):.2f}"/><stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="r-rim" gradientUnits="userSpaceOnUse" x1="0" y1="{top}" x2="0" y2="{bottom}">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.7"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.8" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.35"/></linearGradient>
+    <filter id="r-shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="1.4" stdDeviation="1.6" flood-color="#000000" flood-opacity="{"0.5" if night else "0.3"}"/></filter>{cord_defs}
+  </defs>
+  <path d="{d}" fill="{p["back"]}" filter="url(#r-shadow)"/>
+  <g clip-path="url(#r-clip)">
+    <path d="{d}" transform="translate(0 {-depth * 0.34:.2f})" fill="{p["wax"]}"/>
+    <path d="{d}" transform="translate(0 {-depth * 0.5:.2f})" fill="{p["front"]}"/>
+    <path d="{d}" transform="translate(0 {-depth:.2f})" fill="url(#r-face)"/>
+    <g fill="none" stroke="{p["grain"][0]}" stroke-opacity="{p["grain"][1]}" stroke-width="0.9">{"".join(f'<path d="{g}"/>' for g in grain)}</g>
+    <path d="{d}" transform="translate(0 {-depth:.2f})" fill="url(#r-light)"/>
+    <path d="{d}" fill="none" stroke="url(#r-rim)" stroke-width="1.6"/>{on}''')
 
 
 # Every design: its name in the files and the settings, its name in Settings, its drawing; the prototypes' names
-# (D1 to D4, A1 to A4, all chosen 2026-12-26) after each.
+# (D1 to D4, A1 to A4, all chosen 2026-12-26) after each. Each draws Mail's look, or Calendar's or Contacts' (`what`).
 DESIGNS = {
     "tablet": ("Tablet", tablet_object),                       # D3
     "tablet-square": ("Square Tablet", tablet_square),         # D2
@@ -391,29 +611,37 @@ DESIGNS = {
     "envelope-square": ("Square Envelope", envelope_square),   # A2
     "envelope-tile": ("Envelope on a Tile", envelope_tile),    # A1
     "envelope-blue": ("Blue Envelope", envelope_blue),         # A4
+    # Proposed (2026-12-28), for the maintainer's approval, not yet offered under App Icon: the Mac's way on Linux.
+    "tablet-rounded": ("Rounded Tablet", tablet_rounded),
 }
+PROPOSED = ("tablet-rounded",)
 LINUX_DEFAULT = "tablet"  # the maintainer's choice, 2026-12-26
 MAC_DEFAULT = "tablet-square"  # the maintainer's choice, 2026-12-26
 WAX_DEFAULT = "red"  # the maintainer's choice, 2026-12-26; violet the alternative
 
-# Every look: each design by day and by night, its seal red or violet. Its name is the design's, with -night for the
-# night drawing and -violet for the violet seal.
-LOOKS = [(design, night, wax) for wax in OFFERED_WAXES for design in DESIGNS for night in (False, True)]
-# The Dev build's: the same sixteen drawings by day and by night, in its own wax.
-DEV_LOOKS = [(design, night, "dev") for design in DESIGNS for night in (False, True)]
+# The three launchers (DESIGN.md, "Calendar and Contacts have launchers of their own"): what each holds, and its
+# icon's name, every look's file named from it.
+APPS = {"mail": "dev.hviid.Cera", "calendar": "dev.hviid.Cera.Calendar", "contacts": "dev.hviid.Cera.Contacts"}
+
+# Every look: each design by day and by night, its seal red or violet, for each launcher. Its name is the design's,
+# with -night for the night drawing and -violet for the violet seal.
+LOOKS = [(design, night, wax, what) for what in APPS for wax in OFFERED_WAXES for design in DESIGNS for night in (False, True)]
+# The Dev build's: Mail's drawings by day and by night, in its own wax.
+DEV_LOOKS = [(design, night, "dev", "mail") for design in DESIGNS for night in (False, True)]
 
 
 def look_name(design, night, wax):
     return design + ("-night" if night else "") + ("" if wax == WAX_DEFAULT else f"-{wax}")
 
 
-def file_name(design, night, wax):
-    """The file of a look; the Dev build's (`dev.hviid.Cera.Dev`) are named for it, its wax being its own."""
+def file_name(design, night, wax, what="mail"):
+    """The file of a look, named from its launcher's icon (`dev.hviid.Cera.Calendar-envelope-night.svg`); the Dev
+    build's (`dev.hviid.Cera.Dev`) are named for it, its wax being its own."""
     look = design + ("-night" if night else "")
     if wax == "dev":
         return "dev.hviid.Cera.Dev.svg" if look == LINUX_DEFAULT else f"dev.hviid.Cera.Dev-{look}.svg"
-    look = look_name(design, night, wax)
-    return "dev.hviid.Cera.svg" if look == LINUX_DEFAULT else f"dev.hviid.Cera-{look}.svg"
+    look, app = look_name(design, night, wax), APPS[what]
+    return f"{app}.svg" if look == LINUX_DEFAULT else f"{app}-{look}.svg"
 
 
 # ------------------------------------------------------------------------------------------------- the symbolic icon
@@ -495,10 +723,11 @@ def tray_colour_icon(badge=None):
 
 # ------------------------------------------------------------------------------------------------------------ the sheet
 
-def sheet(target: Path, svgs: Path):
-    """Every look, large and at 48 and 16 pixels (16 also enlarged, pixel for pixel), on GNOME's light and dark
-    backgrounds, a design to a column, a row each for day and night in red and then in violet, as Verso's
-    linux-app-icon.py --sheet lays them out; and the symbolic icon at 16 and 32 pixels."""
+def sheet(target: Path, svgs: Path, apps=tuple(APPS)):
+    """Every look of the launchers named (Mail, Calendar and Contacts by default), large and at 48 and 16 pixels (16
+    also enlarged, pixel for pixel), on GNOME's light and dark backgrounds, a design to a column, a row each for day
+    and night in red and then in violet, the launchers' rows of one look side by side, as Verso's linux-app-icon.py
+    --sheet lays them out; and, with Mail, the symbolic icon at 16 and 32 pixels."""
     import io
     import resvg_py
     from PIL import Image, ImageDraw, ImageFont
@@ -508,19 +737,22 @@ def sheet(target: Path, svgs: Path):
 
     backgrounds = ((0xFA, 0xFA, 0xFB), (0x22, 0x22, 0x26))
     large, enlarged = 192, 4
-    font = ImageFont.load_default(size=20)
+    font = ImageFont.load_default(size=17)
     panel_width = 10 + large + 12 + 48 + 12 + 16 + 12 + 16 * enlarged + 10
     panel_height, label_height = large + 20, 34
     cell_width, cell_height = panel_width + 10, label_height + 2 * panel_height + 10
-    rows = [(night, wax) for wax in WAXES for night in (False, True)]
-    page = Image.new("RGBA", (cell_width * len(DESIGNS) + 10, cell_height * len(rows) + 10 + 120), (0xC8, 0xC8, 0xC8, 255))
+    rows = [(night, wax, what) for wax in OFFERED_WAXES for night in (False, True) for what in apps]
+    symbolic = 120 if "mail" in apps else 0
+    page = Image.new("RGBA", (cell_width * len(DESIGNS) + 10, cell_height * len(rows) + 10 + symbolic), (0xC8, 0xC8, 0xC8, 255))
     draw = ImageDraw.Draw(page)
     for column, (design, (title, _)) in enumerate(DESIGNS.items()):
-        for row, (night, wax) in enumerate(rows):
-            source = svgs / file_name(design, night, wax)
+        for row, (night, wax, what) in enumerate(rows):
+            source = svgs / file_name(design, night, wax, what)
             left, top = 10 + column * cell_width, 10 + row * cell_height
-            default = " (Linux)" if design == LINUX_DEFAULT else " (Mac)" if design == MAC_DEFAULT else ""
-            draw.text((left + 4, top + 6), f"{title}{default}, {'night' if night else 'day'}, {wax}", fill=(0x20, 0x20, 0x20), font=font)
+            default = (" (Linux)" if design == LINUX_DEFAULT else " (Mac)" if design == MAC_DEFAULT
+                       else " (proposed)" if design in PROPOSED else "")
+            draw.text((left + 4, top + 6), f"{what.title()}: {title}{default}, {'night' if night else 'day'}, {wax}",
+                      fill=(0x20, 0x20, 0x20), font=font)
             pictures = [render(source, large), render(source, 48), render(source, 16)]
             pictures.append(pictures[-1].resize((16 * enlarged, 16 * enlarged), Image.NEAREST))
             for index, background in enumerate(backgrounds):
@@ -530,6 +762,11 @@ def sheet(target: Path, svgs: Path):
                 for picture in pictures:
                     page.alpha_composite(picture, (x, panel_top + (panel_height - picture.height) // 2))
                     x += picture.width + 12
+    if not symbolic:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        page.convert("RGB").save(target)
+        print(f"wrote {target}")
+        return
     top = 10 + len(rows) * cell_height
     draw.text((14, top + 6), "Symbolic, 16 and 32 pixels, and 16 enlarged", fill=(0x20, 0x20, 0x20), font=font)
     x = 10
@@ -552,20 +789,20 @@ def sheet(target: Path, svgs: Path):
 
 def main():
     here = Path(__file__).resolve().parent
-    if sys.argv[1:2] == ["--sheet"] and len(sys.argv) == 3:
-        sheet(Path(sys.argv[2]).resolve(), here)
+    if sys.argv[1:2] == ["--sheet"] and len(sys.argv) >= 3 and all(app in APPS for app in sys.argv[3:]):
+        sheet(Path(sys.argv[2]).resolve(), here, tuple(sys.argv[3:]) or tuple(APPS))
         return
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else here
     out.mkdir(parents=True, exist_ok=True)
-    for design, night, wax in LOOKS + DEV_LOOKS:
-        (out / file_name(design, night, wax)).write_text(DESIGNS[design][1](night, wax))
+    for design, night, wax, what in LOOKS + DEV_LOOKS:
+        (out / file_name(design, night, wax, what)).write_text(DESIGNS[design][1](night, wax, what))
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-{badge}-symbolic.svg").write_text(symbolic_icon(badge))
     (out / "dev.hviid.Cera-tray.svg").write_text(tray_colour_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-tray-{badge}.svg").write_text(tray_colour_icon(badge))
-    print(f"wrote {len(LOOKS)} looks, {len(DEV_LOOKS)} in the Dev build's wax, and the symbolic icon, with its {len(BADGES)} tray states in one colour and in colour, into {out}")
+    print(f"wrote {len(LOOKS)} looks for Mail, Calendar and Contacts, {len(DEV_LOOKS)} in the Dev build's wax, and the symbolic icon, with its {len(BADGES)} tray states in one colour and in colour, into {out}")
 
 
 if __name__ == "__main__":
