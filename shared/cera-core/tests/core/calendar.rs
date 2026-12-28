@@ -908,7 +908,8 @@ async fn a_watch_rings_when_the_store_changes() {
 
 /// Reminders come from Proton's alarms, kept for the next two days: each with its event's words and the start of
 /// the occurrence it is for; asked again neither for the alarms nor for the event while kept; one whose event is
-/// gone dropped; one missed by more than a minute left out; one the change log deletes gone.
+/// gone dropped; one missed by more than a minute left out; one the change log deletes gone; one the change log
+/// brings for an event the store lacks making the fetch due at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn reminders_come_from_protons_alarms() {
     let fake = calendar().await;
@@ -949,13 +950,26 @@ async fn reminders_come_from_protons_alarms() {
     let late = fires.timestamp().checked_add(jiff::SignedDuration::from_mins(2)).expect("a time");
     assert!(account.reminders(&calendars, late, day).await.expect("late").is_empty(), "missed by more than a minute");
 
+    let kept_until = account.reminders_kept_until(&calendars, now).await.expect("read").expect("a span kept");
+    assert!(kept_until > now, "nothing to fetch while the span and its events are kept");
+
+    // An event made elsewhere comes with its alarm from the change log, but only its times: its reminder is due to be
+    // fetched at once, not when the span runs out.
+    let fresh = json!({ "ID": "a3", "CalendarID": CALENDAR, "EventID": "fresh", "MemberID": "member1", "Action": 1,
+        "Occurrence": fires.timestamp().as_second(), "EventOccurrence": at(10).timestamp().as_second(), "Trigger": "-PT15M" });
     Mock::given(method("GET"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m1")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m2",
-            "More": 0, "Refresh": 0, "CalendarAlarms": [{ "ID": "a1", "Action": 0 }] })))
+            "More": 0, "Refresh": 0, "CalendarAlarms": [{ "ID": "a1", "Action": 0 }, { "ID": "a3", "Action": 1, "Alarm": fresh }] })))
         .mount(fake.server())
         .await;
     assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    let kept_until = account.reminders_kept_until(&calendars, now).await.expect("read").expect("a span kept");
+    assert!(kept_until <= now, "an alarm's event to fetch");
+    // Proton no longer has it: it goes with its alarm, and nothing is due.
+    account.keep_reminders(&calendars, now).await.expect("kept");
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events/fresh")).await.len(), 1);
+    assert!(account.reminders_kept_until(&calendars, now).await.expect("read").expect("a span kept") > now);
     assert!(account.reminders(&calendars, now, day).await.expect("after").is_empty(), "deleted");
 }
 

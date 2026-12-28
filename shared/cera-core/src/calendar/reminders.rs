@@ -2,8 +2,9 @@
 //! `useCalendarAlarmsEventListener.ts`): Proton's server works out when each fires; the next two days of every
 //! calendar's alarms are fetched and kept, fetched again two minutes before that runs out, and kept current from
 //! each calendar's change log (`CalendarAlarms`). A reminder whose event is gone is dropped: the log does not delete
-//! the alarms of a deleted event. The platform posts what [`OpenAccount::reminders`] gives at its
-//! time (Linux), or hands the next day's to the system ahead (the Mac).
+//! the alarms of a deleted event. Keeping them ([`OpenAccount::keep_reminders`], which fetches) and reading them
+//! ([`OpenAccount::kept_reminders`], which never does) are apart: the platform posts what the reading gives at its
+//! time (Linux, through `cera_core::notify`), or hands the next day's to the system ahead (the Mac).
 
 use cera_calendar::alarms::{Alarm, LATE_BY_AT_MOST};
 use jiff::tz::TimeZone;
@@ -35,56 +36,111 @@ pub struct DueReminder {
     pub fires_at: Timestamp,
     /// When the occurrence it is for starts, to say "in 15 minutes" and to open it.
     pub starts_at: Timestamp,
+    /// When that occurrence ends (its event's length after `starts_at`): a reminder shown is withdrawn then.
+    pub ends_at: Timestamp,
+    /// An all-day event's: its start is midnight, and it is opened on its day.
+    pub all_day: bool,
     pub title: String,
     pub location: Option<String>,
+    /// Its meeting link, for Join (`cera_calendar::links`).
+    pub link: Option<String>,
 }
 
 impl OpenAccount {
     /// The reminders of `calendars` firing from `now` up to `horizon` ahead (at most two days), soonest first; one
-    /// missed by more than a minute is left out. Asks Proton for a calendar's alarms once its kept span runs out, and
-    /// for a reminder's event only when the store has not got it.
+    /// missed by more than a minute is left out. Keeps them first ([`Self::keep_reminders`]), so it asks Proton for a
+    /// calendar's alarms once its kept span runs out, and for a reminder's event only when the store has not got it.
     pub async fn reminders(
         &self,
         calendars: &[String],
         now: Timestamp,
         horizon: SignedDuration,
     ) -> Result<Vec<DueReminder>, MailError> {
+        self.keep_reminders(calendars, now).await?;
+        let earliest = now.checked_sub(LATE_BY_AT_MOST).map_err(sdk)?;
+        let latest = now.checked_add(horizon.min(LOOK_AHEAD - PADDING)).map_err(sdk)?;
+        self.kept_reminders(calendars, earliest, latest).await
+    }
+
+    /// The fetching step of reminders, apart from their reading (ARCHITECTURE.md, "Using the SDK": a read never
+    /// fetches): each of `calendars`' next two days of alarms fetched when the span kept no longer reaches two
+    /// minutes ahead, and the event of an alarm kept fetched when the store has not got it. Asks nothing while all
+    /// of it is kept, so it may be called as often as is handy (`tests/core/guard.rs`).
+    pub async fn keep_reminders(&self, calendars: &[String], now: Timestamp) -> Result<(), MailError> {
         let mut tether = self.context().user_stash().connection();
         let earliest = now.checked_sub(LATE_BY_AT_MOST).map_err(sdk)?.as_second();
-        let latest = now.checked_add(horizon.min(LOOK_AHEAD - PADDING)).map_err(sdk)?.as_second();
+        for calendar in calendars {
+            self.keep_alarm_window(&mut tether, calendar, now).await?;
+            let Some((_, end)) = store::alarm_window(&mut tether, calendar).await? else { continue };
+            let mut events: Vec<String> =
+                store::alarms_between(&mut tether, calendar, earliest, end).await?.into_iter().map(|alarm| alarm.event_id).collect();
+            events.sort_unstable();
+            events.dedup();
+            for event_id in events {
+                if store::kept_event(&mut tether, calendar, &event_id).await?.is_some() {
+                    continue;
+                }
+                match self.stored_event(calendar, &event_id).await {
+                    Ok(raw) => store::keep_event(&mut tether, calendar, &raw).await?,
+                    // Gone (deleted since its alarm was kept): its alarms go, as the web calendar posts none.
+                    // Out of reach: the alarm stays for the next keep.
+                    Err(error) => {
+                        tracing::warn!(event = %event_id, %error, "a reminder's event could not be fetched");
+                        if !error.worth_retrying() {
+                            store::forget_event(&mut tether, calendar, &event_id).await?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// When [`Self::keep_reminders`] next has something to fetch for `calendars`: the soonest moment a kept span of
+    /// alarms stops reaching two minutes ahead; at once for a calendar with none kept, or with an alarm whose event
+    /// the store has not got whole (an event made elsewhere comes from the change log with its alarms but only its
+    /// times). Reads the store only.
+    pub async fn reminders_kept_until(&self, calendars: &[String], now: Timestamp) -> Result<Option<Timestamp>, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        let earliest = now.checked_sub(LATE_BY_AT_MOST).map_err(sdk)?.as_second();
+        let mut soonest: Option<i64> = None;
+        for calendar in calendars {
+            let until = match store::alarm_window(&mut tether, calendar).await? {
+                Some((_, end)) if alarms_lack_events(&mut tether, calendar, earliest, end).await? => 0,
+                Some((_, end)) => end - PADDING.as_secs(),
+                None => 0,
+            };
+            soonest = Some(soonest.map_or(until, |soonest| soonest.min(until)));
+        }
+        soonest.map(|seconds| Timestamp::from_second(seconds).map_err(sdk)).transpose()
+    }
+
+    /// The reminders of `calendars` the store keeps, firing from `from` to `to`, soonest first, with **no request to
+    /// Proton**: what a notification posts and withdraws by (`cera_core::notify`). One whose event the store has not
+    /// got (never fetched, or deleted at Proton since) or that is cancelled is left out; a calendar whose keys the
+    /// store has not got is passed over.
+    pub async fn kept_reminders(&self, calendars: &[String], from: Timestamp, to: Timestamp) -> Result<Vec<DueReminder>, MailError> {
+        let mut tether = self.context().user_stash().connection();
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let mut found = Vec::new();
         for calendar in calendars {
-            self.keep_alarm_window(&mut tether, calendar, now).await?;
-            let alarms = store::alarms_between(&mut tether, calendar, earliest, latest).await?;
-            if alarms.is_empty() {
+            let alarms = store::alarms_between(&mut tether, calendar, from.as_second(), to.as_second()).await?;
+            // The keys from the store alone: a calendar never read has none kept, and fetching them is not a read's.
+            if alarms.is_empty() || store::bootstrap(&mut tether, calendar).await?.is_none() {
                 continue;
             }
             let (bootstrap, keys) = self.unlocked(&pgp, calendar).await?;
             for alarm in alarms {
-                let raw = match store::kept_event(&mut tether, calendar, &alarm.event_id).await? {
-                    Some(raw) => raw,
-                    None => match self.stored_event(calendar, &alarm.event_id).await {
-                        Ok(raw) => {
-                            store::keep_event(&mut tether, calendar, &raw).await?;
-                            raw
-                        }
-                        // Gone (deleted since its alarm was kept): no reminder, as the web calendar posts none.
-                        // Out of reach: none now either, and the alarm stays for the next look.
-                        Err(error) => {
-                            tracing::warn!(event = %alarm.event_id, %error, "a reminder's event could not be fetched");
-                            if !error.worth_retrying() {
-                                store::forget_event(&mut tether, calendar, &alarm.event_id).await?;
-                            }
-                            continue;
-                        }
-                    },
-                };
+                let Some(raw) = store::kept_event(&mut tether, calendar, &alarm.event_id).await? else { continue };
                 // A reminder whose event cannot be read is still posted, without its words, rather than missed.
-                let vevent = match serde_json::from_value::<CalendarEvent>(raw) {
-                    Ok(event) => keys.decrypt(self, &pgp, &bootstrap, &event).await.ok(),
+                let parts = match serde_json::from_value::<CalendarEvent>(raw.clone()) {
+                    Ok(event) => keys.decrypt_parts(self, &pgp, &bootstrap, &event).await.ok(),
                     Err(_) => None,
                 };
+                let vevent = parts.as_ref().map(|(vevent, _)| vevent);
+                if vevent.is_some_and(|event| event.status == Some(mail_ical::Status::Cancelled)) {
+                    continue;
+                }
                 let fires_at = Timestamp::from_second(alarm.fires).map_err(sdk)?;
                 let starts_at = match alarm.event_start {
                     Some(start) => Timestamp::from_second(start).map_err(sdk)?,
@@ -98,15 +154,24 @@ impl OpenAccount {
                     .event_start(&TimeZone::system())
                     .unwrap_or(fires_at),
                 };
-                let text = |text: Option<&mail_ical::Text>| text.map(|text| text.as_str().to_owned());
+                // Proton's times in the clear give the event's length, which each occurrence shares.
+                let length = raw["EndTime"].as_i64().zip(raw["StartTime"].as_i64()).map_or(0, |(end, start)| (end - start).max(0));
+                let ends_at = starts_at.checked_add(SignedDuration::from_secs(length)).map_err(sdk)?;
+                let text = |text: Option<&mail_ical::Text>| text.map(|text| text.as_str().to_owned()).filter(|text| !text.trim().is_empty());
+                let location = vevent.and_then(|event| text(event.location.as_ref().map(|location| &location.value)));
+                let description = vevent.and_then(|event| text(event.description.as_ref().map(|description| &description.value)));
+                let conference = parts.as_ref().and_then(|(_, texts)| texts.iter().find_map(|ics| cera_calendar::links::conference_url(ics)));
                 found.push(DueReminder {
                     calendar_id: calendar.clone(),
                     event_id: alarm.event_id,
                     alarm_id: alarm.alarm_id,
                     fires_at,
                     starts_at,
-                    title: vevent.as_ref().and_then(|event| text(event.summary.as_ref().map(|summary| &summary.value))).unwrap_or_default(),
-                    location: vevent.as_ref().and_then(|event| text(event.location.as_ref().map(|location| &location.value))),
+                    ends_at,
+                    all_day: raw["FullDay"].as_i64() == Some(1),
+                    title: vevent.and_then(|event| text(event.summary.as_ref().map(|summary| &summary.value))).unwrap_or_default(),
+                    link: cera_calendar::links::meeting_link(conference.as_deref(), location.as_deref(), description.as_deref()),
+                    location,
                 });
             }
         }
@@ -156,4 +221,14 @@ impl OpenAccount {
         alarms.retain(|alarm| seen.insert(alarm["ID"].as_str().unwrap_or_default().to_owned()));
         store::keep_alarms(tether, calendar, from, to, &alarms).await
     }
+}
+
+/// Whether an alarm of `calendar` firing from `from` to `to` has an event the store has not got whole.
+async fn alarms_lack_events(tether: &mut Tether, calendar: &str, from: i64, to: i64) -> Result<bool, MailError> {
+    for alarm in store::alarms_between(tether, calendar, from, to).await? {
+        if store::kept_event(tether, calendar, &alarm.event_id).await?.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

@@ -53,6 +53,11 @@ pub struct Summary {
     pub unread_all: u64,
     /// Which of the two the icon counts (Preferences, General: Unread Count).
     pub count: UnreadCount,
+    /// Of the Inbox's unread, the ones in accounts whose new mail notifies of nothing (Preferences, Notifications:
+    /// None): counted in the menu, not in the icon's dot or count, which stand for unread mail that notifies (DESIGN.md).
+    pub quiet_unread: u64,
+    /// Of all mail's unread, the same: the ones in accounts whose new mail notifies of nothing.
+    pub quiet_unread_all: u64,
     /// Invitations waiting for an answer.
     pub invitations: usize,
     /// The events from now to the end of tomorrow, soonest first (the app has dropped what is over).
@@ -195,11 +200,12 @@ pub fn sign_in_words(name: &str) -> String {
 }
 
 impl Summary {
-    /// The unread mail the icon counts, by the setting: the Inbox's, all mail's (never fewer than the Inbox's), or none.
+    /// The unread mail the icon counts, by the setting: the Inbox's, all mail's (never fewer than the Inbox's), or none,
+    /// less what is in accounts whose new mail notifies of nothing.
     pub fn counted(&self) -> u64 {
         match self.count {
-            UnreadCount::InboxOnly => self.unread,
-            UnreadCount::AllUnread => self.unread_all.max(self.unread),
+            UnreadCount::InboxOnly => self.unread.saturating_sub(self.quiet_unread),
+            UnreadCount::AllUnread => self.unread_all.max(self.unread).saturating_sub(self.quiet_unread_all.max(self.quiet_unread)),
             UnreadCount::NoCount => 0,
         }
     }
@@ -313,6 +319,8 @@ pub struct Reading {
     pub unread: u64,
     /// All mail's unread count, the Inbox's when the account has no All Mail place.
     pub unread_all: u64,
+    /// The account's new mail notifies (its notification settings, `cera_core::notify::Choices`).
+    pub notifies: bool,
     pub invitations: usize,
     pub events: Vec<Event>,
     /// The SDK's network monitor says Proton cannot be reached (the monitor's own state, no request).
@@ -350,7 +358,8 @@ impl OpenAccount {
             use mail_core_api::connection_status::ConnectionStatus;
             self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
         };
-        Ok(Reading { unread, unread_all, invitations: invitations.len(), events, offline })
+        let notifies = self.notification_choices().await?.new_mail != crate::notify::NewMail::None;
+        Ok(Reading { unread, unread_all, notifies, invitations: invitations.len(), events, offline })
     }
 }
 
@@ -626,6 +635,19 @@ mod tests {
             };
             assert_eq!(state.badge(), expected, "sign_in={needs_sign_in}, unread={unread}, offline={offline}");
         }
+    }
+
+    #[test]
+    fn unread_mail_that_does_not_notify_leaves_the_icon_plain() {
+        let quiet = Summary { unread: 3, quiet_unread: 3, ..summary() };
+        assert_eq!(quiet.badge(), Badge::None);
+        assert_eq!(texts(&quiet.lines(&at("09:00"), &clock))[0], "Inbox: 3 Unread", "the menu still counts it");
+        assert_eq!(Summary { unread: 4, quiet_unread: 3, ..summary() }.badge(), Badge::Unread);
+        // The same under All Unread: the icon's count and the dot leave out the quiet account's mail in every scope.
+        let all = Summary { unread: 3, unread_all: 9, quiet_unread: 3, quiet_unread_all: 9, count: UnreadCount::AllUnread, ..summary() };
+        assert_eq!((all.counted(), all.badge()), (0, Badge::None));
+        let mixed = Summary { unread: 5, unread_all: 12, quiet_unread: 3, quiet_unread_all: 9, count: UnreadCount::AllUnread, ..summary() };
+        assert_eq!((mixed.counted(), mixed.badge()), (3, Badge::Unread));
     }
 
     #[test]

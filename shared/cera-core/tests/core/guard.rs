@@ -171,6 +171,11 @@ const MEET_LINK_MADE: Budget = Budget { first: 3, again: 2 };
 /// the meeting asked for once by its link; renamed again, nothing. A change that keeps the title asks nothing of Meet.
 const MEETING_RENAMED: Budget = Budget { first: 1, again: 0 };
 
+/// Reminders kept for the next two days (`keep_reminders`, the fetching step apart from the notifications' reading):
+/// the calendar's alarms, one page, the first time; nothing again while the span kept reaches ahead and their events
+/// are kept.
+const REMINDERS_KEPT: Budget = Budget { first: 1, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -3071,4 +3076,72 @@ async fn a_signed_out_account_forgotten_keeps_to_its_budget() {
     let asked = settled_count(&fake).await - before;
     within("An account forgotten", &ACCOUNT_FORGOTTEN, asked, 0);
     assert!(fake.requests("DELETE", "/auth/v4").await.is_empty(), "no session was ended: Proton had ended it");
+}
+
+/// Deciding what notifies reads the store alone (ARCHITECTURE.md, "Notifications and running in the background";
+/// AGENTS.md, "Never more requests than the person's own use"): with mail in the Inbox, a calendar's week read and its
+/// reminders kept, the settings read and written, the new-mail notifier's looks, the calendar notifier's looks, the
+/// reminders and invitations read, and a message's row for a click ask Proton nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn deciding_notifications_asks_nothing() {
+    use cera_core::notify::{Choices, NewMail};
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [{
+            "ID": CALENDAR, "Type": 0,
+            "Members": [{ "ID": "member1", "Name": "My calendar", "Color": "#273EB2", "Email": email, "Display": 1, "Permissions": 127 }],
+        }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    an_event_always_listed(&fake, &account).await;
+    let fires = at(10).checked_sub(15.minutes()).expect("a time");
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/alarms")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Alarms": [{
+            "ID": "a1", "CalendarID": CALENDAR, "EventID": "ev1", "MemberID": "member1", "Action": 1,
+            "Occurrence": fires.timestamp().as_second(), "EventOccurrence": at(10).timestamp().as_second(), "Trigger": "-PT15M",
+        }] })))
+        .mount(fake.server())
+        .await;
+    let calendars = account.calendars().await.expect("the list");
+    account.period(&calendars, &at(0), &at(0).checked_add(7.days()).expect("a week")).await.expect("the week");
+    let ids = [CALENDAR.to_owned()];
+
+    // The fetching step, apart: its own budget.
+    let before = settled_count(&fake).await;
+    account.keep_reminders(&ids, at(9).timestamp()).await.expect("kept");
+    let kept = settled_count(&fake).await;
+    account.keep_reminders(&ids, at(9).timestamp()).await.expect("kept again");
+    let again = settled_count(&fake).await - kept;
+    within("Reminders kept", &REMINDERS_KEPT, kept - before, again);
+
+    // The reading: nothing.
+    let account = std::sync::Arc::new(account);
+    let before = settled_count(&fake).await;
+    let choices = Choices { new_mail: NewMail::InboxAndChosen, ..account.notification_choices().await.expect("read") };
+    account.set_notification_choices(&choices).await.expect("kept");
+    assert_eq!(account.notification_choices().await.expect("read back"), choices);
+    let mut mail = account.mail_notifier(&choices).await.expect("a notifier");
+    for _ in 0..3 {
+        mail.look().await.expect("a look");
+        mail.set_places(account.watched_places(&choices).await.expect("places"));
+    }
+    let due = account.kept_reminders(&ids, at(9).timestamp(), at(11).timestamp()).await.expect("reminders");
+    assert_eq!(due.len(), 1, "the reminder kept: {due:?}");
+    assert_eq!((due[0].title.as_str(), due[0].location.as_deref()), ("Lab review", Some("The lab")));
+    assert_eq!(due[0].ends_at, at(11).timestamp(), "its event's length after its start");
+    for _ in 0..3 {
+        account.kept_invitations(&at(9)).await.expect("invitations");
+    }
+    let mut calendar_notes = account.calendar_notifier(true, true).await.expect("a notifier");
+    for _ in 0..3 {
+        calendar_notes.look().await.expect("a look");
+    }
+    assert_eq!(account.message_row(1).await.expect("a row"), None, "no such message kept");
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "deciding notifications asked Proton {all} times");
 }

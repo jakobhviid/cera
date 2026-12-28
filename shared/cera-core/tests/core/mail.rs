@@ -771,8 +771,10 @@ async fn new_unread_mail_in_the_inbox_is_notified_from_the_store() {
 
     let changes = Notifications::default().update(&arrivals, &watch);
     let newest = arrivals.iter().find(|arrival| arrival.subject == "Newest").expect("the newest");
-    let expected = Change::Post { id: newest.id, from: "c@example.com".to_owned(), subject: "Newest".to_owned() };
-    assert_eq!(changes, [expected]);
+    let [Change::Post { id, remote, from, subject, .. }] = changes.as_slice() else { panic!("{changes:?}") };
+    assert_eq!((*id, from.as_str(), subject.as_str()), (newest.id, "c@example.com", "Newest"));
+    assert_eq!(*remote, newest.remote, "Proton's ID, which the notification's ID is made of");
+    assert!(!remote.is_empty());
 }
 
 /// The notifier follows the store: mail that comes in through Proton's events is posted, and reading it here
@@ -813,7 +815,8 @@ async fn a_notification_follows_mail_in_and_read() {
     })
     .await
     .expect("a notification");
-    let [Change::Post { id, from, subject }] = posted.as_slice() else { panic!("{posted:?}") };
+    let [Change::Post { id, remote, from, subject, .. }] = posted.as_slice() else { panic!("{posted:?}") };
+    assert_eq!(*remote, first.id.to_string());
     assert_eq!((from.as_str(), subject.as_str()), ("b@example.com", "First"));
 
     fake.proton.mock_put_messages_read(vec![first.id.clone()], vec![]).await;
@@ -828,7 +831,7 @@ async fn a_notification_follows_mail_in_and_read() {
     })
     .await
     .expect("withdrawn");
-    assert_eq!(withdrawn, [Change::Withdraw { id: *id }]);
+    assert_eq!(withdrawn, [Change::Withdraw { id: *id, remote: remote.clone() }]);
     read.done(WAIT).await.expect("Proton has it");
     // The next run takes up after it.
     assert_eq!(account.kept_watch([inbox.id].into()).await.expect("kept").since, 1_700_000_201);

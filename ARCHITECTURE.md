@@ -918,11 +918,12 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
   changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
   the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the
-  running app posts them. Turning reminders on offers
-  Open at Login, since a closed app posts nothing. On the Mac, reminders for the next 24 hours are also handed to
-  `UNUserNotificationCenter` ahead of time, so they fire if Cera has quit; the short horizon limits how long a
-  reminder for an event cancelled while Cera was closed can linger (PRINCIPLES.md, 2), and Cera withdraws such ones
-  as soon as it runs. On Linux nothing fires while Cera is not running.
+  running app posts them. Keeping them (`keep_reminders`, which fetches) and reading them (`kept_reminders`, which
+  never does) are apart; a fetch keeps the alarms of the day before, so a reminder shown is not taken away by it.
+  Turning reminders on offers Open at Login, since a closed app posts nothing. On the Mac, reminders for the next 24
+  hours are also handed to `UNUserNotificationCenter` ahead of time, so they fire if Cera has quit; the short horizon
+  limits how long a reminder for an event cancelled while Cera was closed can linger (PRINCIPLES.md, 2), and Cera
+  withdraws such ones as soon as it runs. On Linux nothing fires while Cera is not running.
 - **Subscribed calendars** (iCal URLs that Proton fetches) are shown read-only, as Proton has them.
 - **A window's changes** (`calendar::changes`): the window names an event as a view shows it (`Target`: its calendar,
   its ID, and an occurrence's moment for one that repeats), reads what it says, changes the fields and gives them
@@ -1194,10 +1195,34 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 
 ## Notifications and running in the background
 
-- **The core decides** what is worth a notification (new mail in the inbox or a chosen folder, not already read
-  elsewhere, not from a muted thread, not while that thread is open and focused) and when a reminder is due, for
-  every account. The platform posts it, withdraws it when it is read elsewhere, and handles its buttons (Archive, Mark
-  as Read, Snooze for reminders).
+- **The core decides** what is worth a notification, for every account (`cera_core::notify`): new mail in the inbox
+  or a chosen folder (each account's own choice, Inbox Only, Inbox and Chosen Folders or None, kept in a Cera table of
+  the account's store), not already read elsewhere, not sent by the person (Proton's sent flag), not from a muted
+  thread, not while that thread is open in front of them, and not a backlog (a first run takes up from now, a later
+  one after the newest it decided on); more than three at once from one account make one summary. A reminder at its
+  time from Proton's alarms as the store keeps them, once, again after Snooze (five minutes), never more than a minute
+  late, withdrawn when its event ends or its alarm leaves the store (moved, deleted or cancelled elsewhere). An
+  invitation when the person's own calendar holds an event they are invited to and have not answered, which Proton
+  put there (its `CreateTime`) after watching began; withdrawn once answered here or elsewhere, cancelled or over.
+  Reminders and invitations are one setting each for every account (Cera's own, `cera_core::preferences`). Each
+  notification's ID is its account and Proton's ID (`mail/{account}/{message}`, `reminder/{account}/{calendar}/
+  {alarm}`, `invitation/{account}/{calendar}/{event}`), so the one posted is the one withdrawn. The platform posts,
+  withdraws and answers the buttons through the core's own paths (`act` for Archive and Mark as Read, `answer_event`
+  for Accept, Maybe and Decline), with their own budgets.
+- **Deciding asks Proton nothing.** The notifiers (`Notifier` for mail, `CalendarNotifier`) read the store whenever it
+  rings, which the event loop and the calendar's own steps keep current; `deciding_notifications_asks_nothing`
+  (`tests/core/guard.rs`) holds their every reading to no request. The one fetch for notifications is apart from the
+  reading, as AGENTS.md asks: `keep_reminders`, a calendar's next two days of alarms asked when the kept span runs out
+  (one page per calendar per two days, as Proton's web calendar asks them, `REMINDERS_KEPT`), and an alarm's event
+  when the store lacks it whole: an event made elsewhere comes from the change log with its alarms but only its times,
+  so `reminders_kept_until` says the step is due at once rather than when the span runs out (tested:
+  `reminders_come_from_protons_alarms`). Only calendars already listed are asked. What the calendar store holds is
+  current while the Calendar window follows it; with the window closed, an invitation or a change to an event's
+  alarms made elsewhere is seen at the next fetch of the alarms or the next look of the window, until a background
+  poll of the calendar is decided (ROADMAP.md): Cera then asks the calendars nothing, so a reminder for an event made
+  elsewhere meanwhile does not come (seen on the lab VM, 2026-12-28).
+- **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
+  the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
   and never sooner than Proton asks its web app to (the `EventLoopInterval` flag's foreground and background, read
   from the flags the SDK keeps as the web app reads them; `cera_core::pace`, `Core::poll_interval_for`). Proton set

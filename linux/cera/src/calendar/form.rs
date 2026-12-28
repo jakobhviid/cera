@@ -384,6 +384,7 @@ pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo,
             link: None,
             conference: false,
             waiting: false,
+            created: 0,
         },
         laid: cera_calendar::view::event_of(&when, &zone),
     };

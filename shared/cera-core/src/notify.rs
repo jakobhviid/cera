@@ -2,9 +2,17 @@
 //! for every account; the platform posts what it is told to, withdraws what it is told to, and answers the buttons.
 //!
 //! A message is worth one when it arrived after Cera began watching, in the inbox or a place the person chose, is
-//! still unread, is not in a thread the person muted, and is not in the thread open and focused in front of them. A
-//! notification goes again once the message is read elsewhere, moved out of every watched place, or gone. Many at
-//! once from one account (a laptop waking, a mailing list's digest) make one summary rather than a stack.
+//! still unread, was not sent by the person, is not in a thread the person muted, and is not in the thread open and
+//! focused in front of them. A notification goes again once the message is read elsewhere, moved out of every
+//! watched place, or gone. Many at once from one account (a laptop waking, a mailing list's digest) make one summary
+//! rather than a stack. Reminders and invitations are decided in [`calendar`], and what each account notifies of is
+//! [`Choices`].
+//!
+//! **Nothing here asks Proton.** Every decision is read from the account's store, which the event loop keeps
+//! current; a change to the store is looked at again, never fetched (`tests/core/guard.rs`,
+//! `deciding_notifications_asks_nothing`). Each notification has an ID stable across runs, made of its account and
+//! Proton's ID for what it is about ([`mail_id`], [`summary_id`], [`calendar::reminder_id`],
+//! [`calendar::invitation_id`]), so it is withdrawn by the same name it was posted under.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -19,21 +27,44 @@ use mail_stash::stash::{StashError, Tether, WatcherHandle};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
-/// More than this many new messages from one account at once make one summary.
-pub const SUMMARY_FROM: usize = 4;
+pub mod calendar;
+mod choices;
+
+pub use choices::{Choices, NewMail};
+
+/// The ID of the notification for the message Proton knows as `remote`, in the account whose key is `account`.
+pub fn mail_id(account: &str, remote: &str) -> String {
+    format!("mail/{account}/{remote}")
+}
+
+/// The ID of an account's summary of new mail ("5 New Messages").
+pub fn summary_id(account: &str) -> String {
+    format!("mail/{account}/summary")
+}
+
+/// More than this many new messages from one account at once make one summary (DESIGN.md: "more than three at once
+/// become \"5 New Messages\"").
+pub const SUMMARY_FROM: usize = 3;
 
 /// A message in a watched place, as the account's store has it now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
     /// The SDK's local ID.
     pub id: u64,
+    /// Proton's ID, which the notification's ID is made of; empty for a message not yet at Proton.
+    pub remote: String,
     pub thread: u64,
     /// Seconds since the Unix epoch.
     pub time: u64,
     pub unread: bool,
+    /// The person sent it (Proton's sent flag): a message to oneself, or a reply landing in the inbox.
+    pub sent: bool,
     /// The places it is in.
     pub places: Vec<u64>,
+    /// The sender's address.
     pub from: String,
+    /// The sender's name as the message gives it; empty when it gives none.
+    pub from_name: String,
     pub subject: String,
 }
 
@@ -55,6 +86,7 @@ pub struct Watch {
 pub enum Quiet {
     Old,
     Read,
+    Sent,
     NotWatched,
     Muted,
     Focused,
@@ -66,6 +98,8 @@ pub fn worth(arrival: &Arrival, watch: &Watch) -> Result<(), Quiet> {
         Err(Quiet::Old)
     } else if !arrival.unread {
         Err(Quiet::Read)
+    } else if arrival.sent {
+        Err(Quiet::Sent)
     } else if !arrival.places.iter().any(|place| watch.places.contains(place)) {
         Err(Quiet::NotWatched)
     } else if watch.muted_threads.contains(&arrival.thread) {
@@ -80,20 +114,21 @@ pub fn worth(arrival: &Arrival, watch: &Watch) -> Result<(), Quiet> {
 /// What the platform does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// Posts a notification for one message.
-    Post { id: u64, from: String, subject: String },
+    /// Posts a notification for one message: `id` the SDK's local ID, for its buttons; `remote` Proton's, for its
+    /// notification's ID ([`mail_id`]).
+    Post { id: u64, remote: String, thread: u64, from: String, from_name: String, subject: String },
     /// Posts one notification for `ids`, newest first, replacing any summary of the account still shown.
     Summary { ids: Vec<u64> },
     /// Withdraws the notification for a message (or the summary, once none of its messages is worth one).
-    Withdraw { id: u64 },
+    Withdraw { id: u64, remote: String },
     WithdrawSummary,
 }
 
 /// One account's notifications: what is shown, so each look at the store says only what changed.
 #[derive(Clone, Debug, Default)]
 pub struct Notifications {
-    /// Shown alone, by message.
-    shown: BTreeSet<u64>,
+    /// Shown alone, by message, with Proton's ID it was posted under.
+    shown: BTreeMap<u64, String>,
     /// Shown in the summary.
     summarized: BTreeSet<u64>,
     /// Every message already decided on, so a message is posted at most once, even after it is withdrawn.
@@ -108,10 +143,10 @@ impl Notifications {
         let still = |id: &u64| now.get(id).is_some_and(|arrival| worth(arrival, watch).is_ok());
         let mut changes = Vec::new();
 
-        let gone: Vec<u64> = self.shown.iter().copied().filter(|id| !still(id)).collect();
+        let gone: Vec<u64> = self.shown.keys().copied().filter(|id| !still(id)).collect();
         for id in gone {
-            self.shown.remove(&id);
-            changes.push(Change::Withdraw { id });
+            let remote = self.shown.remove(&id).unwrap_or_default();
+            changes.push(Change::Withdraw { id, remote });
         }
         let summary_before = self.summarized.len();
         self.summarized.retain(still);
@@ -131,8 +166,8 @@ impl Notifications {
             new.len() + self.shown.len() + self.summarized.len() > SUMMARY_FROM || (!self.summarized.is_empty() && !new.is_empty());
         if into_summary {
             // Into the summary, with whatever was shown alone, which the summary replaces.
-            for id in std::mem::take(&mut self.shown) {
-                changes.push(Change::Withdraw { id });
+            for (id, remote) in std::mem::take(&mut self.shown) {
+                changes.push(Change::Withdraw { id, remote });
                 self.summarized.insert(id);
             }
             self.summarized.extend(new.iter().map(|arrival| arrival.id));
@@ -144,8 +179,15 @@ impl Notifications {
         }
         if !into_summary {
             for arrival in new {
-                self.shown.insert(arrival.id);
-                changes.push(Change::Post { id: arrival.id, from: arrival.from.clone(), subject: arrival.subject.clone() });
+                self.shown.insert(arrival.id, arrival.remote.clone());
+                changes.push(Change::Post {
+                    id: arrival.id,
+                    remote: arrival.remote.clone(),
+                    thread: arrival.thread,
+                    from: arrival.from.clone(),
+                    from_name: arrival.from_name.clone(),
+                    subject: arrival.subject.clone(),
+                });
             }
         }
         changes
@@ -164,6 +206,15 @@ impl OpenAccount {
         arrivals(self.context(), watch).await
     }
 
+    /// The message `id` as a list's row, from the store alone, for a notification to open it in the Mail window; none
+    /// once it is gone.
+    pub async fn message_row(&self, id: u64) -> Result<Option<crate::mail::MessageRow>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(mail_common::datatypes::LocalMessageId::from(id))];
+        let found = Message::find("WHERE messages.local_id = ? AND messages.deleted = 0", params, &tether).await.map_err(sdk)?;
+        Ok(found.into_iter().next().map(crate::mail::row))
+    }
+
     /// What the account's notifications followed when Cera last ran, for `places`: mail from after the newest it
     /// notified of then (or from now, the first time, so a first run does not bring up every unread message), and
     /// the threads the person muted.
@@ -179,6 +230,21 @@ impl OpenAccount {
             }
         };
         Ok(Watch { places, muted_threads: muted_threads(&mut tether).await?, focused_thread: None, since })
+    }
+
+    /// The places whose new mail notifies under `choices`: the Inbox, and the chosen ones where asked. Reads the store.
+    pub async fn watched_places(&self, choices: &Choices) -> Result<BTreeSet<u64>, MailError> {
+        let places = self.places().await?;
+        let inbox = places.system.iter().find(|place| place.kind == crate::places::Kind::Inbox).map(|place| place.id);
+        Ok(inbox.map_or_else(BTreeSet::new, |inbox| choices.places(inbox)))
+    }
+
+    /// The account's new-mail notifications under `choices`, taking up where the last run left off
+    /// ([`OpenAccount::kept_watch`], [`OpenAccount::notifier`]).
+    pub async fn mail_notifier(&self, choices: &Choices) -> Result<Notifier, MailError> {
+        let places = self.watched_places(choices).await?;
+        let watch = self.kept_watch(places).await?;
+        self.notifier(watch).await
     }
 
     /// The account's notifications kept up to date: each change to the store (mail coming in through Proton's
@@ -220,6 +286,43 @@ async fn keep_since(tether: &mut Tether, since: u64) -> Result<(), MailError> {
         .write_tx(async |tx| -> Result<(), StashError> {
             tx.execute("INSERT INTO cera_notify_since (id, since) VALUES (0, ?) \
                  ON CONFLICT (id) DO UPDATE SET since = MAX(since, excluded.since)", vec![Box::new(since)]).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Where another kind of notification takes up (`kind`, such as invitations), as kept.
+pub(crate) async fn kept_since_of(tether: &mut Tether, kind: &str) -> Result<Option<i64>, MailError> {
+    since_of_table(tether).await?;
+    tether
+        .query_value_opt::<i64>("SELECT since AS value FROM cera_notify_since_of WHERE kind = ?", vec![Box::new(kind.to_owned())])
+        .await
+        .map_err(sdk)
+}
+
+/// Keeps where `kind` takes up, never going back from what is kept.
+pub(crate) async fn keep_since_of(tether: &mut Tether, kind: &str, since: i64) -> Result<(), MailError> {
+    since_of_table(tether).await?;
+    let kind = kind.to_owned();
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute(
+                "INSERT INTO cera_notify_since_of (kind, since) VALUES (?, ?) \
+                 ON CONFLICT (kind) DO UPDATE SET since = MAX(since, excluded.since)",
+                vec![Box::new(kind), Box::new(since)],
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+async fn since_of_table(tether: &mut Tether) -> Result<(), MailError> {
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("CREATE TABLE IF NOT EXISTS cera_notify_since_of (kind TEXT PRIMARY KEY, since INTEGER NOT NULL)", vec![]).await?;
             Ok(())
         })
         .await
@@ -268,14 +371,27 @@ impl Notifier {
     /// Waits for the store to change (at once the first time, or after the watch changed), then gives what changes
     /// for the platform, often nothing. Changes that come in a burst (a laptop waking to many events) make one look.
     pub async fn next(&mut self) -> Result<Vec<Change>, MailError> {
+        self.wait().await;
+        self.look().await
+    }
+
+    /// Waits for the store to change, at once when the watch changed or nothing was looked at yet. Safe to drop
+    /// unfinished (a `select!` beside a platform's commands): nothing is lost, the next wait or look takes it up.
+    pub async fn wait(&mut self) {
         if !self.look {
             // The watcher lives as long as the store; it does not hang up while the notifier holds it.
             let _ = self.store.receiver.recv_async().await;
+            self.look = true;
         }
+    }
+
+    /// Looks at the store now: the changes for the platform, often none.
+    pub async fn look(&mut self) -> Result<Vec<Change>, MailError> {
         while self.store.receiver.try_recv().is_ok() {}
-        self.look = false;
         let now = arrivals(&self.context, &self.watch).await?;
+        self.look = false;
         let changes = self.shown.update(&now, &self.watch);
+        tracing::debug!(arrivals = now.len(), unread = now.iter().filter(|arrival| arrival.unread).count(), changes = changes.len(), "new mail looked at");
         // The next run takes up after the newest decided on, not at it, so that one is not posted again.
         if let Some(newest) = self.shown.newest(&now)
             && newest + 1 > self.kept_since
@@ -310,6 +426,14 @@ impl Notifier {
         }
     }
 
+    /// The places followed changed (Preferences): mail in a place no longer followed is withdrawn at the next look.
+    pub fn set_places(&mut self, places: BTreeSet<u64>) {
+        if self.watch.places != places {
+            self.watch.places = places;
+            self.look = true;
+        }
+    }
+
     pub fn watch(&self) -> &Watch {
         &self.watch
     }
@@ -328,11 +452,14 @@ async fn arrivals(context: &MailUserContext, watch: &Watch) -> Result<Vec<Arriva
             let Some(id) = message.local_id else { continue };
             let arrival = found.entry(id.as_u64()).or_insert_with(|| Arrival {
                 id: id.as_u64(),
+                remote: message.remote_id.as_ref().map(ToString::to_string).unwrap_or_default(),
                 thread: message.local_conversation_id.map(|thread| thread.as_u64()).unwrap_or_default(),
                 time: message.time.as_u64(),
                 unread: message.unread,
+                sent: message.flags.is_sent(),
                 places: Vec::new(),
                 from: message.sender.address.as_clear_text_str().to_owned(),
+                from_name: message.sender.name.as_clear_text_str().trim().to_owned(),
                 subject: message.subject.clone(),
             });
             arrival.places.push(place);
@@ -351,11 +478,14 @@ mod tests {
     fn arrival(id: u64, time: u64) -> Arrival {
         Arrival {
             id,
+            remote: format!("r{id}"),
             thread: id,
             time,
             unread: true,
+            sent: false,
             places: vec![INBOX],
             from: format!("sender{id}@example.com"),
+            from_name: String::new(),
             subject: format!("Message {id}"),
         }
     }
@@ -378,6 +508,7 @@ mod tests {
         let watch = Watch { muted_threads: BTreeSet::from([7]), focused_thread: Some(8), ..watch() };
         assert_eq!(worth(&arrival(1, 99), &watch), Err(Quiet::Old));
         assert_eq!(worth(&Arrival { unread: false, ..arrival(1, 100) }, &watch), Err(Quiet::Read));
+        assert_eq!(worth(&Arrival { sent: true, ..arrival(1, 100) }, &watch), Err(Quiet::Sent), "the person's own");
         assert_eq!(worth(&Arrival { places: vec![ARCHIVE], ..arrival(1, 100) }, &watch), Err(Quiet::NotWatched));
         assert_eq!(worth(&Arrival { thread: 7, ..arrival(1, 100) }, &watch), Err(Quiet::Muted));
         assert_eq!(worth(&Arrival { thread: 8, ..arrival(1, 100) }, &watch), Err(Quiet::Focused));
@@ -397,7 +528,7 @@ mod tests {
         assert_eq!(notifications.update(&[arrival(1, 100)], &watch()), []);
 
         let read = Arrival { unread: false, ..arrival(1, 100) };
-        assert_eq!(notifications.update(&[read], &watch()), [Change::Withdraw { id: 1 }]);
+        assert_eq!(notifications.update(&[read], &watch()), [Change::Withdraw { id: 1, remote: "r1".into() }]);
         // Marked unread again: not news.
         assert_eq!(notifications.update(&[arrival(1, 100)], &watch()), []);
     }
@@ -407,7 +538,7 @@ mod tests {
         let mut notifications = Notifications::default();
         notifications.update(&[arrival(1, 100), arrival(2, 101)], &watch());
         let changes = notifications.update(&[arrival(2, 101)], &watch());
-        assert_eq!(changes, [Change::Withdraw { id: 1 }]);
+        assert_eq!(changes, [Change::Withdraw { id: 1, remote: "r1".into() }]);
     }
 
     #[test]
@@ -433,7 +564,7 @@ mod tests {
         assert_eq!(posted(&notifications.update(&arrivals, &watch())), [1]);
         arrivals.extend((2..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)));
         let changes = notifications.update(&arrivals, &watch());
-        assert_eq!(changes[0], Change::Withdraw { id: 1 });
+        assert_eq!(changes[0], Change::Withdraw { id: 1, remote: "r1".into() });
         let Change::Summary { ids } = &changes[1] else { panic!("{changes:?}") };
         assert_eq!(ids.len(), SUMMARY_FROM + 1);
 
@@ -460,6 +591,13 @@ mod tests {
         arrivals[0].unread = false;
         let left: Vec<u64> = (2..=SUMMARY_FROM as u64 + 1).rev().collect();
         assert_eq!(notifications.update(&arrivals, &watch()), [Change::Summary { ids: left }]);
+    }
+
+    #[test]
+    fn ids_are_the_account_and_protons_id() {
+        assert_eq!(mail_id("u1", "AbC=="), "mail/u1/AbC==");
+        assert_eq!(summary_id("u1"), "mail/u1/summary");
+        assert_ne!(mail_id("u1", "x"), mail_id("u2", "x"), "two accounts never share one");
     }
 
     #[test]

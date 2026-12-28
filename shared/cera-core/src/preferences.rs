@@ -252,6 +252,13 @@ pub struct Preferences {
     /// Open at Login has been offered, once, after the first sign-in (`cera_core::login`), whatever the answer was.
     #[serde(default)]
     pub told_login: bool,
+    /// Calendar reminders notify (Preferences, Notifications). Which new mail notifies is each account's own
+    /// (`cera_core::notify::Choices`).
+    #[serde(default = "on")]
+    pub notify_reminders: bool,
+    /// Invitations waiting for an answer notify.
+    #[serde(default = "on")]
+    pub notify_invitations: bool,
 }
 
 const fn on() -> bool {
@@ -285,6 +292,8 @@ impl Default for Preferences {
             top_bar_colour: false,
             open_at_login: false,
             told_login: false,
+            notify_reminders: true,
+            notify_invitations: true,
         }
     }
 }
@@ -320,6 +329,8 @@ impl Preferences {
             top_bar_colour: field(&kept, "topBarColour", defaults.top_bar_colour),
             open_at_login: field(&kept, "openAtLogin", defaults.open_at_login),
             told_login: field(&kept, "toldLogin", defaults.told_login),
+            notify_reminders: field(&kept, "notifyReminders", defaults.notify_reminders),
+            notify_invitations: field(&kept, "notifyInvitations", defaults.notify_invitations),
         }
         .sane()
     }
@@ -377,6 +388,7 @@ mod tests {
         assert_eq!(defaults.unread_count, UnreadCount::InboxOnly, "the Inbox's count, as the dock's badge");
         assert!(!defaults.top_bar_colour, "the symbolic icon, in the bar's own colour");
         assert!(!defaults.open_at_login && !defaults.told_login, "Cera opens at login only when asked, and has not yet asked");
+        assert!(defaults.notify_reminders && defaults.notify_invitations, "reminders and invitations notify");
     }
 
     #[test]
@@ -414,6 +426,8 @@ mod tests {
             top_bar_colour: true,
             open_at_login: true,
             told_login: true,
+            notify_reminders: false,
+            notify_invitations: false,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

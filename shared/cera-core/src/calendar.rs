@@ -226,6 +226,9 @@ pub struct EventOccurrence {
     pub conference: bool,
     /// A change to it made offline waits to go to Proton.
     pub waiting: bool,
+    /// When Proton put the event in this calendar (its `CreateTime`, seconds since the Unix epoch): for an
+    /// invitation, about when it came (`cera_core::notify`).
+    pub created: i64,
 }
 
 /// What the store holds for a search: the occurrences, and the span of time the ranges already fetched cover (none
@@ -692,6 +695,7 @@ impl OpenAccount {
             let (organizer, attendees, invited) = edit::people(&vevent, raw, email);
             let id = event.id.to_string();
             let is_waiting = waiting.contains(&id);
+            let created = raw["CreateTime"].as_i64().unwrap_or_default();
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),
@@ -709,6 +713,7 @@ impl OpenAccount {
                     link: link.clone(),
                     conference: has_conference,
                     waiting: is_waiting,
+                    created,
                 });
             }
         }

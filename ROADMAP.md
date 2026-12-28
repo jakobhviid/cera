@@ -248,7 +248,7 @@ attachments are cleared when the core opens and closes.
 - Notifications' decisions and the background interval.
   The decisions done in the core (2026-12-26): `cera_core::notify` (new unread mail in the inbox or a chosen place,
   from when watching began, not in a muted thread or the one open and focused; posted once, withdrawn when read
-  elsewhere, moved away or gone; more than four at once from an account make one summary, which shrinks as its mail
+  elsewhere, moved away or gone; more than three at once from an account make one summary, which shrinks as its mail
   is read), unit-tested, and `OpenAccount::arrivals` reads them from the store with no request (tested against the
   fake). Decided: a message read and marked unread again is not news; the next run starts from the newest notified
   (`Notifications::newest`). The loop on the store's changes too: `OpenAccount::notifier` follows the SDK's

@@ -402,7 +402,8 @@ pub(crate) async fn alarm_window(tether: &mut Tether, calendar_id: &str) -> Resu
     Ok(found)
 }
 
-/// Keeps the alarms Proton gave for `from` to `to` in `calendar_id`, in place of those kept before.
+/// Keeps the alarms Proton gave for `from` to `to` in `calendar_id`, in place of those kept from `from` on. Those
+/// that fired in the day before stay, so a reminder shown is not taken away by the next fetch (`cera_core::notify`).
 pub(crate) async fn keep_alarms(
     tether: &mut Tether,
     calendar_id: &str,
@@ -415,8 +416,11 @@ pub(crate) async fn keep_alarms(
     let calendar = calendar_id.to_owned();
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
-            tx.execute("DELETE FROM cera_calendar_alarms WHERE calendar_id = ?", params(vec![Box::new(calendar.clone())]))
-                .await?;
+            tx.execute(
+                "DELETE FROM cera_calendar_alarms WHERE calendar_id = ? AND (fires >= ? OR fires < ?)",
+                params(vec![Box::new(calendar.clone()), Box::new(from), Box::new(from - 24 * 3600)]),
+            )
+            .await?;
             for row in rows {
                 tx.execute(
                     "INSERT OR REPLACE INTO cera_calendar_alarms \

@@ -167,6 +167,8 @@ fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
         unread: readings.iter().map(|reading| reading.unread).sum(),
         unread_all: readings.iter().map(|reading| reading.unread_all).sum(),
         count: crate::settings::get().unread_count,
+        quiet_unread: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread).sum(),
+        quiet_unread_all: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread_all).sum(),
         invitations,
         events,
         sign_in: closed.iter().map(|(account, _)| SignIn { key: account.user_id.clone(), name: shown_name(account) }).collect(),
