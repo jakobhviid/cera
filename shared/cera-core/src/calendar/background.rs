@@ -207,3 +207,127 @@ impl OpenAccount {
         Ok(brought)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    use super::Background;
+    use crate::calendar::{KEPT_INTERVAL, PollPlan};
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_next_due_calendar_uses_each_calendars_last_asked_time() {
+        let calendars = names(&["work", "home", "personal"]);
+        let start = Instant::now();
+        let mut plan = PollPlan::default();
+        plan.learn(&HashMap::from([
+            ("work".to_owned(), start),
+            ("home".to_owned(), start + Duration::from_secs(60)),
+            ("personal".to_owned(), start + Duration::from_secs(120)),
+        ]));
+
+        assert!(plan.due(&calendars, start).is_empty());
+        assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
+
+        let work_due = start + KEPT_INTERVAL;
+        let due = plan.due(&calendars, work_due);
+        assert_eq!(due, names(&["work"]));
+        for calendar in due {
+            plan.asked(&calendar, work_due);
+        }
+        assert_eq!(plan.wait(&calendars, work_due), Duration::from_secs(60));
+
+        let home_due = work_due + Duration::from_secs(60);
+        let due = plan.due(&calendars, home_due);
+        assert_eq!(due, names(&["home"]));
+        for calendar in due {
+            plan.asked(&calendar, home_due);
+        }
+        assert_eq!(plan.wait(&calendars, home_due), Duration::from_secs(60));
+
+        let personal_due = home_due + Duration::from_secs(60);
+        assert_eq!(plan.due(&calendars, personal_due), names(&["personal"]));
+    }
+
+    #[test]
+    fn the_five_minute_boundary_is_exact() {
+        let calendars = names(&["work"]);
+        let start = Instant::now();
+        let mut plan = PollPlan::default();
+        plan.asked("work", start);
+
+        let before = start + KEPT_INTERVAL - Duration::from_secs(1);
+        assert!(plan.due(&calendars, before).is_empty());
+        assert_eq!(plan.wait(&calendars, before), Duration::from_secs(1));
+
+        let due = start + KEPT_INTERVAL;
+        assert_eq!(plan.due(&calendars, due), calendars);
+        assert_eq!(plan.wait(&calendars, due), Duration::ZERO);
+    }
+
+    #[test]
+    fn calendars_added_or_removed_between_rounds_use_the_current_list() {
+        let start = Instant::now();
+        let at = start + KEPT_INTERVAL;
+        let original = names(&["work", "home"]);
+        let mut plan = PollPlan::default();
+        plan.asked("work", start);
+        plan.asked("home", start);
+        assert_eq!(plan.due(&original, at), original);
+
+        // Home is gone and new has not been asked before: only work and new are due.
+        let changed = names(&["work", "new"]);
+        let due = plan.due(&changed, at);
+        assert_eq!(due, names(&["work", "new"]));
+        for calendar in due {
+            plan.asked(&calendar, at);
+        }
+
+        let removed = names(&["work"]);
+        assert!(plan.due(&removed, at).is_empty());
+        assert_eq!(plan.wait(&removed, at), KEPT_INTERVAL);
+
+        let added = names(&["work", "new", "other"]);
+        assert_eq!(plan.due(&added, at), names(&["other"]));
+    }
+
+    #[test]
+    fn a_long_sleep_leaves_one_due_round() {
+        let calendars = names(&["work", "home"]);
+        let start = Instant::now();
+        let mut plan = PollPlan::default();
+        plan.asked("work", start);
+        plan.asked("home", start);
+
+        let woke = start + Duration::from_secs(60 * 60);
+        let due = plan.due(&calendars, woke);
+        assert_eq!(due, calendars, "each calendar is due once, however long it slept");
+        for calendar in due {
+            plan.asked(&calendar, woke);
+        }
+        assert!(plan.due(&calendars, woke).is_empty());
+        assert_eq!(plan.wait(&calendars, woke), KEPT_INTERVAL);
+    }
+
+    #[tokio::test]
+    async fn window_changes_are_sent_and_drop_stops_the_task() {
+        let (window, mut told) = tokio::sync::watch::channel(true);
+        let task = tokio::spawn(std::future::pending::<()>());
+        let background = Background { window, task: task.abort_handle() };
+
+        assert!(*told.borrow_and_update());
+        background.window_open(false);
+        assert!(!*told.borrow_and_update());
+        background.window_open(true);
+        assert!(*told.borrow_and_update());
+
+        drop(background);
+        let stopped = task.await.expect_err("dropping Background stops its task");
+        assert!(stopped.is_cancelled());
+    }
+}
