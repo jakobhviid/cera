@@ -566,9 +566,10 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 
 ### Where the local Nano model fits (tests and tools only)
 
-- 5C: sorting out `tools/shortcuts-check.py` and wiring `--check` into the docs' checks.
+- 5C: wiring `tools/shortcuts-check.py --check` into the docs' checks once its findings are sorted out.
 - The contract shapes for 2B and 4C (`tests/contract/*.json` and their shape tests) once the API is known.
-- The two ignored DST tests in `cera-calendar`'s `recurrence.rs` after 1E decides which rule Cera follows.
+- Tests at the edges of a pure function a package has just added, with any wrong behaviour found reported, not
+  recorded in a test.
 
 ## M2: GNOME
 
