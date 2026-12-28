@@ -613,7 +613,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   popover menu loses a custom child when its model is refilled. **The body's box takes the height its text needs at
   the chosen size** (beta feedback, 2026-12-28), measured again whenever the page's size changes (a zoom, the body
   loaded, a picture arriving, the pane made wider or narrower, a quote unfolded), so a conversation scrolls as one
-  page and a body never scrolls inside itself.
+  page and a body never scrolls inside itself. **The conversation's column grows wider with the text size too**
+  (maintainer, 2026-12-28): at most 900 pixels at 100% and below, 1350 at 150%, 2700 at 300%, and never wider than the
+  pane that holds the conversation, so a larger text keeps about as many words to a line and a wide screen is used
+  rather than left as a thin column.
 - **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off by default**
   (maintainer, 2026-12-27: dark bodies always on is bad for someone who lives in dark mode; a body made for a light
   page and painted dark is often hard to read). **A sun or moon on the open message** flips just that message, for as long as the conversation is

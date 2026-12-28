@@ -89,6 +89,8 @@ pub struct ConversationView {
     watching: tokio::task::AbortHandle,
     pane: Rc<RefCell<Pane>>,
     tools: Tools,
+    /// Holds the column to its width, which grows with the person's text size.
+    clamp: adw::Clamp,
 }
 
 impl Drop for ConversationView {
@@ -198,7 +200,8 @@ impl ConversationView {
             .margin_start(12)
             .margin_end(12)
             .build();
-        let clamp = adw::Clamp::builder().maximum_size(900).tightening_threshold(700).child(&column).build();
+        let (widest, tightening) = column_width(crate::settings::get().message_zoom);
+        let clamp = adw::Clamp::builder().maximum_size(widest).tightening_threshold(tightening).child(&column).build();
         // A click into a body gives the web view focus; the view stays where the person put it rather than jumping
         // to show the focused body.
         let viewport = gtk::Viewport::builder().child(&clamp).scroll_to_focus(false).build();
@@ -368,7 +371,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane, tools }
+        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane, tools, clamp }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -411,6 +414,9 @@ impl ConversationView {
 
     /// Applies a new text size to every body already made, without opening the conversation again.
     pub fn set_message_zoom(&self, percentage: i32) {
+        let (widest, tightening) = column_width(percentage);
+        self.clamp.set_maximum_size(widest);
+        self.clamp.set_tightening_threshold(tightening);
         for (_, body) in self.bodies.borrow().iter() {
             body.set_person_zoom(percentage);
         }
@@ -1320,9 +1326,25 @@ fn when_long(seconds: u64) -> String {
         .unwrap_or_default()
 }
 
+/// The column's widest and where it starts to tighten, in pixels, at the person's text size: 900 and 700 at 100% and
+/// below, growing above it, so a larger text keeps about as many words to a line and a wide screen is used. The pane
+/// is the limit: a clamp is never wider than what it is given.
+fn column_width(percentage: i32) -> (i32, i32) {
+    let percentage = percentage.clamp(100, cera_core::preferences::MAX_MESSAGE_ZOOM);
+    (900 * percentage / 100, 700 * percentage / 100)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_column_widens_with_the_text_size() {
+        assert_eq!(column_width(100), (900, 700));
+        assert_eq!(column_width(150), (1350, 1050));
+        assert_eq!(column_width(300), (2700, 2100));
+        assert_eq!(column_width(cera_core::preferences::MIN_MESSAGE_ZOOM), (900, 700), "a smaller text keeps the width");
+    }
 
     #[test]
     fn at_most_three_notices_with_protons_verdict_first() {
