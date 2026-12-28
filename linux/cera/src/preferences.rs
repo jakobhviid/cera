@@ -1,7 +1,8 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
 //! and Verso's have it: Accounts (the accounts, Add Account…), General, Mail (Reading and Composing), Calendar,
-//! Notifications and Privacy and Security.
-//! A page with nothing built to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`).
+//! Notifications, Privacy and Security, Appearance (App Icon) and AI Agents.
+//! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`: Appearance
+//! in a Flatpak).
 //! One at a time: asked again, the open one comes to the front. Opened from the main menu, Go To and Ctrl+comma.
 //!
 //! Proton's settings are each account's own, read from the SDK's store as the window opens and written to Proton
@@ -22,7 +23,7 @@ use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::notify::{Choices as NotifyChoices, NewMail};
 use cera_core::hover::HoverAction;
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
@@ -30,6 +31,8 @@ use cera_core::settings_rows::{
 use gtk::glib;
 
 mod account;
+mod agents;
+mod appearance;
 mod blocked;
 mod folders;
 mod index;
@@ -182,7 +185,9 @@ fn build(mail: &MailWindow, accounts: Accounts) {
                 Page::Mail => mail_page(mail, &accounts),
                 Page::Calendar => calendar_page(mail, &accounts),
                 Page::Notifications => notifications_page(mail, &accounts),
-                _ => privacy_page(mail, &accounts),
+                Page::Privacy => privacy_page(mail, &accounts),
+                Page::Appearance => appearance::page(),
+                Page::Agents => agents::page(),
             };
             (page, made)
         })
@@ -451,8 +456,11 @@ fn own_message_zoom() -> adw::ComboRow {
 /// General: Open at Login, Run in Background, and the top bar icon's Show in Top Bar, Unread Count and Colour Icon,
 /// Cera's own (DESIGN.md, "The tray and the menu bar item").
 fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
-    use cera_core::settings_rows::{BACKGROUND, TOP_BAR};
+    use cera_core::settings_rows::{BACKGROUND, LAUNCH, TOP_BAR};
     let page = adw::PreferencesPage::new();
+    let launch = adw::PreferencesGroup::builder().title(LAUNCH).build();
+    launch.add(&own_choice(SettingId::LaunchWindow, &LaunchWindow::ALL, LaunchWindow::title, |kept| kept.launch_window, |kept, choice| kept.launch_window = choice));
+    page.add(&launch);
     let background = adw::PreferencesGroup::builder().title(BACKGROUND).build();
     background.add(&open_at_login_switch(mail));
     background.add(&own_switch(SettingId::RunInBackground, |kept| kept.run_in_background, |kept, on| kept.run_in_background = on));

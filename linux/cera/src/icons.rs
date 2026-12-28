@@ -7,7 +7,11 @@
 //! The copies of Adwaita's (`cera-image`, `-archive`, `-list-bullet`, `-list-ordered`, `-preferences-*`) are GNOME's
 //! adwaita-icon-theme 51.0, LGPL-3.0-only OR CC-BY-SA-3.0, drawn under their own names for Cera's.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+
+use adw::prelude::*;
+use cera_core::preferences::Preferences;
 
 /// Each icon's name and drawing (`linux/cera/icons/`).
 const ICONS: &[(&str, &str)] = &[
@@ -56,6 +60,9 @@ pub fn install() {
 
 fn write(folder: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
+    // Every look of the app icon this build has, by its name (`cera_linux::app_icon`): the window, About, the sign-in
+    // page and Preferences' choice find them here.
+    cera_linux::app_icon::write_drawings(folder)?;
     for (name, svg) in ICONS {
         let path = folder.join(format!("{name}.svg"));
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*svg) {
@@ -63,4 +70,67 @@ fn write(folder: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(folder.to_path_buf())
+}
+
+/// What shows the app icon besides the window's default icon (the sign-in page, an open About), told each new name;
+/// false once it is gone, which drops it.
+type Follower = Box<dyn Fn(&str) -> bool>;
+
+thread_local! {
+    static FOLLOWERS: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
+}
+
+fn dark() -> bool {
+    adw::StyleManager::default().is_dark()
+}
+
+/// As the app starts: the window shows the look chosen for the style, and the launcher entry names it again (an upgrade
+/// puts the install's back); both again whenever libadwaita's style turns light or dark, which it does with the
+/// desktop's, while the window is hidden too (App Icon, ARCHITECTURE.md, "Linux").
+pub fn start() {
+    style_changed();
+    adw::StyleManager::default().connect_dark_notify(|_| style_changed());
+}
+
+fn style_changed() {
+    cera_linux::app_icon::set_dark_style(dark());
+    show();
+    name_in_entry();
+}
+
+/// The icon of the style now, by its name in the icon theme, for a window, an About dialog or a page.
+pub fn name() -> String {
+    cera_linux::app_icon::icon_name(&crate::settings::get(), dark())
+}
+
+
+/// Shows the app icon in `about` and keeps it turned with the style and the choice while it is open.
+pub fn show_in_about(about: &adw::AboutDialog) {
+    about.set_application_icon(&name());
+    let about = about.downgrade();
+    follow(move |name| about.upgrade().inspect(|about| about.set_application_icon(name)).is_some());
+}
+
+fn follow(follower: impl Fn(&str) -> bool + 'static) {
+    FOLLOWERS.with_borrow_mut(|followers| followers.push(Box::new(follower)));
+}
+
+/// A setting changed: the look shown and the launcher entry follow a new App Icon or Seal Wax.
+pub fn settings_changed(before: &Preferences, after: &Preferences) {
+    if (before.app_icon_light, before.app_icon_dark, before.seal_wax) != (after.app_icon_light, after.app_icon_dark, after.seal_wax) {
+        show();
+        name_in_entry();
+    }
+}
+
+fn show() {
+    let name = name();
+    gtk::Window::set_default_icon_name(&name);
+    FOLLOWERS.with_borrow_mut(|followers| followers.retain(|follower| follower(&name)));
+}
+
+/// The launcher entry, off the window's thread, as it reads and writes files.
+fn name_in_entry() {
+    let preferences = crate::settings::get();
+    std::thread::spawn(move || cera_linux::app_icon::apply(&preferences));
 }

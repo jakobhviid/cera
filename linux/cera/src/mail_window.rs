@@ -2551,12 +2551,12 @@ fn show_default_reply(button: &adw::SplitButton, default: cera_core::preferences
 pub fn about(window: &adw::ApplicationWindow) {
     let dialog = adw::AboutDialog::builder()
         .application_name("Cera")
-        .application_icon(cera_linux::ICON)
         .developer_name("Jakob Hviid")
         .version(cera_core::product::version_line())
         .comments(cera_core::NOTICE)
         .license_type(gtk::License::Agpl30Only)
         .build();
+    crate::icons::show_in_about(&dialog);
     dialog.present(Some(window));
 }
 

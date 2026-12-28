@@ -7,6 +7,8 @@
 //! Keywords follow Go To's rules for aliases: words people use for the setting, at most three, none shorter than three
 //! letters, never another row's title or keyword nor a command's title (`cera_core::commands`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::commands::Platform;
 use crate::goto::{Row, RowKind};
 
@@ -60,12 +62,28 @@ impl Page {
         }
     }
 
-    /// Whether GNOME's window shows it in this build: Accounts (the accounts, Add Account…), General (Run in
-    /// Background, Open at Login and the top bar's icon), Mail, Calendar, Notifications and Privacy and Security. The
-    /// others wait for what they hold: Appearance for App Icon, AI Agents for the MCP server.
+    /// Whether GNOME's window shows it in this build: every page, but Appearance in a Flatpak, where App Icon (all
+    /// it holds) is hidden since a sandbox cannot change the launcher entry it exports ([`set_sandboxed`]).
     pub fn shown_on_linux(self) -> bool {
-        matches!(self, Page::Accounts | Page::General | Page::Mail | Page::Calendar | Page::Notifications | Page::Privacy)
+        self.shown_on_linux_in(sandboxed())
     }
+
+    /// [`shown_on_linux`](Self::shown_on_linux) in a Flatpak (`sandboxed`) or outside one.
+    pub fn shown_on_linux_in(self, sandboxed: bool) -> bool {
+        !(sandboxed && self == Page::Appearance)
+    }
+}
+
+static SANDBOXED: AtomicBool = AtomicBool::new(false);
+
+/// Says once, as the app starts, that it runs in a Flatpak: the rows only a launcher entry of its own can show (App Icon)
+/// are then left out of the window and of Go To.
+pub fn set_sandboxed(sandboxed: bool) {
+    SANDBOXED.store(sandboxed, Ordering::Relaxed);
+}
+
+fn sandboxed() -> bool {
+    SANDBOXED.load(Ordering::Relaxed)
 }
 
 /// Whose a setting is (DESIGN.md, principle 4): Cera's own, kept on this computer (`cera_core::preferences`), or
@@ -131,6 +149,11 @@ setting_ids! {
     BlockTrackers = "block-trackers",
     AskLinks = "ask-links",
     UsageDiagnostics = "usage-diagnostics",
+    LaunchWindow = "launch-window",
+    AppIconLight = "app-icon-light",
+    AppIconDark = "app-icon-dark",
+    SealWax = "seal-wax",
+    AiAgents = "ai-agents",
     ForgetGoTo = "forget-go-to",
     SearchContent = "search-content",
     WeekNumbers = "week-numbers",
@@ -166,6 +189,8 @@ pub struct SettingRow {
     pub keywords: &'static str,
     pub owner: Owner,
     pub platforms: &'static [Platform],
+    /// Shown only outside a Flatpak, which cannot do what it asks (App Icon).
+    pub unsandboxed_only: bool,
 }
 
 /// The groups, as the window titles them.
@@ -186,10 +211,13 @@ pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 pub const MAIL: &str = "Mail";
+pub const LAUNCH: &str = "Launch";
+pub const APP_ICON: &str = "App Icon";
+pub const ACCESS: &str = "Access";
 pub const CALENDAR: &str = "Calendar";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
-    SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH }
+    SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH, unsandboxed_only: false }
 }
 
 /// Every setting Go To finds, page by page in GNOME's order.
@@ -425,6 +453,34 @@ pub const ROWS: &[SettingRow] = &[
         platforms: LINUX,
         ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)
     },
+    SettingRow {
+        meaning: "The window Cera opens when you start it; a start at login opens none, and starting it again raises the window last used",
+        keywords: "first window, default window, start with",
+        ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A design, by day or by night, for the desktop's light style",
+        keywords: "icon, logo, launcher",
+        unsandboxed_only: true,
+        ..row(SettingId::AppIconLight, Page::Appearance, APP_ICON, "App Icon in the Light Style", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "A design, by day or by night, for the desktop's dark style",
+        keywords: "night icon, tablet, envelope",
+        unsandboxed_only: true,
+        ..row(SettingId::AppIconDark, Page::Appearance, APP_ICON, "App Icon in the Dark Style", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The wax of the seal in every look: red, or violet",
+        keywords: "violet, wax, seal",
+        unsandboxed_only: true,
+        ..row(SettingId::SealWax, Page::Appearance, APP_ICON, "Seal Wax", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Off until switched on; lets an AI agent on this computer reach Cera through the server built for it",
+        keywords: "mcp, assistant, llm",
+        ..row(SettingId::AiAgents, Page::Agents, ACCESS, "Allow AI Agents", Owner::Cera)
+    },
 ];
 
 impl SettingRow {
@@ -454,8 +510,14 @@ impl SettingRow {
 
 /// Go To's setting rows on `platform`, in the catalog's order: those on a page the platform's window shows.
 pub fn goto_rows(platform: Platform) -> Vec<Row> {
+    goto_rows_in(platform, sandboxed())
+}
+
+/// [`goto_rows`] in a Flatpak (`sandboxed`) or outside one.
+pub fn goto_rows_in(platform: Platform, sandboxed: bool) -> Vec<Row> {
     ROWS.iter()
-        .filter(|row| row.is_on(platform) && (platform == Platform::Mac || row.page.shown_on_linux()))
+        .filter(|row| row.is_on(platform) && !(sandboxed && row.unsandboxed_only))
+        .filter(|row| platform == Platform::Mac || row.page.shown_on_linux_in(sandboxed))
         .map(SettingRow::goto_row)
         .collect()
 }
@@ -547,7 +609,7 @@ mod tests {
         assert_eq!(row("sender-images").and_then(|row| row.detail.as_deref()), Some("Mail · Reading · Proton"));
         assert_eq!(row("forget-go-to").and_then(|row| row.detail.as_deref()), Some("Privacy and Security · Go To"));
         assert!(goto_rows(Platform::Mac).iter().any(|row| row.id == "set:get-beta-versions"));
-        assert!(ROWS.iter().filter(|row| row.is_on(Platform::Linux)).all(|row| row.page.shown_on_linux()));
+        assert!(ROWS.iter().filter(|row| row.is_on(Platform::Linux) && !row.unsandboxed_only).all(|row| row.page.shown_on_linux_in(true)));
     }
 
     /// Typed as people name them, the settings come first among Go To's rows, the commands beside them.
@@ -661,6 +723,44 @@ mod tests {
             assert!(rows.iter().any(|found| found.id == format!("set:{}", id.key())), "Go To finds {title}");
         }
         assert!(!goto_rows(Platform::Mac).iter().any(|row| row.id == "set:show-in-top-bar"), "the Mac's is the menu bar's, its own row");
+    }
+
+    #[test]
+    fn app_icon_is_left_out_of_a_flatpak() {
+        let found = |rows: &[Row], key: &str| rows.iter().any(|row| row.id == format!("set:{key}"));
+        let outside = goto_rows_in(Platform::Linux, false);
+        let inside = goto_rows_in(Platform::Linux, true);
+        for key in ["app-icon-light", "app-icon-dark", "seal-wax"] {
+            assert!(found(&outside, key), "{key} is found outside a sandbox");
+            assert!(!found(&inside, key), "{key} cannot be applied by a Flatpak, so it is not offered");
+        }
+        assert!(found(&inside, "ai-agents") && found(&inside, "launch-window"), "the rest is the same in a Flatpak");
+        assert!(Page::Appearance.shown_on_linux_in(false) && !Page::Appearance.shown_on_linux_in(true));
+        for row in ROWS.iter().filter(|row| row.page == Page::Appearance) {
+            assert!(row.unsandboxed_only, "{:?}: Appearance holds only App Icon, so every row of it hides with the page", row.id);
+        }
+    }
+
+    #[test]
+    fn the_new_pages_are_found_by_name() {
+        use quickpick::{Candidate, Query, Ranker, Store};
+        let rows = goto_rows_in(Platform::Linux, false);
+        let candidates: Vec<Candidate> = rows.iter().map(|row| Candidate::new(row.entry())).collect();
+        let store = Store::new();
+        let ranker = Ranker::new(&store, std::time::SystemTime::UNIX_EPOCH);
+        for (typed, wanted) in [
+            ("app icon in the dark", "app-icon-dark"),
+            ("app icon in the light", "app-icon-light"),
+            ("seal wax", "seal-wax"),
+            ("violet", "seal-wax"),
+            ("mcp", "ai-agents"),
+            ("allow ai", "ai-agents"),
+            ("window at launch", "launch-window"),
+            ("default window", "launch-window"),
+        ] {
+            let hits = ranker.rank(&Query::parse(typed), &candidates);
+            assert_eq!(hits.first().map(|hit| hit.id()), Some(format!("set:{wanted}").as_str()), "{typed}");
+        }
     }
 
     #[test]

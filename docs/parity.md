@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 135 | 0 |
-| Partly | 42 | 0 |
-| Designed | 33 | 184 |
-| Not built | 4 | 24 |
+| Built | 139 | 0 |
+| Partly | 43 | 0 |
+| Designed | 31 | 186 |
+| Not built | 4 | 25 |
 | N/A | 9 | 15 |
 
-Of the 223 rows, 157 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 50 of them differ **on purpose** too), 1 **not planned**, 43 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 14 are the same on both. No gaps.
+Of the 226 rows, 160 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 50 of them differ **on purpose** too), 1 **not planned**, 44 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 13 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -90,7 +90,7 @@ Of the 223 rows, 157 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
 | Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice (checked on the Plasma VM, 2026-12-28), else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
-| Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, each with its own page, Add Account…), General, Mail (Reading, Composing), Calendar, Notifications and Privacy and Security; the pages and rows still waiting for their features later (DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
+| Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, each with its own page, Add Account…), General, Mail (Reading, Composing), Calendar, Notifications, Privacy and Security, Appearance (App Icon; not in a Flatpak) and AI Agents (the switch); the rows still waiting for their features later (Categories, with the Inbox's switcher; DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
 | Cera's own settings kept on this computer (`settings.json`), each applied as it changes | Built | Designed | not yet (M3); the model and its defaults are the core's (`cera_core::preferences`) |
 | Mark Messages as Read: When Opened, After 2 Seconds, Manually | Built | Designed | not yet (M3) |
 | Default Reply: Reply or Reply All on the conversation's Reply button, the keys unchanged | Built | Designed | not yet (M3); on purpose: the split button's main act on GNOME; the toolbar's Reply on the Mac |
@@ -106,8 +106,11 @@ Of the 223 rows, 157 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | A kind of request the core's request guard stops (a loop in Cera), said once with the account and the counts | Built | Not built | not yet: the Mac (M3); a toast in the window in use on GNOME (Mail's, the Calendar's or the Contacts', whichever is in front) (ARCHITECTURE.md, "The request guard") |
 | Password-scoped actions open Proton's page | Built | Designed | on purpose: an external-link icon on the item and a toast on GNOME; an alert first on the Mac, whose menus carry no icons. not yet: the Mac (M3); on GNOME Security in the account's page (Password and Two-Factor Authentication…, Recovery Methods…), Edit on Proton… for a signature, and Delete Calendar… in a calendar row's menu (its icon drawn by the menu item itself, as GTK's menus draw none beside a label; it asks first, then the toast) |
 | Sign Out asks, with no default button | Built | Designed | not yet: the Mac (M3); the dialog seen on the VM (Cancel leaves the account signed in) and tested for having no default response |
-| AI Agents page for the MCP server | Designed | Designed | |
-| App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
+| AI Agents page: the switch that lets an agent reach Cera, off until switched on | Partly | Designed | not yet: the Mac (M3), and on both what the switch serves (the MCP server is its own package, ROADMAP.md, "Cera for AI agents"); on GNOME Preferences, AI Agents holds the one switch, Allow AI Agents, kept in `settings.json` (`cera_core::preferences::Preferences::ai_agents`), found by Go To, with a line saying the server is not built yet; the Mac's is a tab of Settings |
+| App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Built | Designed | on purpose: Preferences, Appearance on GNOME (App Icon in the Light Style, App Icon in the Dark Style and Seal Wax, found by Go To), through the launcher entry's `Icon` (a copy of the drawing in the data folder, written again when the desktop's style turns), shown by the window, About and the sign-in page at once, by the dash and the app grid when Cera starts again (checked on the GNOME VM); hidden in the Flatpak, whose exported entry a sandbox cannot change, with the Appearance page; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
+| The Dev build's own icon: the same looks with a blue seal | Built | Not built | on purpose: a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look in a third wax, blue, whichever wax is chosen, so it is never taken for the release (`draw.py`, sixteen `dev.hviid.Cera.Dev-*.svg`); the Mac's Dev build (`AppIconDev.icon`) with the Mac app |
+| Window at Launch: Mail, Calendar or Contacts opens when Cera starts with none asked for | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, General, Launch (Cera's own); a start at login opens none and starting Cera again raises the window last used |
+| An account's plan (Free or Paid) and storage used, read-only | Built | Designed | not yet: the Mac (M3); on GNOME the account's page, Plan and Storage, from the SDK's store with no request (`cera_core::plan`); the plan's name would be a request of Proton's payments service, so it says Free or Paid |
 | Top bar icon choice (Colour Icon: the envelope in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system |
 | KDE Plasma: the same GTK window, no Plasma interface of its own | Built | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later; Mail, Calendar and Contacts checked on the Plasma VM (2026-12-28) |
 | KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Built | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar; checked on the Plasma VM (2026-12-28) |

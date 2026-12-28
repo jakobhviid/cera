@@ -1,5 +1,6 @@
 //! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring, the folders, the tray, the portals a Flatpak needs, and whether WebKit may use the GPU.
 
+pub mod app_icon;
 pub mod autostart;
 pub mod keyring;
 pub mod paths;
@@ -14,6 +15,10 @@ pub const APP_ID: &str = if cfg!(debug_assertions) { "dev.hviid.Cera.Dev" } else
 /// The program's name, as the desktop file, the tarball's launcher and the Flatpak's `command` run it.
 pub const PROGRAM: &str = "cera";
 
-/// The app icon's name in the icon theme (DESIGN.md, "The icon"), the same in every build: the Dev build has no
-/// drawing of its own yet (ROADMAP.md, "Priority: the app icon"), so it shows the release's.
-pub const ICON: &str = "dev.hviid.Cera";
+/// The app icon's name in the icon theme (DESIGN.md, "The icon") before any choice is made: the release's Tablet by day,
+/// the Dev build's own with its blue seal. What the window shows once App Icon is chosen is
+/// `app_icon::icon_name`.
+pub const ICON: &str = if cfg!(debug_assertions) { ICON_DEV } else { "dev.hviid.Cera" };
+
+/// The Dev build's icon name, and the stem of every look of its.
+pub const ICON_DEV: &str = "dev.hviid.Cera.Dev";

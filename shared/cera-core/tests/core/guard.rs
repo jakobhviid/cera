@@ -264,6 +264,10 @@ const FOLDER_ARRANGED: Budget = Budget { first: 1, again: 0 };
 /// search asks for the same words. Asked again from this computer alone, as each letter typed is: nothing.
 const SEARCHED_OVER_ACCOUNTS: Budget = Budget { first: 1, again: 0 };
 
+/// An account's plan and storage on its page in Preferences (`cera_core::plan`): read from the SDK's store, which the
+/// event loop keeps current, so the web app's own request for it (its dashboard's) is not Cera's to make: nothing.
+const PLAN_READ: Budget = Budget { first: 0, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -4903,4 +4907,17 @@ async fn folders_arranged_keep_to_their_budget() {
     let first = settled_count(&fake).await;
     account.set_folder_colour(false, on).await.expect("so already");
     within("folder colours changed", &FOLDER_ARRANGED, first - before, settled_count(&fake).await - first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accounts_plan_and_storage_are_read_from_the_store_and_ask_nothing() {
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let plan = account.plan().await.expect("read from the store");
+    let first = settled_count(&fake).await;
+    let again = account.plan().await.expect("read again");
+    assert_eq!(plan, again);
+    assert!(plan.max >= plan.used, "{plan:?}");
+    within("an account's plan and storage", &PLAN_READ, first - before, settled_count(&fake).await - first);
 }

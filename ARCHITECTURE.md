@@ -1649,17 +1649,38 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   status line and the file chooser; the drag out to another app is built and not yet tried there.
 - **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Tablet, red, by day) is the app
   icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
-  `dev.hviid.Cera-symbolic.svg` the symbolic one; the other thirty-one looks go among the app's own icons, where the
-  window finds them. The sign-in page and About show the icon by its name, `cera_linux::ICON`, the release's in every
-  build until the Dev build has a drawing of its own; a build run from the checkout adds `linux/packaging/icons` to
-  the icon theme, since nothing is installed there. App Icon is applied as Vox Nubis's is (its ARCHITECTURE.md, "The app
-  icon's choice", where the alternatives were weighed): GNOME Shell shows an app's icon from its launcher entry and
-  knows the window by its app ID, and a desktop entry has one `Icon` and none per style, so the choice writes the
-  entry's `Icon` line with the look of the desktop's current style, and writes it again when the style changes.
-  KDE Plasma's launcher and task manager show a change at once; GNOME Shell when Cera starts again, its app grid from
-  the next login. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak exports, so the
-  Flatpak exports Tablet and will hide App Icon when GNOME's Appearance page shows it (it does not yet, on either
-  build: `settings_rows::Page::shown_on_linux`).
+  `dev.hviid.Cera-symbolic.svg` the symbolic one. What the choice is, and each look's name and default, is the core's
+  (`cera_core::app_icon`: `Design`, `Wax`, `AppIcon`, one look for a style; kept as `appIconLight` and `appIconDark`,
+  none until chosen, and `sealWax` in `settings.json`). Every drawing is carried in the program
+  (`cera_linux::app_icon::DRAWINGS`: the release's thirty-two looks and the Dev build's sixteen, by their icon names)
+  and the window writes this build's into the cache folder the icon theme searches (`crate::icons::install`), so the
+  window, About, the sign-in page and Preferences' choice find any look by name, in a tarball, a checkout or a
+  Flatpak alike; a test holds the table to the drawings `draw.py` makes. App Icon is applied as Vox Nubis's is (its
+  ARCHITECTURE.md, "The app icon's choice", where the alternatives were weighed): GNOME Shell shows an app's icon from
+  its launcher entry and knows the window by its app ID, and a desktop entry has one `Icon` and none per style, so the
+  choice writes the entry's `Icon` line with the look of the desktop's current style, and writes it again when the
+  style turns (`cera_linux::app_icon::apply`, off the window's thread, from libadwaita's style as it starts and when
+  the choice or the style changes, also while the window is hidden). The release's own look (Tablet by day, red) is
+  named by the app's icon name, which every install puts in the icon theme; any other by the path of a copy of its
+  drawing in the data folder, since the Shell reads the entry outside Cera and Cera's cache folder is not in its theme;
+  the copies of both styles' looks stay and any other goes. Over a system package's entry (the lab VM's, in
+  `/usr/local/share/applications`) Cera writes one of its own in `~/.local/share/applications`, marked in its first
+  line and removed again while the release's own look is named; the user's own entry (Homebrew's cask, a link left
+  alone) is changed in its `Icon` line only. KDE Plasma's launcher and task manager show a change at once; GNOME Shell
+  when Cera starts again (seen on the lab VM: the dash drew the new look only after a restart), its app grid from the
+  next login. **The Dev build** (a debug build, `dev.hviid.Cera.Dev`) draws every look with a blue seal whichever wax is
+  chosen, under icon names of its own (`dev.hviid.Cera.Dev-<look>`), and always writes its entry's `Icon` as a path,
+  since its icon is in no theme. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak
+  exports, so the Flatpak exports Tablet and hides App Icon, with the Appearance page, and Go To's rows for it
+  (`settings_rows::set_sandboxed`, from `cera_linux::portal::sandboxed`).
+- **Window at Launch, Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Window at Launch
+  (`launchWindow`: mail, calendar or contacts) and Allow AI Agents (`aiAgents`, off) are Cera's own, in
+  `settings.json`, and ask Proton nothing; the first is read where a start with no window asked for opens one
+  (`application.rs`, the activation), the second is only kept, since the MCP server that honours it is its own package
+  (ROADMAP.md, "Cera for AI agents"). An account's plan and storage (`cera_core::plan`) are read from the SDK's store
+  (`context().user()`: paid Mail plan, used and maximum space), so showing them asks Proton nothing, checked by
+  `tests/core/guard.rs`; the plan's name is a request of Proton's payments service and is not made. **Flatpak impact:**
+  none for any of the three (the file sits in the app's data folder; no request, no permission).
 
 ## The Mac
 

@@ -67,7 +67,7 @@ impl Flow {
         button.add_css_class("pill");
         button.add_css_class("suggested-action");
         page.set_paintable(gtk::gdk::Paintable::NONE);
-        page.set_icon_name(Some(cera_linux::ICON));
+        page.set_icon_name(Some(&crate::icons::name()));
         page.set_title(if self.names.is_empty() { "Sign In to Proton" } else { "Sign In Again" });
         page.set_description(Some(&description));
         page.set_child(Some(&with_notice(&button)));

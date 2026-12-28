@@ -114,9 +114,20 @@ or in violet wax, so thirty-two looks, all offered under App Icon. The drawings 
   a design for the light style and one for the dark, each by day or by night, and the seal's wax, Red or Violet,
   defaulting to the platform's design by day and by night, in red. On GNOME it names the launcher's icon, so the
   dash, the overview and the app grid show it, and the window, About and the sign-in page show it too; the Flatpak
-  will hide it and show the defaults, since a sandbox cannot change its exported entry (ARCHITECTURE.md, "Linux";
-  GNOME's Appearance page waits for App Icon on every build). On the Mac it is the icon in the Dock and the app
-  switcher while Cera runs.
+  hides it, with the Appearance page, and shows the defaults, since a sandbox cannot change its exported entry
+  (ARCHITECTURE.md, "Linux"). On the Mac it is the icon in the Dock and the app switcher while Cera runs.
+  **Built on GNOME (2026-12-28):** Preferences, Appearance, App Icon holds **App Icon in the Light Style** and **App
+  Icon in the Dark Style**, each a list of the sixteen choices (a design by day, then by night) with each look drawn
+  beside its name and the one chosen drawn large before the row, and **Seal Wax** (Red, Violet). A choice is kept at
+  once, with no Apply: the window's, About's and the sign-in page's icon turn at once, the launcher entry is written
+  at once, and the dash and the app grid show it when Cera starts again (KDE Plasma's panel at once). The icon follows
+  the desktop's style: the look of the style now is the one named, and it is named again when the style turns, while
+  Cera runs (also with its window hidden). Go To finds each row.
+- **The Dev build's icon:** a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look with a blue seal
+  (a third wax, `#1e88d4`), whichever wax is chosen, so it is never taken for the release beside it and nothing is
+  added to the drawing; Seal Wax is dimmed there and says so. Sixteen drawings, `dev.hviid.Cera.Dev-<look>.svg`
+  (Tablet by day is `dev.hviid.Cera.Dev.svg`), written by `draw.py`. On the Mac the Dev build's icon is an Icon
+  Composer document with the same blue seal (`AppIconDev.icon`), with the Mac app.
 - **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
   notifications and empty states: the envelope's outline and flap, wider than tall, the seal solid at the flap's
   point and hanging over its bottom edge, cut clear of the lines. The same whichever look is chosen. Not the seal
@@ -1885,8 +1896,8 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
-| Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
-| AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
+| Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen, and the seal's wax ("The icon"); not in a Flatpak |
+| AI Agents | The family's MCP page, off until switched on; which accounts an agent sees (not yet: the page has the one switch, and says the server is not built yet) |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
@@ -1914,8 +1925,14 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   event with invitees gets a Proton Meet link when saved). Each of Proton's is each account's own, as
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
   Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
-  "Notifications" above says (built 2026-12-27); Appearance waits for
-  App Icon, AI Agents for the MCP server. Each row's second line says what it means. Cera's own settings: Run in Background; Show in
+  "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
+  default, Calendar or Contacts, the window a start with none asked for opens; a start at login opens none, and
+  starting Cera again raises the window last used; Cera's own); **Appearance** holds App Icon ("The icon", built
+  2026-12-28; the page is left out of a Flatpak, where all of it would be hidden); **AI Agents** holds one switch,
+  Allow AI Agents (Cera's own, off until switched on), under a line saying that Cera's server for agents is not built
+  yet, so that with the switch on nothing is served and nothing leaves the computer; the server, its tools and which
+  accounts an agent sees follow with the MCP package (ROADMAP.md, "Cera for AI agents"). Each row's second line says
+  what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
@@ -1965,7 +1982,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   computer; with no account left the window shows the sign-in page. If a window will not let go of the account in ten
   seconds, nothing is signed out and a toast says so. An account Proton has signed out has the same page with **Sign
   In Again…** and **Remove from This Computer…** (asking first) in place of Signatures, Mail Rules, Security and Sign
-  Out…. Not built: plan and storage. **Flatpak impact:** none: the
+  Out…. **Plan and Storage** (built 2026-12-28), after Name, Tint, Display Name and Address: Plan, **Free** or **Paid**, and Storage, "1.2
+  GB of 5 GB used" with a bar, read-only, "Kept in your Proton account.", from the SDK's store, which the event loop
+  keeps current, so the page asks Proton nothing; the plan's own name is a request of Proton's payments service that
+  Cera does not make for a line of words. **Flatpak impact:** none: the
   names sit in the app's data folder, the signature and the rules are requests to Proton, and Proton's pages open
   through the same OpenURI portal as the sign-in page (`gtk::UriLauncher`); no permission is added."
 - **Mail Rules, built on GNOME (2026-12-28):** a group on the account's page, after Signatures, "Kept in your Proton

@@ -13,6 +13,7 @@ use adw::prelude::*;
 use cera_core::account_names::{NameError, Tint};
 use cera_core::account_pages::{AccountPage, OPENED};
 use cera_core::core::{Account, OpenAccount};
+use cera_core::plan::Plan;
 use cera_core::signatures::{AddressSignature, to_html};
 use gtk::{gio, glib};
 
@@ -69,15 +70,16 @@ pub(super) fn open(mail: &MailWindow, user_id: &str) {
     if let Some((account, open)) = mail.opened().into_iter().find(|(account, _)| account.user_id == user_id) {
         // The addresses are read from the store first (no request), so the page shows each signature from the start.
         let (mail, held) = (mail.clone(), Arc::clone(&open));
-        tasks::run(async move { held.address_signatures().await }, move |read| match read {
-            Ok(signatures) => present(&mail, account, Some((open, signatures))),
+        // And the plan and storage, from the same store.
+        tasks::run(async move { (held.address_signatures().await, held.plan().await.ok()) }, move |(read, plan)| match read {
+            Ok(signatures) => present(&mail, account, Some((open, signatures)), plan),
             Err(problem) => {
                 mail.toast(&format!("The addresses of {} could not be read: {problem}", label(&account)));
-                present(&mail, account, Some((open, Vec::new())));
+                present(&mail, account, Some((open, Vec::new())), plan);
             }
         });
     } else if let Some((account, _)) = mail.closed_accounts().into_iter().find(|(account, _)| account.user_id == user_id) {
-        present(mail, account, None);
+        present(mail, account, None, None);
     }
 }
 
@@ -88,11 +90,14 @@ struct Page {
     account: Account,
 }
 
-fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccount>, Vec<AddressSignature>)>) {
+fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccount>, Vec<AddressSignature>)>, plan: Option<Plan>) {
     let dialog = adw::PreferencesDialog::builder().title(label(&account)).search_enabled(false).build();
     let here = Rc::new(Page { mail: mail.clone(), dialog: dialog.clone(), account: account.clone() });
     let page = adw::PreferencesPage::new();
     page.add(&name_group(&here));
+    if let Some(plan) = plan {
+        page.add(&plan_group(plan));
+    }
     if let Some((open, signatures)) = &signed_in {
         page.add(&signatures_group(&here, open, signatures));
         let rules = super::rules::Rules { dialog: dialog.clone(), mail: mail.clone(), open: Arc::clone(open) };
@@ -149,6 +154,20 @@ fn name_group(here: &Rc<Page>) -> adw::PreferencesGroup {
         .subtitle_selectable(true)
         .build();
     group.add(&address);
+    group
+}
+
+/// The account's plan and storage, as the SDK's store has them (`cera_core::plan`): Free or Paid, and how much storage
+/// is used. Proton's, read-only here; changing a plan is the web app's.
+fn plan_group(plan: Plan) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Plan and Storage").description("Kept in your Proton account.").build();
+    group.add(&adw::ActionRow::builder().title("Plan").subtitle(plan.plan_words()).build());
+    let storage = adw::ActionRow::builder().title("Storage").subtitle(plan.storage_words()).build();
+    if plan.max > 0 {
+        let used = gtk::ProgressBar::builder().fraction(plan.fraction()).valign(gtk::Align::Center).width_request(120).build();
+        storage.add_suffix(&used);
+    }
+    group.add(&storage);
     group
 }
 

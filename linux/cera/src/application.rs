@@ -6,6 +6,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use cera_core::preferences::LaunchWindow;
+
 use crate::calendar::CalendarWindow;
 use crate::contacts::ContactsWindow;
 use crate::mail_window::MailWindow;
@@ -280,6 +282,9 @@ pub fn run() -> glib::ExitCode {
         style();
         icons_from_checkout();
         crate::icons::install();
+        cera_core::settings_rows::set_sandboxed(cera_linux::portal::sandboxed());
+        // The window's and the launcher entry's icon, the look chosen for the desktop's style.
+        crate::icons::start();
         // The autostart entry follows the Open at Login setting (the program may have moved).
         crate::login::follow_setting();
         // Times drawn after a change follow it; rows drawn already keep theirs until drawn again.
@@ -315,7 +320,12 @@ pub fn run() -> glib::ExitCode {
         // the Mail window.
         match app.active_window().or_else(|| app.windows().last().cloned()) {
             Some(window) => window.present(),
-            None => present_mail(app, &held),
+            // Window at Launch (Preferences, General): Mail unless the person chose another.
+            None => match crate::settings::get().launch_window {
+                LaunchWindow::Mail => present_mail(app, &held),
+                LaunchWindow::Calendar => present_calendar(app, &held),
+                LaunchWindow::Contacts => present_contacts(app, &held),
+            },
         }
     });
     app.run()

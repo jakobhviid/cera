@@ -15,3 +15,10 @@ pub fn paths() -> Option<Paths> {
     };
     Some(Paths { data: xdg("XDG_DATA_HOME", ".local/share").join(FOLDER), cache: xdg("XDG_CACHE_HOME", ".cache").join(FOLDER) })
 }
+
+/// The user's folder of launcher entries (`$XDG_DATA_HOME/applications`).
+pub fn applications_folder() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".local/share"));
+    Some(data.join("applications"))
+}

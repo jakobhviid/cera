@@ -14,6 +14,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::app_icon::{AppIcon, Wax};
+use crate::commands::Platform;
 use crate::hover::HoverActions;
 
 /// The file's name in the data folder.
@@ -158,6 +160,29 @@ impl UnreadCount {
             UnreadCount::InboxOnly => "Inbox Only",
             UnreadCount::AllUnread => "All Unread",
             UnreadCount::NoCount => "None",
+        }
+    }
+}
+
+/// The window Cera opens when it is started with no window asked for (Preferences, General: Open at Launch; a launch
+/// at login opens none). Launching Cera again raises the window last used, whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaunchWindow {
+    #[default]
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+impl LaunchWindow {
+    pub const ALL: [LaunchWindow; 3] = [LaunchWindow::Mail, LaunchWindow::Calendar, LaunchWindow::Contacts];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            LaunchWindow::Mail => "Mail",
+            LaunchWindow::Calendar => "Calendar",
+            LaunchWindow::Contacts => "Contacts",
         }
     }
 }
@@ -341,6 +366,22 @@ pub struct Preferences {
     /// Invitations waiting for an answer notify.
     #[serde(default = "on")]
     pub notify_invitations: bool,
+    /// The window a start with no window asked for opens (Preferences, General: Open at Launch).
+    #[serde(default)]
+    pub launch_window: LaunchWindow,
+    /// The App Icon chosen for the desktop's light style and for its dark style (Preferences, Appearance); none until
+    /// chosen, which is the platform's default look ([`Preferences::app_icon`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_icon_light: Option<AppIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_icon_dark: Option<AppIcon>,
+    /// The seal's wax in every look (Preferences, Appearance: Seal Wax).
+    #[serde(default)]
+    pub seal_wax: Wax,
+    /// Cera serves AI agents (Preferences, AI Agents): off until switched on (ROADMAP.md, "Cera for AI agents"). The
+    /// server that honours it is its own work; the switch is kept here so that it is ready.
+    #[serde(default)]
+    pub ai_agents: bool,
 }
 
 const fn on() -> bool {
@@ -380,6 +421,11 @@ impl Default for Preferences {
             told_login: false,
             notify_reminders: true,
             notify_invitations: true,
+            launch_window: LaunchWindow::default(),
+            app_icon_light: None,
+            app_icon_dark: None,
+            seal_wax: Wax::default(),
+            ai_agents: false,
         }
     }
 }
@@ -421,8 +467,19 @@ impl Preferences {
             told_login: field(&kept, "toldLogin", defaults.told_login),
             notify_reminders: field(&kept, "notifyReminders", defaults.notify_reminders),
             notify_invitations: field(&kept, "notifyInvitations", defaults.notify_invitations),
+            launch_window: field(&kept, "launchWindow", defaults.launch_window),
+            app_icon_light: field(&kept, "appIconLight", defaults.app_icon_light),
+            app_icon_dark: field(&kept, "appIconDark", defaults.app_icon_dark),
+            seal_wax: field(&kept, "sealWax", defaults.seal_wax),
+            ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
         }
         .sane()
+    }
+
+    /// The App Icon look for the light or the dark style: the one chosen, else `platform`'s default.
+    pub fn app_icon(&self, platform: Platform, dark: bool) -> AppIcon {
+        let chosen = if dark { self.app_icon_dark } else { self.app_icon_light };
+        chosen.unwrap_or_else(|| AppIcon::default_for(platform, dark))
     }
 
     /// The settings with each value Cera can use: a week of 5 or 7 days, a day that starts before it ends within 24
@@ -555,6 +612,11 @@ mod tests {
             told_login: true,
             notify_reminders: false,
             notify_invitations: false,
+            launch_window: LaunchWindow::Calendar,
+            app_icon_light: AppIcon::parse("envelope-tile"),
+            app_icon_dark: AppIcon::parse("tablet-square-night"),
+            seal_wax: Wax::Violet,
+            ai_agents: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -562,6 +624,23 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("the file");
         assert!(text.contains("\"afterMove\": \"list\"") && text.contains("\"markRead\": \"manually\""), "{text}");
         assert!(text.contains("\"unreadCount\": \"allUnread\""), "{text}");
+        assert!(text.contains("\"appIconDark\": \"tablet-square-night\"") && text.contains("\"sealWax\": \"violet\""), "{text}");
+    }
+
+    #[test]
+    fn the_app_icon_is_the_platforms_until_chosen_and_a_bad_one_costs_itself_alone() {
+        let defaults = Preferences::default();
+        assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
+        assert_eq!(defaults.launch_window, LaunchWindow::Mail);
+        assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "tablet");
+        assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "tablet-night");
+        assert_eq!(defaults.app_icon(Platform::Mac, true).key(), "tablet-square-night");
+        let read = Preferences::from_json(br#"{"appIconLight": "envelope-blue", "appIconDark": "sand", "sealWax": "green", "launchWindow": "contacts"}"#);
+        assert_eq!(read.app_icon(Platform::Linux, false).key(), "envelope-blue");
+        assert_eq!(read.app_icon(Platform::Linux, true).key(), "tablet-night", "an icon that is not one is the default");
+        assert_eq!(read.seal_wax, Wax::Red);
+        assert_eq!(read.launch_window, LaunchWindow::Contacts);
+        assert_eq!(read.app_icon_light.map(AppIcon::key).as_deref(), Some("envelope-blue"));
     }
 
     #[test]
