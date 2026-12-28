@@ -16,6 +16,7 @@ pub mod agents;
 pub mod api;
 pub mod app_icon;
 pub mod bodies;
+pub mod booking;
 pub mod calendar;
 pub mod calendar_commands;
 pub mod contacts_commands;

@@ -183,6 +183,10 @@ usage:
                                 makes a Proton Meet link, checks it as Proton's apps use it (its key and name, a
                                 guest's proof, an event a month ahead with it) and deletes the event and the meeting
                                 (lab accounts only); the link's password is never printed
+  cera-dev booking-pages <account> [record]
+                                the account's booking pages (one read), whether its plan may make one, and the
+                                answer's shape against the recorded one; record writes the shape anew (lab accounts
+                                only); a page's link is shown without its secret
   cera-dev contract <account> [record] [writes]
                                 Proton's answers to Cera's own requests against the recorded shapes (lab accounts
                                 only); record writes the shapes anew; writes makes and deletes an event too
@@ -367,6 +371,8 @@ fn command(args: &[&str]) -> ExitCode {
         }
         ["senders", account] => run(senders(account)),
         ["meet-check", account, calendar] => run(meet_check(account, calendar)),
+        ["booking-pages", account] => run(booking_pages(account, false)),
+        ["booking-pages", account, "record"] => run(booking_pages(account, true)),
         ["contract", account] => run(contract(account, false, false)),
         ["contract", account, "record"] => run(contract(account, true, false)),
         ["contract", account, "writes"] => run(contract(account, false, true)),
@@ -1502,6 +1508,30 @@ async fn contract(which: &str, record: bool, writes: bool) -> Result<(), String>
         println!("Recorded {} shapes.", probes.len());
     }
     if broken && !record { Err("Proton's answers moved from the recorded shapes".into()) } else { Ok(()) }
+}
+
+async fn booking_pages(which: &str, record: bool) -> Result<(), String> {
+    use cera_core::contract::{compare, recorded, shape, written};
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    println!("may make one: {:?}", account.may_make_booking_page().await.map_err(|error| error.to_string())?);
+    let answer = account.booking_answer().await.map_err(|error| error.to_string())?;
+    let found = shape(&answer);
+    match recorded(&shapes(), "calendar-booking") {
+        Some(old) => compare(&old, &found).iter().for_each(|difference| println!("  {difference}")),
+        None => println!("  no recorded shape"),
+    }
+    if record {
+        std::fs::write(shapes().join("calendar-booking.json"), written(&found)).map_err(|error| error.to_string())?;
+        println!("Recorded the shape.");
+    }
+    let pages = account.pages_of(&answer).await.map_err(|error| error.to_string())?;
+    println!("{} booking page(s)", pages.len());
+    for page in pages {
+        let link = page.link.split_once('#').map_or(page.link.as_str(), |(at, _)| at);
+        println!("{}  {}  calendar {}  meet {}  verified {}  {link}#…", page.id, page.name(), page.calendar_id, page.with_meet_link, page.verified);
+    }
+    Ok(())
 }
 
 async fn senders(which: &str) -> Result<(), String> {

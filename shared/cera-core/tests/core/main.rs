@@ -7,6 +7,7 @@ mod accounts;
 mod attachments;
 mod actions;
 mod bodies;
+mod booking;
 mod calendar;
 mod contacts;
 mod content_search;

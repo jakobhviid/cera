@@ -216,6 +216,16 @@ const MEET_LINK_MADE: Budget = Budget { first: 3, again: 2 };
 /// the meeting asked for once by its link; renamed again, nothing. A change that keeps the title asks nothing of Meet.
 const MEETING_RENAMED: Budget = Budget { first: 1, again: 0 };
 
+/// Booking pages (`cera_core::booking`), at the web calendar's own counts: the list, one request (the calendars' list
+/// and the addresses' keys are kept), and nothing again while it is kept, the composer's menu included; a page read to
+/// edit and saved, its read and its change, as the web calendar's `loadBookingPage` and `editBookingPage`; one made,
+/// the page, and the calendar's bootstrap the first time (its key, which the web calendar reads once too); one
+/// deleted, one request.
+const BOOKING_PAGES_LISTED: Budget = Budget { first: 1, again: 0 };
+const BOOKING_PAGE_MADE: Budget = Budget { first: 2, again: 1 };
+const BOOKING_PAGE_EDITED: Budget = Budget { first: 2, again: 2 };
+const BOOKING_PAGE_DELETED: Budget = Budget { first: 1, again: 0 };
+
 /// Reminders kept for the next two days (`keep_reminders`, the fetching step apart from the notifications' reading):
 /// the calendar's alarms, one page, the first time; nothing again while the span kept reaches ahead and their events
 /// are kept.
@@ -5226,4 +5236,43 @@ async fn a_folder_nested_and_labels_reordered_ask_once_each() {
     let again = settled_count(&fake).await - ordering - ordered;
     within("a folder nested in another", &FOLDER_NESTED, nested_count, 0);
     within("labels reordered", &PLACES_ORDERED, ordered, again);
+}
+
+/// Booking pages listed, made, edited and deleted keep to the web calendar's counts; the list is kept, so the
+/// composer's menu and a window opened again ask nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn booking_pages_keep_to_their_budgets() {
+    use cera_core::booking::BookingFields;
+    let fake = calendar().await;
+    crate::booking::bookings(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    account.calendars().await.expect("the window's list");
+
+    let before = settled_count(&fake).await;
+    assert!(account.booking_pages().await.expect("listed").is_empty());
+    let first = settled_count(&fake).await;
+    account.booking_pages().await.expect("listed again");
+    assert!(account.composer_booking_pages().await.is_empty());
+    within("booking pages listed", &BOOKING_PAGES_LISTED, first - before, settled_count(&fake).await - first);
+
+    let before = settled_count(&fake).await;
+    let made = account.create_booking_page(&crate::booking::page_fields()).await.expect("made");
+    let first = settled_count(&fake).await;
+    let second = account.create_booking_page(&BookingFields { title: "Second".into(), ..crate::booking::page_fields() }).await.expect("made");
+    within("a booking page made", &BOOKING_PAGE_MADE, first - before, settled_count(&fake).await - first);
+    assert_eq!(account.composer_booking_pages().await.len(), 2, "the made pages kept, nothing asked");
+
+    let before = settled_count(&fake).await;
+    let details = account.booking_details(&made.id).await.expect("read");
+    account.update_booking_page(&details, &BookingFields { title: "Renamed".into(), ..BookingFields::of(&details) }).await.expect("changed");
+    let first = settled_count(&fake).await;
+    let details = account.booking_details(&made.id).await.expect("read again");
+    account.update_booking_page(&details, &BookingFields { length: 60, ..BookingFields::of(&details) }).await.expect("changed again");
+    within("a booking page edited", &BOOKING_PAGE_EDITED, first - before, settled_count(&fake).await - first);
+
+    let before = settled_count(&fake).await;
+    account.delete_booking_page(&second.id).await.expect("deleted");
+    let first = settled_count(&fake).await;
+    account.booking_pages().await.expect("listed, kept");
+    within("a booking page deleted", &BOOKING_PAGE_DELETED, first - before, settled_count(&fake).await - first);
 }

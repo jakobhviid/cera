@@ -1,0 +1,29 @@
+{
+  "BookingPage": {
+    "BookingKeySalt": "string",
+    "BookingUID": "string",
+    "CalendarID": "string",
+    "ConflictCalendarIDs": [
+      "string"
+    ],
+    "CreateTime": "number",
+    "EncryptedContent": "string",
+    "EncryptedSecret": "string",
+    "ID": "string",
+    "MinimumNoticeMode": "number",
+    "ModifyTime": "number",
+    "Slots": [
+      {
+        "BookingKeyPacket": "string",
+        "DetachedSignature": "string",
+        "EndTime": "number",
+        "ID": "string",
+        "RRule": "string|null",
+        "SharedKeyPacket": "string",
+        "StartTime": "number",
+        "Timezone": "string"
+      }
+    ]
+  },
+  "Code": "number"
+}

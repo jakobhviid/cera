@@ -258,6 +258,8 @@ pub struct EventOccurrence {
     /// A change to it made offline that Proton refused once it went, in Proton's words: the event is as Proton keeps
     /// it, marked until the person dismisses it ([`OpenAccount::dismiss_refusal`]) or changes it again.
     pub refused: Option<String>,
+    /// The booking page it was booked through (its `X-PM-BOOKINGUID`, `crate::booking::booked_uid`).
+    pub booked: Option<String>,
 }
 
 /// What the store holds for a search: the occurrences, and the span of time the ranges already fetched cover (none
@@ -739,6 +741,7 @@ impl OpenAccount {
             let is_waiting = waiting.contains(&id);
             let created = raw["CreateTime"].as_i64().unwrap_or_default();
             let refusal = refused.get(&id).cloned();
+            let booked = crate::booking::booked_uid(&texts);
             for occurrence in recurrence.between(from, to).map_err(sdk)? {
                 found.push(EventOccurrence {
                     calendar_id: calendar_id.to_owned(),
@@ -758,6 +761,7 @@ impl OpenAccount {
                     waiting: is_waiting,
                     created,
                     refused: refusal.clone(),
+                    booked: booked.clone(),
                 });
             }
         }

@@ -200,6 +200,17 @@ impl OpenAccount {
             }
         }
 
+        // The booking pages, as the Calendar window and the composer read them (`booking`), and the first one's own
+        // read, as editing it reads it; a free plan has none.
+        let bookings = self.booking_answer().await?;
+        let read = bookings["BookingPages"].is_array().not_then("no BookingPages");
+        probes.push(probe("calendar-booking", "GET calendar/v1/booking", &bookings, read));
+        if let Some(page) = bookings["BookingPages"][0]["ID"].as_str() {
+            let one = self.calendar_get(&format!("/calendar/v1/booking/{page}")).await?;
+            let read = one["BookingPage"]["Slots"].is_array().not_then("no Slots");
+            probes.push(probe("calendar-booking-page", "GET calendar/v1/booking/{id}", &one, read));
+        }
+
         let calendars = self.calendar_get("/calendar/v1").await?;
         probes.push(probe("calendars", "GET calendar/v1", &calendars, reads::<Calendars>(&calendars)));
         let Some(calendar) = calendars["Calendars"][0]["ID"].as_str().map(str::to_owned) else {

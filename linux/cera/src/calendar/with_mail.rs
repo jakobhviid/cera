@@ -361,6 +361,7 @@ mod tests {
                 waiting: false,
                 created: 0,
                 refused: None,
+                booked: None,
             },
             laid: cera_calendar::view::event_of(&when, &jiff::tz::TimeZone::UTC),
         }

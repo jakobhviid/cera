@@ -632,6 +632,52 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/booking.rs"
+source = "webclients"
+how = "ported"
+# Booking pages as the web calendar lists, opens, makes, changes and deletes them: the secret, the derived ID and
+# password, the sealed words and secret, each signature in its context, the slots cut from the ranges, the plan's
+# limits, and the booked event's `X-PM-BOOKINGUID`.
+paths = [
+    "packages/calendar/api/calendarBookings.ts",
+    "packages/calendar/interfaces/Bookings.ts",
+    "packages/calendar/bookings/types.ts",
+    "packages/calendar/bookings/eligibility.ts",
+    "packages/calendar/bookings/crypto/bookingEncryption.ts",
+    "packages/calendar/bookings/crypto/bookingDecryption.ts",
+    "packages/calendar/bookings/crypto/bookingVerification.ts",
+    "packages/calendar/bookings/crypto/bookingEncryptionHelpers.ts",
+    "packages/calendar/bookings/crypto/cryptoHelpers.ts",
+    "packages/calendar/bookings/store/internalBookingSlice.ts",
+    "packages/calendar/bookings/store/internalBookingActions.ts",
+    "packages/calendar/bookings/store/calendarHelper.ts",
+    "packages/calendar/bookings/store/bookingsOrigin.ts",
+    "packages/calendar/bookings/store/useBookingUpsell.ts",
+    "packages/calendar/eventDefaults.ts",
+    "applications/calendar/src/app/containers/bookings/interface.ts",
+    "applications/calendar/src/app/containers/bookings/utils/slot/slotHelpers.ts",
+    "applications/calendar/src/app/containers/bookings/utils/range/rangeHelpers.ts",
+    "applications/calendar/src/app/containers/bookings/utils/form/formHelpers.ts",
+    "applications/calendar/src/app/containers/bookings/utils/provider/providerHelper.ts",
+    "applications/calendar/src/app/containers/bookings/utils/bookingCopy.ts",
+    "applications/calendar/src/app/bookings/bookingSubmissionUtils.ts",
+    "packages/mail-composer/src/components/composer/actions/ComposerBookingDropdownContent.tsx",
+]
+
+[[uses]]
+cera = "linux/cera/src/calendar/booking.rs"
+source = "webclients"
+how = "follows"
+# The Calendar window's booking pages as the web calendar's sidebar shows them: the section, a click copying the
+# link, Edit and Delete with its words.
+paths = [
+    "applications/calendar/src/app/containers/calendar/sidebar/Bookings.tsx",
+    "applications/calendar/src/app/containers/calendar/sidebar/BookingsItem.tsx",
+    "applications/calendar/src/app/containers/calendar/sidebar/DeleteBookingModal.tsx",
+    "applications/calendar/src/app/containers/bookings/form/BookingsPageManagement.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/rules.rs"
 source = "webclients"
 how = "ported"
