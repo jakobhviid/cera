@@ -293,6 +293,8 @@ impl OpenDraft {
 
 /// How long taking a key off is waited for (`OpenDraft::public_key_as`).
 const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How often the draft's files are read while a key's removal is waited for.
+const REMOVAL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 impl OpenDraft {
     /// Whether the message carries the sender's public key: as the account's setting attached it, or as it was
@@ -314,10 +316,12 @@ impl OpenDraft {
     pub(crate) async fn public_key_as(&self, on: bool, sender: &str, old: Option<&str>) -> Result<(), MailError> {
         let files = self.files().await?;
         let mut removing = Vec::new();
+        let mut taken_off = Vec::new();
         for file in &files {
             if !(old.is_some_and(|old| file.is_public_key_of(old)) || (!on && file.is_public_key_of(sender))) {
                 continue;
             }
+            taken_off.push(file.id);
             let finished = crate::actions::Finished::new(self.context());
             match self.draft().remove_attachment(file.id.into()).await {
                 Ok(queued) => removing.push(Pending::new(finished, queued, failed::<AttachmentRemove>)),
@@ -332,12 +336,28 @@ impl OpenDraft {
         }
         // Until a removal has ended, the SDK still finds the key among the draft's keys (its list of them keeps those
         // being removed), and a From change then removes it a second time, which fails. Waited for, briefly: offline
-        // it ends once Cera is back online.
+        // it ends once Cera is back online. Our own removal is not all there is to wait for: a From change has the SDK
+        // queue one for the old key itself, which runs beside ours, so ours may end (finding the key gone, or going
+        // under) while the SDK's is still on its way. The wait is for the keys to leave the list.
+        let deadline = tokio::time::Instant::now() + REMOVAL_WAIT;
         for mut pending in removing {
-            let _ = pending.settled(REMOVAL_WAIT).await;
+            let _ = pending.settled(deadline.saturating_duration_since(tokio::time::Instant::now())).await;
         }
+        self.until_gone(&taken_off, deadline).await?;
         if on && !files.iter().any(|file| file.is_public_key_of(sender)) {
             self.attach_public_key(&files).await?;
+        }
+        Ok(())
+    }
+
+    /// Waits until none of the files `ids` is among the draft's, or `deadline` (offline, a removal waits for the
+    /// connection).
+    async fn until_gone(&self, ids: &[u64], deadline: tokio::time::Instant) -> Result<(), MailError> {
+        while !ids.is_empty() && self.files().await?.iter().any(|file| ids.contains(&file.id)) {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(REMOVAL_POLL).await;
         }
         Ok(())
     }
