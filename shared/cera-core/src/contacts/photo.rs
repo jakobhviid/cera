@@ -146,4 +146,64 @@ mod tests {
         assert!(photo_from_jpeg(b"\x89PNG....".to_vec()).expect_err("a PNG").contains("not a JPEG"));
         assert!(photo_from_jpeg(Vec::new()).is_err());
     }
+
+    #[test]
+    fn centred_is_the_largest_middle_square() {
+        let pictures = [(1, 1), (10, 10), (179, 400), (180, 180), (4000, 3000), (3000, 4000), (7, 5000)];
+        for &(width, height) in pictures.iter() {
+            let crop = Crop::centred(width, height);
+            let side = f64::from(width.min(height));
+            assert_eq!(crop, Crop { x: (f64::from(width) - side) / 2.0, y: (f64::from(height) - side) / 2.0, side });
+            assert_eq!(crop.pixels(width, height).2, width.min(height));
+        }
+    }
+
+    #[test]
+    fn zoom_is_clamped_to_its_limits() {
+        let pictures = [(1, 1), (10, 10), (179, 400), (180, 180), (4000, 3000), (3000, 4000), (7, 5000)];
+        let zooms = [0.5, 1.0, 2.0, MAX_ZOOM, 20.0];
+        for &(width, height) in pictures.iter() {
+            let largest = f64::from(width.min(height));
+            for &zoom in zooms.iter() {
+                let crop = Crop::centred(width, height).zoomed(width, height, zoom);
+                let expected_side = (largest / zoom.clamp(1.0, MAX_ZOOM)).max(1.0);
+                assert!((crop.side - expected_side).abs() < 1e-9, "unexpected side for {width}x{height} at zoom {zoom}");
+                let actual_zoom = crop.zoom(width, height);
+                assert!(actual_zoom >= 1.0 - 1e-9, "zoom below one for {width}x{height} at zoom {zoom}");
+                assert!(actual_zoom <= MAX_ZOOM + 1e-9, "zoom above the maximum for {width}x{height} at zoom {zoom}");
+            }
+        }
+    }
+
+    #[test]
+    fn crop_geometry_stays_inside_pictures() {
+        let pictures = [(1, 1), (10, 10), (179, 400), (180, 180), (4000, 3000), (3000, 4000), (7, 5000)];
+        let zooms = [0.5, 1.0, 2.0, MAX_ZOOM, 20.0];
+        let moves = [
+            (1_000_000.0, 1_000_000.0),
+            (-1_000_000.0, -1_000_000.0),
+            (1_000_000.0, -1_000_000.0),
+            (-1_000_000.0, 1_000_000.0),
+        ];
+        for &(width, height) in pictures.iter() {
+            for &zoom in zooms.iter() {
+                let crop = Crop::centred(width, height).zoomed(width, height, zoom);
+                for &(dx, dy) in moves.iter() {
+                    let moved = crop.moved(width, height, dx, dy);
+                    let expected_x = if dx > 0.0 { f64::from(width) - moved.side } else { 0.0 };
+                    let expected_y = if dy > 0.0 { f64::from(height) - moved.side } else { 0.0 };
+                    assert!((moved.x - expected_x).abs() < 1e-9, "crop did not stop at the horizontal edge");
+                    assert!((moved.y - expected_y).abs() < 1e-9, "crop did not stop at the vertical edge");
+                    let (x, y, side) = moved.pixels(width, height);
+                    assert!(side >= 1, "crop side is less than one pixel");
+                    assert!(side <= width.min(height), "crop is not square inside the picture");
+                    assert!(x + side <= width, "crop runs past the right edge");
+                    assert!(y + side <= height, "crop runs past the bottom edge");
+                    let output = moved.output_side(width, height);
+                    assert!(output <= PHOTO_SIDE, "output is larger than the photo limit");
+                    assert!(output <= side, "output enlarges the crop");
+                }
+            }
+        }
+    }
 }
