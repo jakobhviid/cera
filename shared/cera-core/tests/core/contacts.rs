@@ -7,7 +7,7 @@ use crate::common::FakeProton;
 use mail_common::test_utils::message_body::message_body_test_params;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -233,38 +233,72 @@ pub(crate) struct Batch;
 impl wiremock::Respond for Batch {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
         let body: Value = request.body_json().expect("JSON");
-        let responses: Vec<Value> = body["Contacts"]
-            .as_array()
-            .expect("contacts")
-            .iter()
-            .enumerate()
-            .map(|(index, contact)| {
-                let cards = contact["Cards"].clone();
-                let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
-                let text = signed["Data"].as_str().expect("text").to_owned();
-                let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
-                if name == "Refused" {
-                    return json!({ "Index": index, "Response": { "Code": 2501, "Error": "Contact is not allowed" } });
-                }
-                let id = format!("c-{}", text.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim());
-                let emails: Vec<Value> = text
-                    .lines()
-                    .filter(|line| line.contains(".EMAIL"))
-                    .map(|line| line.rsplit(':').next().unwrap_or_default().trim().to_owned())
-                    .enumerate()
-                    .map(|(n, address)| json!({
-                        "ID": format!("{id}-e{n}"), "ContactID": id, "Email": address, "CanonicalEmail": address, "Name": name,
-                        "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n + 1,
-                    }))
-                    .collect();
-                json!({ "Index": index, "Response": { "Code": 1000, "Contact": {
-                    "ID": id, "Name": name, "UID": "u", "Size": 1, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [],
-                    "ContactEmails": emails, "Cards": cards,
-                } } })
-            })
-            .collect();
+        let responses: Vec<Value> = body["Contacts"].as_array().expect("contacts").iter().enumerate().map(|(index, contact)| batch_item(index, contact)).collect();
         ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
     }
+}
+
+/// Proton's answer for one contact of a batch (`Batch`): made whole, or refused when it is named "Refused".
+fn batch_item(index: usize, contact: &Value) -> Value {
+    let cards = contact["Cards"].clone();
+    let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
+    let text = signed["Data"].as_str().expect("text").to_owned();
+    let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
+    if name == "Refused" {
+        return json!({ "Index": index, "Response": { "Code": 2501, "Error": "Contact is not allowed" } });
+    }
+    let id = format!("c-{}", text.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim());
+    let emails: Vec<Value> = text
+        .lines()
+        .filter(|line| line.contains(".EMAIL"))
+        .map(|line| line.rsplit(':').next().unwrap_or_default().trim().to_owned())
+        .enumerate()
+        .map(|(n, address)| json!({
+            "ID": format!("{id}-e{n}"), "ContactID": id, "Email": address, "CanonicalEmail": address, "Name": name,
+            "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n + 1,
+        }))
+        .collect();
+    json!({ "Index": index, "Response": { "Code": 1000, "Contact": {
+        "ID": id, "Name": name, "UID": "u", "Size": 1, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [],
+        "ContactEmails": emails, "Cards": cards,
+    } } })
+}
+
+/// What Proton does after contacts are made (`POST contacts/v4/contacts`, answered by `Batch`): its next poll of the
+/// contacts' events lists each as made (`Action` 1, the ID alone), and the SDK's event source then asks for each by
+/// `GET contacts/v4/contacts/{id}`, as Proton's web app does for a contact event (`packages/mail/store/contacts/index.ts`),
+/// whoever made the contact and though the answer to the `POST` already carried it. The fake serves the events and the
+/// contacts, and the test polls (`catch_up`). Returns the IDs announced.
+pub(crate) async fn announce_made(server: &MockServer) -> Vec<String> {
+    use crate::common::{mock_event, quiet_event};
+    let mut made: Vec<(String, Value)> = Vec::new();
+    for request in server.received_requests().await.expect("recorded") {
+        if request.method.as_str() != "POST" || request.url.path() != "/api/contacts/v4/contacts" {
+            continue;
+        }
+        let body: Value = request.body_json().expect("JSON");
+        for (index, contact) in body["Contacts"].as_array().expect("contacts").iter().enumerate() {
+            let item = batch_item(index, contact);
+            if item["Response"]["Code"] == 1000 {
+                let contact = item["Response"]["Contact"].clone();
+                made.push((contact["ID"].as_str().expect("an ID").to_owned(), contact));
+            }
+        }
+    }
+    for (id, contact) in &made {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v4/contacts/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": contact })))
+            .mount(server)
+            .await;
+    }
+    let actions: Vec<Value> = made.iter().map(|(id, _)| json!({ "ID": id, "Action": 1 })).collect();
+    let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Contacts": actions });
+    mock_event(server, "contacts", "0", event).await;
+    for product in ["core", "contacts", "mail"] {
+        mock_event(server, product, "1", quiet_event("1")).await;
+    }
+    made.into_iter().map(|(id, _)| id).collect()
 }
 
 /// A `.vcf` of `count` contacts named "Person 0", "Person 1" and so on, each with an address.

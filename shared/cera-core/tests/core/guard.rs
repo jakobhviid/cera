@@ -202,6 +202,12 @@ const EVENT_COPIED_ACROSS: Budget = Budget { first: 2, again: 1 };
 /// a group there is one more. Nothing to copy asks nothing.
 const CONTACTS_COPIED: Budget = Budget { first: 1, again: 0 };
 const COPIES_JOINING_A_GROUP: Budget = Budget { first: 1, again: 0 };
+/// What Proton's next poll of the target's events then costs: the SDK's event source asks for each contact the events
+/// name as made, whoever made it and though the `POST`'s answer carried it, which the web app does too (its contacts
+/// store, `getContact`, for up to six events, the whole list again for more). One contact copied, one request; the SDK
+/// does not ask for the contact's addresses as the web app does, so no more. Not Cera's to avoid (ARCHITECTURE.md,
+/// "Using the SDK"); polled again with nothing new, nothing.
+const COPIES_ANNOUNCED: Budget = Budget { first: 1, again: 0 };
 
 /// A contact made: the card posted, then the contact fetched into the store so the window shows it at once.
 const CONTACT_MADE: Budget = Budget { first: 2, again: 0 };
@@ -5376,6 +5382,19 @@ async fn contacts_copied_to_another_account_keep_to_their_budget() {
     let joined = into.add_contacts_to_group(&copied.made, "g-friends").await.expect("joined the group");
     assert_eq!(joined.len(), 1, "the copy's address joined");
     within("copies joining a group", &COPIES_JOINING_A_GROUP, settled_count(&john).await - before, 0);
+
+    // Proton's poll then names the contact made: the SDK fetches it, a request the fake used not to model.
+    let fetches = |requests: Vec<wiremock::Request>| {
+        requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().starts_with("/api/contacts/v4/contacts/c-")).count()
+    };
+    let announced = crate::contacts::announce_made(john.server()).await;
+    assert_eq!(announced.len(), copied.made.len(), "Proton announces each contact made, and only those");
+    let before = fetches(john.server().received_requests().await.expect("recorded"));
+    into.catch_up(WAIT).await.expect("polled");
+    let first = fetches(john.server().received_requests().await.expect("recorded")) - before;
+    into.catch_up(WAIT).await.expect("polled again");
+    let again = fetches(john.server().received_requests().await.expect("recorded")) - before - first;
+    within("a copy announced by Proton's events", &COPIES_ANNOUNCED, first, again);
 }
 
 /// An event copied into another account (dropped on its calendar in Calendar): read from the store where it is, nothing
