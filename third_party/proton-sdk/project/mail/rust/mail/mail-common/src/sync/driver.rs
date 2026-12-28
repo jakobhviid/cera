@@ -116,6 +116,8 @@ impl BackwardSync {
             }
         };
 
+        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
+        let since = queue.executed_mark();
         let response = api.get_messages(options.clone()).await?;
         let mut messages = response.messages;
         if !messages.is_empty()
@@ -183,7 +185,7 @@ impl BackwardSync {
                     }
 
                     if let Err(e) = queue
-                        .rebase_in(ActionGroup::default(), &rebase_changeset, tx)
+                        .rebase_in_since(ActionGroup::default(), since, &rebase_changeset, tx)
                         .await
                     {
                         tracing::error!("Failed to rebase: {e}");

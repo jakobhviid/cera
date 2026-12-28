@@ -19,14 +19,14 @@ use futures::future::BoxFuture;
 use mail_sqlite3::MigratorError;
 use mail_stash::orm::Model;
 use mail_stash::stash::{Stash, StashError, Tether, WriteTx};
-use parking_lot::RwLock;
-use std::collections::HashSet;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use topological_sort::TopologicalSort;
@@ -282,7 +282,51 @@ pub(crate) struct Shared<Db: mail_stash::marker::DatabaseMarker> {
     broadcast_sender: tokio::sync::broadcast::Sender<BroadcastMessage>,
     queued_action_notifier: tokio::sync::Notify,
     spawner: Box<dyn TaskSpawner>,
+    executed: Mutex<Executed<Db>>,
 }
+
+/// How long an executed action is kept for [`Queue::rebase_in_since`]: longer than a request to the server lasts.
+const EXECUTED_KEPT_FOR: Duration = Duration::from_secs(300);
+/// How many executed actions are kept at most for [`Queue::rebase_in_since`].
+const EXECUTED_KEPT_AT_MOST: usize = 512;
+
+/// The actions this process's executors saw the server take lately, in the order they left the queue, for
+/// [`Queue::rebase_in_since`].
+pub(crate) struct Executed<Db: mail_stash::marker::DatabaseMarker> {
+    /// The number of actions taken so far, the last one's [`ExecutedMark`].
+    taken: u64,
+    kept: VecDeque<(u64, Instant, StoredAction<Db>)>,
+}
+
+impl<Db: mail_stash::marker::DatabaseMarker> Executed<Db> {
+    fn new() -> Self {
+        Self { taken: 0, kept: VecDeque::new() }
+    }
+
+    fn push(&mut self, action: StoredAction<Db>) {
+        let now = Instant::now();
+        while self.kept.len() >= EXECUTED_KEPT_AT_MOST
+            || self.kept.front().is_some_and(|(_, at, _)| now.duration_since(*at) > EXECUTED_KEPT_FOR)
+        {
+            self.kept.pop_front();
+        }
+        self.taken += 1;
+        self.kept.push_back((self.taken, now, action));
+    }
+
+    fn since(&self, mark: ExecutedMark, action_group: &str) -> Vec<StoredAction<Db>> {
+        self.kept
+            .iter()
+            .filter(|(taken, _, action)| *taken > mark.0 && action.action_group == action_group)
+            .map(|(_, _, action)| action.clone())
+            .collect()
+    }
+}
+
+/// Where the queue's executed actions stood at a moment ([`Queue::executed_mark`]): taken before a request to the
+/// server, it names the actions that left the queue while the request was on its way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExecutedMark(u64);
 
 impl<Db: mail_stash::marker::DatabaseMarker> Shared<Db> {
     fn handler<T>(&self) -> Option<Arc<T::Handler>>
@@ -340,6 +384,7 @@ impl<Db: mail_stash::marker::DatabaseMarker> Queue<Db> {
             broadcast_sender: sender,
             queued_action_notifier: tokio::sync::Notify::new(),
             spawner: Box::new(spawner),
+            executed: Mutex::new(Executed::new()),
         });
 
         Ok(Self { shared })
@@ -669,6 +714,37 @@ impl<Db: mail_stash::marker::DatabaseMarker> Queue<Db> {
         tether
             .write_tx(async |tx| self.rebase_in(action_group, change_set, tx).await)
             .await
+    }
+
+    /// Where the executed actions stand now: take it before asking the server for data that will be saved and
+    /// rebased with [`Queue::rebase_in_since`].
+    #[must_use]
+    pub fn executed_mark(&self) -> ExecutedMark {
+        ExecutedMark(self.shared.executed.lock().taken)
+    }
+
+    /// As [`Queue::rebase_in`], and first the actions of `action_group` that the server took after `since` was
+    /// taken (in the order they left the queue). Data asked for before an action was sent and saved after it left
+    /// the queue does not show the action, and [`Queue::rebase_in`] replays only the actions still queued: a message
+    /// marked read while a page of its list was on its way came back unread, until the next event said otherwise.
+    /// Only actions executed in this process, in the last few minutes, are known.
+    pub async fn rebase_in_since(
+        &self,
+        action_group: ActionGroup,
+        since: ExecutedMark,
+        change_set: &RebaseChangeSet,
+        tx: &WriteTx<'_, Db>,
+    ) -> QueuedResult<()> {
+        let executed = self.shared.executed.lock().since(since, action_group.as_ref());
+        for action in executed {
+            let id = action.id;
+            match decode_action(&self.shared.factory, action.clone()) {
+                // Its stored state is gone with it: the rebase's update of that state finds no row.
+                Ok((mut decoded, meta)) => decoded.rebase(action, meta, change_set, tx).await?,
+                Err(e) => error!(?id, "Failed to decode an executed action to rebase: {e:?}"),
+            }
+        }
+        self.rebase_in(action_group, change_set, tx).await
     }
 
     pub async fn rebase_in(
@@ -1431,7 +1507,13 @@ async fn execute_action_remote<T: Action<Db>, Db: mail_stash::marker::DatabaseMa
             let result = async {
                 match result {
                     Ok(result) => {
+                        // Kept a while for `Queue::rebase_in_since`, in the transaction that ends it, so a
+                        // rebase sees it either queued or executed.
+                        let stored = StoredAction::load(id, tx).await?;
                         StoredAction::delete(tx, id).await?;
+                        if let Some(stored) = stored {
+                            shared.executed.lock().push(stored);
+                        }
 
                         info!("Action executed");
 

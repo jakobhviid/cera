@@ -1667,6 +1667,8 @@ impl Message {
         queue: &Queue<UserDb>,
     ) -> Result<(Message, EncryptedMessageBody), MailContextError> {
         info!("Fetching message");
+        // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
+        let since = queue.executed_mark();
         let message = api.get_message(message_id).await.map(|v| v.message)?;
 
         let (mut message, mut body_metadata, body) = Message::from_api_data(message, tether)
@@ -1687,7 +1689,7 @@ impl Message {
 
                 let rebase_change_set = RebaseChangeSet::from(message.id());
                 if let Err(e) = queue
-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
+                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
                     .await
                 {
                     tracing::error!("Failed to rebase: {e}")

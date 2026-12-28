@@ -1,0 +1,498 @@
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+index 11f5d97..52f9c07 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/conversations.rs
+@@ -12,7 +12,7 @@ use crate::{MailContextError, MailUserContext};
+ use anyhow::anyhow;
+ use itertools::Itertools;
+ use mail_action_queue::action::ActionGroup;
+-use mail_action_queue::queue::Queue;
++use mail_action_queue::queue::{ExecutedMark, Queue};
+ use mail_action_queue::rebase::RebaseChangeSet;
+ use mail_api::services::proton::ProtonMail;
+ use mail_api::services::proton::common::ConversationId;
+@@ -227,6 +227,8 @@ impl RemoteConversationScrollerSource {
+             "Syncing first page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let (response, message_metadata) = fetch_conversations_and_messages(
+             ctx.session(),
+             GetConversationsOptions {
+@@ -281,6 +283,7 @@ impl RemoteConversationScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await?;
+@@ -317,6 +320,8 @@ impl RemoteConversationScrollerSource {
+             "Syncing previous page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let (response, message_metadata) = fetch_conversations_and_messages(
+             ctx.session(),
+             GetConversationsOptions {
+@@ -386,6 +391,7 @@ impl RemoteConversationScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await?;
+@@ -420,6 +426,8 @@ impl RemoteConversationScrollerSource {
+             "Syncing next page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let (mut response, message_metadata) = fetch_conversations_and_messages(
+             ctx.session(),
+             GetConversationsOptions {
+@@ -487,6 +495,7 @@ impl RemoteConversationScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await?;
+@@ -539,6 +548,7 @@ impl RemoteConversationScrollerSource {
+         api: &Session,
+         tether: &mut Tether,
+         queue: &Queue<UserDb>,
++        since: ExecutedMark,
+         search_service: Option<&MailSearchService>,
+     ) -> Result<(), MailContextError> {
+         // Resolve missing dependencies.
+@@ -618,7 +628,7 @@ impl RemoteConversationScrollerSource {
+ 
+                 // We don't want this to cause failures in the scroller.
+                 if let Err(e) = queue
+-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
++                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
+                     .await
+                 {
+                     error!("Failed to rebase changes: {e}")
+diff --git a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
+index ae6aca4..8ebf447 100644
+--- a/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
++++ b/project/mail/rust/mail/mail-common/src/mail_scroller/source/remote_source/messages.rs
+@@ -8,7 +8,7 @@ use crate::{MailContextError, MailUserContext};
+ use anyhow::anyhow;
+ use itertools::Itertools;
+ use mail_action_queue::action::ActionGroup;
+-use mail_action_queue::queue::Queue;
++use mail_action_queue::queue::{ExecutedMark, Queue};
+ use mail_action_queue::rebase::RebaseChangeSet;
+ use mail_api::services::proton::ProtonMail;
+ use mail_api::services::proton::common::MessageId;
+@@ -219,6 +219,8 @@ impl RemoteMessageScrollerSource {
+             "Syncing first page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let response = ctx
+             .session()
+             .get_messages(GetMessagesOptions {
+@@ -262,6 +264,7 @@ impl RemoteMessageScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await
+@@ -291,6 +294,8 @@ impl RemoteMessageScrollerSource {
+             "Syncing next page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let mut response = ctx
+             .session()
+             .get_messages(GetMessagesOptions {
+@@ -347,6 +352,7 @@ impl RemoteMessageScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await
+@@ -376,6 +382,8 @@ impl RemoteMessageScrollerSource {
+             "Syncing previous page"
+         );
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = ctx.action_queue().executed_mark();
+         let response = ctx
+             .session()
+             .get_messages(GetMessagesOptions {
+@@ -426,6 +434,7 @@ impl RemoteMessageScrollerSource {
+             ctx.session(),
+             &mut tether,
+             ctx.action_queue(),
++            since,
+             ctx.search_service(),
+         )
+         .await?;
+@@ -446,6 +455,7 @@ impl RemoteMessageScrollerSource {
+         api: &Session,
+         tether: &mut Tether,
+         queue: &Queue<UserDb>,
++        since: ExecutedMark,
+         search_service: Option<&MailSearchService>,
+     ) -> Result<Vec<Message>, MailContextError> {
+         if api_messages.is_empty() {
+@@ -499,7 +509,7 @@ impl RemoteMessageScrollerSource {
+ 
+                 // We don't want this to cause failures in the scroller.
+                 if let Err(e) = queue
+-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
++                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
+                     .await
+                 {
+                     error!("Failed to rebase changes: {e}")
+diff --git a/project/mail/rust/mail/mail-common/src/models/conversation.rs b/project/mail/rust/mail/mail-common/src/models/conversation.rs
+index 7a6eec5..a10cc52 100644
+--- a/project/mail/rust/mail/mail-common/src/models/conversation.rs
++++ b/project/mail/rust/mail/mail-common/src/models/conversation.rs
+@@ -1819,6 +1819,8 @@ impl Conversation {
+         }
+ 
+         info!("Syncing {rid:?}'s messages");
++        // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
++        let since = queue.executed_mark();
+         let mut conversation_response = match session
+             .get_conversation(rid.clone())
+             .await
+@@ -1923,7 +1925,7 @@ impl Conversation {
+                 rebase_change_set.add_many(ids);
+ 
+                 if let Err(e) = queue
+-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
++                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
+                     .await
+                 {
+                     tracing::error!("Failed to rebase changes: {e}");
+@@ -1972,6 +1974,8 @@ impl Conversation {
+                 )));
+             }
+ 
++            // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
++            let since = queue.executed_mark();
+             let conversation_response = match session
+                 .get_conversation(rid.clone())
+                 .await
+@@ -2047,7 +2051,7 @@ impl Conversation {
+                     }
+ 
+                     if let Err(e) = queue
+-                        .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
++                        .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
+                         .await
+                     {
+                         tracing::error!("Failed to rebase changes: {e}");
+diff --git a/project/mail/rust/mail/mail-common/src/models/message.rs b/project/mail/rust/mail/mail-common/src/models/message.rs
+index 8e23633..19d25f4 100644
+--- a/project/mail/rust/mail/mail-common/src/models/message.rs
++++ b/project/mail/rust/mail/mail-common/src/models/message.rs
+@@ -1667,6 +1667,8 @@ impl Message {
+         queue: &Queue<UserDb>,
+     ) -> Result<(Message, EncryptedMessageBody), MailContextError> {
+         info!("Fetching message");
++        // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
++        let since = queue.executed_mark();
+         let message = api.get_message(message_id).await.map(|v| v.message)?;
+ 
+         let (mut message, mut body_metadata, body) = Message::from_api_data(message, tether)
+@@ -1687,7 +1689,7 @@ impl Message {
+ 
+                 let rebase_change_set = RebaseChangeSet::from(message.id());
+                 if let Err(e) = queue
+-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
++                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
+                     .await
+                 {
+                     tracing::error!("Failed to rebase: {e}")
+diff --git a/project/mail/rust/mail/mail-common/src/sync/driver.rs b/project/mail/rust/mail/mail-common/src/sync/driver.rs
+index deda893..25f44c9 100644
+--- a/project/mail/rust/mail/mail-common/src/sync/driver.rs
++++ b/project/mail/rust/mail/mail-common/src/sync/driver.rs
+@@ -116,6 +116,8 @@ impl BackwardSync {
+             }
+         };
+ 
++        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
++        let since = queue.executed_mark();
+         let response = api.get_messages(options.clone()).await?;
+         let mut messages = response.messages;
+         if !messages.is_empty()
+@@ -183,7 +185,7 @@ impl BackwardSync {
+                     }
+ 
+                     if let Err(e) = queue
+-                        .rebase_in(ActionGroup::default(), &rebase_changeset, tx)
++                        .rebase_in_since(ActionGroup::default(), since, &rebase_changeset, tx)
+                         .await
+                     {
+                         tracing::error!("Failed to rebase: {e}");
+diff --git a/project/mail/rust/shared/action-queue/src/queue.rs b/project/mail/rust/shared/action-queue/src/queue.rs
+index 6b347a6..70284bf 100644
+--- a/project/mail/rust/shared/action-queue/src/queue.rs
++++ b/project/mail/rust/shared/action-queue/src/queue.rs
+@@ -19,14 +19,14 @@ use futures::future::BoxFuture;
+ use mail_sqlite3::MigratorError;
+ use mail_stash::orm::Model;
+ use mail_stash::stash::{Stash, StashError, Tether, WriteTx};
+-use parking_lot::RwLock;
+-use std::collections::HashSet;
++use parking_lot::{Mutex, RwLock};
++use std::collections::{HashSet, VecDeque};
+ use std::fmt;
+ use std::future::Future;
+ use std::num::NonZeroUsize;
+ use std::pin::Pin;
+ use std::sync::Arc;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ use tokio::sync::watch;
+ use tokio::task::JoinHandle;
+ use topological_sort::TopologicalSort;
+@@ -282,8 +282,52 @@ pub(crate) struct Shared<Db: mail_stash::marker::DatabaseMarker> {
+     broadcast_sender: tokio::sync::broadcast::Sender<BroadcastMessage>,
+     queued_action_notifier: tokio::sync::Notify,
+     spawner: Box<dyn TaskSpawner>,
++    executed: Mutex<Executed<Db>>,
+ }
+ 
++/// How long an executed action is kept for [`Queue::rebase_in_since`]: longer than a request to the server lasts.
++const EXECUTED_KEPT_FOR: Duration = Duration::from_secs(300);
++/// How many executed actions are kept at most for [`Queue::rebase_in_since`].
++const EXECUTED_KEPT_AT_MOST: usize = 512;
++
++/// The actions this process's executors saw the server take lately, in the order they left the queue, for
++/// [`Queue::rebase_in_since`].
++pub(crate) struct Executed<Db: mail_stash::marker::DatabaseMarker> {
++    /// The number of actions taken so far, the last one's [`ExecutedMark`].
++    taken: u64,
++    kept: VecDeque<(u64, Instant, StoredAction<Db>)>,
++}
++
++impl<Db: mail_stash::marker::DatabaseMarker> Executed<Db> {
++    fn new() -> Self {
++        Self { taken: 0, kept: VecDeque::new() }
++    }
++
++    fn push(&mut self, action: StoredAction<Db>) {
++        let now = Instant::now();
++        while self.kept.len() >= EXECUTED_KEPT_AT_MOST
++            || self.kept.front().is_some_and(|(_, at, _)| now.duration_since(*at) > EXECUTED_KEPT_FOR)
++        {
++            self.kept.pop_front();
++        }
++        self.taken += 1;
++        self.kept.push_back((self.taken, now, action));
++    }
++
++    fn since(&self, mark: ExecutedMark, action_group: &str) -> Vec<StoredAction<Db>> {
++        self.kept
++            .iter()
++            .filter(|(taken, _, action)| *taken > mark.0 && action.action_group == action_group)
++            .map(|(_, _, action)| action.clone())
++            .collect()
++    }
++}
++
++/// Where the queue's executed actions stood at a moment ([`Queue::executed_mark`]): taken before a request to the
++/// server, it names the actions that left the queue while the request was on its way.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
++pub struct ExecutedMark(u64);
++
+ impl<Db: mail_stash::marker::DatabaseMarker> Shared<Db> {
+     fn handler<T>(&self) -> Option<Arc<T::Handler>>
+     where
+@@ -340,6 +384,7 @@ impl<Db: mail_stash::marker::DatabaseMarker> Queue<Db> {
+             broadcast_sender: sender,
+             queued_action_notifier: tokio::sync::Notify::new(),
+             spawner: Box::new(spawner),
++            executed: Mutex::new(Executed::new()),
+         });
+ 
+         Ok(Self { shared })
+@@ -671,6 +716,37 @@ impl<Db: mail_stash::marker::DatabaseMarker> Queue<Db> {
+             .await
+     }
+ 
++    /// Where the executed actions stand now: take it before asking the server for data that will be saved and
++    /// rebased with [`Queue::rebase_in_since`].
++    #[must_use]
++    pub fn executed_mark(&self) -> ExecutedMark {
++        ExecutedMark(self.shared.executed.lock().taken)
++    }
++
++    /// As [`Queue::rebase_in`], and first the actions of `action_group` that the server took after `since` was
++    /// taken (in the order they left the queue). Data asked for before an action was sent and saved after it left
++    /// the queue does not show the action, and [`Queue::rebase_in`] replays only the actions still queued: a message
++    /// marked read while a page of its list was on its way came back unread, until the next event said otherwise.
++    /// Only actions executed in this process, in the last few minutes, are known.
++    pub async fn rebase_in_since(
++        &self,
++        action_group: ActionGroup,
++        since: ExecutedMark,
++        change_set: &RebaseChangeSet,
++        tx: &WriteTx<'_, Db>,
++    ) -> QueuedResult<()> {
++        let executed = self.shared.executed.lock().since(since, action_group.as_ref());
++        for action in executed {
++            let id = action.id;
++            match decode_action(&self.shared.factory, action.clone()) {
++                // Its stored state is gone with it: the rebase's update of that state finds no row.
++                Ok((mut decoded, meta)) => decoded.rebase(action, meta, change_set, tx).await?,
++                Err(e) => error!(?id, "Failed to decode an executed action to rebase: {e:?}"),
++            }
++        }
++        self.rebase_in(action_group, change_set, tx).await
++    }
++
+     pub async fn rebase_in(
+         &self,
+         action_group: ActionGroup,
+@@ -1431,7 +1507,13 @@ async fn execute_action_remote<T: Action<Db>, Db: mail_stash::marker::DatabaseMa
+             let result = async {
+                 match result {
+                     Ok(result) => {
++                        // Kept a while for `Queue::rebase_in_since`, in the transaction that ends it, so a
++                        // rebase sees it either queued or executed.
++                        let stored = StoredAction::load(id, tx).await?;
+                         StoredAction::delete(tx, id).await?;
++                        if let Some(stored) = stored {
++                            shared.executed.lock().push(stored);
++                        }
+ 
+                         info!("Action executed");
+ 
+diff --git a/project/mail/rust/shared/action-queue/src/tests/queue.rs b/project/mail/rust/shared/action-queue/src/tests/queue.rs
+index 785a637..ed439ac 100644
+--- a/project/mail/rust/shared/action-queue/src/tests/queue.rs
++++ b/project/mail/rust/shared/action-queue/src/tests/queue.rs
+@@ -406,3 +406,112 @@ async fn queue_actions() {
+         .unwrap();
+     assert_eq!(res, (0..=10).collect::<Vec<_>>());
+ }
++
++/// Sets a row's flag, locally and on the "server", and sets it again on a rebase that names the row (Cera, patch 0022).
++#[derive(Deserialize, Serialize, Eq, PartialEq)]
++struct Flag {
++    row: u32,
++}
++
++impl Action<TestDb> for Flag {
++    const TYPE: Type = Type("test_flag");
++    const VERSION: u32 = 1;
++    type VersionConverter = DefaultVersionConverter<Self>;
++    type Handler = FlagHandler;
++    type RemoteOutput = ();
++    type LocalOutput = ();
++    type Error = NoopError;
++}
++
++#[derive(Default)]
++struct FlagHandler;
++
++impl FlagHandler {
++    async fn set(row: u32, tx: &WriteTx<'_, TestDb>) {
++        tx.execute("UPDATE flags SET flag = 1 WHERE row = ?", params![row]).await.unwrap();
++    }
++}
++
++impl Handler<TestDb> for FlagHandler {
++    type Action = Flag;
++
++    async fn apply_local(&self, _: ActionId, action: &mut Flag, tx: &WriteTx<'_, TestDb>) -> Result<(), NoopError> {
++        Self::set(action.row, tx).await;
++        Ok(())
++    }
++
++    async fn revert_local(&self, _: ActionId, _: &mut Flag, _: &WriteTx<'_, TestDb>) -> Result<(), NoopError> {
++        Ok(())
++    }
++
++    async fn apply_remote(&self, _: ActionId, _: &mut Flag) -> Result<(), NoopError> {
++        Ok(())
++    }
++
++    async fn rebase_local(
++        &self,
++        _: ActionId,
++        action: &mut Flag,
++        change_set: &RebaseChangeSet,
++        tx: &WriteTx<'_, TestDb>,
++    ) -> Result<(), NoopError> {
++        if change_set.contains(&format!("row-{}", action.row).into()) {
++            Self::set(action.row, tx).await;
++        }
++        Ok(())
++    }
++}
++
++/// Data asked of the server before an action was sent, and saved after the action left the queue, does not undo the
++/// action when it is rebased since a mark taken before the request; a mark taken after the action replays nothing,
++/// and `rebase_in` alone (the queued actions) does not see it.
++#[tokio::test]
++async fn an_action_taken_while_data_was_on_its_way_is_rebased_onto_it() {
++    let mut factory = Factory::default();
++    factory.register::<Flag>(FlagHandler).unwrap();
++    let queue = Queue::with_factory(Stash::new(StashConfiguration::test()).unwrap(), factory, TokioTaskSpawner)
++        .await
++        .unwrap();
++    let mut tether = queue.mail_stash().connection();
++    tether
++        .write_tx(async |tx| {
++            tx.execute("CREATE TABLE flags (row INTEGER, flag INTEGER)", vec![]).await?;
++            tx.execute("INSERT INTO flags (row, flag) VALUES (7, 0)", vec![]).await
++        })
++        .await
++        .unwrap();
++    let flag = async || -> u32 {
++        let flags: Vec<u32> = tether.query_values("SELECT flag FROM flags WHERE row = 7", vec![]).await.unwrap();
++        flags[0]
++    };
++
++    queue.queue_action(Flag { row: 7 }).await.unwrap();
++    assert_eq!(flag().await, 1, "set locally at once");
++    // The request for a page leaves; the action is taken by the server; the page, which says 0, is saved.
++    let before = queue.executed_mark();
++    queue.new_executor().execute_one().await.unwrap().expect("the action executed");
++    assert!(queue.next_action().await.unwrap().is_none(), "the action left the queue");
++    let after = queue.executed_mark();
++    assert!(after > before);
++
++    let saved = async |since: Option<ExecutedMark>| {
++        let mut tether = queue.mail_stash().connection();
++        tether
++            .write_tx(async |tx| {
++                tx.execute("UPDATE flags SET flag = 0 WHERE row = 7", vec![]).await?;
++                let change_set = RebaseChangeSet::from("row-7");
++                match since {
++                    Some(since) => queue.rebase_in_since(ActionGroup::default(), since, &change_set, tx).await,
++                    None => queue.rebase_in(ActionGroup::default(), &change_set, tx).await,
++                }
++            })
++            .await
++            .unwrap();
++    };
++    saved(None).await;
++    assert_eq!(flag().await, 0, "the queued actions alone: the page put back what the action changed");
++    saved(Some(after)).await;
++    assert_eq!(flag().await, 0, "data asked for after the action shows it already: nothing replayed");
++    saved(Some(before)).await;
++    assert_eq!(flag().await, 1, "the action taken while the page was on its way is replayed onto it");
++}

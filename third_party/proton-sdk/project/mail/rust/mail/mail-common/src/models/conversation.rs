@@ -1819,6 +1819,8 @@ impl Conversation {
         }
 
         info!("Syncing {rid:?}'s messages");
+        // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
+        let since = queue.executed_mark();
         let mut conversation_response = match session
             .get_conversation(rid.clone())
             .await
@@ -1923,7 +1925,7 @@ impl Conversation {
                 rebase_change_set.add_many(ids);
 
                 if let Err(e) = queue
-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
+                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
                     .await
                 {
                     tracing::error!("Failed to rebase changes: {e}");
@@ -1972,6 +1974,8 @@ impl Conversation {
                 )));
             }
 
+            // Actions the server takes while this is on its way are rebased onto it (Cera, patch 0022).
+            let since = queue.executed_mark();
             let conversation_response = match session
                 .get_conversation(rid.clone())
                 .await
@@ -2047,7 +2051,7 @@ impl Conversation {
                     }
 
                     if let Err(e) = queue
-                        .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
+                        .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
                         .await
                     {
                         tracing::error!("Failed to rebase changes: {e}");

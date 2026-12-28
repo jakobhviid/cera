@@ -12,7 +12,7 @@ use crate::{MailContextError, MailUserContext};
 use anyhow::anyhow;
 use itertools::Itertools;
 use mail_action_queue::action::ActionGroup;
-use mail_action_queue::queue::Queue;
+use mail_action_queue::queue::{ExecutedMark, Queue};
 use mail_action_queue::rebase::RebaseChangeSet;
 use mail_api::services::proton::ProtonMail;
 use mail_api::services::proton::common::ConversationId;
@@ -227,6 +227,8 @@ impl RemoteConversationScrollerSource {
             "Syncing first page"
         );
 
+        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
+        let since = ctx.action_queue().executed_mark();
         let (response, message_metadata) = fetch_conversations_and_messages(
             ctx.session(),
             GetConversationsOptions {
@@ -281,6 +283,7 @@ impl RemoteConversationScrollerSource {
             ctx.session(),
             &mut tether,
             ctx.action_queue(),
+            since,
             ctx.search_service(),
         )
         .await?;
@@ -317,6 +320,8 @@ impl RemoteConversationScrollerSource {
             "Syncing previous page"
         );
 
+        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
+        let since = ctx.action_queue().executed_mark();
         let (response, message_metadata) = fetch_conversations_and_messages(
             ctx.session(),
             GetConversationsOptions {
@@ -386,6 +391,7 @@ impl RemoteConversationScrollerSource {
             ctx.session(),
             &mut tether,
             ctx.action_queue(),
+            since,
             ctx.search_service(),
         )
         .await?;
@@ -420,6 +426,8 @@ impl RemoteConversationScrollerSource {
             "Syncing next page"
         );
 
+        // Actions the server takes while this page is on its way are rebased onto it (Cera, patch 0022).
+        let since = ctx.action_queue().executed_mark();
         let (mut response, message_metadata) = fetch_conversations_and_messages(
             ctx.session(),
             GetConversationsOptions {
@@ -487,6 +495,7 @@ impl RemoteConversationScrollerSource {
             ctx.session(),
             &mut tether,
             ctx.action_queue(),
+            since,
             ctx.search_service(),
         )
         .await?;
@@ -539,6 +548,7 @@ impl RemoteConversationScrollerSource {
         api: &Session,
         tether: &mut Tether,
         queue: &Queue<UserDb>,
+        since: ExecutedMark,
         search_service: Option<&MailSearchService>,
     ) -> Result<(), MailContextError> {
         // Resolve missing dependencies.
@@ -618,7 +628,7 @@ impl RemoteConversationScrollerSource {
 
                 // We don't want this to cause failures in the scroller.
                 if let Err(e) = queue
-                    .rebase_in(ActionGroup::default(), &rebase_change_set, tx)
+                    .rebase_in_since(ActionGroup::default(), since, &rebase_change_set, tx)
                     .await
                 {
                     error!("Failed to rebase changes: {e}")
