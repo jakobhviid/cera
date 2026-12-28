@@ -68,6 +68,10 @@ Cera (the web app's Delete on a cancelled event; Calendar, beside 1E's invitatio
 lab VM's was, before `run-in-session.sh -d` unlocked it), Cera cannot read an account's calendars ("No user secret
 found") nor start: the app should say the keyring is locked and ask to unlock it, instead of failing.
 
+**Lab cleanup left (2026-12-28):** lab B's calendar "Cera 2B throwaway" and lab A's "Holidays in Denmark"
+subscription are removed on Proton's page (deleting a calendar asks the password; the subscription is not a holiday
+calendar Cera can remove); until then lab A is at its free plan's three calendars.
+
 **Releases** go out as Vox Nubis's do (the `release` skill, `ci/release.sh`; AGENTS.md, "Versioning"): Linux's
 tarball and the Homebrew cask `jakobhviid/tap/cera@beta` for now.
 
