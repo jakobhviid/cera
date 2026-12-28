@@ -35,6 +35,12 @@ impl Learned {
         Rc::new(Self { store: RefCell::new(path.map(FileStore::open)) })
     }
 
+    /// Nothing learned and nothing kept, for a test.
+    #[cfg(test)]
+    pub fn none() -> Rc<Self> {
+        Rc::new(Self { store: RefCell::new(None) })
+    }
+
     /// `id` picked for `typed`.
     pub fn learn(&self, id: &str, typed: &str) {
         let mut store = self.store.borrow_mut();
@@ -709,4 +715,50 @@ fn factory() -> gtk::SignalListItemFactory {
         child.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     });
     factory
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cera_core::goto::RowKind;
+
+    fn level(rows: Vec<Row>, before: Before) -> Level {
+        Level {
+            title: "Go To".to_owned(),
+            placeholder: String::new(),
+            header: None,
+            rows,
+            before,
+            create: None,
+            reads: None,
+            search: None,
+            suggest: false,
+            learned: Learned::none(),
+            act: Rc::new(|_, _| None),
+        }
+    }
+
+    fn ids(shown: &[Shown]) -> Vec<&str> {
+        shown.iter().map(|shown| shown.row.id.as_str()).collect()
+    }
+
+    /// The thing in view's few show first before anything is typed, then what shows there otherwise; typed, they come
+    /// first within their match's tier, never above a better match (`cera_core::one_list`).
+    #[test]
+    fn the_thing_in_view_comes_first() {
+        let rows = vec![
+            Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"),
+            Row::new("place:archive", RowKind::Mailbox, "Go to Archive"),
+            Row::new("cmd:reply", RowKind::Command, "Reply").in_view(),
+            Row::new("cmd:archive", RowKind::Command, "Archive").in_view(),
+            Row::new("person:arch@example.org", RowKind::Person, "Archie").opens(),
+        ];
+        let open = Open::new(level(rows, crate::one_list::BEFORE));
+        assert_eq!(ids(&open.rows("")), ["cmd:reply", "cmd:archive", "place:inbox", "place:archive", "person:arch@example.org"]);
+        assert_eq!(ids(&open.rows("arch"))[0], "cmd:archive", "the message's Archive before the person and the place");
+        assert_eq!(ids(&open.rows("go to arch"))[0], "place:archive", "a better match stays above");
+        // Without anything in view, the list is as it always was.
+        let plain = Open::new(level(vec![Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"), Row::new("cmd:reply", RowKind::Command, "Reply")], crate::one_list::BEFORE));
+        assert_eq!(ids(&plain.rows("")), ["place:inbox", "cmd:reply"]);
+    }
 }

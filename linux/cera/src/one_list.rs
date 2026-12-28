@@ -355,6 +355,25 @@ mod tests {
         Known { name: name.to_owned(), address: address.map(str::to_owned), card: card.map(str::to_owned), ..Known::default() }
     }
 
+    /// A person's row opens the core's one list for them, from whichever window: a contact's with Show Contact, a
+    /// sender's with Add to Contacts…, and Escape's way back is the level below.
+    #[test]
+    fn a_person_opens_the_same_list_from_every_window() {
+        PEOPLE.with(|kept| kept.replace(vec![known("Peter", Some("p@x.org"), Some("u/1"))]));
+        let learned = Learned::none();
+        let titles = |level: &Level| level.rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+        for here in [Here::Mail, Here::Viewer, Here::Calendar, Here::Contacts] {
+            let row = one_list::person_row("Peter", Some("p@x.org"), Some("u/1"), None);
+            let Picked::Level(level) = picked(here, &row, "", &learned) else { panic!("a person opens their actions") };
+            assert_eq!(titles(&level), ["Show Mail", "New Message", "Show Contact", "Edit Contact", "New Event With…", "Copy Address"], "{here:?}");
+            assert_eq!(level.header, Some(("Peter".to_owned(), "p@x.org".to_owned())));
+            let stranger = one_list::sender_row("Bob", "b@x.org").expect("a sender");
+            let Picked::Level(level) = picked(here, &stranger, "", &learned) else { panic!("a sender opens their actions") };
+            assert!(titles(&level).contains(&"Add to Contacts…".to_owned()), "{here:?}");
+        }
+        PEOPLE.with(|kept| kept.replace(Vec::new()));
+    }
+
     /// Contacts come first, one row per address; a sender who is a contact shows once, as the contact.
     #[test]
     fn everyone_known_is_one_list_of_people() {
