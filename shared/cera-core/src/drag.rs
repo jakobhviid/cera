@@ -528,4 +528,366 @@ mod tests {
         assert_eq!(attached_words(1), "Message attached");
         assert_eq!(attached_words(3), "3 messages attached");
     }
+
+    #[test]
+    fn every_place_answers_each_modifier_for_one_and_two_accounts() {
+        let (jane, john) = (account(0), account(100));
+        let accounts = [&jane, &john];
+        let names = names();
+        let single = from(0, 20, 2);
+        let mixed = Dragged {
+            touched: vec![
+                Touched { account: 0, shown_in: 20, threads: true },
+                Touched { account: 1, shown_in: 120, threads: true },
+            ],
+            counts: vec![2, 1],
+            threads: true,
+            ..Dragged::default()
+        };
+        let targets = [
+            (Kind::Folder, "Receipts", 22),
+            (Kind::Label, "Travel", 30),
+            (Kind::Starred, "Starred", 6),
+            (Kind::Inbox, "Inbox", 1),
+            (Kind::Archive, "Archive", 3),
+            (Kind::Spam, "Spam", 4),
+            (Kind::Trash, "Trash", 5),
+            (Kind::Drafts, "Drafts", 8),
+            (Kind::Sent, "Sent", 2),
+            (Kind::Snoozed, "Snoozed", 7),
+            (Kind::Scheduled, "Scheduled", 9),
+            (Kind::Outbox, "Outbox", 10),
+            (Kind::AllMail, "All Mail", 11),
+            (Kind::OtherSystem, "Other System", 12),
+        ];
+        for (kind, name, id) in targets {
+            let refusal = match kind {
+                Kind::Drafts | Kind::Sent | Kind::Scheduled | Kind::Outbox | Kind::AllMail | Kind::OtherSystem => {
+                    Some(format!("Mail can't be moved to {name}"))
+                }
+                Kind::Snoozed => Some("A snooze needs a time: use Snooze…".to_owned()),
+                _ => None,
+            };
+            for (dragged, each) in [(&single, vec![(0, id)]), (&mixed, vec![(0, id), (1, id + 100)])] {
+                let target = onto(kind, name, each.clone());
+                for modifier in [Modifier::Plain, Modifier::Copy, Modifier::Move, Modifier::Ask] {
+                    let expected = if let Some(why) = &refusal {
+                        Answer::Refused(why.clone())
+                    } else if modifier == Modifier::Copy
+                        && matches!(kind, Kind::Folder | Kind::Inbox | Kind::Archive | Kind::Spam | Kind::Trash)
+                    {
+                        Answer::Refused(ONE_FOLDER.into())
+                    } else {
+                        let does = match kind {
+                            Kind::Folder | Kind::Inbox | Kind::Archive | Kind::Spam | Kind::Trash => {
+                                Does::Move { each: each.clone() }
+                            }
+                            Kind::Label => Does::Label { add: each.clone(), remove: Vec::new() },
+                            Kind::Starred => Does::Star,
+                            _ => unreachable!(),
+                        };
+                        let words = match kind {
+                            Kind::Label => format!("Label As {name}"),
+                            Kind::Starred => "Star".to_owned(),
+                            _ => format!("Move to {name}"),
+                        };
+                        let drop = Drop { does, words, name: name.to_owned() };
+                        if modifier == Modifier::Ask { Answer::Ask(vec![drop]) } else { Answer::Drop(drop) }
+                    };
+                    assert_eq!(
+                        answer(dragged, &target, modifier, &accounts, &names),
+                        expected,
+                        "{name} with {modifier:?}, {} account(s)",
+                        each.len()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_per_account_place_refuses_mixed_rows_and_another_account() {
+        let (jane, john) = (account(0), account(100));
+        let accounts = [&jane, &john];
+        let names = names();
+        let mixed = Dragged {
+            touched: vec![
+                Touched { account: 0, shown_in: 20, threads: false },
+                Touched { account: 1, shown_in: 120, threads: false },
+            ],
+            counts: vec![2, 1],
+            threads: false,
+            ..Dragged::default()
+        };
+        let jane_receipts = onto(Kind::Folder, "Receipts", vec![(0, 22)]);
+        let john_receipts = onto(Kind::Folder, "Receipts", vec![(1, 122)]);
+        for modifier in [Modifier::Plain, Modifier::Copy, Modifier::Move, Modifier::Ask] {
+            assert_eq!(
+                answer(&mixed, &jane_receipts, modifier, &accounts, &names),
+                Answer::Refused("1 of 3 messages is in Personal".into())
+            );
+            assert_eq!(
+                answer(&mixed, &john_receipts, modifier, &accounts, &names),
+                Answer::Refused("2 of 3 messages are in Work".into())
+            );
+            assert_eq!(
+                answer(&from(0, 20, 1), &john_receipts, modifier, &accounts, &names),
+                Answer::Refused(ACROSS_ACCOUNTS.into())
+            );
+        }
+    }
+
+    #[test]
+    fn empty_and_incomplete_targets_are_refused() {
+        let (jane, john) = (account(0), account(100));
+        let accounts = [&jane, &john];
+        let names = names();
+        let receipts = onto(Kind::Folder, "Receipts", vec![(0, 22)]);
+        assert_eq!(
+            answer(&Dragged::default(), &receipts, Modifier::Plain, &accounts, &names),
+            Answer::Refused("Nothing to move".into())
+        );
+        let empty = Onto { kind: Kind::Folder, name: "Nowhere".into(), each: Vec::new(), merged: false };
+        assert_eq!(
+            answer(&from(0, 20, 1), &empty, Modifier::Plain, &accounts, &names),
+            Answer::Refused("Nothing can be dropped here".into())
+        );
+        let mixed = Dragged {
+            touched: vec![
+                Touched { account: 0, shown_in: 20, threads: true },
+                Touched { account: 1, shown_in: 120, threads: true },
+            ],
+            counts: vec![1, 1],
+            threads: true,
+            ..Dragged::default()
+        };
+        let incomplete = Onto { kind: Kind::Archive, name: "Archive".into(), each: vec![(0, 3)], merged: true };
+        assert_eq!(
+            answer(&mixed, &incomplete, Modifier::Plain, &accounts, &names),
+            Answer::Refused("Not every account has Archive".into())
+        );
+    }
+
+    #[test]
+    fn a_drop_on_the_current_folder_is_refused() {
+        let jane = account(0);
+        let accounts = [&jane];
+        let names = names();
+        let targets = [
+            (Kind::Folder, "Receipts", 22),
+            (Kind::Inbox, "Inbox", 1),
+            (Kind::Archive, "Archive", 3),
+            (Kind::Spam, "Spam", 4),
+            (Kind::Trash, "Trash", 5),
+        ];
+        for (kind, name, id) in targets {
+            let dragged = from(0, id, 1);
+            let target = onto(kind, name, vec![(0, id)]);
+            for modifier in [Modifier::Plain, Modifier::Move, Modifier::Ask] {
+                assert_eq!(
+                    answer(&dragged, &target, modifier, &accounts, &names),
+                    Answer::Refused(format!("Already in {name}"))
+                );
+            }
+            assert_eq!(answer(&dragged, &target, Modifier::Copy, &accounts, &names), Answer::Refused(ONE_FOLDER.into()));
+        }
+    }
+
+    #[test]
+    fn a_label_copy_from_a_label_view_keeps_the_shown_label() {
+        let jane = account(0);
+        let travel = onto(Kind::Label, "Travel", vec![(0, 30)]);
+        let Answer::Drop(drop) = answer(&from(0, 31, 2), &travel, Modifier::Copy, &[&jane], &names()) else {
+            panic!("a label copy")
+        };
+        assert_eq!(drop.does, Does::Label { add: vec![(0, 30)], remove: vec![] });
+        assert_eq!(drop.words, "Label As Travel");
+    }
+
+    #[test]
+    fn done_words_cover_counts_and_row_kinds() {
+        let moved = Drop { does: Does::Move { each: vec![] }, words: String::new(), name: "Receipts".into() };
+        let labelled = Drop {
+            does: Does::Label { add: vec![], remove: vec![] },
+            words: String::new(),
+            name: "Travel".into(),
+        };
+        let moved_label = Drop {
+            does: Does::Label { add: vec![], remove: vec![(0, 31)] },
+            words: String::new(),
+            name: "Travel".into(),
+        };
+        let starred = Drop { does: Does::Star, words: String::new(), name: "Starred".into() };
+        let cases = [
+            (
+                0,
+                false,
+                "0 messages moved to Receipts",
+                "0 messages labelled Travel",
+                "0 messages moved to label Travel",
+                "0 messages starred",
+            ),
+            (
+                0,
+                true,
+                "0 conversations moved to Receipts",
+                "0 conversations labelled Travel",
+                "0 conversations moved to label Travel",
+                "0 conversations starred",
+            ),
+            (
+                1,
+                false,
+                "1 message moved to Receipts",
+                "1 message labelled Travel",
+                "1 message moved to label Travel",
+                "1 message starred",
+            ),
+            (
+                1,
+                true,
+                "1 conversation moved to Receipts",
+                "1 conversation labelled Travel",
+                "1 conversation moved to label Travel",
+                "1 conversation starred",
+            ),
+            (
+                2,
+                false,
+                "2 messages moved to Receipts",
+                "2 messages labelled Travel",
+                "2 messages moved to label Travel",
+                "2 messages starred",
+            ),
+            (
+                2,
+                true,
+                "2 conversations moved to Receipts",
+                "2 conversations labelled Travel",
+                "2 conversations moved to label Travel",
+                "2 conversations starred",
+            ),
+            (
+                1000,
+                false,
+                "1000 messages moved to Receipts",
+                "1000 messages labelled Travel",
+                "1000 messages moved to label Travel",
+                "1000 messages starred",
+            ),
+            (
+                1000,
+                true,
+                "1000 conversations moved to Receipts",
+                "1000 conversations labelled Travel",
+                "1000 conversations moved to label Travel",
+                "1000 conversations starred",
+            ),
+        ];
+        for (count, threads, move_words, label_words, moved_label_words, star_words) in cases {
+            assert_eq!(done_words(&moved, count, threads), move_words);
+            assert_eq!(done_words(&labelled, count, threads), label_words);
+            assert_eq!(done_words(&moved_label, count, threads), moved_label_words);
+            assert_eq!(done_words(&starred, count, threads), star_words);
+        }
+    }
+
+    #[test]
+    fn composer_words_cover_zero_two_and_large_counts() {
+        assert_eq!(attach_words(0, false), "Attach 0 messages as files");
+        assert_eq!(attach_words(0, true), "Attach the messages of 0 conversations as files");
+        assert_eq!(attach_words(2, false), "Attach 2 messages as files");
+        assert_eq!(attach_words(1000, false), "Attach 1000 messages as files");
+        assert_eq!(attach_words(1000, true), "Attach the messages of 1000 conversations as files");
+        assert_eq!(attached_words(0), "0 messages attached");
+        assert_eq!(attached_words(2), "2 messages attached");
+        assert_eq!(attached_words(1000), "1000 messages attached");
+    }
+
+    #[test]
+    fn icon_words_handle_empty_long_and_emoji_subjects() {
+        assert_eq!(icon_words("", 1), (String::from("(No Subject)"), None::<String>));
+        assert_eq!(icon_words(" \t ", 2), (String::from("(No Subject)"), Some(String::from("2"))));
+        let long = "x".repeat(500);
+        assert_eq!(icon_words(&long, 2), (long.clone(), Some(String::from("2"))));
+        assert_eq!(icon_words("  Budget 🌍 2027  ", 1), (String::from("Budget 🌍 2027"), None::<String>));
+        assert_eq!(icon_words("Budget 🌍 2027", 2), (String::from("Budget 🌍 2027"), Some(String::from("2"))));
+    }
+
+    #[test]
+    fn folders_reorder_up_down_to_first_and_last() {
+        let mut jane = account(0);
+        jane.folders.push(place(23, Kind::Folder, "Later"));
+        let work = DraggedPlace { account: 0, id: 20, kind: Kind::Folder, name: "Work".into() };
+        let receipts = DraggedPlace { account: 0, id: 22, kind: Kind::Folder, name: "Receipts".into() };
+        let later = DraggedPlace { account: 0, id: 23, kind: Kind::Folder, name: "Later".into() };
+        assert_eq!(
+            reorder(&receipts, 0, Some((Kind::Folder, 20)), Position::Before, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![22, 20, 23], moved: false },
+                "Put Receipts above Work".into()
+            ))
+        );
+        assert_eq!(
+            reorder(&work, 0, Some((Kind::Folder, 22)), Position::After, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![22, 20, 23], moved: false },
+                "Put Work below Receipts".into()
+            ))
+        );
+        assert_eq!(
+            reorder(&work, 0, Some((Kind::Folder, 23)), Position::After, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![22, 23, 20], moved: false },
+                "Put Work below Later".into()
+            ))
+        );
+        assert_eq!(
+            reorder(&later, 0, Some((Kind::Folder, 20)), Position::Before, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![23, 20, 22], moved: false },
+                "Put Later above Work".into()
+            ))
+        );
+        assert_eq!(
+            reorder(&work, 0, None, Position::Into, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![22, 23, 20], moved: false },
+                "Move Work to the top".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn reorder_refuses_a_folder_onto_itself_and_its_descendant() {
+        let jane = account(0);
+        let work = DraggedPlace { account: 0, id: 20, kind: Kind::Folder, name: "Work".into() };
+        for at in [Position::Before, Position::Into, Position::After] {
+            assert_eq!(reorder(&work, 0, Some((Kind::Folder, 20)), at, &jane), Err("It is here already".into()));
+        }
+        let mut deep = jane;
+        deep.folders[0].children[0].children.push(place(24, Kind::Folder, "Grandchild"));
+        assert_eq!(
+            reorder(&work, 0, Some((Kind::Folder, 24)), Position::Into, &deep),
+            Err("A folder can't go inside itself".into())
+        );
+    }
+
+    #[test]
+    fn a_single_folder_stays_in_a_one_row_list() {
+        let mut jane = account(0);
+        jane.folders = vec![place(20, Kind::Folder, "Only")];
+        let only = DraggedPlace { account: 0, id: 20, kind: Kind::Folder, name: "Only".into() };
+        assert_eq!(
+            reorder(&only, 0, None, Position::Into, &jane),
+            Ok((
+                Reorder::Order { parent: None, ids: vec![20], moved: false },
+                "Move Only to the top".into()
+            ))
+        );
+        assert_eq!(
+            reorder(&only, 0, Some((Kind::Folder, 20)), Position::After, &jane),
+            Err("It is here already".into())
+        );
+    }
 }
