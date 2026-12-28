@@ -206,7 +206,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | verified (GNOME on the VM, 2026-12-27) |
 | Accept, Maybe, Decline; Show Invitation in Mail | none: Go To's "Accept “Lunch”" (with an invitation selected) and the event's "›" list, the popover, the Invitations row and the card in Mail | none | open question 10 below | GNOME built (2026-12-27; each answered on the VM) |
 | Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the form | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
-| Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid. The event selected where it has a link, else the soonest shown whose Join is on offer now (from ten minutes before) | GNOME built (2026-12-28) |
+| Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid. The event selected where it has a link, else the soonest shown whose Join is on offer now (from ten minutes before) | GNOME verified (VM, 2026-12-28) |
 | Refresh | F5, Ctrl+R | ⌘R | GNOME Calendar; Calendar.app | verified |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key. Add Holidays… has none (the main menu's Add Calendar, Go To) | GNOME built (2026-12-28) |
 | Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified; GNOME built (2026-12-28) |
