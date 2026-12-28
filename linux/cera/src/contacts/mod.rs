@@ -104,6 +104,8 @@ fn changed_span<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize, usize) {
 enum SideLine {
     All,
     Heading(String),
+    /// An account's heading when there are several: contacts of another account dropped on it are copied there.
+    AccountHeading { text: String, user_id: String },
     Note(&'static str),
     Group { key: String, name: String, color: String },
     /// "New Group…" under a paid account's groups, by the account.
@@ -1075,7 +1077,11 @@ impl ContactsWindow {
         let mut counts: Vec<(String, String)> = Vec::new();
         for held in inner.held.borrow().iter() {
             let heading = if several { label(&held.account) } else { String::new() };
-            lines.push(SideLine::Heading(if several { format!("{heading}: Groups") } else { "Groups".to_owned() }));
+            lines.push(if several {
+                SideLine::AccountHeading { text: format!("{heading}: Groups"), user_id: held.account.user_id.clone() }
+            } else {
+                SideLine::Heading("Groups".to_owned())
+            });
             if !held.paid && held.groups.is_empty() {
                 lines.push(SideLine::Note("Contact groups need a paid Proton plan"));
                 continue;
@@ -1151,6 +1157,12 @@ impl ContactsWindow {
                     let title = gtk::Label::builder().label(text).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_top(12).margin_start(8).build();
                     gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build()
                 }
+                SideLine::AccountHeading { text, user_id } => {
+                    let title = gtk::Label::builder().label(text).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_top(12).margin_start(8).build();
+                    let row = gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build();
+                    self.account_row_drops(&row, user_id, None);
+                    row
+                }
                 SideLine::Note(text) => note(text, 6),
                 SideLine::Group { key, name, color } => {
                     let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
@@ -1166,7 +1178,7 @@ impl ContactsWindow {
                     let row = gtk::ListBoxRow::builder().child(&line).build();
                     row.set_widget_name(key);
                     if let Some((user_id, id)) = key.strip_prefix("group:").and_then(|rest| rest.split_once('/')) {
-                        self.group_row_drops(&row, user_id, id, name);
+                        self.account_row_drops(&row, user_id, Some((id.to_owned(), name.clone())));
                     }
                     sidebar.counts.insert(key.clone(), count);
                     sidebar.rows.insert(key.clone(), row.clone());

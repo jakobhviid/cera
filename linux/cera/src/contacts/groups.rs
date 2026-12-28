@@ -141,25 +141,6 @@ impl ContactsWindow {
         set("delete-group", free && grouping.group.is_some());
     }
 
-    /// A group's row takes contacts dragged from the list: those of its own account join it, in one request. Anything
-    /// else is not taken, so the row shows no drop.
-    pub(super) fn group_row_drops(&self, row: &gtk::ListBoxRow, user_id: &str, group: &str, name: &str) {
-        let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
-        let (owner, paid) = (user_id.to_owned(), self.inner().held.borrow().iter().any(|held| held.account.user_id == user_id && held.paid));
-        target.connect_accept(move |_, _| paid && super::dragged().is_some_and(|dragged| dragged.user_id.as_deref() == Some(owner.as_str())));
-        let (this, group, name) = (self.clone(), group.to_owned(), name.to_owned());
-        target.connect_drop(move |_, _, _, _| {
-            let Some(dragged) = super::dragged() else { return false };
-            let entries: Vec<Entry> = dragged.keys.iter().filter_map(|key| this.entry(key)).collect();
-            if entries.is_empty() {
-                return false;
-            }
-            this.add_to_group(entries, group.clone(), name.clone());
-            true
-        });
-        row.add_controller(target);
-    }
-
     /// Add to Group…: the groups of the selection's account, each a row; Enter or a click on one puts every address of
     /// the contacts selected in it.
     fn add_to_group_dialog(&self) {
@@ -204,7 +185,7 @@ impl ContactsWindow {
     }
 
     /// Puts every address of `entries` (one account's) in the group `group`, named `name`; Undo takes out what joined.
-    fn add_to_group(&self, entries: Vec<Entry>, group: String, name: String) {
+    pub(super) fn add_to_group(&self, entries: Vec<Entry>, group: String, name: String) {
         let Some(user_id) = entries.first().map(|entry| entry.user_id.clone()) else { return };
         if entries.iter().any(|entry| entry.user_id != user_id) {
             self.toast("Contacts join only their own account's groups");
@@ -214,11 +195,16 @@ impl ContactsWindow {
         let ids: Vec<u64> = entries.iter().map(|entry| entry.id).collect();
         let (this, asked) = (self.clone(), group.clone());
         tasks::run(async move { open.add_contacts_to_group(&ids, &asked).await }, move |done| match done {
-            Ok(joined) if joined.is_empty() => this.toast(&format!("Already in “{name}”")),
+            Ok(joined) if joined.is_empty() => {
+                this.toast(&format!("Already in “{name}”"));
+                crate::drag::announce(this.window(), &format!("Already in “{name}”"));
+            }
             Ok(joined) => {
                 let count = entries.len();
                 this.push_undo(super::edit::Undo::Joined { user_id: user_id.clone(), group: group.clone(), addresses: joined });
-                this.toast_with_undo(&if count == 1 { format!("Added to “{name}”") } else { format!("{count} contacts added to “{name}”") });
+                let said = if count == 1 { format!("Added to “{name}”") } else { format!("{count} contacts added to “{name}”") };
+                this.toast_with_undo(&said);
+                crate::drag::announce(this.window(), &said);
                 this.read();
             }
             Err(error) => {

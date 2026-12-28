@@ -90,6 +90,19 @@ fn tell(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
     dialog.present(Some(parent));
 }
 
+/// The group a `.vcf` dropped on it is imported into: the contacts made join it (`ContactsWindow::dropped_files_into`).
+#[derive(Clone)]
+struct IntoGroup {
+    user_id: String,
+    id: String,
+    name: String,
+}
+
+thread_local! {
+    /// The account and group the import under way was dropped on, until it ends or is cancelled.
+    static INTO: std::cell::RefCell<Option<(String, Option<IntoGroup>)>> = const { std::cell::RefCell::new(None) };
+}
+
 impl ContactsWindow {
     /// Import Contacts… (Ctrl+O): the file chooser for `.vcf` files, then [`ContactsWindow::import_files`].
     pub(super) fn import_dialog(&self) {
@@ -166,14 +179,20 @@ impl ContactsWindow {
         if !read.left.is_empty() {
             body.push_str(&format!("\n\n{} cannot be imported:\n{}", plural(read.left.len(), "card"), lines(&read.left)));
         }
-        let dialog = adw::AlertDialog::builder().heading(format!("Import {}?", contacts(read.cards.len()))).body(body).build();
+        let fixed = INTO.with(|into| into.borrow().clone());
+        let heading = match fixed.as_ref().and_then(|(_, group)| group.as_ref()) {
+            Some(group) => format!("Import {} to “{}”?", contacts(read.cards.len()), group.name),
+            None => format!("Import {}?", contacts(read.cards.len())),
+        };
+        let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
         dialog.add_responses(&[("cancel", "_Cancel"), ("import", "_Import")]);
         dialog.set_response_appearance("import", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("import"));
         dialog.set_close_response("cancel");
         let combo = adw::ComboRow::builder().title("Add To").model(&gtk::StringList::new(&accounts.iter().map(|(_, label)| label.as_str()).collect::<Vec<_>>())).build();
-        combo.set_selected(u32::try_from(self.default_account()).unwrap_or(0));
-        if accounts.len() > 1 {
+        let chosen = fixed.as_ref().and_then(|(user, _)| accounts.iter().position(|(account, _)| account == user)).unwrap_or_else(|| self.default_account());
+        combo.set_selected(u32::try_from(chosen).unwrap_or(0));
+        if accounts.len() > 1 && fixed.is_none() {
             let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
             list.append(&combo);
             dialog.set_extra_child(Some(&list));
@@ -181,6 +200,7 @@ impl ContactsWindow {
         let (this, cards) = (self.clone(), read.cards);
         dialog.connect_response(None, move |_, response| {
             if response != "import" {
+                INTO.with(|into| into.replace(None));
                 return;
             }
             // By key, not by a place in a list of accounts that may have changed.
@@ -253,6 +273,23 @@ impl ContactsWindow {
         if made > 0 {
             self.push_undo(Undo::Imported { user_id: user_id.to_owned(), remote });
         }
+        // Dropped on a group: what was made joins it, in one request; taking the import back deletes them all.
+        let group = INTO.with(|into| into.borrow().as_ref().and_then(|(_, group)| group.clone())).filter(|group| group.user_id == user_id);
+        if imported.stopped.as_ref().is_none_or(|error| !retry_helps(error)) {
+            INTO.with(|into| into.replace(None));
+        }
+        if let (Some(group), true, Some(open)) = (group, made > 0, self.open_of(user_id)) {
+            let (this, ids) = (self.clone(), imported.made.clone());
+            tasks::run(async move { open.add_contacts_to_group(&ids, &group.id).await.map(|_| group.name) }, move |done| match done {
+                Ok(name) => {
+                    let said = format!("Added to “{name}”");
+                    this.toast(&said);
+                    crate::drag::announce(this.window(), &said);
+                    this.read();
+                }
+                Err(error) => this.toast(&format!("The contacts were made but could not be added to the group: {}", why(&error))),
+            });
+        }
         let refused: Vec<String> = imported.failed.iter().map(|skipped| card_line(skipped, None)).collect();
         let said = match (made, imported.stopped.as_ref()) {
             (0, None) if refused.is_empty() => "Nothing was imported".to_owned(),
@@ -302,6 +339,20 @@ impl ContactsWindow {
         if vcards.is_empty() {
             return false;
         }
+        INTO.with(|into| into.replace(None));
+        self.import_files(vcards);
+        true
+    }
+
+    /// `.vcf` files dropped on `user_id`'s heading or on one of its groups (its ID and name): imported into that
+    /// account, with no question of which, and a group's added to it; the count is still asked first.
+    pub(super) fn dropped_files_into(&self, files: Vec<gio::File>, user_id: &str, group: Option<(String, String)>) -> bool {
+        let vcards: Vec<gio::File> = files.into_iter().filter(is_vcard).collect();
+        if vcards.is_empty() {
+            return false;
+        }
+        let group = group.map(|(id, name)| IntoGroup { user_id: user_id.to_owned(), id, name });
+        INTO.with(|into| into.replace(Some((user_id.to_owned(), group))));
         self.import_files(vcards);
         true
     }

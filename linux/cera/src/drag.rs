@@ -12,6 +12,8 @@
 //!   refusal cursor.
 //! - **Spring-loading** ([`spring`]): a closed folder or section opens after a second's hover.
 //! - **Announced** ([`announce`]): a drop says in words what it did, as its toast does, for a screen reader.
+//! - **Files from other apps** ([`take_files`], [`Hint`]) on Calendar and Contacts: judged by their names as they hover
+//!   (the core's words), a refusal said in a toast kept up while they hover, never a dialog.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,7 +25,7 @@ use cera_core::core::OpenAccount;
 use cera_core::drag::{Answer, Does, Dragged, DraggedPlace, Drop, Modifier, Onto, Position, Reorder, answer, done_words, icon_words, reorder};
 use cera_core::places::Kind;
 use cera_core::views::feed::FeedRow;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::mail_window::MailWindow;
 use crate::message_list::RowKey;
@@ -53,6 +55,20 @@ pub struct Rows {
 pub enum What {
     Rows(Rows),
     Place(DraggedPlace),
+    /// Contacts dragged out of Contacts' list (`crate::contacts::dragged` names them): held for the drag's icon.
+    Cards,
+    /// An event dragged out of Calendar's window: what a composer takes from it.
+    Event(Event),
+}
+
+/// An event dragged out of the Calendar window, for a composer to take: its details as text, and its `.ics` once read.
+#[derive(Clone)]
+pub struct Event {
+    pub title: String,
+    /// "Design review, Friday 2 January 14:00 to 15:00, Room 4".
+    pub words: String,
+    /// The event's iCalendar text, read from the store as the drag began.
+    pub ics: Rc<RefCell<Option<String>>>,
 }
 
 /// The drag on, from Cera: what it carries, its icon, and whether it began with the middle button (which asks).
@@ -233,30 +249,44 @@ impl Icon {
 /// Opens what `open` opens once a drag has hovered over `widget` for [`SPRING`]; leaving first, or dropping, opens
 /// nothing. `can` says whether there is anything to open (a closed folder or section).
 pub fn spring(widget: &impl IsA<gtk::Widget>, can: impl Fn() -> bool + 'static, open: impl Fn() + 'static) {
+    spring_at(widget, move |_, _| can().then_some(()), move |()| open());
+}
+
+/// [`spring`] for a widget with several places to spring to (Calendar's view control): `at` names the place under the
+/// pointer, if any, and `open` goes there once the drag has stayed over the same place for [`SPRING`]; moving to another
+/// place starts the wait again.
+pub fn spring_at<K: Copy + PartialEq + 'static>(widget: &impl IsA<gtk::Widget>, at: impl Fn(f64, f64) -> Option<K> + 'static, open: impl Fn(K) + 'static) {
     let motion = gtk::DropControllerMotion::new();
-    let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-    let (can, open) = (Rc::new(can), Rc::new(open));
-    {
-        let timer = Rc::clone(&timer);
-        motion.connect_enter(move |_, _, _| {
-            if let Some(old) = timer.borrow_mut().take() {
-                old.remove();
-            }
-            if !can() {
+    let timer: Rc<RefCell<Option<(K, glib::SourceId)>>> = Rc::default();
+    let (at, open) = (Rc::new(at), Rc::new(open));
+    let wait = {
+        let (timer, at, open) = (Rc::clone(&timer), Rc::clone(&at), Rc::clone(&open));
+        Rc::new(move |x: f64, y: f64| {
+            let place = at(x, y);
+            if timer.borrow().as_ref().map(|(held, _)| *held) == place {
                 return;
             }
+            if let Some((_, old)) = timer.borrow_mut().take() {
+                old.remove();
+            }
+            let Some(place) = place else { return };
             let (open, held) = (Rc::clone(&open), Rc::clone(&timer));
             let id = glib::timeout_add_local_once(SPRING, move || {
                 held.borrow_mut().take();
-                open();
+                open(place);
             });
-            timer.replace(Some(id));
-        });
+            timer.replace(Some((place, id)));
+        })
+    };
+    {
+        let wait = Rc::clone(&wait);
+        motion.connect_enter(move |_, x, y| wait(x, y));
     }
+    motion.connect_motion(move |_, x, y| wait(x, y));
     let stop = {
         let timer = Rc::clone(&timer);
         move || {
-            if let Some(old) = timer.borrow_mut().take() {
+            if let Some((_, old)) = timer.borrow_mut().take() {
                 old.remove();
             }
         }
@@ -274,6 +304,96 @@ pub fn spring(widget: &impl IsA<gtk::Widget>, can: impl Fn() -> bool + 'static, 
 /// Says `words` to a screen reader, as a drop's toast says it on the screen.
 pub fn announce(widget: &impl IsA<gtk::Widget>, words: &str) {
     widget.upcast_ref::<gtk::Widget>().announce(words, gtk::AccessibleAnnouncementPriority::Medium);
+}
+
+/// A reason shown for as long as files from another app hover over a window, in a toast that stays until they leave or
+/// drop (`docs/design/drag-and-drop.md`, rule 5: the reason in words while hovering, never a dialog). It is announced.
+pub struct Hint {
+    /// A widget of the window, whose toast overlay says it.
+    anchor: glib::WeakRef<gtk::Widget>,
+    shown: RefCell<Option<(String, adw::Toast)>>,
+}
+
+impl Hint {
+    /// A hint for the window `anchor` is in, which must have a toast overlay above it.
+    pub fn new(anchor: &impl IsA<gtk::Widget>) -> Rc<Self> {
+        Rc::new(Self { anchor: anchor.upcast_ref::<gtk::Widget>().downgrade(), shown: RefCell::new(None) })
+    }
+
+    /// Shows `words`, once for as long as they stay the same.
+    pub fn show(&self, words: &str) {
+        if self.shown.borrow().as_ref().is_some_and(|(shown, _)| shown == words) {
+            return;
+        }
+        self.clear();
+        let Some(anchor) = self.anchor.upgrade() else { return };
+        let Some(toasts) = anchor.ancestor(adw::ToastOverlay::static_type()).and_downcast::<adw::ToastOverlay>() else { return };
+        let toast = adw::Toast::builder().title(words).timeout(0).build();
+        toasts.add_toast(toast.clone());
+        announce(&toasts, words);
+        self.shown.replace(Some((words.to_owned(), toast)));
+    }
+
+    /// Takes the reason away.
+    pub fn clear(&self) {
+        if let Some((_, toast)) = self.shown.borrow_mut().take() {
+            toast.dismiss();
+        }
+    }
+}
+
+/// The names of `files`, which is all a drag over a window can tell before it is dropped.
+pub fn names_of(files: &[gio::File]) -> Vec<String> {
+    files.iter().filter_map(|file| file.basename().map(|name| name.to_string_lossy().into_owned())).collect()
+}
+
+/// A drop target for files from other apps on `widget`: as they hover, `judge` (the core's words) says whether they can
+/// be taken, and a refusal shows its reason in `hint` with no drop highlight; dropped, `take` receives them. Cera's own
+/// drags (an event's `.ics` dragged out) are not taken back.
+pub fn take_files(
+    widget: &impl IsA<gtk::Widget>,
+    hint: &Rc<Hint>,
+    judge: impl Fn(&[String]) -> Result<(), String> + 'static,
+    take: impl Fn(Vec<gio::File>) -> bool + 'static,
+) -> gtk::DropTarget {
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    target.set_preload(true);
+    target.connect_accept(|_, drop| drop.drag().is_none() && drop.formats().contains_type(gdk::FileList::static_type()));
+    let judge = Rc::new(judge);
+    let refusal = {
+        let judge = Rc::clone(&judge);
+        move |target: &gtk::DropTarget| -> Option<String> {
+            let files = target.value()?.get::<gdk::FileList>().ok()?;
+            judge(&names_of(&files.files())).err()
+        }
+    };
+    let refusal = Rc::new(refusal);
+    {
+        let (hint, refusal) = (Rc::clone(hint), Rc::clone(&refusal));
+        target.connect_value_notify(move |target| match refusal(target) {
+            Some(why) => hint.show(&why),
+            None => hint.clear(),
+        });
+    }
+    {
+        let refusal = Rc::clone(&refusal);
+        target.connect_motion(move |target, _, _| if refusal(target).is_some() { gdk::DragAction::empty() } else { gdk::DragAction::COPY });
+    }
+    {
+        let hint = Rc::clone(hint);
+        target.connect_leave(move |_| hint.clear());
+    }
+    {
+        let hint = Rc::clone(hint);
+        target.connect_drop(move |_, value, _, _| {
+            hint.clear();
+            let Ok(files) = value.get::<gdk::FileList>() else { return false };
+            let files = files.files();
+            judge(&names_of(&files)).is_ok() && take(files)
+        });
+    }
+    widget.add_controller(target.clone());
+    target
 }
 
 /// The styles of the drag's card and the sidebar's insertion line.
@@ -360,7 +480,8 @@ pub fn over_place(window: &MailWindow, selected: &Selected, at: Position, modifi
             Ok((_, words)) => (words, gdk::DragAction::MOVE),
             Err(why) => (why, gdk::DragAction::empty()),
         },
-        None => (String::new(), gdk::DragAction::empty()),
+        // Contacts and an event take no place in Mail's sidebar.
+        Some(What::Cards | What::Event(_)) | None => (String::new(), gdk::DragAction::empty()),
     }
 }
 
@@ -418,7 +539,7 @@ pub fn drop_on_place(window: &MailWindow, selected: &Selected, at: Position, mod
                 false
             }
         },
-        None => false,
+        Some(What::Cards | What::Event(_)) | None => false,
     }
 }
 

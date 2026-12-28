@@ -265,14 +265,24 @@ impl ContactsWindow {
             let row = weak.upgrade()?;
             this.drag_content(&row.widget_name())
         });
-        let weak = row.downgrade();
-        source.connect_drag_begin(move |source, _| {
-            if let Some(row) = weak.upgrade() {
+        let (this, weak) = (self.clone(), row.downgrade());
+        source.connect_drag_begin(move |source, drag| {
+            // The card Cera's windows draw for a drag (the first name, the count, and the line a target says its word on);
+            // the row's own picture where nothing is held.
+            let held = super::dragged();
+            let entries: Vec<Entry> = held.iter().flat_map(|held| held.keys.iter().filter_map(|key| this.entry(key))).collect();
+            if let Some(first) = entries.first() {
+                let count = entries.len();
+                crate::drag::Icon::show(drag, &first.title(Style::FirstLast), (count > 1).then(|| count.to_string()).as_deref());
+            } else if let Some(row) = weak.upgrade() {
                 let icon = gtk::WidgetPaintable::new(Some(&row));
                 source.set_icon(Some(&icon), 0, 0);
             }
         });
-        source.connect_drag_end(|_, _, _| super::set_dragged(None));
+        source.connect_drag_end(|_, _, _| {
+            super::set_dragged(None);
+            crate::drag::release();
+        });
         row.add_controller(source);
     }
 
@@ -287,6 +297,7 @@ impl ContactsWindow {
             entries = vec![self.entry(key)?];
         }
         let words = entries.iter().map(line).collect::<Vec<_>>().join("\n");
+        crate::drag::hold(crate::drag::What::Cards);
         let accounts_of: Vec<&str> = entries.iter().map(|entry| entry.user_id.as_str()).collect();
         super::set_dragged(Some(super::Dragged {
             user_id: accounts_of.first().filter(|first| accounts_of.iter().all(|user| user == *first)).map(|first| (*first).to_owned()),
