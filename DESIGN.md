@@ -1524,8 +1524,9 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 - **Photos:** drop a picture on the avatar or choose one; cropped; kept in the card at Proton.
 - **Duplicates,** within one account: Look for Duplicates… and Merge… for the contacts selected.
 - **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
-  many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. Syncing with the
-  system's contacts is later ("The desktop's integration").
+  many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. The system's address
+  books synced into Proton are set in Settings, Accounts ("The desktop's integration", Contacts from the system); their
+  contacts are listed here as any other.
 - **On GNOME:** `AdwOverlaySplitView` around `AdwNavigationSplitView`, groups overlaying at most 860sp, one pane at
   most 560sp; with one account and no groups, no sidebar (GNOME Contacts' two panes). Duplicates also as a "Possible
   Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
@@ -2067,10 +2068,39 @@ buttons. A click opens the right window at the message, event or account.
   Remove them from the system calendar too?") with Remove…, which saves those events in an `.ics` file in Cera's
   folder (`system-calendar/backups`) first; until then the copies stay. A computer without Evolution Data Server
   shows the rows off and says so. **Not yet:** Plasma, the Mac.
-- **Later: syncing with the system's contacts and calendars.** Its settings will live in Settings, Accounts, per
-  account, then per address book or calendar, off by default, one way from Proton first (the system's copy following
-  Proton's), each saying what leaves Cera's encrypted store, as the events mirror does. Two-way follows only if a
-  change made in the system's store can be sent to Proton as the person's own action. Not designed further yet.
+- **Contacts from the system** (opt-in, off by default; the maintainer would use it, 2026-12-26): Settings, Accounts,
+  "Contacts from the System", one row per address book of this computer's, each off or synced into one account (with
+  one account a switch, with several a choice of Off or "Into Work"), one way, the system's address book the truth for
+  what it holds: a contact added, changed or deleted there is added, changed or deleted in Proton, and a contact that is
+  only in Proton is never touched. Choosing a book says first what it does: "Sync “Personal” into Proton?", "Its
+  contacts are copied into your Proton account and kept in step: a contact changed or deleted in this address book is
+  changed or deleted in Proton, and Cera asks first when more than a few would be deleted at once. Contacts that are only
+  in Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Contacts and Cancel.
+  The row's second line says where the book lives and its last sync ("On This Computer · 3 contacts added", "In step:
+  120 contacts", "Syncing: 4 of 13 steps"); opened, it holds what waits for the person:
+  - **More than five deletions at once** wait, the contacts still in Proton: "8 contacts were deleted from this address
+    book", their names, and Delete…, which asks "Delete 8 Contacts from Proton?" ("They were deleted from “Personal”.
+    Cera first saves them in a vCard file, in its own folder's system-contacts/backups, then deletes them from
+    Proton.", Delete and Cancel, no default). Every deletion, a few or many, is saved first, and a line names the file.
+  - **A conflict**, a contact changed in Proton since it was copied (or deleted in Proton while still in the book, or
+    deleted from the book after a change in Proton): its name, what happened, and Use This Computer's or Keep Proton's.
+    Until the person chooses it stays as Proton has it; Keep Proton's holds until the book's card changes again.
+  - **Cards not copied**: "2 contacts not copied", each name with why (no name, no address and no organisation; Proton
+    refused it, and why), tried again once the card changes.
+  An address book that suddenly shows no contacts (an account signed out, a book switched off) changes nothing in
+  Proton: "The address book shows no contacts, so nothing was changed in Proton". What a book's card has that is not
+  the system's to say in Proton is left there: its groups (Proton's groups are Proton's), its keys, Evolution's own
+  fields, and a picture kept as a file on this computer; a change keeps what Proton's copy has of its own (its groups,
+  an address's pinned key and sending preferences). The sync runs in the background, a while after start and every
+  quarter of an hour, and at once on a choice; quitting while it runs asks "Quit While Syncing Contacts?" ("Cera is
+  still syncing contacts from this computer into Proton. The rest is synced at the next start.", Quit and Cancel).
+  **On GNOME:** Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' Google and
+  CardDAV books), read only. **On KDE Plasma:** Akonadi, not built. **On the Mac:** the Contacts framework (iCloud's
+  contacts among them), not built. **Built on GNOME (2026-12-28).**
+- **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book,
+  calendars into Proton from the system's, each in Settings beside the above, off by default, saying what leaves
+  Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
+  sent to Proton as the person's own action. Not designed further yet.
 
 ## Settings and Preferences
 
@@ -2079,7 +2109,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Group | Settings |
 |---|---|
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
-| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
 | List | List Density (Comfortable, Compact) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |

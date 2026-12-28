@@ -25,6 +25,7 @@ mod photo;
 mod picture;
 mod read;
 mod share;
+mod sync;
 mod transfer;
 mod vcard;
 pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
@@ -38,6 +39,7 @@ pub use pasted::parse_pasted;
 pub use photo::{Crop, MAX_ZOOM, PHOTO_MAX_BYTES, PHOTO_MAX_SOURCE, PHOTO_QUALITY, PHOTO_SIDE, photo_from_jpeg};
 pub use picture::PictureLoad;
 pub use share::share_vcards;
+pub use sync::{BACKUPS, ChosenBook, Conflict, ConflictKind, LARGE_DELETION, MARK, Stop, SYNC_GAP, Synced, SystemCard, Take, proton_uid};
 pub use read::{CardProblem, CardRead, Reads};
 pub use transfer::{Copied, Exported, IMPORT_BATCH, IMPORT_GAP, ImportCard, Imported, MAX_IMPORT_FILE, Skipped, VcardFile, export_file_name, read_vcards, why_stopped};
 

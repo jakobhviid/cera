@@ -36,5 +36,6 @@ mod settings;
 mod sign_in;
 mod signatures;
 mod system_calendar;
+mod system_contacts;
 mod threads;
 mod views;

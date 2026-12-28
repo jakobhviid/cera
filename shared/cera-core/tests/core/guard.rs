@@ -225,6 +225,15 @@ const CONTACTS_IMPORTED: Budget = Budget { first: 3, again: 0 };
 const CONTACTS_EXPORTED_ALL: Budget = Budget { first: 3, again: 0 };
 const CONTACTS_EXPORTED_FEW: Budget = Budget { first: 3, again: 0 };
 
+/// Contacts into Proton from the system's address book (`contacts::sync`): a first sync of 120 contacts, ten to a
+/// request as the web app's import of the same 120 (`ADD_CONTACTS_MAX_SIZE`), each kept from Proton's answer; again
+/// with nothing changed, nothing. A contact changed in the system: Proton's fresh copy and the card put in place, the
+/// web app's edit's own two (the contact read as it opens, the card put); again, nothing. Contacts deleted from the
+/// system: one request however many, as the web app's deletion, the backup written from the store; again, nothing.
+const SYSTEM_BOOK_SYNCED: Budget = Budget { first: 12, again: 0 };
+const SYSTEM_CONTACT_CHANGED: Budget = Budget { first: 2, again: 0 };
+const SYSTEM_CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
+
 /// A Proton Meet link made, as the web calendar makes one: Proton's signed modulus and the meeting, and the calendar's
 /// bootstrap the first time (whose address hosts it); another link, the modulus and the meeting again, as the web
 /// calendar asks for each.
@@ -5516,4 +5525,35 @@ async fn a_message_sent_shows_in_its_conversation_with_nothing_more_asked() {
     account.open(sent.id, Showing::default()).await.expect("its body again");
     let again = settled_count(&fake).await - before - first;
     within("a message sent, shown in its conversation", &SENT_SHOWN, first, again);
+}
+
+/// Contacts from the system's address book into Proton, at the web app's own counts for its import, edit and
+/// deletion; a run with nothing changed asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_from_the_system_keep_to_their_budget() {
+    use crate::system_contacts::{book, person, sync, synced_account};
+    let (fake, _core, account) = synced_account().await;
+    let mut cards = book(120);
+
+    let before = settled_count(&fake).await;
+    let first = sync(&account, &cards).await;
+    assert_eq!(first.made, 120);
+    let made = settled_count(&fake).await;
+    let again = sync(&account, &cards).await;
+    assert_eq!(again.unchanged, 120);
+    within("a first sync of 120 contacts", &SYSTEM_BOOK_SYNCED, made - before, settled_count(&fake).await - made);
+
+    cards[7] = person(7, "+45 9999 0007");
+    let before = settled_count(&fake).await;
+    assert_eq!(sync(&account, &cards).await.changed, 1);
+    let changed = settled_count(&fake).await;
+    assert_eq!(sync(&account, &cards).await.unchanged, 120);
+    within("a contact changed in the system", &SYSTEM_CONTACT_CHANGED, changed - before, settled_count(&fake).await - changed);
+
+    cards.truncate(117);
+    let before = settled_count(&fake).await;
+    assert_eq!(sync(&account, &cards).await.deleted, 3);
+    let deleted = settled_count(&fake).await;
+    assert_eq!(sync(&account, &cards).await.unchanged, 117);
+    within("contacts deleted from the system", &SYSTEM_CONTACTS_DELETED, deleted - before, settled_count(&fake).await - deleted);
 }

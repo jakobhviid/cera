@@ -299,7 +299,8 @@ pub fn run() -> glib::ExitCode {
     });
     app.connect_startup(|app| {
         quit_on_signals();
-        let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
+        // Quitting while contacts are being synced into Proton says so first (ARCHITECTURE.md, "What Cera may keep itself").
+        let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| crate::system_contacts::quit_asking(app)).build();
         app.add_action_entries([quit]);
         // A message's notification's buttons (`crate::sending`), which work with no window open.
         let undo_send = gio::SimpleAction::new("undo-send", Some(glib::VariantTy::UINT64));
@@ -749,6 +750,8 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                             crate::contacts::fill(&model);
                         }
                     });
+                    // The system's address books chosen to sync into Proton, after the first looks, then on their pace.
+                    crate::system_contacts::start(&model);
                     window.show(model);
                 }
                 Err(problem) => window.cannot_open(&problem),

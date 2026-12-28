@@ -34,10 +34,14 @@ finish-args:
   # The top bar icon (StatusNotifierItem): registering with the desktop's tray. The tray calls the item back on the
   # app's own connection, which needs no name.
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Show Events in the System Calendar, when turned on (DESIGN.md, "Events in the system calendar"): making, changing
-  # and removing Cera's own calendars in Evolution Data Server's list. The events themselves are files in the app's
-  # data folder, which EDS reads by their path; Cera never opens another calendar.
+  # Evolution Data Server, for two settings, each off until turned on. Show Events in the System Calendar (DESIGN.md,
+  # "Events in the system calendar"): making, changing and removing Cera's own calendars in EDS's list; the events
+  # themselves are files in the app's data folder, which EDS reads by their path; Cera never opens another calendar.
+  # Contacts from the System (Preferences, Accounts): the system's address books, read from the source registry and the
+  # address book factory; the book's backend answers on a name the factory gives, as the answer to the app's own call.
+  # Read only: nothing is written there.
   - --talk-name=org.gnome.evolution.dataserver.Sources5
+  - --talk-name=org.gnome.evolution.dataserver.AddressBook10
   # Nothing else: no home or other folder (the file chooser, Open, drops and drags go through the portals), no
   # --talk-name for notifications, the Background portal or the keyring (the Secret portal keeps the session key in
   # the app's own keyring file), and the search provider is the app's own bus name, which the sandbox owns already.

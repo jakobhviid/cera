@@ -48,6 +48,7 @@ mod snooze;
 mod sign_in;
 mod states;
 mod system_calendar;
+mod system_contacts;
 mod tasks;
 mod tooltips;
 mod tray;

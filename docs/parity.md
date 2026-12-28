@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 156 | 0 |
+| Built | 157 | 0 |
 | Partly | 43 | 0 |
 | Designed | 18 | 189 |
-| Not built | 4 | 25 |
+| Not built | 4 | 26 |
 | N/A | 9 | 16 |
 
-Of the 230 rows, 175 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 58 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 231 rows, 176 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 58 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -89,7 +89,8 @@ Of the 230 rows, 175 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Desktop search: contacts, events, messages by subject and sender, never bodies | Built | Designed | not yet: the Mac (M3); on purpose: GNOME Shell's search provider, answered from the running app and switched in GNOME Settings, built on GNOME; Spotlight on the Mac, opt-in, since its index lives outside Cera. The Homebrew cask adds its own folder to the session's data folders from the next login; the Flatpak's provider comes switched off, as Flatpak exports it, and Preferences says to turn it on in Settings, Search |
 | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Built | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma (Cera never sets itself or asks); Mail's Default Email App setting on the Mac. On GNOME (checked on the VM 2026-12-28): a `mailto:` link opens a composer with its To, Cc, Bcc, subject and text, a `webcal:` or `webcals:` link Subscribe to Calendar… with the `https:` address filled in, an `.ics` Import…, `.vcf` files Contacts' import, each also from a file dropped on the icon; nothing is added, subscribed or sent before the person says so; one of each kind per launch. Not yet: the Mac (M3) |
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Built | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar; a read-only calendar of Cera's own per chosen calendar), Akonadi on KDE Plasma (its clock; not yet, the same files would serve), EventKit on the Mac; not yet: the Mac |
-| Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
+| Contacts into Proton from the system's address books (opt-in per address book, into one account, one way, the system's the truth; an empty book never empties Proton, more than five deletions asked first, every deletion backed up first, a change made in Proton kept as a conflict) | Built (unchecked) | Not built | not yet: the Mac (the Contacts framework, iCloud's contacts among them; the core's `contacts::sync` is shared); KDE Plasma's Akonadi. On GNOME Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' CardDAV and Google books) in Preferences, Accounts, Contacts from the System, read over D-Bus, nothing written there |
+| Syncing the rest with the system's own: contacts out from Proton, calendars either way, two-way | Not built | Not built | not yet: later; the events mirror out is its own row above; two-way is designed before it is built (ROADMAP.md, "After the basics") |
 | Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice (checked on the Plasma VM, 2026-12-28), else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
 | Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, each with its own page, Add Account…), General, Mail (Reading, Composing), Calendar, Notifications, Privacy and Security, Appearance (App Icon; not in a Flatpak) and AI Agents (the switch); the rows still waiting for their features later (Categories, with the Inbox's switcher; DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |

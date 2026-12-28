@@ -182,7 +182,11 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         .filter(|page| page.shown_on_linux())
         .map(|page| {
             let made = match page {
-                Page::Accounts => account::page(mail),
+                Page::Accounts => {
+                    let page = account::page(mail);
+                    page.add(&system::contacts_group(&accounts));
+                    page
+                }
                 Page::General => general_page(mail),
                 Page::Mail => mail_page(mail, &accounts),
                 Page::Calendar => calendar_page(mail, &accounts),

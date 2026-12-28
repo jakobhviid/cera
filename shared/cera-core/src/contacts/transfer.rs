@@ -46,7 +46,7 @@ pub struct ImportCard {
     pub name: String,
     /// Its addresses, for the line that says what is about to be added.
     pub emails: Vec<String>,
-    properties: Vec<Property>,
+    pub(super) properties: Vec<Property>,
 }
 
 /// A card that cannot be made a contact, and why, in words.
@@ -118,7 +118,7 @@ pub fn read_vcards(bytes: &[u8]) -> Result<VcardFile, String> {
 const DROPPED: [&str; 8] = ["LABEL", "AGENT", "MAILER", "NAME", "SORT-STRING", "CLASS", "PROFILE", "PRODID"];
 
 /// `card` as a contact Proton takes: upgraded from 3.0, named, its addresses grouped, with a UID of its own.
-fn prepared(card: Raw) -> Result<ImportCard, String> {
+pub(super) fn prepared(card: Raw) -> Result<ImportCard, String> {
     if !matches!(card.version.as_str(), "3.0" | "4.0") {
         return Err(if card.version.is_empty() {
             "it has no vCard version".to_owned()

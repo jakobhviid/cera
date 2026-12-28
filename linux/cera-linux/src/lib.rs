@@ -3,6 +3,7 @@
 pub mod app_icon;
 pub mod autostart;
 pub mod eds;
+pub mod eds_contacts;
 pub mod keyring;
 pub mod paths;
 pub mod portal;

@@ -1420,10 +1420,10 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
   it; built, below), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin; not
   built), and EventKit on the Mac (not built). The setting says plainly that it copies decrypted events out of Cera's
   encrypted store.
-- **Syncing contacts and calendars with the system's own, later.** The same mirror for address books
-  (EDS and Akonadi, the Mac's Contacts framework), either way: out from Proton, or in from a store that is the
-  person's source of truth (iCloud's contacts through the system), and two-way once that is designed. Cera only
-  carries content between stores that each keep it ("What Cera may keep itself").
+- **Syncing contacts and calendars with the system's own.** Contacts in from an address book that is the person's
+  source of truth is built on GNOME ("Contacts in from the system", below); the rest is later: the same for the Mac's
+  Contacts framework (iCloud's contacts) and Akonadi, contacts out from Proton, calendars either way, and two-way once
+  that is designed. Cera only carries content between stores that each keep it ("What Cera may keep itself").
 
 The guards every sync has, against the ways a sync loses content on its own:
 
@@ -1501,6 +1501,68 @@ runs it; `preferences/system.rs` is the setting (DESIGN.md, "Events in the syste
   the mirror needs; accepted because the mirror is opt-in and the alternative (writing EDS's sources folder) needs the
   host's files. The calendar file sits in the sandbox's data folder, `~/.var/app/dev.hviid.Cera/data/cera`, at the same
   path for the host's EDS.
+
+**Contacts in from the system** (GNOME, 2026-12-28; DESIGN.md, "Contacts from the system"). One way, into one account
+per address book, the system's book the truth for what it holds. The platform reads; the core decides and asks:
+`cera_linux::eds_contacts` lists Evolution Data Server's address books (the source registry's sources with an
+`[Address Book]` section, switched on) and reads one whole over D-Bus (the address book factory's `OpenAddressBook`,
+then the backend's `Open`, `GetContactList` for every contact, `Close`), never writing to it; each card becomes a
+`SystemCard` by its EDS UID. `OpenAccount::sync_from_system` (`contacts/sync.rs`) compares the cards with the account's
+record and the store, asking Proton nothing for that, and asks only for what changed. The guards, each with its test in
+`tests/core/system_contacts.rs`:
+
+- **Cera's mark, so nothing is made twice and nothing else is touched.** A copy's UID is `cera-system-<book>-<contact>`,
+  two tags of SHA-256 of the book's and the contact's EDS IDs that say nothing of either (`proton_uid`). Copies are made
+  and changed by 2C's request, `POST contacts/v4/contacts` ten to a request, with `Overwrite`, so Proton puts the card in
+  place of the one with its UID: a run stopped between Proton's answer and the record (a quit, a crash) is put in place
+  of on the next run, never made twice; each answer is kept in the store as an import's is. Only contacts with the
+  book's mark are read, changed or deleted (`a_contact_the_system_never_had_is_never_touched`,
+  `a_contact_made_by_cera_is_known_again_and_never_made_twice`).
+- **What was last in step** is the record, Cera's tables in the account's own store (`cera_contacts_from_system_books`,
+  the books chosen; `cera_contacts_from_system`, per system contact its name, Proton ID, a key of the system's card as
+  last written, a key of what was written and Proton's `ModifyTime` of it), so it is encrypted with the mail and goes
+  with the account. A key is SHA-256 of the card's properties as written, sorted, less the UID, `REV`, `PRODID` and
+  Proton's own (`CATEGORIES`, `KEY`, `X-PM-*`), so a card read back from Proton's signed and encrypted parts has the
+  key of what was sent. Should the record be lost (the book turned off and on), the next run only adds: a copy found by
+  its mark that matches is noted with no request, one that differs is a conflict, and nothing is deleted.
+- **An empty source never empties Proton.** A book that shows no contacts, or cannot be read (EDS not there, the book
+  removed), stops the run before anything is planned (`an_empty_or_unreadable_book_never_empties_proton`); a card that
+  cannot be read is skipped, never taken for a deletion.
+- **A large deletion is asked first, and every deletion backed up first.** More than `LARGE_DELETION` (5) at once wait
+  until the person says yes to those contacts (Preferences' Delete…); the rest of the run goes on. Before any deletion
+  the contacts that go are written from the store as one `.vcf` (the export's own writer) into the data folder's
+  `system-contacts/backups`, named for the book and the time, the folder 0700 and the file 0600; a contact whose card
+  the store cannot give whole is not deleted, and a backup that cannot be written stops the deletion
+  (`a_large_deletion_is_asked_first_and_backed_up_first`). The deletion is the SDK's queue, as the window's.
+- **An edit on the copied side is a conflict, never overwritten in silence.** A copy whose `ModifyTime` moved on has its
+  card read from the store and its key compared; a change is written against Proton's fresh copy (one `GET`, as
+  `update_contact` and the web app's edit read it), so a change made in Proton that the event loop has not brought yet
+  is found too. Changed in Proton, deleted in Proton, or deleted from the book after a change in Proton: held as a
+  `Conflict` until the person takes the system's or Proton's (`resolve_system_conflict`, which only writes the record;
+  the next run acts). Proton's own are kept on a change: the copy's groups, and an address's pinned key and sending
+  preferences with that address, by 4B's merge rules (`merge_cards`)
+  (`a_change_made_in_proton_is_a_conflict_and_never_written_over_in_silence`, `taking_the_systems_side_writes_it`,
+  `deletions_on_either_side_with_a_change_on_the_other_are_conflicts`).
+- **Not the system's to say in Proton:** a book's `CATEGORIES` (Proton's groups are its own), `KEY`, `X-PM-*`,
+  Evolution's `X-EVOLUTION-*`, `REV`, and a `PHOTO` that is a `file:` URI (EDS keeps a local book's pictures as files;
+  inlining them is later). A card Proton refuses is noted with why and asked again only once the book's card changes
+  (`a_refused_card_is_named_and_not_asked_again`).
+- **Every account is a key:** a book is chosen in one account's store, the record is that account's, and Preferences
+  lets go of a book in one account before choosing it in another
+  (`a_book_syncs_into_the_account_it_was_chosen_for_alone`).
+- **Paced and in the background.** `crate::system_contacts` runs each account's chosen books one after another on the
+  core's runtime, 40 seconds after the accounts open, every 15 minutes, and at once on a choice in Preferences; two runs
+  never overlap, nor run while the request guard has stopped anything or on a metered connection unless the person
+  asked. Requests are `SYNC_GAP` (2 s, the import's) apart. A quit part way leaves Proton and the record consistent
+  (each batch noted from Proton's answer), and quitting while a run is under way asks first.
+
+What it costs Proton (`guard.rs`, `contacts_from_the_system_keep_to_their_budget`): a first sync of 120 contacts 12
+requests, as the web app's import of them; a contact changed in the book 2 (the fresh copy, the card put in place), as
+the web app's edit; contacts deleted from the book 1 however many; each again with nothing changed, nothing. A card the
+store lacks for a comparison is fetched once, as opening it would. **Flatpak impact:**
+`--talk-name=org.gnome.evolution.dataserver.Sources5` and `--talk-name=org.gnome.evolution.dataserver.AddressBook10`
+(the backend answers on a name the factory gives, as the answer to the app's call); the backups sit in the sandbox's
+data folder.
 
 ## How state reaches the windows
 

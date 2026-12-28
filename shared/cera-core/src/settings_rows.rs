@@ -170,6 +170,7 @@ setting_ids! {
     MeetLinksAutomatically = "meet-links-automatically",
     SystemCalendar = "system-calendar",
     BlockedSenders = "blocked-senders",
+    SystemContacts = "system-contacts",
     NewMailNotifies = "new-mail-notifies",
     RemindersNotify = "reminders-notify",
     InvitationsNotify = "invitations-notify",
@@ -217,6 +218,7 @@ pub const LAUNCH: &str = "Launch";
 pub const APP_ICON: &str = "App Icon";
 pub const ACCESS: &str = "Access";
 pub const CALENDAR: &str = "Calendar";
+pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH, unsandboxed_only: false }
@@ -404,6 +406,12 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",
         keywords: "blocklist, unblock, banned",
         ..row(SettingId::BlockedSenders, Page::Accounts, BLOCKED_SENDERS, "Blocked Senders", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
+        keywords: "sync, address book, evolution, gnome contacts, icloud, google contacts, carddav, import",
+        platforms: LINUX,
+        ..row(SettingId::SystemContacts, Page::Accounts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
     },
     SettingRow {
         meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",
