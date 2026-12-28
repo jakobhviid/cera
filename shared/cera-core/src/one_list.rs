@@ -1,0 +1,623 @@
+//! **The one list** (DESIGN.md, "What Go To is for, and its rules", "One list, everywhere"; the maintainer,
+//! 2026-12-28: "it should be one list across all of them, and one can lead to the other if the task requires it").
+//! Go To is the same list in the Mail window, a viewer, the Calendar and the Contacts window: the same things (places,
+//! people, events, calendars, commands, settings), and for each kind of thing the same actions, with the same titles
+//! in the same order, whichever window it is opened in, so the hand learns one list. What is in view (an open message,
+//! the event or the contact selected) changes which of its actions are offered and puts them first ([`list`],
+//! [`context_first`]); everything else stays offered after, ranked as ever.
+//!
+//! Things lead to each other through Go To's own levels, never a hidden key: a message's sender is a person row
+//! ("›") that opens the person's actions in place, an event's organiser and attendees the same, and a person's
+//! Events ("›") the events with them, each opening its own actions. Escape goes back.
+//!
+//! The windows gather what they hold (`Parts`) and draw what this gives; the popovers, menus and hover buttons take
+//! their actions and order from the same functions ([`person_actions`], [`event_actions`], [`MESSAGE_ACTIONS`]), so
+//! an action has one title and one place in the order wherever it is offered. A key is shown only where it does
+//! exactly that row: the windows' keys differ (Ctrl+D stars mail and duplicates an event), so an action's key shows
+//! in the window whose key it is, on the thing in view there ([`keyed`]).
+//!
+//! **The test** for every row: from what is on the screen, can the person tell exactly what Enter will do, without
+//! remembering anything done earlier in the list?
+
+use quickpick::Hit;
+
+use crate::commands::{self, Platform};
+use crate::goto::{Row, RowKind};
+
+/// The window Go To is opened in. It decides only which window's own commands are offered and which keys show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Here {
+    Mail,
+    /// A message in a window of its own: Mail's list, without what needs a list (`commands::VIEWER_COMMANDS`).
+    Viewer,
+    Calendar,
+    Contacts,
+}
+
+// People ---------------------------------------------------------------------------------------------------------
+
+/// A person's row, from every window: their name (or address), the address under it (with the account's label when
+/// several are open), and "›": Enter opens their actions (rule 3). One row per address, so the right one of three
+/// Peters (or of Peter's two addresses) is picked. Its ID is `person:` and the address; a contact's card without an
+/// address is `contact:` and the card's key.
+pub fn person_row(name: &str, address: Option<&str>, card: Option<&str>, whose: Option<&str>) -> Row {
+    let address = address.map(str::trim).filter(|address| !address.is_empty());
+    let title = match (name.trim(), address) {
+        ("", Some(address)) => address,
+        ("", None) => "No Name",
+        (name, _) => name,
+    };
+    let id = match (address, card) {
+        (Some(address), _) => format!("person:{address}"),
+        (None, Some(card)) => format!("contact:{card}"),
+        (None, None) => "person:".to_owned(),
+    };
+    let detail = match (address, whose) {
+        (Some(address), Some(whose)) => Some(format!("{address} · {whose}")),
+        (Some(address), None) => Some(address.to_owned()),
+        (None, whose) => whose.map(str::to_owned),
+    };
+    Row::new(id, RowKind::Person, title).detail(detail).aliases(address.map(str::to_owned)).opens()
+}
+
+/// The address of a `person:` row's ID.
+pub fn person_address(id: &str) -> Option<&str> {
+    id.strip_prefix("person:").filter(|address| !address.is_empty())
+}
+
+/// What a person's actions are decided over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PersonFacts {
+    /// They have an address (a card can have none): what is done by mail and by invitation needs one.
+    pub has_address: bool,
+    /// They are a contact of an open account: their card can be shown and edited; else one can be made.
+    pub in_contacts: bool,
+    /// How many events with them Go To found (as organiser or attendee): Events "›" lists them.
+    pub events: usize,
+}
+
+/// **A person's actions, the same in every window** (rule 3): Show Mail, New Message, then Show Contact and Edit
+/// Contact for a contact, or Add to Contacts… for one who is not (a new card filled with their name and address, so it
+/// asks for more), New Event With… (the Calendar's form with them invited), Events "›" where events with them were
+/// found, then Copy Address. Without an address only the card's rows. Their IDs are `act:` and the action's name; no
+/// key of their own ([`keyed`] adds the window's where it does exactly the row).
+pub fn person_actions(facts: PersonFacts) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if facts.has_address {
+        rows.push(Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search", "conversations"]));
+        rows.push(Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]));
+    }
+    if facts.in_contacts {
+        rows.push(Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "address book"]));
+        rows.push(Row::new("act:edit-contact", RowKind::Command, "Edit Contact").aliases(["change", "modify", "edit card"]));
+    } else if facts.has_address {
+        rows.push(Row::new("act:add-contact", RowKind::Command, "Add to Contacts…").aliases(["save contact", "new contact", "address book"]));
+    }
+    if facts.has_address {
+        rows.push(Row::new("act:new-event-with", RowKind::Command, "New Event With…").aliases(["meeting", "invite", "calendar"]));
+    }
+    if facts.events > 0 {
+        let found = if facts.events == 1 { "1 event".to_owned() } else { format!("{} events", facts.events) };
+        rows.push(
+            Row::new("act:events-with", RowKind::Command, "Events")
+                .detail(Some(found))
+                .aliases(["calendar", "meetings", "upcoming", "agenda"])
+                .opens(),
+        );
+    }
+    if facts.has_address {
+        rows.push(Row::new("act:copy-address", RowKind::Command, "Copy Address").aliases(["clipboard"]));
+    }
+    rows
+}
+
+// Events ---------------------------------------------------------------------------------------------------------
+
+/// What an event's actions are decided over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventFacts {
+    /// It has a meeting link.
+    pub link: bool,
+    /// The person was invited to it, with their answer so far; `None` when they were not.
+    pub invited: Option<Option<crate::invitations::Answer>>,
+    /// It was cancelled by its organizer: nothing is answered.
+    pub cancelled: bool,
+    /// The person can change it (its calendar is theirs to write to), so it can be duplicated.
+    pub can_change: bool,
+    /// It invites someone besides the person (an organiser or attendees), whom Email Attendees… writes to.
+    pub attendees: bool,
+    /// Its notes name the message it was made from (`cera_core::calendar::named_message`), which Show Message opens.
+    pub from_message: bool,
+}
+
+/// **An event's actions, the same in every window** (rule 3): Open, which shows it in the Calendar window with its
+/// popover; Join Meeting when it has a link; for an invitation, Accept, Maybe and Decline, each but the answer given
+/// (rule 10: Enter on it would do nothing), and Show Invitation in Mail; Show Message for one made from a message;
+/// Email Attendees… where it invites anyone (a composer to them all, the title as its subject); Duplicate where the
+/// calendar takes a copy. The people on it follow ([`event_people`]). Their IDs are `act:` and the action's name.
+pub fn event_actions(facts: EventFacts) -> Vec<Row> {
+    use crate::invitations::Answer;
+    let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["show", "view", "details"])];
+    if facts.link {
+        rows.push(Row::new("act:join", RowKind::Command, "Join Meeting").aliases(["call", "video", "meet", "zoom"]));
+    }
+    if let Some(given) = facts.invited {
+        if !facts.cancelled {
+            for (answer, id, title, aliases) in [
+                (Answer::Yes, "act:accept", "Accept", ["yes", "going", "attend"]),
+                (Answer::Maybe, "act:maybe", "Maybe", ["tentative", "perhaps", "might"]),
+                (Answer::No, "act:decline", "Decline", ["no", "not going", "reject"]),
+            ] {
+                if given != Some(answer) {
+                    rows.push(Row::new(id, RowKind::Command, title).aliases(aliases));
+                }
+            }
+        }
+        rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "email"]));
+    }
+    if facts.from_message {
+        rows.push(Row::new("act:show-message", RowKind::Command, "Show Message").aliases(["mail", "email", "source"]));
+    }
+    if facts.attendees {
+        rows.push(Row::new("act:email-attendees", RowKind::Command, "Email Attendees…").aliases(["write", "mail", "invitees"]));
+    }
+    // Rule 10: left out where the calendar cannot take a copy (a subscribed or a read-only one).
+    if facts.can_change {
+        rows.push(Row::new("act:duplicate", RowKind::Command, "Duplicate").aliases(["copy", "copy of", "again"]));
+    }
+    rows
+}
+
+/// How many of an event's people get a row: a list shows about seven (rule 3), and Email Attendees… writes to all.
+pub const PEOPLE_SHOWN: usize = 5;
+
+/// The people on an event, after its actions: the organiser, then the attendees (`(name, address)`), at most
+/// [`PEOPLE_SHOWN`], each a person row whose second line says their part ("Organiser · anna@example.org") and whose
+/// Enter opens their actions in place. `own` are the account's addresses, left out.
+pub fn event_people(organiser: Option<(&str, &str)>, attendees: &[(&str, &str)], own: &[String]) -> Vec<Row> {
+    let mine = |address: &str| own.iter().any(|own| own.eq_ignore_ascii_case(address.trim()));
+    let mut seen: Vec<String> = Vec::new();
+    let mut rows = Vec::new();
+    let parts = organiser.map(|person| ("Organiser", person)).into_iter().chain(attendees.iter().map(|person| ("Attendee", *person)));
+    for (part, (name, address)) in parts {
+        let folded = address.trim().to_lowercase();
+        if folded.is_empty() || mine(address) || seen.contains(&folded) {
+            continue;
+        }
+        seen.push(folded);
+        let row = person_row(name, Some(address), None, None);
+        rows.push(row.detail(Some(format!("{part} · {}", address.trim()))));
+        if rows.len() == PEOPLE_SHOWN {
+            break;
+        }
+    }
+    rows
+}
+
+// Messages -------------------------------------------------------------------------------------------------------
+
+/// **A message's actions, in the one order** every surface offers them in (Go To with the message in view, the
+/// conversation's menu, a row's context menu, the hover buttons' order): groups, each a menu section. Mark as Read or
+/// Unread before Star, Snooze, Move to…, Archive, Trash and Spam keeps the hover buttons' order (`crate::hover`,
+/// maintainer 2026-12-28). The names are the commands' (`crate::commands`).
+pub const MESSAGE_ACTIONS: &[&[&str]] = &[
+    &["open-in-window"],
+    &["reply", "reply-all", "forward", "forward-as-attachment"],
+    &["mark-read", "mark-unread", "star", "unstar"],
+    &["snooze", "unsnooze"],
+    &["move-to", "label-as"],
+    &["archive", "trash", "spam", "not-spam"],
+    &["new-event-from-message"],
+    &["block-sender", "report-phishing", "unsubscribe"],
+    &["show-headers", "show-original", "save-as-file", "print", "light-or-dark"],
+    &["delete-forever"],
+];
+
+/// Whether the command `name` is one of a message's actions.
+pub fn is_message_action(name: &str) -> bool {
+    MESSAGE_ACTIONS.iter().any(|group| group.contains(&name))
+}
+
+/// The message's actions in Go To as `context` stands (the rows selected, the message shown), in
+/// [`MESSAGE_ACTIONS`]'s order: only those that apply (rule 10), each with its key (rule 2), a verb with an opposite as
+/// the way that applies (rule 5). None with nothing selected.
+pub fn message_actions(platform: Platform, context: &commands::Context) -> Vec<Row> {
+    if context.selected == 0 {
+        return Vec::new();
+    }
+    MESSAGE_ACTIONS
+        .iter()
+        .flat_map(|group| group.iter())
+        .filter_map(|name| commands::definition(name))
+        .filter(|definition| (!context.viewer || commands::in_viewer(definition.name)) && (definition.applies)(context))
+        .map(|definition| definition.row(platform, context))
+        .collect()
+}
+
+/// The sender of the message in view, as a person row after its actions: "Anna Berg", "From · anna@example.org", and
+/// "›": Enter opens their actions in place.
+pub fn sender_row(name: &str, address: &str) -> Option<Row> {
+    let address = address.trim();
+    if address.is_empty() {
+        return None;
+    }
+    Some(person_row(name, Some(address), None, None).detail(Some(format!("From · {address}"))))
+}
+
+// The app's commands ---------------------------------------------------------------------------------------------
+
+/// The commands that are the app's, not one window's: offered the same in every window, in this order, with these
+/// titles; each acts through the application (the window it needs comes forward).
+pub const APP_COMMANDS: &[(&str, &str, &[&str])] = &[
+    ("new-message", "New Message", &["write", "compose", "email"]),
+    ("new-event", "New Event", &["add event", "create event", "meeting", "appointment"]),
+    ("new-contact", "New Contact", &["add contact", "create contact", "add person"]),
+    ("mail-window", "Go to Mail", &["mail", "inbox", "switch"]),
+    ("calendar-window", "Go to Calendar", &["calendar", "agenda", "switch"]),
+    ("contacts-window", "Go to Contacts", &["contacts", "address book", "people", "switch"]),
+    ("preferences", "Preferences…", &["settings", "options"]),
+];
+
+/// Whether the command `name` is the app's ([`APP_COMMANDS`]).
+pub fn is_app_command(name: &str) -> bool {
+    APP_COMMANDS.iter().any(|(known, _, _)| *known == name)
+}
+
+/// The window's key for its command `name`, where its table has the command and a key for it.
+pub fn key_in(here: Here, name: &str, platform: Platform) -> Option<String> {
+    match here {
+        Here::Mail | Here::Viewer => commands::definition(name).and_then(|definition| definition.key(platform)),
+        Here::Calendar => crate::calendar_commands::definition(name).and_then(|definition| definition.key(platform)),
+        Here::Contacts => crate::contacts_commands::definition(name).and_then(|definition| definition.key(platform)),
+    }
+}
+
+/// The app's commands as Go To offers them in `here`: every one but going to the window it is in, each with the
+/// window's key where its table has one (Ctrl+N is New Message in Mail, New Event in the Calendar). Their IDs are
+/// `cmd:` and the name.
+pub fn app_rows(here: Here, platform: Platform) -> Vec<Row> {
+    let own = match here {
+        Here::Mail | Here::Viewer => "mail-window",
+        Here::Calendar => "calendar-window",
+        Here::Contacts => "contacts-window",
+    };
+    APP_COMMANDS
+        .iter()
+        .filter(|(name, _, _)| *name != own)
+        .map(|(name, title, aliases)| {
+            Row::new(format!("cmd:{name}"), RowKind::Command, *title).aliases(aliases.iter().copied()).key(key_in(here, name, platform))
+        })
+        .collect()
+}
+
+// Keys and the thing in view -------------------------------------------------------------------------------------
+
+/// The window commands that do one of a thing's actions on the thing selected there: the action's row takes the
+/// command's key in that window, and the command's own row gives way to it while the thing is in view.
+const SAME_AS: &[(Here, &str, &str)] = &[
+    (Here::Calendar, "act:duplicate", "duplicate-event"),
+    (Here::Calendar, "act:join", "join-meeting"),
+    (Here::Calendar, "act:accept", "accept-invitation"),
+    (Here::Calendar, "act:maybe", "maybe-invitation"),
+    (Here::Calendar, "act:decline", "decline-invitation"),
+    (Here::Calendar, "act:show-invitation", "show-invitation"),
+    (Here::Contacts, "act:edit-contact", "edit-contact"),
+    (Here::Contacts, "act:new-message", "new-message-to"),
+    (Here::Contacts, "act:show-mail", "show-mail-with"),
+    (Here::Contacts, "act:new-event-with", "new-event-with"),
+    (Here::Contacts, "act:copy-address", "copy-address"),
+];
+
+/// `rows`, a thing's actions, with `here`'s keys where a key there does exactly the row: the thing is the one in view
+/// there (selected), on which the window's command acts.
+pub fn keyed(rows: Vec<Row>, here: Here, platform: Platform) -> Vec<Row> {
+    rows.into_iter()
+        .map(|row| {
+            let key = SAME_AS.iter().find(|(at, act, _)| *at == here && *act == row.id).and_then(|(_, _, name)| key_in(here, name, platform));
+            match key {
+                Some(key) => row.key(Some(key)),
+                None => row,
+            }
+        })
+        .collect()
+}
+
+/// The thing in view's rows at Go To's top level: its actions (`rows`, from [`person_actions`], [`event_actions`] or
+/// [`message_actions`], [`keyed`] for the window) and the things it leads to (a sender, an organiser), marked
+/// [`Row::in_view`]; an action's second line names the thing (`about`: "Lunch", "Anna Berg") where it says nothing
+/// else, so "Duplicate" says which event. Its title stays the action's, as in the thing's own list.
+pub fn in_view(rows: Vec<Row>, about: Option<&str>) -> Vec<Row> {
+    rows.into_iter()
+        .map(|row| {
+            let row = match (about, &row.detail) {
+                (Some(about), None) if row.kind == RowKind::Command => row.detail(Some(about.to_owned())),
+                _ => row,
+            };
+            row.in_view()
+        })
+        .collect()
+}
+
+/// What a window gathers for Go To's top level, each part as the window holds it (rule 7: as the list opens).
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    /// The thing in view's rows ([`in_view`]).
+    pub in_view: Vec<Row>,
+    /// The mailboxes, folders and labels ("Go to Inbox").
+    pub places: Vec<Row>,
+    /// With rows selected in Mail, where they can go and the labels they can take ("Move to Receipts").
+    pub verbs: Vec<Row>,
+    /// Everyone known: the contacts of every open account and the senders who are none ([`person_row`]).
+    pub people: Vec<Row>,
+    /// The events found by title (`goto::event_row`).
+    pub events: Vec<Row>,
+    /// The calendars, shown or hidden (`goto::calendar_rows`).
+    pub calendars: Vec<Row>,
+    /// The window's own commands (`commands::rows`, `calendar_commands::rows`, `contacts_commands::rows`).
+    pub commands: Vec<Row>,
+    /// The settings, found by name.
+    pub settings: Vec<Row>,
+}
+
+/// **Go To's top level, the same in every window**: the thing in view's rows first, then the places, the selection's
+/// verbs, the people, the events, the calendars, the window's own commands, the app's commands ([`app_rows`]) and the
+/// settings. A window command whose action the thing in view offers gives way to it ([`SAME_AS`]), as do the app's
+/// commands in a window's table, so each shows once, with the app's title and place; a row's ID shows once, the first
+/// kept.
+pub fn list(here: Here, platform: Platform, parts: Parts) -> Vec<Row> {
+    let Parts { in_view, places, verbs, people, events, calendars, commands, settings } = parts;
+    let replaced: Vec<String> = SAME_AS
+        .iter()
+        .filter(|(at, act, _)| *at == here && in_view.iter().any(|row| row.id == *act))
+        .map(|(_, _, name)| format!("cmd:{name}"))
+        .collect();
+    let commands = commands.into_iter().filter(|row| {
+        let name = row.id.strip_prefix("cmd:").unwrap_or_default();
+        !is_app_command(name) && !replaced.contains(&row.id)
+    });
+    let mut seen = std::collections::HashSet::new();
+    in_view
+        .into_iter()
+        .chain(places)
+        .chain(verbs)
+        .chain(people)
+        .chain(events)
+        .chain(calendars)
+        .chain(commands)
+        .chain(app_rows(here, platform))
+        .chain(settings)
+        .filter(|row| seen.insert(row.id.clone()))
+        .collect()
+}
+
+/// How many of the thing in view's rows show before anything is typed, ahead of what shows there otherwise.
+pub const IN_VIEW_FIRST: usize = 5;
+
+/// `hits`, ranked as Go To ranks them, with the rows about the thing in view (`in_view` says which IDs) moved ahead
+/// of the others **within the same tier** (and the same learned or not): slightly first, never above a better match
+/// or above what was learned for the text. The rest keep their order.
+pub fn context_first(hits: Vec<Hit>, in_view: impl Fn(&str) -> bool) -> Vec<Hit> {
+    let mut keyed: Vec<(usize, bool, Hit)> = Vec::with_capacity(hits.len());
+    let mut run = 0;
+    let mut last: Option<(bool, u16)> = None;
+    for hit in hits {
+        let tier = hit.matched.as_ref().map_or(0, |matched| u16::from(matched.tier.rank())) + 2 * u16::from(hit.entry.rank_offset);
+        let here = (hit.learned, tier);
+        if last.is_some_and(|last| last != here) {
+            run += 1;
+        }
+        last = Some(here);
+        let near = in_view(hit.id());
+        keyed.push((run, !near, hit));
+    }
+    keyed.sort_by_key(|(run, far, _)| (*run, *far));
+    keyed.into_iter().map(|(_, _, hit)| hit).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use quickpick::{Candidate, Query, Ranker, Store};
+
+    use super::*;
+    use crate::goto::{event_row, place_row};
+
+    fn titles(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|row| row.title.as_str()).collect()
+    }
+
+    const EVERY: [Here; 4] = [Here::Mail, Here::Viewer, Here::Calendar, Here::Contacts];
+
+    /// What every window gathers alike: the places, the people, the events, the settings.
+    fn shared() -> Parts {
+        Parts {
+            places: vec![place_row("inbox", "Inbox", None, None)],
+            people: vec![person_row("Peter Berg", Some("peter@example.org"), None, None), person_row("Anna", None, Some("u/7"), None)],
+            events: vec![event_row("u/c/e", "Lunch", "Fri 8 Jan, 12:30", "Work")],
+            settings: vec![Row::new("set:theme", RowKind::Setting, "Style")],
+            ..Parts::default()
+        }
+    }
+
+    #[test]
+    fn the_list_is_the_same_in_every_window() {
+        let lists: Vec<Vec<Row>> = EVERY.iter().map(|here| list(*here, Platform::Linux, shared())).collect();
+        let without_keys = |rows: &[Row]| rows.iter().map(|row| (row.id.clone(), row.title.clone())).collect::<Vec<_>>();
+        // Every window offers the others; the one it is in is where Go To already is.
+        let shared_rows = |rows: &[Row]| without_keys(rows).into_iter().filter(|(id, _)| !id.ends_with("-window")).collect::<Vec<_>>();
+        for (here, rows) in EVERY.iter().zip(&lists) {
+            assert_eq!(shared_rows(rows), shared_rows(&lists[0]), "{here:?}: the same rows, titles and order");
+        }
+        let firsts: Vec<&str> = lists[0].iter().take(4).map(|row| row.id.as_str()).collect();
+        assert_eq!(firsts, ["place:inbox", "person:peter@example.org", "contact:u/7", "event:u/c/e"]);
+        assert_eq!(lists[0].last().map(|row| row.id.as_str()), Some("set:theme"), "the settings last");
+        let app = |here: Here| titles(&app_rows(here, Platform::Linux)).into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(app(Here::Mail), ["New Message", "New Event", "New Contact", "Go to Calendar", "Go to Contacts", "Preferences…"]);
+        assert_eq!(app(Here::Calendar), ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Contacts", "Preferences…"]);
+    }
+
+    #[test]
+    fn a_key_shows_only_in_the_window_whose_key_it_is() {
+        let key = |here: Here, id: &str| app_rows(here, Platform::Linux).into_iter().find(|row| row.id == id).and_then(|row| row.key);
+        assert_eq!(key(Here::Mail, "cmd:new-message").as_deref(), Some("<Control>n"));
+        assert_eq!(key(Here::Calendar, "cmd:new-message"), None, "Ctrl+N is New Event there");
+        assert_eq!(key(Here::Calendar, "cmd:new-event").as_deref(), Some("<Control>n"));
+        assert_eq!(key(Here::Contacts, "cmd:new-contact").as_deref(), Some("<Control>n"));
+        let duplicate = event_actions(EventFacts { can_change: true, ..EventFacts::default() });
+        let in_calendar = keyed(duplicate.clone(), Here::Calendar, Platform::Linux);
+        let in_mail = keyed(duplicate, Here::Mail, Platform::Linux);
+        let key_of = |rows: &[Row]| rows.iter().find(|row| row.id == "act:duplicate").and_then(|row| row.key.clone());
+        assert_eq!(key_of(&in_calendar).as_deref(), Some("<Control>d"));
+        assert_eq!(key_of(&in_mail), None, "Ctrl+D stars mail");
+        assert_eq!(titles(&in_calendar), ["Open", "Duplicate"], "the titles stay");
+    }
+
+    #[test]
+    fn a_window_s_own_command_gives_way_to_the_thing_in_view_and_the_app_s_show_once() {
+        let event = in_view(keyed(event_actions(EventFacts { can_change: true, ..EventFacts::default() }), Here::Calendar, Platform::Linux), Some("Lunch"));
+        let commands = vec![
+            Row::new("cmd:duplicate-event", RowKind::Command, "Duplicate “Lunch”"),
+            Row::new("cmd:edit-event", RowKind::Command, "Edit “Lunch”…"),
+            Row::new("cmd:new-event", RowKind::Command, "New Event"),
+            Row::new("cmd:mail-window", RowKind::Command, "Go to Mail"),
+        ];
+        let rows = list(Here::Calendar, Platform::Linux, Parts { in_view: event, commands, ..shared() });
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(&ids[..2], ["act:open-event", "act:duplicate"], "the thing in view first");
+        assert!(!ids.contains(&"cmd:duplicate-event"), "its action stands for it, with its key");
+        assert!(ids.contains(&"cmd:edit-event"), "what the list does not hold stays");
+        assert_eq!(ids.iter().filter(|id| **id == "cmd:new-event").count(), 1);
+        assert_eq!(rows[1].detail.as_deref(), Some("Lunch"), "which event");
+        assert_eq!(rows[1].title, "Duplicate", "the title the event's own list has");
+        assert!(rows[..2].iter().all(|row| row.in_view) && rows[2..].iter().all(|row| !row.in_view));
+        // Without the event in view the command stays, with its own title.
+        let rows = list(Here::Calendar, Platform::Linux, Parts { commands: vec![Row::new("cmd:duplicate-event", RowKind::Command, "Duplicate “Lunch”")], ..shared() });
+        assert!(rows.iter().any(|row| row.id == "cmd:duplicate-event"));
+    }
+
+    #[test]
+    fn a_person_s_actions_are_one_list_wherever_they_are_met() {
+        let contact = PersonFacts { has_address: true, in_contacts: true, events: 0 };
+        assert_eq!(titles(&person_actions(contact)), ["Show Mail", "New Message", "Show Contact", "Edit Contact", "New Event With…", "Copy Address"]);
+        let stranger = PersonFacts { in_contacts: false, ..contact };
+        assert_eq!(titles(&person_actions(stranger)), ["Show Mail", "New Message", "Add to Contacts…", "New Event With…", "Copy Address"]);
+        let card = PersonFacts { has_address: false, in_contacts: true, events: 0 };
+        assert_eq!(titles(&person_actions(card)), ["Show Contact", "Edit Contact"], "without an address, the card alone");
+        let met = person_actions(PersonFacts { events: 2, ..contact });
+        assert_eq!(titles(&met), ["Show Mail", "New Message", "Show Contact", "Edit Contact", "New Event With…", "Events", "Copy Address"]);
+        let events = met.iter().find(|row| row.id == "act:events-with").expect("Events");
+        assert!(events.opens && events.detail.as_deref() == Some("2 events"), "a list in place, saying how many");
+        assert!(met.iter().filter(|row| row.id != "act:events-with").all(|row| !row.opens && row.key.is_none()));
+        // In Contacts, with the contact in view, Edit Contact shows the window's key.
+        let keyed_rows = keyed(person_actions(contact), Here::Contacts, Platform::Linux);
+        assert_eq!(keyed_rows.iter().find(|row| row.id == "act:edit-contact").and_then(|row| row.key.as_deref()), Some("<Control>l"));
+        assert_eq!(titles(&keyed_rows), titles(&person_actions(contact)));
+    }
+
+    #[test]
+    fn a_person_row_says_which_one_and_opens_their_actions() {
+        let peter = person_row("Peter Berg", Some("peter@example.org"), Some("u/1"), Some("Work"));
+        assert_eq!((peter.id.as_str(), peter.detail.as_deref()), ("person:peter@example.org", Some("peter@example.org · Work")));
+        assert!(peter.opens && peter.kind == RowKind::Person);
+        assert_eq!(peter.spoken(None), "Peter Berg, peter@example.org · Work, Person, opens a list");
+        assert_eq!(person_row("", Some("a@example.org"), None, None).title, "a@example.org");
+        let card = person_row("", None, Some("u/9"), None);
+        assert_eq!((card.title.as_str(), card.id.as_str()), ("No Name", "contact:u/9"));
+        assert_eq!(person_address("person:a@example.org"), Some("a@example.org"));
+        assert_eq!(person_address("contact:u/9"), None);
+    }
+
+    #[test]
+    fn things_lead_to_each_other_through_levels() {
+        // A message to its sender.
+        let sender = sender_row("Anna Berg", "anna@example.org").expect("a sender");
+        assert!(sender.opens && sender.kind == RowKind::Person && sender.id == "person:anna@example.org");
+        assert_eq!(sender.detail.as_deref(), Some("From · anna@example.org"));
+        assert!(sender_row("", " ").is_none());
+        // An event to its organiser and attendees, the account's own address left out, each once.
+        let own = ["me@example.org".to_owned()];
+        let people = event_people(
+            Some(("Anna Berg", "anna@example.org")),
+            &[("Me", "ME@example.org"), ("", "bob@example.org"), ("Anna", "Anna@example.org")],
+            &own,
+        );
+        assert_eq!(titles(&people), ["Anna Berg", "bob@example.org"]);
+        assert_eq!(people[0].detail.as_deref(), Some("Organiser · anna@example.org"));
+        assert_eq!(people[1].detail.as_deref(), Some("Attendee · bob@example.org"));
+        assert!(people.iter().all(|row| row.opens && row.id.starts_with("person:")), "Enter opens their actions in place");
+        let many: Vec<(String, String)> = (0..9).map(|at| (format!("P{at}"), format!("p{at}@example.org"))).collect();
+        let many: Vec<(&str, &str)> = many.iter().map(|(name, address)| (name.as_str(), address.as_str())).collect();
+        assert_eq!(event_people(None, &many, &[]).len(), PEOPLE_SHOWN, "about seven rows: Email Attendees… writes to all");
+        // A person to the events with them.
+        let rows = person_actions(PersonFacts { has_address: true, in_contacts: false, events: 1 });
+        assert!(rows.iter().any(|row| row.id == "act:events-with" && row.opens));
+    }
+
+    #[test]
+    fn an_event_s_actions_are_one_list() {
+        let titles_of = |facts: EventFacts| event_actions(facts).into_iter().map(|row| row.title).collect::<Vec<_>>();
+        assert_eq!(titles_of(EventFacts::default()), ["Open"]);
+        assert_eq!(titles_of(EventFacts { link: true, ..EventFacts::default() }), ["Open", "Join Meeting"]);
+        let invited = EventFacts { invited: Some(None), ..EventFacts::default() };
+        assert_eq!(titles_of(invited), ["Open", "Accept", "Maybe", "Decline", "Show Invitation in Mail"]);
+        let accepted = EventFacts { invited: Some(Some(crate::invitations::Answer::Yes)), ..EventFacts::default() };
+        assert_eq!(titles_of(accepted), ["Open", "Maybe", "Decline", "Show Invitation in Mail"], "the answer given is not offered again");
+        let cancelled = EventFacts { cancelled: true, ..invited };
+        assert_eq!(titles_of(cancelled), ["Open", "Show Invitation in Mail"]);
+        let from_mail = EventFacts { from_message: true, attendees: true, can_change: true, ..EventFacts::default() };
+        assert_eq!(titles_of(from_mail), ["Open", "Show Message", "Email Attendees…", "Duplicate"]);
+    }
+
+    #[test]
+    fn a_message_s_actions_keep_one_order_and_the_hover_buttons_order() {
+        let context = commands::Context { selected: 1, unread: 1, place: Some(crate::places::Kind::Inbox), threads: true, conversation: true, ..commands::Context::default() };
+        let rows = message_actions(Platform::Linux, &context);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.strip_prefix("cmd:").unwrap_or_default()).collect();
+        assert_eq!(&ids[..6], ["open-in-window", "reply", "reply-all", "forward", "forward-as-attachment", "mark-read"]);
+        assert!(rows.iter().all(|row| !row.in_view), "marked only once put at Go To's top level");
+        // The hover buttons' one order is the list's.
+        let hover: Vec<&str> = crate::hover::HoverAction::ALL
+            .iter()
+            .map(|action| match action {
+                crate::hover::HoverAction::Read => "mark-read",
+                crate::hover::HoverAction::Star => "star",
+                crate::hover::HoverAction::Snooze => "snooze",
+                crate::hover::HoverAction::MoveTo => "move-to",
+                crate::hover::HoverAction::Archive => "archive",
+                crate::hover::HoverAction::Trash => "trash",
+                crate::hover::HoverAction::Spam => "spam",
+            })
+            .collect();
+        let order: Vec<&str> = MESSAGE_ACTIONS.iter().flat_map(|group| group.iter().copied()).collect();
+        let at: Vec<usize> = hover.iter().map(|name| order.iter().position(|known| known == name).expect("a message action")).collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "hover's order {hover:?} is the list's");
+        // Every name is a command of Mail's table.
+        assert!(order.iter().all(|name| commands::definition(name).is_some()), "{order:?}");
+        // A viewer offers what its table has; nothing selected, nothing.
+        let viewer = message_actions(Platform::Linux, &commands::Context { viewer: true, ..context.clone() });
+        assert!(viewer.iter().all(|row| row.id != "cmd:open-in-window"));
+        assert!(message_actions(Platform::Linux, &commands::Context::default()).is_empty());
+    }
+
+    #[test]
+    fn the_thing_in_view_comes_first_within_its_tier() {
+        let candidates: Vec<Candidate> = [
+            Row::new("place:archive", RowKind::Mailbox, "Go to Archive"),
+            Row::new("cmd:archive", RowKind::Command, "Archive").in_view(),
+            Row::new("person:arch@example.org", RowKind::Person, "Archibald"),
+            Row::new("cmd:reply", RowKind::Command, "Reply").in_view(),
+        ]
+        .iter()
+        .map(|row| Candidate::new(row.entry()))
+        .collect();
+        let store = Store::new();
+        let ranker = Ranker::new(&store, std::time::SystemTime::now());
+        let near = |id: &str| id == "cmd:archive" || id == "cmd:reply";
+        let ranked = ranker.rank(&Query::parse("arch"), &candidates);
+        let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
+        assert_eq!(ordered.first().map(String::as_str), Some("cmd:archive"), "{ordered:?}");
+        // Never above a better match: "go to" matches the place's title from its start, not Archive's.
+        let ranked = ranker.rank(&Query::parse("go to arch"), &candidates);
+        let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
+        assert_eq!(ordered.first().map(String::as_str), Some("place:archive"), "{ordered:?}");
+    }
+}

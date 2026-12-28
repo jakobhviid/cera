@@ -2533,12 +2533,13 @@ async fn arrowing_through_the_list_fetches_only_the_card_it_rests_on() {
     assert_eq!(card_requests(&fake).await - before, 1);
 }
 
-/// Go To's New Message, Show Mail and Copy Address on a contact act on the addresses the list holds: their rows, their
-/// actions and the address each acts on are made from the list, and no card is asked for, however many contacts.
+/// Go To's New Message, Show Mail and Copy Address on a contact act on the addresses the list holds: one person row per
+/// address, their actions and the address each acts on are made from the list, and no card is asked for, however many
+/// contacts.
 #[tokio::test(flavor = "multi_thread")]
 async fn go_tos_actions_on_a_contact_fetch_no_card() {
     use cera_core::contacts::Entry;
-    use cera_core::goto::{contact_actions, contact_row};
+    use cera_core::one_list::{PersonFacts, person_actions, person_address, person_row};
     let fake = crate::contacts::many_contacts(20).await;
     let (_core, account) = fake.sign_in().await;
     let before = (fake.settled_count().await, card_requests(&fake).await);
@@ -2551,19 +2552,19 @@ async fn go_tos_actions_on_a_contact_fetch_no_card() {
         .collect();
     let mut acted = 0;
     for entry in &entries {
-        let row = contact_row(&entry.key(), &entry.name, &entry.emails, entry.whose.as_deref());
-        assert!(row.id.starts_with("contact:"));
-        for action in contact_actions(&entry.emails) {
-            // `act:new-message`, `act:show-mail`, `act:copy-address`, with the address after a colon for one of several.
-            let mut parts = action.id.splitn(3, ':');
-            let (_, name, address) = (parts.next(), parts.next().unwrap_or_default(), parts.next());
-            if ["new-message", "show-mail", "copy-address"].contains(&name) {
-                assert_eq!(entry.address(address), entry.emails.first().cloned(), "{}", entry.name);
-                acted += 1;
+        for address in &entry.emails {
+            let row = person_row(&entry.name, Some(address), Some(&entry.key()), entry.whose.as_deref());
+            assert_eq!(person_address(&row.id), Some(address.as_str()), "the row holds the address it acts on");
+            let facts = PersonFacts { has_address: true, in_contacts: true, events: 0 };
+            for action in person_actions(facts) {
+                if ["act:new-message", "act:show-mail", "act:copy-address"].contains(&action.id.as_str()) {
+                    acted += 1;
+                }
             }
         }
     }
-    assert_eq!(acted, 60, "three actions on each of twenty contacts");
+    assert_eq!(acted, 3 * entries.iter().map(|entry| entry.emails.len()).sum::<usize>(), "three actions on each address");
+    assert!(acted >= 60, "three actions on each of twenty contacts");
     assert_eq!((fake.settled_count().await, card_requests(&fake).await), before, "Go To's actions asked Proton for nothing");
 }
 
