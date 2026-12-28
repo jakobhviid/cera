@@ -2,8 +2,11 @@
 //! words, and as one types Go To's message mode under it, the suggestions of `cera_core::finding` on the one list of
 //! every list on the engine ([`RowList`]) in a popover. The first row, highlighted from the start, is "Search Mail for
 //! “…”": Return lists every result, as it always has. ↓ reaches the tokens ("From: Anna Berg", Enter adds it in place
-//! of the words) and the messages already on this computer (Enter opens one); Proton's matches come below them once
-//! typing rests, appended, so nothing moves under the highlight. The line under the list says what is awaited.
+//! of the words) and the messages already on this computer (Enter opens one), then what the content index finds;
+//! Proton's matches come below them once typing rests, appended, so nothing moves under the highlight. Each source
+//! is asked through the core's one search over them (`cera_core::searching`): a message found by both is one row,
+//! and each message row says where it was found in its tooltip ("Found on this computer", "Found at Proton"). The
+//! line under the list says what is awaited.
 //!
 //! **The test** for the suggestions, as for every list on the engine: from what is on the screen, can the person tell
 //! exactly what Enter will do, without remembering anything done earlier in the list? Enter (or a click) is the only
@@ -18,8 +21,8 @@ use std::time::Instant;
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::finding::{self, Found, Gathered, Pace, Pacer, Pick, Query, Said, Scope, Sources, Suggested, Token};
-use cera_core::mail::{MailError, MessageRow};
-use cera_core::problem::Problem;
+use cera_core::mail::MessageRow;
+use cera_core::searching::{self, Merged, Origin, Part, Source};
 use gtk::{gdk, glib};
 use jiff::Zoned;
 
@@ -40,6 +43,12 @@ pub struct Target {
 }
 
 impl Target {
+    /// This account's part in the core's search for `query`, as the `at`th account searched; none when it is not
+    /// searched for it (another account's token, or no place of the name a Folder or Label token gives).
+    pub fn part(&self, at: usize, query: &Query) -> Option<Part> {
+        Part::of(at, Arc::clone(&self.account), &self.user_id, &self.places, self.place, query)
+    }
+
     /// Where this account looks for `query`: its scope's place, or the place a Folder or Label token names; none when
     /// the account has no place of that name, so it is not asked.
     pub fn searched(&self, query: &Query) -> Option<Option<u64>> {
@@ -108,6 +117,8 @@ struct Inner {
     /// What each account's content index (Search Message Content) matched, for which query: none for an account
     /// with it off. Read from the store as one types, no request.
     content: RefCell<Option<(String, ContentMatches)>>,
+    /// Every message the rows show, each once, with where it was found: the core's one search over the sources.
+    merged: RefCell<Merged>,
 }
 
 /// The field, kept for the window's life; cloning it shares it.
@@ -179,6 +190,7 @@ impl SearchField {
             pacer: RefCell::default(),
             quiet: Cell::new(false),
             content: RefCell::new(None),
+            merged: RefCell::default(),
         });
         let field = SearchField { inner };
         field.connect();
@@ -437,16 +449,27 @@ impl SearchField {
         let places: Vec<cera_core::places::Places> = targets.accounts.iter().map(|target| target.places.clone()).collect();
         let sources = Sources { gathered: &gathered, accounts: &accounts, places: &places, scope: &targets.scope };
         let mut suggested = finding::suggestions(query, &sources, &Zoned::now());
+        // Every message shown so far was found on this computer: the store's, then the content index's.
+        let mut merged = Merged::default();
+        for (_, pick) in &suggested.rows {
+            if let Some((account, found)) = found_of(pick) {
+                merged.add(account, Source::ThisComputer, &[found]);
+            }
+        }
         // The content index's matches for this query, read already: among the local results, before Proton's.
         if let Some((key, content)) = inner.content.borrow().as_ref()
             && *key == query.key()
         {
             for (at, found) in content {
+                let added = merged.add(*at, Source::ThisComputer, found);
+                let fresh: Vec<Found> = added.new.iter().map(|&hit| merged.hits()[hit].found.clone()).collect();
                 let name = (accounts.len() > 1).then(|| accounts.get(*at).map(|(_, label)| label.as_str())).flatten();
-                suggested.append(*at, found, name);
+                suggested.append(*at, &fresh, name);
             }
         }
-        let (shown, picks): (Vec<Shown>, Vec<Pick>) = suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
+        let (shown, picks): (Vec<Shown>, Vec<Pick>) =
+            suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick, &merged), pick)).unzip();
+        inner.merged.replace(merged);
         inner.list.set(shown);
         inner.picks.replace(picks);
         inner.suggested.replace(suggested);
@@ -461,48 +484,46 @@ impl SearchField {
         if query.text().trim().chars().count() < 2 || inner.content.borrow().as_ref().is_some_and(|(kept, _)| *kept == key) {
             return;
         }
-        let asked: Vec<(usize, Arc<OpenAccount>)> = targets
-            .accounts
-            .iter()
-            .enumerate()
-            .filter(|(_, target)| query.account().is_none_or(|only| only == target.user_id) && target.searched(query).is_some())
-            .map(|(at, target)| (at, Arc::clone(&target.account)))
-            .collect();
-        let (words, field, now) = (query.text().to_owned(), self.clone(), Zoned::now());
-        let kept_query = query.clone();
+        let parts: Vec<Part> = targets.accounts.iter().enumerate().filter_map(|(at, target)| target.part(at, query)).collect();
+        let (field, asked) = (self.clone(), query.clone());
         tasks::run(
-            async move {
-                let mut content = Vec::new();
-                for (at, account) in asked {
-                    match account.content_matches(&words, finding::MESSAGES_SHOWN).await {
-                        Ok(found) if !found.is_empty() => content.push((at, found)),
-                        Ok(_) => {}
-                        Err(error) => tracing::info!(%error, "the content index could not be searched"),
-                    }
-                }
-                content
-            },
+            async move { searching::ask(&parts, Source::ThisComputer, &asked, finding::ANSWER_WAIT, &Zoned::now()).await },
             move |content| {
                 let inner = &field.inner;
                 if field.query().key() != key {
                     return;
                 }
-                let content: ContentMatches = content
-                    .into_iter()
-                    .map(|(at, found)| (at, found.into_iter().filter(|found| kept_query.keeps(found, &now)).collect::<Vec<_>>()))
-                    .filter(|(_, found)| !found.is_empty())
-                    .collect();
-                let several = targets.accounts.len() > 1;
+                let content: ContentMatches =
+                    content.into_iter().filter_map(|(at, found)| found.ok().filter(|found| !found.is_empty()).map(|found| (at, found))).collect();
                 for (at, found) in &content {
-                    let name = several.then(|| targets.accounts.get(*at).map(|target| target.label.as_str())).flatten();
-                    let late = inner.suggested.borrow_mut().append(*at, found, name);
-                    let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
-                    inner.list.append(shown);
-                    inner.picks.borrow_mut().extend(picks);
+                    field.show_found(&targets, *at, Source::ThisComputer, found);
                 }
                 inner.content.replace(Some((key, content)));
             },
         );
+    }
+
+    /// What `source` found for the `at`th account searched: the messages new to the rows appended below them, and a
+    /// message shown already that this source found too says so in place.
+    fn show_found(&self, targets: &Targets, at: usize, source: Source, found: &[Found]) {
+        let inner = &self.inner;
+        let added = inner.merged.borrow_mut().add(at, source, found);
+        let merged = inner.merged.borrow();
+        for &hit in &added.widened {
+            let hit = &merged.hits()[hit];
+            let position = inner.picks.borrow().iter().position(|pick| {
+                found_of(pick).is_some_and(|(account, shown)| account == hit.account && same_message(&shown, &hit.found))
+            });
+            if let Some(position) = position {
+                inner.list.found_at(position as u32, hit.origin.words());
+            }
+        }
+        let fresh: Vec<Found> = added.new.iter().map(|&hit| merged.hits()[hit].found.clone()).collect();
+        let name = (targets.accounts.len() > 1).then(|| targets.accounts.get(at).map(|target| target.label.as_str())).flatten();
+        let late = inner.suggested.borrow_mut().append(at, &fresh, name);
+        let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick, &merged), pick)).unzip();
+        inner.list.append(shown);
+        inner.picks.borrow_mut().extend(picks);
     }
 
     /// Typing has rested: Proton is asked once, each account searched, unless the field has changed since.
@@ -511,38 +532,11 @@ impl SearchField {
         let Some(number) = inner.pacer.borrow_mut().due(Instant::now()) else { return };
         let Some(targets) = inner.targets.borrow().clone() else { return };
         let query = self.query();
-        let asked: Vec<(usize, Arc<OpenAccount>, Option<u64>)> = targets
-            .accounts
-            .iter()
-            .enumerate()
-            .filter(|(_, target)| query.account().is_none_or(|only| only == target.user_id))
-            .filter_map(|(at, target)| target.searched(&query).map(|place| (at, Arc::clone(&target.account), place)))
-            .collect();
+        let parts: Vec<Part> = targets.accounts.iter().enumerate().filter_map(|(at, target)| target.part(at, &query)).collect();
         let field = self.clone();
         tasks::run(
-            async move {
-                let now = Zoned::now();
-                let questions: Vec<_> = asked
-                    .into_iter()
-                    .map(|(at, account, place)| {
-                        let (query, now) = (query.clone(), now.clone());
-                        let question = tokio::spawn(async move {
-                            account.ask_proton(&query, place, finding::PROTON_PAGE, finding::ANSWER_WAIT, &now).await
-                        });
-                        (at, question)
-                    })
-                    .collect();
-                let mut answers = Vec::new();
-                for (at, question) in questions {
-                    let answer = match question.await {
-                        Ok(Ok(found)) => Ok(found),
-                        Ok(Err(MailError::Proton(Problem::Offline))) => Err(Said::Offline),
-                        _ => Err(Said::NoAnswer),
-                    };
-                    answers.push((at, answer));
-                }
-                answers
-            },
+            // Each account's Proton once, at the same time: the core's search over the sources, its Proton step.
+            async move { searching::ask(&parts, Source::Proton, &query, finding::ANSWER_WAIT, &Zoned::now()).await },
             move |answers| {
                 let inner = &field.inner;
                 if answers.iter().all(|(_, answer)| answer.is_err()) {
@@ -565,17 +559,10 @@ impl SearchField {
     fn take(&self, answer: &Answer) {
         let inner = &self.inner;
         let Some(targets) = inner.targets.borrow().clone() else { return };
-        let several = targets.accounts.len() > 1;
         let mut failed = None;
         for (at, found) in answer.iter() {
             match found {
-                Ok(found) => {
-                    let name = several.then(|| targets.accounts.get(*at).map(|target| target.label.as_str())).flatten();
-                    let late = inner.suggested.borrow_mut().append(*at, found, name);
-                    let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick), pick)).unzip();
-                    inner.list.append(shown);
-                    inner.picks.borrow_mut().extend(picks);
-                }
+                Ok(found) => self.show_found(&targets, *at, Source::Proton, found),
                 Err(why) => failed = Some(*why),
             }
         }
@@ -657,8 +644,23 @@ impl SearchField {
     }
 }
 
-/// A suggestion as shown: a message's second line gains its time, as the list shows it.
-fn dated(mut row: cera_core::goto::Row, pick: &Pick) -> Shown {
+/// The message a row opens, as found, with its account's place among those searched; none for another row.
+fn found_of(pick: &Pick) -> Option<(usize, Found)> {
+    match pick {
+        Pick::Message { account, row } => Some((*account, Found { row: row.clone(), remote: None })),
+        Pick::Remote { account, remote, row } => Some((*account, Found { row: row.clone(), remote: Some(remote.clone()) })),
+        _ => None,
+    }
+}
+
+/// Whether two of one account's messages found are the same: by store ID, or by Proton ID.
+fn same_message(a: &Found, b: &Found) -> bool {
+    (a.row.id != 0 && a.row.id == b.row.id) || (a.remote.is_some() && a.remote == b.remote)
+}
+
+/// A suggestion as shown: a message's second line gains its time, as the list shows it, and its tooltip where it was
+/// found (`merged`).
+fn dated(mut row: cera_core::goto::Row, pick: &Pick, merged: &Merged) -> Shown {
     let message = match pick {
         Pick::Message { row: message, .. } | Pick::Remote { row: message, .. } => Some(message),
         _ => None,
@@ -672,5 +674,6 @@ fn dated(mut row: cera_core::goto::Row, pick: &Pick) -> Shown {
             None => format!("{detail} · {time}"),
         };
     }
-    Shown::of(row)
+    let origin = found_of(pick).and_then(|(account, found)| merged.origin(account, found.row.id, found.remote.as_deref()));
+    Shown { found: origin.map(Origin::words), ..Shown::of(row) }
 }

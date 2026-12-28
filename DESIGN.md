@@ -663,9 +663,16 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
     for, opens it alone), the list's selection let go, and the focus goes to the message. The triage keys, Reply and
     the pickers then act on that message (built on GNOME, 2026-12-28), as they do on the list's selection, until a row
     of the list is chosen or the pane is cleared; the keys' menu words say which way each turns.
+  - **Then what the content index finds** on this computer (two letters at least, a pause of 120 ms, at most eight per
+    account, in the place searched and kept to the tokens), appended.
   - **Proton's matches below them** once typing rests (two letters at least or a token, a pause of 250 ms, one page of
-    ten per account), appended and never between, the ones already shown left out. Enter on one the store lacks
-    fetches that one message and opens it.
+    ten per account), appended and never between. Enter on one the store lacks fetches that one message and opens it.
+  - **One search over the sources** (maintainer, 2026-12-28; built on GNOME, `cera_core::searching`, which the Mac
+    uses too): each account is asked its sources, this computer and Proton, and the results are one list, each
+    message once: one found by both is one row. Each message row says where it was found in its tooltip and to a
+    screen reader, "Found on this computer", "Found at Proton" or "Found on this computer and at Proton", changed in
+    place when Proton finds a message already shown. No mark on the row itself, since a row's marks say what Enter
+    does (rule 2).
   - **The line under the list** says what is awaited, in words: "Type two letters to search Proton", "Searching
     Proton…", "No messages found", "Not connected: only mail on this computer is searched", "Proton did not answer:
     only mail on this computer is searched".
@@ -682,15 +689,13 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
-  attachments, dates); bodies only with the local encrypted index on (Preferences, Privacy and Security, Search
-  Message Content). Without it a line over the results says "Proton searches subjects, senders and recipients, not
-  what messages say." (Proton's web app's own search guide says the same of its search). **With it** (built on GNOME,
-  2026-12-28) the suggestions list the index's matches at once, below the messages already on this computer and
-  above Proton's, each message once; Return lists the index's matches first, then Proton's (the SDK's own search,
-  for words alone: a token such as From or a date sends the search to Proton alone, as the index knows only words),
-  and the line over the results says "Searching message content on this computer, and subjects, senders and
-  recipients at Proton." A pointer from the first line to the setting ("Search message content in Settings.") is
-  still to build. "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
+  attachments, dates), and bodies from the local encrypted index, on for every account by default (maintainer,
+  2026-12-28; Preferences, Privacy and Security, Search Message Content, to turn it off). Return lists the index's
+  matches first, then Proton's (the SDK's own search, for words alone: a token such as From or a date sends the search
+  to Proton alone, as the index knows only words), and the line over the results says "Searching message content on
+  this computer, and subjects, senders and recipients at Proton." With the index off for every account searched it
+  says "Proton searches subjects, senders and recipients, not what messages say." (Proton's web app's own search
+  guide says the same of its search). "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
   conversation at the message.
 - **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
   people and filters the list as one types.
@@ -1810,7 +1815,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | List | List Density (Comfortable, Compact) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
-| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, off; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the sixteen ("The icon") |
 | AI Agents | The family's MCP page, off until switched on; which accounts an agent sees |
 
@@ -1860,9 +1865,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   the row back and a toast says why. The Mail window follows at once: the lists in the other mode, the pictures drawn
   again, the conversation shown loading what it now may. Categories waits for the Inbox's switcher (a switch with
   nothing to show in Cera yet). **List** (built 2026-12-28) holds List Density and Hover Actions: the switch for the whole feature and, under it, a switch for each action in the order the buttons show in, at most three on. **Search Message Content** (Privacy and Security,
-  Message Content; built 2026-12-28) is off for every account until the person turns it on, with Proton's own words
-  under it ("To search your messages' content, Cera downloads a copy of them to this computer. The first download may
-  take a while."), one switch with one account and one per account with two or more, as Proton's settings are; it is
+  Message Content; built 2026-12-28) is on for every account by default (maintainer, 2026-12-28), with what Cera does
+  under it ("Cera keeps a copy of your messages on this computer so search can find their content. Turn this off to
+  delete it."), one switch with one account and one per account with two or more, as Proton's settings are; it is
   Cera's own, kept in the account's store. Under a switch that is on, a row says how far the download is in the web
   app's words ("Downloading messages: 4,210 of 10,000", "About 20 minutes left"), then "Every message is searchable",
   "New mail is added as it comes" and the index's size; Pause stops the download until Resume or Cera's next start,

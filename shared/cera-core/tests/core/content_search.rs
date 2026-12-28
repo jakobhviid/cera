@@ -64,7 +64,8 @@ impl Mailbox {
                 message.subject = format!("Subject {n:05}");
                 message.sender = MessageSender { address: "a@example.com".into(), name: "A".into(), ..MessageSender::default() };
                 message.time = 1_700_000_000 - n as u64;
-                message.label_ids = vec![LabelId::inbox(), LabelId::all_mail()];
+                // As Proton labels every message out of Spam and Trash: its place, All Mail and Almost All Mail.
+                message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
                 let armored = Html(said(n)).encrypt_draft_body(&pgp, &primary).expect("encrypted").0;
                 let binary = pgp.armorer().unarmor(&armored).expect("armored");
                 (message, BASE64_STANDARD.encode(binary))
@@ -182,9 +183,11 @@ async fn the_batch_of_bodies_is_read_into_the_index() {
     let (core, account) = fake.sign_in().await;
     core.content_pace().set_gap(Duration::ZERO);
 
-    assert_eq!(account.content_search().await.expect("the state").phase, Phase::Off);
-    assert!(account.content_matches("zebra7", 5).await.expect("matches").is_empty(), "off, nothing is searched");
-    account.set_content_search(true).await.expect("on");
+    // On by default, with no switch touched; nothing fetched until the fill starts.
+    assert_eq!(account.content_search().await.expect("the state").phase, Phase::Waiting);
+    assert!(account.searches_content().await);
+    assert!(account.content_matches("zebra7", 5).await.expect("matches").is_empty(), "nothing indexed before the fill");
+    assert!(account.start_content_search().await.expect("started"), "the fill starts with the switch on by default");
     let state = until_done(&account, Duration::from_secs(60)).await;
     assert_eq!(state.indexed, 45, "{state:?}");
     assert_eq!(state.total, Some(45));
@@ -206,6 +209,11 @@ async fn the_batch_of_bodies_is_read_into_the_index() {
     assert_eq!((off.phase, off.size), (Phase::Off, 0), "{off:?}");
     assert!(account.content_matches("zebra7", 5).await.expect("matches").is_empty());
     assert!(!account.searches_content().await);
+
+    // Turned off, it stays off: the default is given once, and the next start does not give it again.
+    let (_core, account) = fake.restart(core).await;
+    assert_eq!(account.content_search().await.expect("the state").phase, Phase::Off);
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran after the person turned it off");
 }
 
 /// Paused, the fill asks nothing more; resumed, it goes on from where it stopped and asks only for what is left.
@@ -217,7 +225,7 @@ async fn a_paused_fill_asks_nothing_and_goes_on_from_where_it_stopped() {
     let (core, account) = fake.sign_in().await;
     // Slow enough to pause in the middle.
     core.content_pace().set_gap(Duration::from_millis(150));
-    account.set_content_search(true).await.expect("on");
+    account.start_content_search().await.expect("started");
     let started = tokio::time::Instant::now();
     while mailbox.batches.load(Ordering::SeqCst) < 2 {
         assert!(started.elapsed() < Duration::from_secs(30), "the fill never began");

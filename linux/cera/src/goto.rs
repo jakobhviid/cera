@@ -109,16 +109,19 @@ pub struct Level {
     pub act: Act,
 }
 
-/// A row as shown: the row, and the word at its end (its kind's, or "Suggested").
+/// A row as shown: the row, the word at its end (its kind's, or "Suggested"), and for a message the search field
+/// found, where it was found ("Found on this computer", `cera_core::searching::Origin`), in its tooltip and spoken
+/// with it: no mark on the row, since a row's marks say what Enter does (rule 2).
 #[derive(Clone)]
 pub struct Shown {
     pub row: Row,
     pub kind: &'static str,
+    pub found: Option<&'static str>,
 }
 
 impl Shown {
     pub fn of(row: Row) -> Self {
-        Shown { kind: row.kind.word(), row }
+        Shown { kind: row.kind.word(), row, found: None }
     }
 }
 
@@ -178,6 +181,13 @@ impl RowList {
 
     pub fn len(&self) -> u32 {
         self.store.n_items()
+    }
+
+    /// Says where row `at` was found, in place: the row stays where it is, and the highlight with it.
+    pub fn found_at(&self, at: u32, found: &'static str) {
+        let Some(object) = self.store.item(at).and_downcast::<glib::BoxedAnyObject>() else { return };
+        object.borrow_mut::<Shown>().found = Some(found);
+        self.store.items_changed(at, 1, 1);
     }
 
     /// The row highlighted: what Enter does.
@@ -619,6 +629,10 @@ fn factory() -> gtk::SignalListItemFactory {
         let mut spoken = row.spoken(shortcut.as_deref());
         if shown.kind != row.kind.word() {
             spoken = spoken.replacen(row.kind.word(), shown.kind, 1);
+        }
+        child.set_tooltip_text(shown.found);
+        if let Some(found) = shown.found {
+            spoken = format!("{spoken}, {found}");
         }
         child.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     });

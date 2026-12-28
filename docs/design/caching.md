@@ -110,26 +110,37 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
 
 ## Content search (step 5)
 
-- **Off until the person turns it on,** in Preferences, Privacy and Security, "Search Message Content", per account,
-  with Proton's own words: "To search your messages' content, Cera downloads a copy of them to this computer. The
-  first download may take a while." Turned off, the index is deleted.
+- **On for every account by default** (maintainer, 2026-12-28): from its first start, and for an account signed in
+  before, from its next. The core gives the default once, when the account opens (a store write, no request), and
+  keeps a record of it in the account's store (`cera_content_search`), so from then on the person's switch decides.
+  The switch is in Preferences, Privacy and Security, "Search Message Content", per account, saying what Cera does:
+  "Cera keeps a copy of your messages on this computer so search can find their content. Turn this off to delete
+  it." Turned off, the index is deleted, and it stays off.
 - **The index is the SDK's `mail-search`** (Proton's foundation search, in Rust, in the account's encrypted store):
   no crate of Cera's own and no second index. The SDK takes its `historic_indexing_provider` once for every account
   (`MailContext::new`), so it cannot be handed to some accounts alone; instead an account with it off indexes
   nothing: the same SDK patch keeps a stored body out of the index while the account's switch is off (ARCHITECTURE.md,
   "Using the SDK").
-- **Its fill is patched to be paced** (SDK patch 0020): bodies fetched twenty to a request as the web app's are (`POST
-  mail/v4/messages/batch`), one request at a time, at the pace above, rather than one per message eight at a time.
-  Two requests per twenty messages, a page of metadata and a batch of bodies: 10,000 messages measured at 1,001
-  requests on the fake Proton, some 35 minutes at 30 a minute, and an index of 2.1 MB. One pace for every account,
-  so two accounts' fills take turns. It waits while no window is open and stops, its place kept, on a metered
-  connection, with Power Saver on or once the request guard has stopped anything, going on when that lifts. New mail
-  needs nothing more: the SDK's prefetch of each new message stores its body, which queues it for the index.
+- **Its fill follows Proton's web app** (its content search, the engine the SDK's `mail-search` mirrors;
+  ARCHITECTURE.md, "Using the SDK", has the lines): bodies twenty to a request (`POST mail/v4/messages/batch`), one
+  request at a time, at the lowest priority (`Priority: u=7`), newest first from a checkpoint kept with each page;
+  SDK patch 0020 makes the SDK's fill do that rather than fetch one body per message eight at a time. The metadata
+  page is the SDK's own, twenty messages, which its fill keeps equal to its unit of indexing; the web app's is sixty.
+  So two requests per twenty messages, where the web app asks four per sixty: 10,000 messages measured at 1,001
+  requests on the fake Proton (the web app's way, about 668), some 35 minutes at 30 a minute, and an index of 2.1 MB.
+  It starts after the first look (30 s after the core opens), at the pace above, which the web app has not (it asks
+  the next as soon as one is answered): one pace for every account, so two accounts' fills take turns. It waits while
+  no window is open and stops, its place kept, on a metered connection, with Power Saver on or once the request guard
+  has stopped anything, going on when that lifts. A 429 waits as Proton's answer says (the SDK's HTTP layer reads
+  `Retry-After`, as the web app's does). New mail needs nothing more: the SDK's prefetch of each new message stores
+  its body, which queues it for the index.
 - **Progress** in Preferences beside the switch, the web app's words: "Downloading messages: 4,210 of 10,000",
   "About 20 minutes left", Pause and Resume.
-- **The search field** then lists content matches from the index at once, among the local results, and a search of
-  words alone lists the index's matches first, then Proton's (the SDK's own search), with the note "Searching message
-  content on this computer, and subjects, senders and recipients at Proton."
+- **The search field** asks its sources through one search over them (`cera_core::searching`): this computer (the
+  messages the store holds and the content index, no request) and Proton (subjects, senders and recipients, one page
+  per account). A message found by both is one row; each says where it was found ("Found on this computer", "Found
+  at Proton"). Return's list is the SDK's own search of words alone, the index's matches first, then Proton's, with
+  the note "Searching message content on this computer, and subjects, senders and recipients at Proton."
 - Built on GNOME (2026-12-28), checked on the VM with one lab account: 27 messages filled with four requests.
 
 ## Each step's request budget (`tests/core/guard.rs`)
@@ -140,7 +151,7 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
 | 2. Attachments kept encrypted | as now (each file once, on opening or with a conversation's prefetch) | 0 after a restart for any file kept (today about 15 per newsletter per account) |
 | 3. Calendar's year (built) | per shown calendar, four kinds per 62-day part the store lacks: 32 for fifteen months at most (`CALENDAR_FILLED`, 64 for two calendars) | 0; the change log as now, and with no Calendar window at most 12 polls an hour per shown calendar read once, plus the events a change brings (`the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes`) |
 | 4. Refresh indicator | 0 | 0 |
-| 5. Content search (built) | about one per ten messages, newest first, once (`CONTENT_SEARCH_FILLED`: 10 for 95) | 0; new mail adds none |
+| 5. Content search (built, on by default) | about one per ten messages, newest first, once (`CONTENT_SEARCH_FILLED`: 10 for 95, the web app's way 8); a second account's the same from its own Proton; a search over the sources one page per account (`SEARCHED_OVER_ACCOUNTS`) | 0; new mail adds none |
 | 6. Body cap | 0 | 0; a dropped body opened again is 1, as any opening |
 
 ## Flatpak impact
@@ -148,4 +159,5 @@ pane spinner, and the content stays usable (DESIGN.md, "States": show what is th
 None for any step: every request is Proton's through the sandbox's network, everything kept is in the account's
 store under the app's own data folder (step 2's attachments in the app's own cache folder, which a sandbox gives it
 as its own), and the metered state comes from GIO's network monitor, which reads the network portal inside a
-sandbox. A file opened from the decrypted folder reaches another app through the OpenURI portal, as now.
+sandbox. A file opened from the decrypted folder reaches another app through the OpenURI portal, as now. Content search on by default and the one search over its sources change nothing for it: the record of the
+default is a table in the account's store, and the search asks nothing a sandbox does not already allow.

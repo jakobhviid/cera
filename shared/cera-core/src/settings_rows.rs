@@ -419,8 +419,8 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::ForgetGoTo, Page::Privacy, GO_TO, "Forget What Go To Has Learned", Owner::Cera)
     },
     SettingRow {
-        // Proton's own words for its web app's switch (docs/design/caching.md, step 5).
-        meaning: "To search your messages' content, Cera downloads a copy of them to this computer. The first download may take a while",
+        // What Cera does, on by default (docs/design/caching.md, step 5), in the plain words of Proton's web app's switch.
+        meaning: "Cera keeps a copy of your messages on this computer so search can find their content. Turn this off to delete it",
         keywords: "body, full text, index",
         platforms: LINUX,
         ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)

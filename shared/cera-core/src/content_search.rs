@@ -1,6 +1,7 @@
 //! Searching what messages say (docs/design/caching.md, "Content search (step 5)"; DESIGN.md, "Search"): the SDK's
-//! own index (`mail-search`, Proton's foundation search, in the account's encrypted store), off until the person turns
-//! it on for an account, and its fill, which walks All Mail newest first and indexes every body without keeping it.
+//! own index (`mail-search`, Proton's foundation search, in the account's encrypted store), on for every account by
+//! default (maintainer, 2026-12-28) with a switch per account to turn it off, and its fill, which walks All Mail newest
+//! first and indexes every body without keeping it.
 //!
 //! **The fill's pace** ([`ContentPace`]): one pace for every account, asked before each request a fill sends (its
 //! metadata pages and its bodies, twenty to a request, `third_party/patches/0020`), so the accounts' fills together
@@ -10,6 +11,11 @@
 //! asking only for what is not indexed yet. About one request per ten messages, once (20 messages: a metadata page
 //! and a batch of bodies); new mail adds none, since the SDK's prefetch stores each new body, which queues it for the
 //! index.
+//!
+//! **On by default** ([`OpenAccount::content_search_by_default`]): the SDK's switch starts off in a new store, so the
+//! core turns it on once when the account opens, and keeps a record of that in the account's store
+//! (`cera_content_search`), so it is done once: from then on the person's switch decides, and an account turned off
+//! stays off. An account signed in before this was the default is turned on at its next start, as a new one is.
 //!
 //! **Off** means nothing is indexed: the SDK queues a stored body for the index only while the account's switch is on
 //! (patch 0020), and turning it off deletes the index. The SDK takes its historic-indexing provider for every account
@@ -267,11 +273,29 @@ impl OpenAccount {
         })
     }
 
+    /// Turns the account's content search on, once, the first time the account opens with this record missing from
+    /// its store: the default (the module's text). Whether it turned it on now. The store alone: no request; the fill
+    /// starts later, when the platform starts it ([`Self::start_content_search`]).
+    pub async fn content_search_by_default(&self) -> Result<bool, MailError> {
+        if self.context().search_service().is_none() {
+            return Ok(false);
+        }
+        let mut tether = self.context().user_stash().connection();
+        if defaulted(&mut tether).await? {
+            return Ok(false);
+        }
+        self.context().content_search_set_historic_indexing_enabled(true).await.map_err(sdk)?;
+        keep_defaulted(&mut tether).await?;
+        Ok(true)
+    }
+
     /// Turns content search on or off for the account, as the person asks in Preferences. On, the fill starts (at the
     /// pace); off, it stops and the index is deleted, so nothing of what messages say stays indexed.
     pub async fn set_content_search(&self, on: bool) -> Result<(), MailError> {
         let context = self.context();
         self.content_held().paused.store(false, Ordering::SeqCst);
+        // The person's choice is the account's from now on: the default is never given over it.
+        keep_defaulted(&mut context.user_stash().connection()).await?;
         if on {
             context.content_search_set_historic_indexing_enabled(true).await.map_err(sdk)?;
             self.start_content_search().await?;
@@ -319,6 +343,17 @@ impl OpenAccount {
     /// The messages whose content matches `words` in the account's index, best first, `count` at most: from the store
     /// alone (no request), so an index hit whose message the store lacks is left out. None with content search off.
     pub async fn content_matches(&self, words: &str, count: usize) -> Result<Vec<crate::finding::Found>, MailError> {
+        self.content_matches_where(words, None, count, |_| true).await
+    }
+
+    /// As [`Self::content_matches`], only the messages in the local label `label` (none for any) that `keep` keeps.
+    pub(crate) async fn content_matches_where(
+        &self,
+        words: &str,
+        label: Option<u64>,
+        count: usize,
+        keep: impl Fn(&crate::finding::Found) -> bool,
+    ) -> Result<Vec<crate::finding::Found>, MailError> {
         use mail_common::models::Message;
         use mail_core_common::models::ModelExtension as _;
 
@@ -329,16 +364,76 @@ impl OpenAccount {
         let tether = self.context().user_stash().connection();
         let hits = mail_common::search::search_local_with_keywords(service, &tether, words).await.map_err(sdk)?;
         let mut found = Vec::new();
-        for hit in hits.into_iter().take(count) {
+        // Best first: a filter that keeps few looks at a bounded number, so a word in every message stays quick.
+        for hit in hits.into_iter().take(count.saturating_mul(LOOKED_AT_PER_KEPT)) {
+            if found.len() >= count {
+                break;
+            }
             let Some(message) = Message::find_by_id(hit.local_message_id, &tether).await.map_err(sdk)?
             else {
                 continue;
             };
+            if let Some(label) = label
+                && !labelled(&tether, hit.local_message_id.as_u64(), label).await?
+            {
+                continue;
+            }
             let remote = message.remote_id.as_ref().map(ToString::to_string);
-            found.push(crate::finding::Found { row: crate::mail::row(message), remote });
+            let candidate = crate::finding::Found { row: crate::mail::row(message), remote };
+            if keep(&candidate) {
+                found.push(candidate);
+            }
         }
         Ok(found)
     }
+}
+
+/// How many of the index's hits are looked at for each one kept, at most, when a place or the tokens filter them.
+const LOOKED_AT_PER_KEPT: usize = 25;
+
+/// Whether the message of local ID `message` has the local label `label`: is in that place.
+async fn labelled(tether: &mail_stash::stash::Tether, message: u64, label: u64) -> Result<bool, MailError> {
+    let params: Vec<Box<dyn mail_stash::rusqlite::ToSql + Send>> = vec![Box::new(message as i64), Box::new(label as i64)];
+    tether
+        .do_query(
+            "SELECT COUNT(*) FROM message_labels WHERE local_message_id = ? AND local_label_id = ?",
+            params,
+            |mut found| found.next().ok().flatten().and_then(|row| row.get::<_, i64>(0).ok()).is_some_and(|count| count > 0),
+        )
+        .await
+        .map_err(sdk)
+}
+
+// Cera's record that an account's content search was given its default lives in the account's own store, beside the
+// SDK's switch: it goes with the account, and with the switch when the SDK starts the store over.
+
+async fn default_table(tether: &mut mail_stash::stash::Tether) -> Result<(), MailError> {
+    tether
+        .write_tx(async |tx| -> Result<(), mail_stash::stash::StashError> {
+            tx.execute("CREATE TABLE IF NOT EXISTS cera_content_search (id INTEGER PRIMARY KEY CHECK (id = 0), defaulted INTEGER NOT NULL)", vec![])
+                .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// Whether the account's content search was given its default, or the person has chosen.
+async fn defaulted(tether: &mut mail_stash::stash::Tether) -> Result<bool, MailError> {
+    default_table(tether).await?;
+    let kept = tether.query_value_opt::<i64>("SELECT defaulted AS value FROM cera_content_search WHERE id = 0", vec![]).await.map_err(sdk)?;
+    Ok(kept.is_some())
+}
+
+async fn keep_defaulted(tether: &mut mail_stash::stash::Tether) -> Result<(), MailError> {
+    default_table(tether).await?;
+    tether
+        .write_tx(async |tx| -> Result<(), mail_stash::stash::StashError> {
+            tx.execute("INSERT OR IGNORE INTO cera_content_search (id, defaulted) VALUES (0, 1)", vec![]).await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
 }
 
 /// The bytes of the account's index blobs.

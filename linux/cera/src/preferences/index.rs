@@ -1,6 +1,6 @@
 //! Privacy and Security, Message Content: Search Message Content, the local encrypted index (docs/design/caching.md,
-//! "Content search (step 5)"; `cera_core::content_search`). Off until the person turns it on, per account, with
-//! Proton's own words; under the switch, while it is on, how far the download is ("Downloading messages: 4,210 of
+//! "Content search (step 5)"; `cera_core::content_search`). On for every account by default, a switch per account
+//! saying what Cera does; under the switch, while it is on, how far the download is ("Downloading messages: 4,210 of
 //! 10,000", "About 20 minutes left") and the index's size, with Pause and Resume. Turning it off asks first, as it
 //! deletes the index.
 
@@ -33,13 +33,13 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
         [_] => {
             let (switch, status) = account_rows(mail, accounts, 0);
             searchable(switch.clone(), SettingId::SearchContent);
-            switch.set_subtitle(&format!("{meaning}. Kept encrypted, on this computer only"));
+            switch.set_subtitle(&format!("{meaning}."));
             group.add(&switch);
             group.add(&status);
         }
         _ => {
             let expander = searchable(adw::ExpanderRow::new(), SettingId::SearchContent);
-            expander.set_subtitle(&format!("{meaning}. Kept encrypted, on this computer only"));
+            expander.set_subtitle(&format!("{meaning}."));
             for at in 0..accounts.len() {
                 let (switch, status) = account_rows(mail, accounts, at);
                 switch.set_title(&glib::markup_escape_text(&accounts[at].label));

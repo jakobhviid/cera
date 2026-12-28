@@ -817,16 +817,40 @@ paths = [
     "project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs",
     "project/mail/rust/mail/mail-common/src/search/search_results.rs",
     "project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs",
+    "project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs",
+    "project/mail/rust/forks/muon/src/client/middleware/retry.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/searching.rs"
+source = "sdk"
+how = "follows"
+# One search over the sources: this computer's (the SDK's index, searched from the store) and Proton's (one page of
+# `GET mail/v4/messages` with the SDK's search options), merged as the SDK's hybrid search dedups its two.
+paths = [
+    "project/mail/rust/mail/mail-common/src/search/search_results.rs",
+    "project/mail/rust/mail/mail-common/src/mail_scroller/source/hybrid_search.rs",
+    "project/mail/rust/mail/mail-common/src/datatypes/search_options.rs",
 ]
 
 [[uses]]
 cera = "shared/cera-core/src/content_search.rs"
 source = "webclients"
 how = "follows"
-# The fill's batch of bodies (patch 0020) as the web app's content search fetches them: `POST mail/v4/messages/batch`,
-# twenty to a request, the body as binary OpenPGP read again as armour, and the progress in its words.
+# The fill (patch 0020) as the web app's content search builds its index, read at this revision: the Unleash flag
+# `ContentSearch` chooses it over the older Encrypted Search (EncryptedSearchProvider.tsx:94-99; the older fetches one
+# `GET mail/v4/messages/{id}` per body, twenty at once, packages/encrypted-search/lib/constants.ts:28). The newer asks a
+# page of sixty messages' metadata newest first from an anchor, then the bodies twenty to a `POST
+# mail/v4/messages/batch`, one request at a time with no pause (IndexApi.ts:12-13, 54-84), each at `Priority: u=7`
+# (MailApiBridge.ts:143-153), a 429 waiting `Retry-After` (withApiHandlers.ts:121-125). Cera takes the batch of twenty,
+# the priority and one request at a time; the page stays the SDK's twenty, and Cera's pace adds a gap. Also the body as
+# binary OpenPGP read again as armour, the progress in its words, and when it is on without being asked
+# (EncryptedSearchProvider.tsx:220-263: a new account's welcome flow on a desktop browser).
 paths = [
     "packages/shared/lib/api/messages.ts",
+    "packages/shared/lib/api/helpers/withApiHandlers.ts",
+    "packages/encrypted-search/lib/constants.ts",
+    "applications/mail/src/app/containers/EncryptedSearchProvider.tsx",
     "applications/mail/src/app/contentSearch/indexation/MailApiBridge.ts",
     "applications/mail/src/app/contentSearch/indexation/batchBodyDecryptor.ts",
     "applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts",

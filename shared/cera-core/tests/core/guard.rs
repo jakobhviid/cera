@@ -202,9 +202,13 @@ const REMINDERS_KEPT: Budget = Budget { first: 1, again: 0 };
 /// events and messages: the store alone, nothing asked of Proton, however often it is asked, whichever asks.
 const DESKTOP_SEARCHED: Budget = Budget { first: 0, again: 0 };
 
-/// Content search's fill (docs/design/caching.md, step 5), 95 messages: per twenty messages a page of All Mail and one
-/// request for the twenty bodies (`third_party/patches/0020`), ten in all, about one per ten messages, once. Started
-/// again once done, in the same run and after a restart: nothing. With the switch off: nothing at all.
+/// Content search's fill (docs/design/caching.md, step 5), on by default, 95 messages: per twenty messages a page of
+/// All Mail (the SDK's page, `EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE`) and one `POST mail/v4/messages/batch` for the twenty
+/// bodies (`third_party/patches/0020`), ten in all, about one per ten messages, once. Proton's web app (content search,
+/// `applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts:12-13, 54-84`) asks the same batches of
+/// twenty, one request at a time, from pages of sixty: for 95 messages two pages and an empty one that ends it, and
+/// five batches, eight in all. Started again once done, in the same run and after a restart: nothing. Turned off:
+/// nothing at all. A second account's fill asks its own Proton the same, and nothing more of the first's.
 const CONTENT_SEARCH_FILLED: Budget = Budget { first: 10, again: 0 };
 
 /// Preferences' filters, read: the web app's settings page asks `GET mail/v4/filters` once; kept a few minutes, so
@@ -229,6 +233,10 @@ const AUTO_REPLY_SET: Budget = Budget { first: 1, again: 1 };
 /// A folder put inside another, a folder's editor saved, or a folder colour setting changed: the web app's one
 /// request; again, nothing.
 const FOLDER_ARRANGED: Budget = Budget { first: 1, again: 0 };
+/// The search field's one search over the sources (`cera_core::searching`) for two accounts: this computer's source
+/// (the content index) asks nothing, and each account's Proton is asked one page, once, no more than the SDK's own
+/// search asks for the same words. Asked again from this computer alone, as each letter typed is: nothing.
+const SEARCHED_OVER_ACCOUNTS: Budget = Budget { first: 1, again: 0 };
 
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
@@ -4129,20 +4137,138 @@ async fn content_search_fills_at_about_one_request_per_ten_messages_once() {
     let (core, account) = fake.sign_in().await;
     core.content_pace().set_gap(Duration::ZERO);
     let before = settled_count(&fake).await;
-    assert!(!account.start_content_search().await.expect("started"), "a fill ran with the switch off");
-    assert_eq!(settled_count(&fake).await, before, "the switch off, Proton was asked");
-
-    account.set_content_search(true).await.expect("on");
+    // On by default: the fill starts with no switch touched.
+    assert!(account.start_content_search().await.expect("started"), "no fill ran with content search on by default");
     let state = until_done(&account, Duration::from_secs(60)).await;
     assert_eq!(state.indexed, 95, "{state:?}");
     let first = settled_count(&fake).await - before;
     assert!(!account.start_content_search().await.expect("started"), "a fill ran once done");
-    let (_core, account) = fake.restart(core).await;
+    let (core, account) = fake.restart(core).await;
     let restarted = settled_count(&fake).await;
     assert!(!account.start_content_search().await.expect("started"), "a fill ran after a restart, once done");
     let again = settled_count(&fake).await - restarted;
     within("content search filled", &CONTENT_SEARCH_FILLED, first, again);
     assert_eq!(mailbox.batches.load(std::sync::atomic::Ordering::SeqCst), 5, "the bodies twenty to a request");
+
+    // Turned off, the fill asks nothing, this run or the next.
+    account.set_content_search(false).await.expect("off");
+    let off = settled_count(&fake).await;
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran with the switch off");
+    assert_eq!(settled_count(&fake).await, off, "turned off, Proton was asked");
+    let (_core, account) = fake.restart(core).await;
+    let restarted = settled_count(&fake).await;
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran after a restart, turned off");
+    assert_eq!(settled_count(&fake).await, restarted, "turned off, Proton was asked after a restart");
+}
+
+/// Two accounts fill at once, each from its own Proton within the budget of one: the second doubles nothing for the
+/// first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_accounts_fill_doubles_nothing_for_the_first() {
+    use crate::content_search::{Mailbox, until_done};
+    let (one, two) = (Mailbox::of(95), Mailbox::of(95));
+    let (fake_one, fake_two) = (FakeProton::new().await, FakeProton::new().await);
+    one.serve(&fake_one).await;
+    two.serve(&fake_two).await;
+    let (core_one, first) = fake_one.sign_in().await;
+    let (core_two, second) = fake_two.sign_in().await;
+    core_one.content_pace().set_gap(Duration::ZERO);
+    core_two.content_pace().set_gap(Duration::ZERO);
+    let before = (settled_count(&fake_one).await, settled_count(&fake_two).await);
+    assert!(first.start_content_search().await.expect("started"));
+    assert!(second.start_content_search().await.expect("started"));
+    until_done(&first, Duration::from_secs(60)).await;
+    until_done(&second, Duration::from_secs(60)).await;
+    let asked = (settled_count(&fake_one).await - before.0, settled_count(&fake_two).await - before.1);
+    within("the first account's fill beside a second", &CONTENT_SEARCH_FILLED, asked.0, 0);
+    within("the second account's fill", &CONTENT_SEARCH_FILLED, asked.1, 0);
+}
+
+/// The requests for messages with a `Keyword` that `fake` has had: searches.
+async fn keyword_asks(fake: &FakeProton) -> usize {
+    let requests = fake.server().received_requests().await.expect("recorded");
+    requests.iter().filter(|request| request.url.query_pairs().any(|(name, _)| name == "Keyword")).count()
+}
+
+/// The one search over the sources for two accounts (`cera_core::searching::search`): a word only a body says is
+/// found on this computer; the message Proton finds too is one result, found by both; each account's Proton is
+/// asked once, no more than the SDK's own search asks for the same words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_over_two_accounts_asks_each_proton_once() {
+    use crate::content_search::{Mailbox, until_done};
+    use cera_core::searching::{self, Origin, Part, Source};
+    use wiremock::matchers::query_param;
+
+    let mut accounts = Vec::new();
+    for mailbox in [Mailbox::of(30), Mailbox::of(30)] {
+        let fake = FakeProton::new().await;
+        mailbox.serve(&fake).await;
+        let (core, account) = fake.sign_in().await;
+        core.content_pace().set_gap(Duration::ZERO);
+        account.start_content_search().await.expect("started");
+        until_done(&account, Duration::from_secs(60)).await;
+        accounts.push((fake, core, std::sync::Arc::new(account)));
+    }
+    // Proton finds message 3 for "zebra3", as if its subject said it (Proton's search reads no bodies).
+    for (fake, _, account) in &accounts {
+        let row = account.found_message("c-3").await.expect("the fill kept its metadata");
+        let mut message = mail_common::test_utils::message_body::message_body_test_message_simple().metadata;
+        message.id = MessageId::from("c-3");
+        message.conversation_id = ConversationId::from("conversation-c-3");
+        message.subject = row.subject.clone();
+        message.time = row.time;
+        message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+        let body = GetMessagesResponse { total: 1, messages: vec![message], tasks_running: RunningTasks::none(), stale: false };
+        Mock::given(method("GET"))
+            .and(path("/api/mail/v4/messages"))
+            .and(query_param("Keyword", "zebra3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(1)
+            .mount(fake.server())
+            .await;
+    }
+    let parts: Vec<Part> = accounts
+        .iter()
+        .enumerate()
+        .map(|(at, (_, _, account))| Part { account: at, open: std::sync::Arc::clone(account), place: None })
+        .collect();
+    let query = Query::new("zebra3");
+    let now = Zoned::now();
+    let before: Vec<usize> = futures::future::join_all(accounts.iter().map(|(fake, _, _)| settled_count(fake))).await;
+    let (merged, failed) = searching::search(&parts, &query, WAIT, &now).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    let mut first = Vec::new();
+    for (at, (fake, _, _)) in accounts.iter().enumerate() {
+        first.push(settled_count(fake).await - before[at]);
+        assert_eq!(keyword_asks(fake).await, 1, "one question to each account's Proton");
+    }
+    // Each account's message 3 once, found by both; message 13, whose body says a word like it, on this computer.
+    for at in 0..2 {
+        let threes: Vec<_> = merged.hits().iter().filter(|hit| hit.account == at && hit.found.remote.as_deref() == Some("c-3")).collect();
+        assert_eq!(threes.len(), 1, "one result for the message both found");
+        assert_eq!(threes[0].origin, Origin::Both);
+        assert!(merged.hits().iter().any(|hit| hit.account == at && hit.origin == Origin::ThisComputer), "{:?}", merged.hits());
+    }
+    let sorted = merged.sorted(&Default::default());
+    assert!(sorted.windows(2).all(|pair| pair[0].found.row.time >= pair[1].found.row.time), "newest first");
+
+    // Again from this computer alone, as each letter typed asks: nothing.
+    let again_before: Vec<usize> = futures::future::join_all(accounts.iter().map(|(fake, _, _)| settled_count(fake))).await;
+    let here = searching::ask(&parts, Source::ThisComputer, &query, WAIT, &now).await;
+    assert!(here.iter().all(|(_, found)| found.as_ref().is_ok_and(|found| !found.is_empty())));
+    for (at, (fake, _, _)) in accounts.iter().enumerate() {
+        within("the search over two accounts", &SEARCHED_OVER_ACCOUNTS, first[at], settled_count(fake).await - again_before[at]);
+    }
+
+    // The SDK's own search for the same words asks each Proton at least as often.
+    for (fake, _, account) in &accounts {
+        let asked = keyword_asks(fake).await;
+        let rows = account.search("zebra3", 10, WAIT).await.expect("the SDK's search");
+        assert!(!rows.is_empty());
+        let _ = settled_count(fake).await;
+        let sdk = keyword_asks(fake).await - asked;
+        assert!(1 <= sdk, "the SDK's own search asked Proton {sdk} times, the search over the sources once");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

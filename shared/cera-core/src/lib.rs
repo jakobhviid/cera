@@ -48,6 +48,7 @@ pub mod outside;
 pub mod pace;
 pub mod pickers;
 mod scroll;
+pub mod searching;
 pub mod places;
 pub mod problem;
 pub mod product;

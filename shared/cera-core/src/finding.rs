@@ -833,7 +833,7 @@ impl OpenAccount {
     ///
     /// Not the SDK's `MailScroller::search`, which finds that label with `expect` and panics while the store lacks
     /// it (ARCHITECTURE.md, "Using the SDK"): an error here instead.
-    async fn search_label(&self, place: Option<u64>) -> Result<LocalLabelId, MailError> {
+    pub(crate) async fn search_label(&self, place: Option<u64>) -> Result<LocalLabelId, MailError> {
         if let Some(place) = place {
             return Ok(LocalLabelId::from(place));
         }

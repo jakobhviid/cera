@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 124 | 0 |
+| Built | 125 | 0 |
 | Partly | 47 | 0 |
-| Designed | 38 | 183 |
+| Designed | 38 | 184 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 222 rows, 153 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 49 of them differ **on purpose** too), 1 **not planned**, 44 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 16 are the same on both. No gaps.
+Of the 223 rows, 154 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 49 of them differ **on purpose** too), 1 **not planned**, 44 more **on purpose**, 8 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 16 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -170,7 +170,8 @@ Of the 222 rows, 153 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Spam, Report Phishing, Block Sender, Unsubscribe | Built | Designed | not yet: the Mac (M3); on GNOME Block Sender… and Report Phishing… ask first, Block Sender has Undo, Unsubscribe only for a web link; Block Sender and Not Spam checked on the VM, Report Phishing and Unsubscribe only against the fake Proton (the lab has no outside mail, and a report goes to Proton for good) |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
 | Search: server search, filters as tokens, scope, results open at the message, the field always shown | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or the place shown; a result, from the list or the suggestions, opens its conversation at that message, opened and scrolled to, the triage keys acting on it); the Mac in M3 |
-| Message bodies searched with the local encrypted index (opt-in) | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, Privacy and Security, Search Message Content, per account, with progress, Pause and Resume; the index's matches in the search field's suggestions and first in the results |
+| Message bodies searched with the local encrypted index (on by default, per account) | Built | Designed | not yet: the Mac (M3); on GNOME every account indexed from its first start, Preferences, Privacy and Security, Search Message Content to turn it off (off deletes the index), with progress, Pause and Resume; the index's matches in the search field's suggestions and first in the results |
+| One search over the sources (this computer and Proton), each result once with where it was found | Built | Designed | not yet: the Mac (M3), on the same core layer (`cera_core::searching`); on GNOME the search field's suggestions, a message found by both one row, "Found on this computer" or "Found at Proton" in its tooltip and to a screen reader |
 | Reply inline with Pop Out; "Reply in a New Window" setting | Built | Designed | not yet: the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation (at the foot when it reads oldest first), the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows; Preferences, Mail, Composing, Reply in a New Window opens each in a window at once |
 | New message in a window of its own | Built | Designed | not yet: the Mac (M3); built on GNOME (Ctrl+N, the list's header bar, the main menu, Go To, a person's New Message; checked on the VM 2026-12-28) |
 | From: every address and alias, grouped by account | Built | Designed | not yet: the Mac (M3); built on GNOME (a menu with a heading per account, the account's default first, the row shown with two accounts or one account's several addresses; checked on the VM with two accounts 2026-12-28; one account's several addresses seen only on the fake); Hide-My-Email below |

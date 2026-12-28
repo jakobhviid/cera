@@ -480,7 +480,7 @@ impl Core {
         let options =
             if just_signed_in { NewMailUserContextOptions::login() } else { NewMailUserContextOptions::default() };
         let context = self.mail.user_context_from_session(&session, options).await.map_err(sdk)?;
-        Ok(OpenAccount {
+        let account = OpenAccount {
             user_id: user_id.to_owned(),
             context,
             paths: self.paths.clone(),
@@ -494,7 +494,12 @@ impl Core {
             standing: Default::default(),
             filters: Default::default(),
             auto_reply: Default::default(),
-        })
+        };
+        // Content search is on for every account by default, given once (`content_search`); the store alone.
+        if let Err(error) = account.content_search_by_default().await {
+            tracing::warn!(%error, "content search could not be turned on by default");
+        }
+        Ok(account)
     }
 }
 
