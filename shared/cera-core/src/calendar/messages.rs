@@ -69,16 +69,52 @@ pub fn time_in_subject(reading: &cera_calendar::quick::Reading, now: jiff::Times
     }
 }
 
-/// `subject` without "Re:", "Fwd:" and their kin at its start, however many, its case kept.
+/// `subject` without "Re:", "Fwd:" and their kin at its start, however many, counted ("Re[2]:", "Re(2):") or not, its
+/// case kept. A mail gateway's tag in brackets before them ("[External] Re: Lunch") is kept and the prefixes after it
+/// left out ("[External] Lunch").
 pub fn title_of_subject(subject: &str) -> String {
     let mut rest = subject.trim();
+    let mut tags: Vec<&str> = Vec::new();
     loop {
-        let lower = rest.to_lowercase();
-        match PREFIXES.iter().find(|prefix| lower.starts_with(**prefix)) {
-            Some(prefix) => rest = rest[prefix.len()..].trim_start(),
-            None => return rest.to_owned(),
+        if rest.starts_with('[')
+            && let Some(end) = rest.find(']')
+            && reply_prefix(rest).is_none()
+        {
+            tags.push(&rest[..=end]);
+            rest = rest[end + 1..].trim_start();
+            continue;
+        }
+        match reply_prefix(rest) {
+            Some(length) => rest = rest[length..].trim_start(),
+            None => break,
         }
     }
+    tags.push(rest);
+    tags.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The length in bytes of the reply or forward prefix `text` starts with, counted or not, if any.
+fn reply_prefix(text: &str) -> Option<usize> {
+    PREFIXES.iter().find_map(|prefix| {
+        let word = &prefix[..prefix.len() - 1];
+        let head = text.get(..word.len())?;
+        if !head.eq_ignore_ascii_case(word) {
+            return None;
+        }
+        let after = &text[word.len()..];
+        if after.starts_with(':') {
+            return Some(word.len() + 1);
+        }
+        let close = match after.chars().next()? {
+            '[' => ']',
+            '(' => ')',
+            _ => return None,
+        };
+        let inner = after[1..].find(close)?;
+        let count = &after[1..1 + inner];
+        (!count.is_empty() && count.chars().all(|c| c.is_ascii_digit()) && after[1 + inner + 1..].starts_with(':'))
+            .then_some(word.len() + 1 + inner + 2)
+    })
 }
 
 /// The plain line naming a message (DESIGN.md, "What an event made from a message keeps", maintainer, 2026-12-26):
@@ -256,5 +292,84 @@ mod tests {
         let to = attendee_addresses(Some(&person("boss@example.com")), &[attendee("me@proton.me"), attendee("anna@example.com"), attendee("Boss@example.com")], &own);
         assert_eq!(to, ["boss@example.com", "anna@example.com"]);
         assert!(attendee_addresses(Some(&person("me@proton.me")), &[], &own).is_empty(), "an event with only oneself has no one to write to");
+    }
+
+    #[test]
+    fn a_title_handles_stacked_prefixes_in_every_listed_language_and_case() {
+        assert_eq!(title_of_subject("Re: Fwd: Re: Lunch"), "Lunch");
+        assert_eq!(title_of_subject("re: fw: FWD: sv: VS: aw: AW: wg: WG: tr: TR: Lunch"), "Lunch");
+        assert_eq!(title_of_subject("  Re:   Fwd:   Lunch  "), "Lunch");
+        assert_eq!(title_of_subject(""), "");
+        assert_eq!(title_of_subject("   "), "");
+        assert_eq!(title_of_subject("[External] Re: Lunch"), "[External] Lunch");
+        assert_eq!(title_of_subject("Re: [External] RE[2]: Lunch"), "[External] Lunch");
+        assert_eq!(title_of_subject("Re(3): Fwd: Lunch"), "Lunch");
+        assert_eq!(title_of_subject("Re[x]: Lunch"), "Re[x]: Lunch");
+        assert_eq!(title_of_subject("Review: the plan"), "Review: the plan");
+        assert_eq!(title_of_subject("Re:"), "");
+        assert_eq!(title_of_subject("[External]"), "[External]");
+    }
+
+    #[test]
+    fn a_time_already_past_today_is_not_taken_from_a_subject() {
+        use cera_calendar::quick::{Directory, Settings, read};
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let now = jiff::civil::date(2026, 12, 30).at(10, 0, 0, 0).to_zoned(zone).expect("a time");
+        let directory = Directory::default();
+        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory };
+        let reading = read("Lunch today 9:00", &settings);
+        assert!(reading.reads_when);
+        let cera_calendar::recurrence::When::Timed { start, .. } = &reading.when else { panic!("a day and a time") };
+        assert_eq!((start.day(), start.hour(), start.minute()), (30, 9, 0));
+        assert_eq!(time_in_subject(&reading, now.timestamp()), None);
+    }
+
+    #[test]
+    fn message_lines_round_trip_varied_subjects_and_long_titles() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let time = jiff::civil::date(2026, 12, 28).at(9, 30, 0, 0).to_zoned(zone.clone()).expect("a time").timestamp().as_second();
+        for subject in ["Lunch: plan \"A\"", "Møde: frokost", "Quotes 'and' \"colons\": yes"] {
+            let line = message_line(subject, "Anna Berg", time, &zone, Some("abc.123@mail.example.com"));
+            assert!(line.contains(subject), "{subject}");
+            assert_eq!(named_message(&line).as_deref(), Some("abc.123@mail.example.com"), "{subject}");
+        }
+        let long = "x".repeat(240);
+        let line = message_line(&long, "Anna Berg", time, &zone, Some("long@example.com"));
+        assert!(line.contains(long.as_str()));
+        assert_eq!(named_message(&line).as_deref(), Some("long@example.com"));
+        let without_id = message_line("No id", "", time, &zone, None);
+        assert!(!without_id.contains(MESSAGE_ID));
+        assert_eq!(named_message(&without_id), None);
+    }
+
+    #[test]
+    fn named_message_finds_a_line_among_other_notes_and_ignores_missing_ids() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let time = jiff::civil::date(2026, 12, 28).at(9, 30, 0, 0).to_zoned(zone.clone()).expect("a time").timestamp().as_second();
+        let line = message_line("Lunch: plan", "Anna Berg", time, &zone, Some("<abc@x>"));
+        let notes = format!("Before\n  {line}\nAfter");
+        assert_eq!(named_message(&notes).as_deref(), Some("abc@x"));
+        assert_eq!(named_message("Before\nAfter"), None);
+        assert_eq!(named_message("From the message “Lunch?”"), None);
+    }
+
+    #[test]
+    fn attendee_addresses_deduplicate_canonically_and_handle_empty_people() {
+        let person = |email: &str| Person { name: None, email: email.to_owned() };
+        let attendee = |email: &str| Attendee { person: person(email), answer: None };
+        let own = vec![canonical("Me@Proton.me")];
+        let to = attendee_addresses(
+            Some(&person("Boss@example.com")),
+            &[
+                attendee("boss@example.com"),
+                attendee("bo.ss+work@example.com"),
+                attendee("ME@PROTON.ME"),
+                attendee(" anna@example.com "),
+            ],
+            &own,
+        );
+        assert_eq!(to, ["Boss@example.com", "anna@example.com"]);
+        assert_eq!(attendee_addresses(None, &[attendee("anna@example.com")], &[]), ["anna@example.com"]);
+        assert!(attendee_addresses(None, &[], &[]).is_empty());
     }
 }

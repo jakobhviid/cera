@@ -1473,7 +1473,7 @@ too (maintainer, 2026-12-26). Cera finds the message from it for Show Message.
 one message shown, and acts on that message. It opens the full form, unsaved, in the default calendar of the
 account the message came to; nothing is made until Save, and Save costs what any new event costs, asking "Send
 Invitation to N Invitees?" first. The form holds: the subject as the title, without its "Re:", "Fwd:" and their
-other languages' forms; the time, when the subject names a time to come that the one-line entry reads ("Lunch
+other languages' and counted forms ("Re[2]:"), a gateway's tag such as "[External]" kept; the time, when the subject names a time to come that the one-line entry reads ("Lunch
 Friday 12:30"), else the next whole hour, for an hour; as invitees, the sender and everyone in To and Cc,
 never Bcc and never the person's own addresses; and the line in the notes: From the message “Lunch?” from Anna
 Berg, 28 December 2026 (Message-ID: <…>). The line is plain text the person may edit; only a line that begins
