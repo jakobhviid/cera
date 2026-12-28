@@ -93,7 +93,8 @@ fn unescape(value: &str) -> String {
             match chars.next() {
                 Some('n' | 'N') => out.push('\n'),
                 Some(other) => out.push(other),
-                None => {}
+                // A lone backslash at the end, which a careless writer leaves: kept as written.
+                None => out.push('\\'),
             }
         } else {
             out.push(c);
@@ -285,5 +286,105 @@ mod tests {
         let property = Property::text(None, "NOTE", &"æøå ".repeat(40));
         let written = write(std::slice::from_ref(&property));
         assert_eq!(parse(&written), [property]);
+    }
+
+    #[test]
+    fn property_reads_groups_parameters_and_lowercase_names() {
+        let grouped = property("item1.email:ada@example.com").unwrap();
+        assert_eq!(grouped.group.as_deref(), Some("item1"));
+        assert_eq!(grouped.name, "EMAIL");
+        assert!(grouped.params.is_empty());
+        assert_eq!(grouped.value, "ada@example.com");
+
+        let tel = property("TEL;TYPE=cell,voice:+4512345678").unwrap();
+        assert_eq!(tel.params, ["TYPE=cell,voice"]);
+        assert_eq!(tel.value, "+4512345678");
+
+        let email = property("email;PREF=1:ada@example.com").unwrap();
+        assert_eq!(email.name, "EMAIL");
+        assert_eq!(email.params, ["PREF=1"]);
+    }
+
+    #[test]
+    fn property_ignores_delimiters_inside_quoted_parameters() {
+        let parsed = property("LABEL;X=\"a:b;c\";Y=1:value").unwrap();
+        assert_eq!(parsed.name, "LABEL");
+        assert_eq!(parsed.params, ["X=\"a:b;c\"", "Y=1"]);
+        assert_eq!(parsed.value, "value");
+    }
+
+    #[test]
+    fn property_rejects_lines_without_a_colon() {
+        assert!(property("NOTE").is_none());
+        assert!(property("NOTE;X=\"a:b\"").is_none());
+    }
+
+    #[test]
+    fn unfolded_accepts_crlf_lf_and_tab_continuations() {
+        let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nNOTE:one\r\n two\n\tthree\nEND:VCARD";
+        let properties = parse(card);
+        assert_eq!(properties.len(), 2);
+        assert_eq!(properties[1].unescaped(), "onetwothree");
+    }
+
+    #[test]
+    fn unicode_text_survives_folding() {
+        let property = Property::text(None, "NOTE", &"😀ÆØÅ".repeat(50));
+        let written = write(std::slice::from_ref(&property));
+        assert_eq!(parse(&written), [property]);
+    }
+
+    #[test]
+    fn escape_and_unescape_handle_escape_characters() {
+        assert_eq!(escape("a\\b"), "a\\\\b");
+        assert_eq!(escape("a,b"), "a\\,b");
+        assert_eq!(escape("a\nb"), "a\\nb");
+        assert_eq!(escape("a\rb"), "ab");
+        assert_eq!(unescape(r"a\Nb\nc"), "a\nb\nc");
+        assert_eq!(unescape(r"a\,b\;c\\d"), "a,b;c\\d");
+        assert_eq!(unescape("ends with \\"), "ends with \\", "a lone backslash at the end is kept");
+
+        let trailing = Property::text(None, "NOTE", "ends with \\");
+        assert_eq!(trailing.value, "ends with \\\\");
+        assert_eq!(trailing.unescaped(), "ends with \\");
+    }
+
+    #[test]
+    fn write_and_parse_round_trip_unicode_and_long_values() {
+        let note = "æøå😀".repeat(125);
+        assert_eq!(note.chars().count(), 500);
+        let properties = vec![
+            Property::text(Some("ITEM1".to_owned()), "FN", "Ægir Øster Århus 😀"),
+            Property::text(None, "NOTE", &note),
+            Property::text(None, "NOTE", "one,two;three"),
+            Property::part(None, "ORG", "A;B"),
+        ];
+        let written = write(&properties);
+        let read = parse(&written);
+        assert_eq!(read, properties);
+        assert_eq!(read[2].unescaped(), "one,two;three");
+    }
+
+    #[test]
+    fn fold_limits_lines_and_marks_continuations() {
+        let line = format!("NOTE:{}", "x".repeat(200));
+        let mut written = String::new();
+        fold(&line, &mut written);
+        let lines: Vec<&str> = written.split("\r\n").filter(|line| !line.is_empty()).collect();
+        assert!(lines.len() > 2);
+        assert!(lines.iter().all(|line| line.len() <= 75), "{written}");
+        assert!(lines[1..].iter().all(|line| line.starts_with(' ')), "{written}");
+        assert!(written.ends_with("\r\n"));
+    }
+
+    #[test]
+    fn cards_read_adjacent_cards_and_an_unclosed_last_card() {
+        let file = "begin:vcard\nversion:3.0\nfn:Ada\nend:vcard\nBEGIN:VCARD\nVERSION:4.0\nFN:Bob\nEND:VCARD\nbegin:vcard\nFN:Cut off";
+        let read = cards(file);
+        assert_eq!(read.len(), 3);
+        assert_eq!(read[0].version, "3.0");
+        assert_eq!(read[0].properties[0].name, "FN");
+        assert_eq!(read[1].properties[0].unescaped(), "Bob");
+        assert_eq!(read[2].properties[0].unescaped(), "Cut off");
     }
 }
