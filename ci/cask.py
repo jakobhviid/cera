@@ -42,11 +42,11 @@ cask "{token}" do
              target: "#{{Dir.home}}/.local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Contacts.svg"
     artifact "cera/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg",
              target: "#{{Dir.home}}/.local/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
-
-    # Why the desktop's search needs two files (ARCHITECTURE.md, "Linux"): GNOME Shell reads search providers only from
-    # the data folders of `XDG_DATA_DIRS`, never from ~/.local/share, and Homebrew's prefix is not among them. So the
-    # provider goes in a data folder of Cera's own in the prefix, `share/cera`, and an environment.d file adds that one
-    # folder to `XDG_DATA_DIRS` from the next login, after the system's (so nothing of the system's is shadowed).
+    # Why the desktop's search needs two files (ARCHITECTURE.md, "Linux"): GNOME Shell reads search providers
+    # only from the data folders of `XDG_DATA_DIRS`, never from ~/.local/share, and Homebrew's prefix is not among
+    # them. So the provider goes in a data folder of Cera's own in the prefix, `share/cera`, and an environment.d
+    # file adds that one folder to `XDG_DATA_DIRS` from the next login, after the system's (so nothing of the
+    # system's is shadowed).
     # Not the prefix's whole `share`: every formula's desktop entries (htop's, btop's) would join the app grid, and
     # its D-Bus and GSettings files the session. Uninstalling moves both files out again. The provider's D-Bus name is
     # the running app's own: there is no service file, as a search must not start Cera.
@@ -65,12 +65,14 @@ cask "{token}" do
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
                 /^Exec=cera --/,
                 "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
-      %w[Calendar Contacts].each do |window|
-        inreplace "cera/share/applications/dev.hviid.Cera.#{{window}}.desktop",
-                  /^Exec=cera --/,
-                  "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
-      end
-      # systemd's environment.d syntax: the value so far, or the system's default where none is set, then Cera's folder.
+      inreplace "cera/share/applications/dev.hviid.Cera.Calendar.desktop",
+                /^Exec=cera --/,
+                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
+      inreplace "cera/share/applications/dev.hviid.Cera.Contacts.desktop",
+                /^Exec=cera --/,
+                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
+      # systemd's environment.d syntax: the value so far, or the system's default where none is set, then
+      # Cera's folder.
       write_file "cera/60-cera.conf",
                  "XDG_DATA_DIRS=${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}:{{{{HOMEBREW_PREFIX}}}}/share/cera\\n"
     end
