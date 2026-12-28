@@ -1123,8 +1123,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
 
 - The core library tests' process crashing at exit after every test passed: SQLite's start-up race is fixed
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
-- `scale::a_row_that_changed_is_read_alone_and_put_in_its_place`: a list misses a store change about one run in
-  seven, even alone (a bug, not load; being worked on).
 
 ## To decide with the maintainer
 
