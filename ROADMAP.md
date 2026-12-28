@@ -606,7 +606,6 @@ alongside, before any Mac code.
 | 6A | **Go To, one list** across every window and thing, context first, things leading to each other (running) | Opus |
 | 6B | **App Icon for all three launchers**, Rounded Tablet among the looks (the sheet approved 2026-12-28; running) | Opus |
 | 6C | **Sender logos on a plate** when they would vanish on their ground (running) | Sonnet |
-| 6D | **Layout:** Contacts' groups sidebar hidable (F9, remembered); Mail's and Contacts' list column widened by dragging, remembered per window; the website's three screenshots (Mail, Contacts, Search, no address shown) on the lab VM | Sonnet |
 | 6F | **Cera for AI agents (MCP)**, below, in the core | Opus |
 | 6G | **A local CalDAV and CardDAV server** on loopback: Cera's own small DAV layer from the RFCs (RustiCal as the reference for clients), on the store; a generated username and password per account, copyable and found again in Preferences | Opus, with a security review |
 | 6H | **Calendars from the system** into an account (5E's later part: 2C's import, a mark, a record, an ICS backup, the recurring-event conflict rules first) | Opus |
@@ -1146,6 +1145,11 @@ Each passes alone and has failed in a gate while other agents built on the machi
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
 
 ## To decide with the maintainer
+
+- **A preview line in Relaxed rows (DESIGN.md, "The list").** Proton's list carries no snippet (bodies are
+  end-to-end encrypted), and only a message whose body the store already holds could show one, so a preview would be on
+  some rows and not others, or would fetch bodies for it, which the request rule forbids. Left out; to decide whether
+  to show one where the store holds the body.
 
 - **Caching (docs/design/caching.md), two answers.** (1) The contacts' fill uses Proton's export
   (`contacts/v4/contacts/export`, fifty cards a request), which the web app calls only when the person exports:
