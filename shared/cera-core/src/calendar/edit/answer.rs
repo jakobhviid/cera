@@ -125,6 +125,9 @@ impl OpenAccount {
 
     /// Reads the event `event_id` from Proton again into the store, after a change Proton made to it.
     pub(crate) async fn read_again(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        // Fetched and kept under the calendar's lock, so a change the person makes meanwhile is kept after it.
+        let lock = self.range_locks().of(calendar_id);
+        let _reading = lock.lock().await;
         let fresh = self.calendar_get(&format!("/calendar/v1/{calendar_id}/events/{event_id}")).await?;
         if let Some(event) = fresh.get("Event").filter(|event| event.is_object()) {
             let mut tether = self.context().user_stash().connection();

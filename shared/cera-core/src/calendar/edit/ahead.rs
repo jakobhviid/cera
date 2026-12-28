@@ -76,12 +76,20 @@ impl OpenAccount {
         offline: Offline,
     ) -> Result<Vec<Answer>, MailError> {
         if items.iter().any(|item| item["ID"].as_str().is_some_and(is_pending)) {
+            let lock = self.range_locks().of(calendar_id);
+            let _keeping = lock.lock().await;
             return self.fold_into_waiting(calendar_id, bootstrap, &items).await;
         }
         // Known to be offline (the SDK's network monitor), a change that may wait does not try Proton first, which
         // would wait out the connection's retries.
         let waiting = (offline == Offline::Wait && self.known_offline()) || self.send_waiting(calendar_id).await?;
-        let ahead = self.apply_ahead(calendar_id, bootstrap, &items).await?;
+        // The store is written under the calendar's lock, as a fetch keeps what it fetched under it from before its
+        // request: a range asked for before this change and kept after it would put the event back as it was.
+        let lock = self.range_locks().of(calendar_id);
+        let ahead = {
+            let _keeping = lock.lock().await;
+            self.apply_ahead(calendar_id, bootstrap, &items).await?
+        };
         let sent = if waiting { Err(MailError::Proton(Problem::Offline)) } else { self.sync_answer(calendar_id, bootstrap, items.clone()).await };
         match sent {
             Ok(answer) => self.answered(calendar_id, &items, &ahead, answer).await,
@@ -91,6 +99,7 @@ impl OpenAccount {
                 Ok(ahead.made.iter().map(|(_, id)| Answer { code: 1000, error: None, event: Some(json!({ "ID": id })) }).collect())
             }
             Err(error) => {
+                let _keeping = lock.lock().await;
                 self.undo_ahead(calendar_id, &ahead).await?;
                 Err(error)
             }
@@ -99,7 +108,10 @@ impl OpenAccount {
 
     /// Takes Proton's answer to `items`: each made event under the ID Proton gave it, or, refused, the store as it
     /// was before.
+    /// Kept under the calendar's lock (see [`Self::sync`]).
     async fn answered(&self, calendar_id: &str, items: &[Value], ahead: &Ahead, answer: Value) -> Result<Vec<Answer>, MailError> {
+        let lock = self.range_locks().of(calendar_id);
+        let _keeping = lock.lock().await;
         let synced: Synced = serde_json::from_value(answer).map_err(sdk)?;
         // Proton answers a delete with no item at all.
         let mut tether = self.context().user_stash().connection();

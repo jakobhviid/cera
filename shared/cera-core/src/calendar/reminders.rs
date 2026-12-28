@@ -77,6 +77,9 @@ impl OpenAccount {
             events.sort_unstable();
             events.dedup();
             for event_id in events {
+                // Fetched and kept under the calendar's lock, so a change the person makes meanwhile is kept after it.
+                let lock = self.range_locks().of(calendar);
+                let _reading = lock.lock().await;
                 if store::kept_event(&mut tether, calendar, &event_id).await?.is_some() {
                     continue;
                 }

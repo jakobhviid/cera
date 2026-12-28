@@ -182,6 +182,9 @@ impl OpenAccount {
             if halted() {
                 return Ok(None);
             }
+            // Fetched and kept under the calendar's lock, so a change the person makes meanwhile is kept after them.
+            let lock = self.range_locks().of(calendar_id);
+            let reading = lock.lock().await;
             let paths: Vec<String> = group.iter().map(|id| format!("/calendar/v1/{calendar_id}/events/{id}")).collect();
             let fetching = paths.iter().map(|path| self.calendar_get(path));
             for (id, answer) in group.iter().zip(futures::future::join_all(fetching).await) {
@@ -192,6 +195,7 @@ impl OpenAccount {
                     Err(error) => return Err(error),
                 }
             }
+            drop(reading);
             asked += 1;
             tokio::time::sleep(gap).await;
         }

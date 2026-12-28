@@ -986,6 +986,65 @@ async fn a_change_is_kept_from_protons_answer() {
     assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await.len(), 4, "still listed once");
 }
 
+/// A range asked of Proton before a change and answered after it does not put the event back as it was: the change
+/// is kept after the range, under the calendar's lock. The range here is held 600 ms on its way, and the change is
+/// made 200 ms into it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_on_its_way_while_an_event_is_changed_keeps_the_change() {
+    let fake = calendar().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    // Proton keeps each change; a change after the first keeps the key packet the event was made with.
+    let packet = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().expect("JSON");
+            let event = &body["Events"][0]["Event"];
+            let mut packet = packet.lock().expect("the packet");
+            if event["SharedKeyPacket"].is_string() {
+                *packet = event["SharedKeyPacket"].clone();
+            }
+            let responses = json!([{ "Index": 0, "Response": { "Code": 1000, "Event": kept_event(event, &packet) } }]);
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let this_week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    let last_week = (at(0).checked_sub(jiff::Span::new().days(7)).expect("a week"), at(0));
+    let titles = async |range: &(Zoned, Zoned)| -> Vec<String> {
+        account.occurrences(CALENDAR, &range.0, &range.1).await.expect("read").into_iter().map(|found| found.summary).collect()
+    };
+    assert!(titles(&this_week).await.is_empty());
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let before = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+
+    // Last week's events, asked for now, come back with the event as it was before the change, late.
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "Code": 1000, "Events": [before], "More": 0 }))
+                .set_delay(std::time::Duration::from_millis(600)),
+        )
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (read, changed) = tokio::join!(titles(&last_week), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        account.update_event(CALENDAR, "ev1", &fields("Lab review, moved", 12, 13)).await
+    });
+    changed.expect("changed");
+    assert!(read.is_empty(), "last week has nothing of its own");
+    assert_eq!(titles(&this_week).await, ["Lab review, moved"], "the change, not the range's older copy");
+}
+
 /// A window's watch on the store rings when a poll brings a change, so it reads its range again; a poll that finds
 /// nothing new leaves it quiet. A follower's plan goes by the account's last ask of the log (the first fetch's start, a
 /// poll), so it asks only when due.

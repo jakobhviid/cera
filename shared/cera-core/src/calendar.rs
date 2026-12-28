@@ -926,6 +926,10 @@ impl OpenAccount {
                 }
                 Err(error) => return Err(error),
             };
+            // Kept under the calendar's lock, after a fetch on its way: a range asked for before a deletion or a
+            // change and kept after it would bring the event back as it was, and the log, past it, never says so again.
+            let lock = self.range_locks().of(calendar_id);
+            let _keeping = lock.lock().await;
             let flag = |name: &str| body.get(name).and_then(serde_json::Value::as_u64).is_some_and(|value| value != 0);
             if flag("Refresh") {
                 store::forget_calendar(&mut tether, calendar_id).await?;
