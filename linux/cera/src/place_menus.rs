@@ -1,5 +1,6 @@
 //! What the sidebar's context menus and its headings' buttons do (DESIGN.md, "The sidebar", "Context menus"): Mark All
-//! as Read, New Folder…, New Label…, New Subfolder…, Rename…, Colour, Delete…, Empty Spam… and Empty Trash…. Each writes
+//! as Read, New Folder…, New Label…, New Subfolder…, Rename…, Move to Folder…, Colour, Delete…, Empty Spam… and Empty
+//! Trash…. Each writes
 //! through the core (`cera_core::places`, `cera_core::actions`), which puts it in the store at once and sends it to
 //! Proton from the SDK's queue; each that destroys asks first, and Mark All as Read is undone by the toast and Ctrl+Z
 //! as the triage marks are. The same commands, from Go To or their keys, act on the place listed.
@@ -63,6 +64,7 @@ pub fn run(window: &MailWindow, action: PlaceAction, target: Selected) {
             }
         }
         PlaceAction::Rename => rename(window, &target),
+        PlaceAction::MoveFolder => move_folder(window, &target),
         PlaceAction::Colour(hex) => recolour(window, &target, &hex),
         PlaceAction::Delete => delete(window, &target),
         PlaceAction::Empty => empty(window, &target),
@@ -225,6 +227,64 @@ fn rename(window: &MailWindow, target: &Selected) {
     });
 }
 
+/// Move to Folder…: asks which folder to put the folder in (the web app's parent picker: "No parent folder", then the
+/// folders at the top and one level down, never the folder itself or one inside it), then moves it there.
+fn move_folder(window: &MailWindow, target: &Selected) {
+    let Some(&(account, id)) = target.places.first() else { return };
+    let Some(open) = window.open_account(account) else { return };
+    let Some(places) = window.account_places().get(account).cloned() else { return };
+    let shown_on = window.window().clone();
+    let window = window.clone();
+    ask_parent(&shown_on, &target.title, &places, id, move |parent| {
+        let shown = window.clone();
+        tasks::run(async move { open.move_folder(id, parent).await.map_err(|error| error.to_string()) }, move |result| match result {
+            Ok(Some(pending)) => triage::hear(&shown, vec![pending]),
+            Ok(None) => {}
+            Err(problem) => shown.toast(&format!("Could not move the folder: {problem}")),
+        });
+    });
+}
+
+/// The folders a folder may go in, as the web app's picker words them: "No Parent Folder" first, each folder after
+/// with a dot for each level ("∙ Clients"), and the one it is in chosen.
+pub fn parent_list(places: &Places, folder: Option<u64>) -> (Vec<Option<u64>>, Vec<String>, u32) {
+    let choices = cera_core::places::parent_choices(places, folder);
+    let current = folder.and_then(|folder| cera_core::places::parent_of(places, folder));
+    let mut ids = vec![None];
+    let mut words = vec!["No Parent Folder".to_owned()];
+    for choice in choices {
+        ids.push(Some(choice.id));
+        words.push(format!("{}{}", " ∙ ".repeat(choice.level), choice.name));
+    }
+    let chosen = ids.iter().position(|id| *id == current).unwrap_or(0);
+    (ids, words, u32::try_from(chosen).unwrap_or(0))
+}
+
+/// Asks which folder `id` (named `title`) goes in; `then` gets the choice when Move is pressed and it changed.
+pub fn ask_parent(parent: &impl IsA<gtk::Widget>, title: &str, places: &Places, id: u64, then: impl FnOnce(Option<u64>) + 'static) {
+    let (ids, words, chosen) = parent_list(places, Some(id));
+    let dialog = adw::AlertDialog::new(Some(&format!("Move “{title}”")), Some("Into the folder chosen, or to the top with no parent folder."));
+    dialog.add_responses(&[("cancel", "_Cancel"), ("move", "_Move")]);
+    dialog.set_response_appearance("move", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("move"));
+    dialog.set_close_response("cancel");
+    let names: Vec<&str> = words.iter().map(String::as_str).collect();
+    let list = gtk::DropDown::from_strings(&names);
+    list.set_selected(chosen);
+    list.update_property(&[gtk::accessible::Property::Label("Parent Folder")]);
+    dialog.set_extra_child(Some(&list));
+    let (shown, then) = (list.clone(), RefCell::new(Some(then)));
+    dialog.connect_response(Some("move"), move |_, _| {
+        let picked = ids.get(shown.selected() as usize).copied().flatten();
+        if shown.selected() != chosen
+            && let Some(then) = then.borrow_mut().take()
+        {
+            then(picked);
+        }
+    });
+    dialog.present(Some(parent));
+}
+
 /// Colour: gives the folder or label one of Proton's colours.
 fn recolour(window: &MailWindow, target: &Selected, hex: &str) {
     let Some(&(account, id)) = target.places.first() else { return };
@@ -236,6 +296,18 @@ fn recolour(window: &MailWindow, target: &Selected, hex: &str) {
     });
 }
 
+/// What deleting a folder or label does to its `count` messages, for the question asked first. Proton keeps the
+/// messages of a deleted folder in All Mail alone (seen on the lab accounts, 2026-12-27), and those of a deleted
+/// label where they are.
+pub fn delete_body(label: bool, count: u64) -> String {
+    match (label, count) {
+        (true, 0) => "No message has this label.".to_owned(),
+        (true, _) => format!("The label is taken off its {}. The messages stay where they are.", messages(count)),
+        (false, 0) => "The folder and the folders inside it are deleted. The folder holds no messages itself.".to_owned(),
+        (false, _) => format!("The folder and the folders inside it are deleted. Its {} stay in All Mail.", messages(count)),
+    }
+}
+
 /// Delete…: asks first, saying how many messages are in it, then deletes the folder (and the folders in it) or label.
 fn delete(window: &MailWindow, target: &Selected) {
     let (Some(kind), Some(&(account, id))) = (target.kind, target.places.first()) else { return };
@@ -244,16 +316,7 @@ fn delete(window: &MailWindow, target: &Selected) {
     let asked = Arc::clone(&open);
     tasks::run(async move { asked.messages_in(id).await.unwrap_or(0) }, move |count| {
         let what = if kind == Kind::Label { "label" } else { "folder" };
-        // Proton keeps the messages of a deleted folder in All Mail alone (seen on the lab accounts, 2026-12-27), and
-        // those of a deleted label where they are.
-        let body = match (kind == Kind::Label, count) {
-            (true, 0) => "No message has this label.".to_owned(),
-            (true, _) => format!("The label is taken off its {}. The messages stay where they are.", messages(count)),
-            (false, 0) => "The folder and the folders inside it are deleted. The folder holds no messages itself.".to_owned(),
-            (false, _) => {
-                format!("The folder and the folders inside it are deleted. Its {} stay in All Mail.", messages(count))
-            }
-        };
+        let body = delete_body(kind == Kind::Label, count);
         let dialog = adw::AlertDialog::new(Some(&format!("Delete the {what} “{title}”?")), Some(&body));
         dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);

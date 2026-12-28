@@ -220,6 +220,7 @@ mod tests {
             ],
             folders,
             labels,
+            folder_colours: Default::default(),
         }
     }
 

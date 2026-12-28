@@ -15,6 +15,7 @@ mod exporting;
 mod importing;
 mod extras;
 mod files;
+mod filters;
 mod finding;
 mod forwarding;
 mod guard;

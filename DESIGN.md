@@ -242,8 +242,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
   the Mail window). A view kept on this computer, never state.
-- **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested, with each
-  folder's colour where Proton has one) and **Labels** (a dot in the label's colour). The heading is a section's
+- **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested; each folder's
+  icon in its colour when Proton's Use Folder Colours is on, a subfolder in its top folder's colour with Inherit
+  Colour from Parent Folder, as the web app draws them; 2026-12-28) and **Labels** (a dot in the label's colour). The heading is a section's
   title, not a place (drawn as `AdwSidebarSection` draws its titles: a caption heading, dim, so a heading is never
   the boldest text in the column; 2026-12-28): never selected, no leading arrow, its rows lined up with the places above; a click or Return
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
@@ -257,7 +258,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Context menus** (right click, the Menu key, Shift+F10 on the focused row), by what the row is: a folder has Mark
   All as Read, New Subfolder…, Rename…, Colour and Delete…; a label the same but for New Subfolder…; Spam and Trash
   Mark All as Read and Empty Spam… or Empty Trash…; Inbox and the other places Mark All as Read; a merged place
-  (All Accounts) acts in every account. Mark All as Read is dimmed when nothing is unread and is undone by the toast
+  (All Accounts) acts in every account. A folder's menu also has **Move to Folder…** (2026-12-28), after Rename…:
+  a small dialog with the web app's parent picker, "No Parent Folder" first, then the folders at the top and one
+  level down (Proton nests three deep), never the folder itself or one inside it; Move sends the one change, as the
+  web app's folder editor does. Mark All as Read is dimmed when nothing is unread and is undone by the toast
   and Ctrl+Z, as triage's marks are. Rename… and New Subfolder… ask for a name in a small dialog that refuses an empty
   name or one a folder (or label) already has; Colour opens a grid of Proton's twenty colours (a colour off Proton's
   palette becomes the nearest one when edited); the current colour is marked when the store has it (not for a folder
@@ -269,7 +273,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   the selection touches (2026-12-27).
 - **Drops:** a message dropped on a folder moves; on a label it gains the label and keeps its others; on Starred it
   is starred; on Archive, Spam or Trash it goes there; on Snoozed or another account's place it is refused, with the
-  reason shown while dragging. Folders nest and reorder by drag (at Proton), Favorites reorder by drag (here). A
+  reason shown while dragging. Folders nest and reorder by drag (at Proton; not built: until then a folder nests with
+  Move to Folder… and Folder Location in Preferences), Favorites reorder by drag (here). A
   closed folder opens after a second's hover (the system's delay on the Mac).
 - **Smart Mailboxes:** not planned; far down the list (maintainer, 2026-12-26). Allowed by the rules, should they
   ever come: saved searches kept on this computer as Favorites are, run as Proton's search each time, holding no
@@ -703,7 +708,8 @@ A window of its own (Apple Mail, Geary), several at once; a reply inline uses th
 document model in the native text view (`GtkTextView`, `NSTextView`), with the system's spelling.
 - **Fields:** From (every address and alias of every account, grouped by account, the default first; shown always
   when merged, else only with more than one address; "Create Hide-My-Email Address…" at its foot if the SDK offers
-  it, **unverified**), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
+  it: it does not, Proton makes one through Proton Pass, so it is not built (ROADMAP.md, "To decide with the
+  maintainer")), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
   with two or more ("New Message, Work"), for the overview; the header shows the subject alone.
 - **Recipients** as tokens completed from Contacts across accounts, groups and recent recipients; each shows
   Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
@@ -1798,7 +1804,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Group | Settings |
 |---|---|
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
-| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; simple ones edited, Sieve ones read-only with Edit on Proton…), Blocked Senders, Security (opens Proton's page), Sign Out… |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
 | List | List Density (Comfortable, Compact) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
@@ -1883,10 +1889,51 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   signs out, with a toast naming it), ends the account's session at Proton and takes its mail and keys off the
   computer; with no account left the window shows the sign-in page. If a window will not let go of the account in ten
   seconds, nothing is signed out and a toast says so. An account Proton has signed out has the same page with **Sign
-  In Again…** and **Remove from This Computer…** (asking first) in place of Signatures, Security and Sign Out…. Not
-  built: plan and storage, Auto-Reply, Filters and Blocked Senders on the page (3C, 1B). **Flatpak impact:** none: the
-  names sit in the app's data folder, the signature is a request to Proton, and Proton's pages open through the same
-  OpenURI portal as the sign-in page (`gtk::UriLauncher`); no permission is added."
+  In Again…** and **Remove from This Computer…** (asking first) in place of Signatures, Mail Rules, Security and Sign
+  Out…. Not built: plan and storage. **Flatpak impact:** none: the
+  names sit in the app's data folder, the signature and the rules are requests to Proton, and Proton's pages open
+  through the same OpenURI portal as the sign-in page (`gtk::UriLauncher`); no permission is added."
+- **Mail Rules, built on GNOME (2026-12-28):** a group on the account's page, after Signatures, "Kept in your Proton
+  account, the same on every device.", with four rows, each opening a page over the account's:
+  - **Auto-Reply** (its second line On or Off once read): the web app's form. Auto-Reply, a switch; on a free plan a
+    line says "Included with Mail Plus, Proton Unlimited, and Proton for Business." and turning the switch on is
+    refused with the web app's toast ("Automatic replies is a paid feature. Please upgrade to a paid account to use
+    this feature."). On a paid plan the switch shows the form: **Duration** (Fixed duration, Repeat daily, Repeat
+    weekly, Repeat monthly, Permanent, with the web app's line for each under it), then what the kind has: Start Date
+    and End Date (a calendar drops from each), Days of the Week (seven toggles, Monday first), Start and End Weekday,
+    Start and End Day of Month, Start Time and End Time (hours and minutes), **Time Zone** (Proton's zones, searched
+    by typing); and **Message**, plain lines (a message written with formatting on Proton's page is kept as it is
+    unless its text is changed here). A new one starts as the web app's does: fixed, from now to a week and two hours
+    on, "I'm out of the office with limited access to my email." Save (in the header) sends it, "Auto-reply updated";
+    an end before its start, or Daily with no day, is refused unsent. Turning the switch off saves at once ("Auto-reply
+    disabled") and works on any plan, so one left on from a paid plan can be stopped (the web app refuses that too).
+  - **Filters:** "Proton sorts mail as it arrives, in this order, before it reaches any mailbox." Each filter a row:
+    its name, the web app's preview of it in a line ("If the subject contains “news”, then move emails to Archive
+    and mark emails as read") or "Written in Sieve", a switch, and a menu: Edit… (Edit Sieve… for one written in
+    Sieve), Move Up, Move Down, Apply to Existing Mail… (asking first in the web app's words: "All filter actions will
+    be applied to all messages in your Proton Mail account. No auto-reply emails will be sent.") and Delete… ("Delete
+    filter?", "Are you sure you want to delete this filter?"). **Add Filter…** opens the builder: Name, Apply When
+    (All conditions must be fulfilled (AND), One condition must be fulfilled (OR)), conditions headed If, And or Or,
+    each a field (The subject, The sender, The recipient, The attachment), a match (contains, is exactly, begins
+    with, ends with, matches, and each "does not") and its values, one row each with Add Value (With attachment or
+    Without attachment for the attachment), Add Condition; then Move To (Do Not Move, Archive, Inbox, Spam, Trash,
+    the account's folders), Label As (a switch per label), Mark as Read, Star and Send Auto-Reply (paid plans: "This
+    feature is only available for paid users" on a free one), with its message. Save is refused unsent in the web
+    app's words for a missing name, a name another filter has, a condition with no value or no action. **Add Sieve
+    Filter…** opens a page with Name and the script (the web app's template to start), monospace; Proton checks it
+    on Save and where it finds a problem the page lists each with its line ("Line 3: …") and keeps nothing. A free
+    plan has one filter on at a time: with one on, Add Filter… and Add Sieve Filter… are dimmed and a row says "A free
+    plan has one filter on at a time. Get more filters with Mail Plus, Proton Unlimited or Proton for Business.", and
+    turning another on is refused in those words. An edited filter keeps whether it is on (the web app's turns it on).
+  - **Folders and Labels:** Folders ("Folders are where your messages are stored. A message can only be in one
+    folder.") with **Use Folder Colours** and **Inherit Colour from Parent Folder** ("When enabled, sub-folders
+    inherit the color of the parent folder."; dimmed while folder colours are off), Proton's, the sidebar following
+    at once; each folder under the one it is in, in its colour; Labels ("Labels are tags that make your messages
+    easier to search and filter. A message can have several labels."). A row opens the web app's editor: Folder Name
+    or Label Name, Colour (Proton's twenty), and for a folder **Folder Location** (the picker of Move to Folder…);
+    Save sends it as one change, and Delete Folder… or Delete Label… asks as the sidebar's Delete… does. New Folder…
+    and New Label… open the same editor empty. Reordering folders and labels, and their notifications, are not built.
+  - **Blocked Senders:** the account's list as on the Accounts page.
 
 ## Sign-in and accounts
 
@@ -2165,8 +2212,9 @@ Show what is there, say what is awaited, never block.
   loads once back online; Calendar: changes are sent; Contacts: edited once back online). A list that cannot ask for
   more says so through its window's banner, never a banner of its own, and one with nothing on this computer yet is
   the status page "Offline" (or "Cera Stopped Asking Proton"), never "No Messages", which would say what is not known.
-  An error that a notice says is not also a toast. The auto-reply notice is built and waits for the rules page
-  (package 3C) to tell it, as Cera reads no auto-reply setting yet.
+  An error that a notice says is not also a toast. The auto-reply notice ("Auto-reply is on: Proton answers the mail sent to this account.") shows while Proton is
+  answering the account's mail with one: read once in the run a few seconds after start (the web app's mail
+  settings read) and again whenever Preferences reads or saves it; a fixed one only between its start and end.
 - **An account's problem in the sidebar (GNOME, 2026-12-28):** a mark at the account's heading, in the warning colour
   (the offline symbol when offline), with the words as its tooltip and its accessible description; the same word the
   banner says, shorter.

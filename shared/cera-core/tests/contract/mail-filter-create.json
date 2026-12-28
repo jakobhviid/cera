@@ -1,0 +1,55 @@
+{
+  "Code": "number",
+  "Filter": {
+    "ID": "string",
+    "Name": "string",
+    "Priority": "number",
+    "Sieve": "string",
+    "Status": "number",
+    "Tree": [
+      {
+        "If": {
+          "Tests": [
+            {
+              "Flags": [],
+              "Format": {
+                "Type": "string"
+              },
+              "Headers": [
+                "string"
+              ],
+              "Keys": [
+                "string"
+              ],
+              "Match": {
+                "Comparator": "string",
+                "Type": "string"
+              },
+              "Name": "string",
+              "Type": "string",
+              "Value": {
+                "Type": "string",
+                "Value": "string"
+              }
+            }
+          ],
+          "Type": "string"
+        },
+        "List": [
+          "string"
+        ],
+        "Text": "string",
+        "Then": [
+          {
+            "Flags": [
+              "string"
+            ],
+            "Type": "string"
+          }
+        ],
+        "Type": "string"
+      }
+    ],
+    "Version": "number"
+  }
+}

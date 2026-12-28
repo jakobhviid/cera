@@ -128,6 +128,10 @@ pub enum MailError {
     /// says so in words, never with an ID.
     #[error("it was deleted at Proton, or from another device")]
     Gone,
+    /// A filter, an auto-reply or a folder not saved, and why, said before anything was asked of Proton where Cera can
+    /// tell (`filters`, `settings`, `places`).
+    #[error("{0}")]
+    Filter(crate::filters::FilterRefusal),
 }
 
 impl MailError {
@@ -145,6 +149,7 @@ impl MailError {
             | Self::Attach(_)
             | Self::Extra(_)
             | Self::Invitation(_)
+            | Self::Filter(_)
             | Self::Gone => false,
         }
     }
@@ -291,10 +296,16 @@ impl OpenAccount {
     /// Proton's answer code (1000 for success) to one `GET path` through the account's session: whether the session
     /// reaches a product's endpoints (ROADMAP.md, M0).
     pub async fn reaches(&self, path: &str, query: &[(&str, &str)]) -> Result<u64, MailError> {
+        let body = self.answer_any(path, query).await?;
+        body.get("Code").and_then(serde_json::Value::as_u64).ok_or_else(|| MailError::Sdk(format!("{path}: no Code")))
+    }
+
+    /// Proton's answer to one read with the account's session, whatever its code, for the lab's probes
+    /// (`cera-dev`): what a product says to Cera's session before Cera builds on it.
+    pub async fn answer_any(&self, path: &str, query: &[(&str, &str)]) -> Result<serde_json::Value, MailError> {
         let request = crate::api::get(path, query).map_err(sdk)?;
         let response = request.send_with(self.context().session()).await.map_err(sdk)?;
-        let body: serde_json::Value = response.into_body_json().map_err(sdk)?;
-        body.get("Code").and_then(serde_json::Value::as_u64).ok_or_else(|| MailError::Sdk(format!("{path}: no Code")))
+        response.into_body_json().map_err(sdk)
     }
 
     /// The newest messages in the inbox, at most `count`, fetched from Proton when the SDK has not got them yet.

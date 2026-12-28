@@ -50,6 +50,8 @@ pub enum PlaceAction {
     NewLabel,
     NewSubfolder,
     Rename,
+    /// Move to Folder…: puts a folder inside another, or at the top (`places::parent_choices`).
+    MoveFolder,
     /// One of Proton's colours (`places::palette`), as `#RRGGBB`.
     Colour(String),
     Delete,
@@ -64,6 +66,8 @@ type OnMenu = Rc<dyn Fn(PlaceAction, Selected)>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mark {
     Icon(&'static str),
+    /// A folder's icon, in the colour Proton's folder colour settings give it (`#rrggbb`), if any.
+    Folder(Option<String>),
     /// A dot in a label's colour (`#rrggbb`).
     Dot(String),
     /// An account's avatar before its section's title: the initials of its label.
@@ -586,8 +590,8 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
     for (account, (name, places)) in accounts.iter().enumerate() {
         let whose = several.then(|| name.clone());
         let mut children: Vec<Entry> =
-            places.folders.iter().map(|folder| place_entry(account, folder, &whose)).collect();
-        children.extend(places.labels.iter().map(|label| place_entry(account, label, &whose)));
+            places.folders.iter().map(|folder| place_entry(account, places, folder, folder, &whose)).collect();
+        children.extend(places.labels.iter().map(|label| place_entry(account, places, label, label, &whose)));
         entries.push(Entry {
             key: format!("account/{account}"),
             name: name.clone(),
@@ -607,11 +611,11 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
     entries
 }
 
-/// One of an account's folders (with the folders in it) or labels.
-fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
+/// One of an account's folders (with the folders in it, `root` the one at the top they are in) or labels.
+fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, whose: &Option<String>) -> Entry {
     let mark = match (place.kind, &place.color) {
         (Kind::Label, Some(color)) => Mark::Dot(color.clone()),
-        _ => Mark::Icon("folder-symbolic"),
+        _ => Mark::Folder(places.folder_colour(place, root).map(str::to_owned)),
     };
     Entry {
         key: format!("place/{account}/{}", place.id),
@@ -624,7 +628,7 @@ fn place_entry(account: usize, place: &Place, whose: &Option<String>) -> Entry {
         recipients: false,
         kind: Some(place.kind),
         colour: place.color.clone(),
-        children: place.children.iter().map(|child| place_entry(account, child, whose)).collect(),
+        children: place.children.iter().map(|child| place_entry(account, places, child, root, whose)).collect(),
         open_at_first: true,
         problem: None,
     }
@@ -682,7 +686,7 @@ enum Item {
 }
 
 /// A row's context menu as sections (DESIGN.md, "The sidebar", "Context menus"): a folder's Mark All as Read, New
-/// Subfolder…, Rename…, Colour and Delete…; a label's the same without the subfolder; Spam's and Trash's emptying;
+/// Subfolder…, Rename…, Move to Folder…, Colour and Delete…; a label's the same without the subfolder; Spam's and Trash's emptying;
 /// every other place's Mark All as Read; and a section heading's New Folder… and New Label….
 fn sections(target: &Selected) -> Vec<Vec<Item>> {
     if target.places.is_empty() {
@@ -695,7 +699,12 @@ fn sections(target: &Selected) -> Vec<Vec<Item>> {
     let mut sections = vec![vec![Item::Act("Mark All as Read", "mark-all-read")]];
     match target.kind {
         Some(Kind::Folder) => {
-            sections.push(vec![Item::Act("New Subfolder…", "new-subfolder"), Item::Act("Rename…", "rename"), Item::Colour]);
+            sections.push(vec![
+                Item::Act("New Subfolder…", "new-subfolder"),
+                Item::Act("Rename…", "rename"),
+                Item::Act("Move to Folder…", "move-folder"),
+                Item::Colour,
+            ]);
             sections.push(vec![Item::Act("Delete…", "delete")]);
         }
         Some(Kind::Label) => {
@@ -725,6 +734,7 @@ impl Menus {
             ("new-label", PlaceAction::NewLabel),
             ("new-subfolder", PlaceAction::NewSubfolder),
             ("rename", PlaceAction::Rename),
+            ("move-folder", PlaceAction::MoveFolder),
             ("delete", PlaceAction::Delete),
             ("empty", PlaceAction::Empty),
         ];
@@ -817,6 +827,16 @@ impl Menus {
         }
         grid
     }
+}
+
+/// The style class that colours a folder's icon: one per colour of Proton's palette, the nearest for another.
+fn folder_class(hex: &str) -> String {
+    format!("cera-folder-{}", cera_core::places::nearest_colour(hex).trim_start_matches('#').to_lowercase())
+}
+
+/// The style for [`folder_class`]'s classes, added once to the application's.
+pub fn folder_style() -> String {
+    palette().into_iter().map(|(_, hex)| format!(".cera-folder-{} {{ color: {hex}; }}\n", hex.trim_start_matches('#').to_lowercase())).collect()
 }
 
 fn items_have_colour(sections: &[Vec<Item>]) -> bool {
@@ -964,11 +984,22 @@ fn fill(item: &gtk::ListItem) {
     expander.set_list_row(Some(&row));
     let Some(line) = expander.child() else { return };
     let (Some(icon), Some(dot), Some(avatar), Some(name), _, _, _) = parts(&line) else { return };
-    icon.set_visible(matches!(entry.mark, Mark::Icon(_)));
+    icon.set_visible(matches!(entry.mark, Mark::Icon(_) | Mark::Folder(_)));
     dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
     avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
+    for class in icon.css_classes() {
+        if class.starts_with("cera-folder-") {
+            icon.remove_css_class(&class);
+        }
+    }
     match &entry.mark {
         Mark::Icon(named) => icon.set_icon_name(Some(named)),
+        Mark::Folder(colour) => {
+            icon.set_icon_name(Some("folder-symbolic"));
+            if let Some(colour) = colour {
+                icon.add_css_class(&folder_class(colour));
+            }
+        }
         Mark::Dot(color) => {
             dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
         }
@@ -1111,6 +1142,7 @@ mod tests {
             system: vec![place(inbox, Kind::Inbox, "Inbox", 2), place(inbox + 1, Kind::Sent, "Sent", 0)],
             folders: vec![Place { children: vec![place(inbox + 3, Kind::Folder, "2026", 0)], ..place(inbox + 2, Kind::Folder, "Receipts", 1) }],
             labels: vec![Place { color: Some("#179fd9".into()), ..place(inbox + 4, Kind::Label, "Travel", 0) }],
+            folder_colours: Default::default(),
         }
     }
 
@@ -1127,6 +1159,27 @@ mod tests {
         assert_eq!(inside, ["Receipts", "Travel"], "folders, then labels");
         assert_eq!(section.children[0].children[0].name, "2026", "folders nest");
         assert!(matches!(section.children[1].mark, Mark::Dot(ref color) if color == "#179fd9"));
+    }
+
+    /// Folders are coloured as Proton's settings say, as the web app's folder icons are: none unless "Use folder
+    /// colors" is on, and with "Inherit color from parent folder" a subfolder in its top folder's colour.
+    #[test]
+    fn folders_follow_protons_colour_settings() {
+        let mut jane = places(1);
+        jane.folders[0].color = Some("#8080FF".into());
+        jane.folders[0].children[0].color = Some("#DB60D6".into());
+        let marks = |places: &Places| {
+            let tree = entries(&[("Jane".into(), places.clone())]);
+            let receipts = &tree[2].children[0];
+            let colour = |mark: &Mark| if let Mark::Folder(colour) = mark { colour.clone() } else { panic!("a folder's mark") };
+            (colour(&receipts.mark), colour(&receipts.children[0].mark))
+        };
+        assert_eq!(marks(&jane), (None, None), "off, no colour");
+        jane.folder_colours.shown = true;
+        assert_eq!(marks(&jane), (Some("#8080FF".into()), Some("#DB60D6".into())), "each its own");
+        jane.folder_colours.inherited = true;
+        assert_eq!(marks(&jane), (Some("#8080FF".into()), Some("#8080FF".into())), "the top folder's");
+        assert_eq!(folder_class("#8080ff"), folder_class("#8080FF"));
     }
 
     #[test]
@@ -1179,7 +1232,7 @@ mod tests {
         let receipts = tree[2].children[0].clone().selected();
         assert_eq!(
             labelled(&receipts),
-            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Colour"], vec!["Delete…"]]
+            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Move to Folder…", "Colour"], vec!["Delete…"]]
         );
         assert_eq!(receipts.unread, 1);
         let travel = tree[2].children[1].clone().selected();

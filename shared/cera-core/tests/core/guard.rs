@@ -207,6 +207,29 @@ const DESKTOP_SEARCHED: Budget = Budget { first: 0, again: 0 };
 /// again once done, in the same run and after a restart: nothing. With the switch off: nothing at all.
 const CONTENT_SEARCH_FILLED: Budget = Budget { first: 10, again: 0 };
 
+/// Preferences' filters, read: the web app's settings page asks `GET mail/v4/filters` once; kept a few minutes, so
+/// again nothing.
+const FILTERS_READ: Budget = Budget { first: 1, again: 0 };
+
+/// One change to a filter (made, turned off, changed, deleted, or put in a new order): the web app's one request
+/// each, but for the order, where it asks the list again too (two); the same change again (off when off, the order it
+/// has) asks nothing.
+const FILTER_CHANGED: Budget = Budget { first: 1, again: 0 };
+
+/// A Sieve filter saved: Proton's check of the script, then the filter, as the web app's Save asks (two).
+const SIEVE_FILTER_SAVED: Budget = Budget { first: 2, again: 2 };
+
+/// The auto-reply read for the account's notice and Preferences: the mail settings the web app asks at each load
+/// (`GET mail/v4/settings`), once a run; looked at again within a few minutes, nothing.
+const AUTO_REPLY_READ: Budget = Budget { first: 1, again: 0 };
+
+/// The auto-reply set: the web app's Save, one request.
+const AUTO_REPLY_SET: Budget = Budget { first: 1, again: 1 };
+
+/// A folder put inside another, a folder's editor saved, or a folder colour setting changed: the web app's one
+/// request; again, nothing.
+const FOLDER_ARRANGED: Budget = Budget { first: 1, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -4351,4 +4374,135 @@ async fn an_import_keeps_to_its_budget() {
     account.import_events(crate::calendar::CALENDAR, file, std::sync::Arc::default()).await.expect("imported");
     let again = settled_count(&fake).await;
     within("an import", &IMPORTED, first - before, again - first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filters_keep_to_their_budgets() {
+    use crate::filters::{kept, mount_filters, newsletters};
+    let fake = FakeProton::new().await;
+    mount_filters(&fake, vec![kept("a", "Newsletters", 1, 0, Some(&newsletters())), kept("b", "Written", 0, 1, None)]).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let before = settled_count(&fake).await;
+    account.filters().await.expect("read");
+    let read = settled_count(&fake).await;
+    account.filters().await.expect("read again");
+    within("the filters read", &FILTERS_READ, read - before, settled_count(&fake).await - read);
+
+    let before = settled_count(&fake).await;
+    account.set_filter_enabled("a", false).await.expect("off");
+    let first = settled_count(&fake).await;
+    account.set_filter_enabled("a", false).await.expect("off already");
+    within("a filter turned off", &FILTER_CHANGED, first - before, settled_count(&fake).await - first);
+    let order = vec!["b".to_owned(), "a".to_owned()];
+    let before = settled_count(&fake).await;
+    account.order_filters(&order).await.expect("ordered");
+    let first = settled_count(&fake).await;
+    account.order_filters(&order).await.expect("the order it has");
+    within("the filters ordered", &FILTER_CHANGED, first - before, settled_count(&fake).await - first);
+
+    let before = settled_count(&fake).await;
+    let made = account.create_filter("Receipts", &newsletters()).await.expect("made");
+    within("a filter made", &FILTER_CHANGED, settled_count(&fake).await - before, 0);
+    let before = settled_count(&fake).await;
+    account.update_filter(&made.id, "Bills", &newsletters()).await.expect("changed");
+    within("a filter changed", &FILTER_CHANGED, settled_count(&fake).await - before, 0);
+    let before = settled_count(&fake).await;
+    account.delete_filter(&made.id).await.expect("deleted");
+    within("a filter deleted", &FILTER_CHANGED, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let sieve = account.create_sieve_filter("Sieve", "keep;").await.expect("made");
+    let first = settled_count(&fake).await;
+    account.update_sieve_filter(&sieve.id, "Sieve", "keep;").await.expect("changed");
+    within("a Sieve filter saved", &SIEVE_FILTER_SAVED, first - before, settled_count(&fake).await - first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_auto_reply_keeps_to_its_budgets() {
+    let fake = FakeProton::new().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/autoresponder"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    // Once the account is open: the SDK's own read at sign-in is the fake's.
+    let settings = serde_json::to_value(message_body_test_mail_settings()).expect("settings");
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": settings })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+
+    let before = settled_count(&fake).await;
+    account.learn_auto_reply().await.expect("read");
+    let read = settled_count(&fake).await;
+    for _ in 0..5 {
+        account.learn_auto_reply().await.expect("read again");
+        account.auto_reply().await.expect("looked at");
+        let _ = account.notice();
+    }
+    within("the auto-reply read", &AUTO_REPLY_READ, read - before, settled_count(&fake).await - read);
+
+    let reply = account.auto_reply().await.expect("kept");
+    let before = settled_count(&fake).await;
+    account.set_auto_reply(&reply).await.expect("set");
+    let first = settled_count(&fake).await;
+    account.set_auto_reply(&reply).await.expect("set again");
+    within("the auto-reply set", &AUTO_REPLY_SET, first - before, settled_count(&fake).await - first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_arranged_keep_to_their_budget() {
+    use mail_core_api::services::proton::{Label as ApiLabel, LabelType as ApiLabelType};
+    let folder = |id: &str, name: &str, parent: Option<&str>| ApiLabel {
+        id: LabelId::from(id),
+        name: name.to_owned(),
+        color: "#179FD9".to_owned(),
+        label_type: ApiLabelType::Folder,
+        parent_id: parent.map(LabelId::from),
+        ..ApiLabel::test_default()
+    };
+    let mut params = message_body_test_params();
+    params.labels.insert(ApiLabelType::Folder, vec![folder("f-work", "Work", None), folder("f-home", "Home", None)]);
+    let fake = FakeProton::with(params).await;
+    let moved = folder("f-home", "Home", Some("f-work"));
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/labels/f-home"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": moved })))
+        .mount(fake.server())
+        .await;
+    let mut settings = message_body_test_params().mail_settings.expect("mail settings");
+    settings.enable_folder_color = true;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/enablefoldercolor"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": settings })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let places = account.places().await.expect("the places");
+    let named = |name: &str| places.folders.iter().find(|place| place.name == name).expect("a folder").id;
+    let (work, home) = (named("Work"), named("Home"));
+
+    let before = settled_count(&fake).await;
+    account.move_folder(home, Some(work)).await.expect("moved").expect("a change").done(WAIT).await.expect("Proton has it");
+    let first = settled_count(&fake).await;
+    assert!(account.move_folder(home, Some(work)).await.expect("there already").is_none());
+    within("a folder put inside another", &FOLDER_ARRANGED, first - before, settled_count(&fake).await - first);
+
+    let before = settled_count(&fake).await;
+    account.change_place(home, "House", "#179FD9", Some(work)).await.expect("saved").expect("a change").done(WAIT).await.expect("Proton has it");
+    let first = settled_count(&fake).await;
+    // Proton's answer named it Home again: saved as it is, it asks nothing.
+    assert!(account.change_place(home, "Home", "#179FD9", Some(work)).await.expect("as it is").is_none());
+    within("a folder's editor saved", &FOLDER_ARRANGED, first - before, settled_count(&fake).await - first);
+
+    let on = !account.folder_colours().await.0;
+    let before = settled_count(&fake).await;
+    account.set_folder_colour(false, on).await.expect("changed");
+    let first = settled_count(&fake).await;
+    account.set_folder_colour(false, on).await.expect("so already");
+    within("folder colours changed", &FOLDER_ARRANGED, first - before, settled_count(&fake).await - first);
 }

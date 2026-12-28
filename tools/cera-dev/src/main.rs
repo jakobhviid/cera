@@ -172,6 +172,13 @@ usage:
   cera-dev calendar-changes <account> <calendar> [since]
                                 the calendar's newest change point, or what changed since one
   cera-dev reaches <account>    whether the account's session reaches Mail, Calendar and Contacts
+  cera-dev filters <account>    the account's mail filters at Proton, in order: on or off, and builder or Sieve
+  cera-dev delete-filter <account> <id>
+                                delete a mail filter at Proton (to clean up one a check made)
+  cera-dev auto-reply <account> the account's auto-reply at Proton: on or off, its kind and window
+  cera-dev pass-access <account>
+                                what Proton Pass says to the account's session (one read): its code, and the plan's
+                                vault and alias limits, for Hide-My-Email aliases
   cera-dev meet-check <account> <calendar>
                                 makes a Proton Meet link, checks it as Proton's apps use it (its key and name, a
                                 guest's proof, an event a month ahead with it) and deletes the event and the meeting
@@ -271,6 +278,10 @@ fn command(args: &[&str]) -> ExitCode {
             Err(_) => fail(format!("not a place ID: {place}")),
         },
         ["reaches", account] => run(reaches(account)),
+        ["pass-access", account] => run(pass_access(account)),
+        ["filters", account] => run(filters(account)),
+        ["delete-filter", account, id] => run(delete_filter(account, id)),
+        ["auto-reply", account] => run(auto_reply(account)),
         ["pace", account] => run(pace(account)),
         ["mail-settings", account] => run(mail_settings(account, None)),
         ["mail-settings", account, name, value] => match parse_proton_setting(name, value) {
@@ -1006,6 +1017,57 @@ async fn reaches(which: &str) -> Result<(), String> {
         }
     }
     if failed { Err("a product was not reached".into()) } else { Ok(()) }
+}
+
+async fn filters(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let filters = account.filters().await.map_err(|error| error.to_string())?;
+    if filters.is_empty() {
+        println!("No filters.");
+    }
+    for filter in filters {
+        let on = if filter.enabled { "on" } else { "off" };
+        let kind = if filter.simple.is_some() { "builder" } else { "Sieve" };
+        println!("{}  {}  {on}, {kind}", filter.id, filter.name);
+    }
+    Ok(())
+}
+
+async fn delete_filter(which: &str, id: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.delete_filter(id).await.map_err(|error| error.to_string())?;
+    println!("Deleted.");
+    Ok(())
+}
+
+async fn auto_reply(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let reply = account.auto_reply().await.map_err(|error| error.to_string())?;
+    println!("{}: {}", if reply.enabled { "On" } else { "Off" }, reply.repeat.words());
+    if reply.repeat == cera_core::settings::Repeat::Fixed {
+        println!("From {} to {} ({})", reply.start_time, reply.end_time, reply.zone);
+    }
+    Ok(())
+}
+
+/// Pass's `GET pass/v1/user/access`, as Proton's web Mail asks it before offering Hide-My-Email aliases: only the
+/// code and the plan's limits are printed, nothing of the account's.
+async fn pass_access(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let body = account.answer_any("/pass/v1/user/access", &[]).await.map_err(|error| error.to_string())?;
+    println!("Code: {}", body["Code"]);
+    if let Some(error) = body.get("Error") {
+        println!("Error: {error}");
+    }
+    let plan = &body["Access"]["Plan"];
+    for key in ["Type", "InternalName", "VaultLimit", "AliasLimit", "TotpLimit", "HideUpgrade"] {
+        println!("Plan.{key}: {}", plan[key]);
+    }
+    Ok(())
 }
 
 async fn calendars(which: &str) -> Result<(), String> {

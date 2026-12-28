@@ -97,6 +97,10 @@ pub struct OpenAccount {
     content: crate::content_search::Held,
     /// What Proton last said of this account that a window tells (`states`): never read from Proton.
     standing: crate::states::Standing,
+    /// The account's filters at Proton, kept a few minutes (`filters`).
+    filters: crate::filters::Kept,
+    /// The account's auto-reply at Proton, as last read or written (`settings`).
+    auto_reply: crate::settings::KeptAutoReply,
 }
 
 impl OpenAccount {
@@ -159,6 +163,14 @@ impl OpenAccount {
 
     pub(crate) fn content_held(&self) -> &crate::content_search::Held {
         &self.content
+    }
+
+    pub(crate) fn kept_filters(&self) -> &crate::filters::Kept {
+        &self.filters
+    }
+
+    pub(crate) fn kept_auto_reply(&self) -> &crate::settings::KeptAutoReply {
+        &self.auto_reply
     }
 
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
@@ -480,6 +492,8 @@ impl Core {
             meetings: Default::default(),
             content: Default::default(),
             standing: Default::default(),
+            filters: Default::default(),
+            auto_reply: Default::default(),
         })
     }
 }

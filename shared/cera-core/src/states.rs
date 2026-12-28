@@ -181,7 +181,8 @@ struct Inner {
     problem: Option<(Problem, Instant, i64)>,
     /// Proton refused this version of Cera: for the run, as an update is a new run.
     version_refused: bool,
-    auto_reply: bool,
+    /// While the account's auto-reply answers: from and to, in Unix seconds (the whole of time for one that repeats).
+    auto_reply: Option<(i64, i64)>,
 }
 
 impl Standing {
@@ -210,10 +211,15 @@ impl Standing {
         true
     }
 
-    /// Whether the account's auto-reply is on, as read from Proton's settings (nothing in Cera reads them yet; the
-    /// rules page, when it does, tells this).
+    /// Whether the account's auto-reply is on, as read from Proton's settings, whenever it is.
     pub fn set_auto_reply(&self, on: bool) {
-        self.lock().auto_reply = on;
+        self.set_auto_reply_window(on.then_some((i64::MIN, i64::MAX)));
+    }
+
+    /// When the account's auto-reply answers, as read from Proton's settings (`OpenAccount::auto_reply`): from and to,
+    /// in Unix seconds; none while it is off. A fixed one is said only within its dates.
+    pub fn set_auto_reply_window(&self, window: Option<(i64, i64)>) {
+        self.lock().auto_reply = window;
     }
 
     /// The account's notice now: `offline` is what the SDK's network monitor says. The most pressing of what is true.
@@ -231,8 +237,11 @@ impl Standing {
         if inner.version_refused {
             found.push(Notice::VersionRefused);
         }
-        if inner.auto_reply {
-            found.push(Notice::AutoReply);
+        if let Some((from, to)) = inner.auto_reply {
+            let unix = unix_now();
+            if from <= unix && unix < to {
+                found.push(Notice::AutoReply);
+            }
         }
         if let Some((problem, at, unix)) = &inner.problem {
             let since = now.saturating_duration_since(*at);

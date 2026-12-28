@@ -28,6 +28,7 @@ pub mod contacts;
 pub mod drafts;
 pub mod extras;
 pub mod files;
+pub mod filters;
 pub mod finding;
 pub mod forwarding;
 pub mod goto;

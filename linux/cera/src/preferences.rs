@@ -31,7 +31,9 @@ use gtk::glib;
 
 mod account;
 mod blocked;
+mod folders;
 mod index;
+mod rules;
 
 use crate::mail_window::MailWindow;
 use crate::{settings, tasks};

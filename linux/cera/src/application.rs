@@ -620,6 +620,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         crate::calendar::keep_current(&model);
                         crate::search_provider::start(&model);
                         crate::content_search::fill(&model);
+                        crate::states::learn_auto_replies(&model);
                     });
                     held.model.replace(Some(Rc::clone(&model)));
                     crate::tray::start(&model);
@@ -644,6 +645,13 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                             && held.calendar.borrow().is_none()
                         {
                             crate::calendar::warm(&model);
+                        }
+                    });
+                    // Each account's auto-reply, for its notice, after the first looks.
+                    let learning = Rc::downgrade(&model);
+                    glib::timeout_add_local_once(crate::states::AUTO_REPLY_AFTER, move || {
+                        if let Some(model) = learning.upgrade() {
+                            crate::states::learn_auto_replies(&model);
                         }
                     });
                     // Every contact's card, after the first looks; with the Contacts window open or not.
@@ -791,7 +799,7 @@ list.boxed-list > row.setting-found { background-color: alpha(@accent_bg_color, 
 
 fn style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&format!("{STYLE}{}", crate::calendar::STYLE));
+    provider.load_from_string(&format!("{STYLE}{}{}", crate::calendar::STYLE, crate::sidebar::folder_style()));
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

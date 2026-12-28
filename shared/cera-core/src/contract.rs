@@ -4,8 +4,8 @@
 //! `tests/contract/`. The core's tests check their mocks against the same recorded shapes, so a change at Proton's
 //! servers shows here before a person meets it, and a mock that drifted from Proton shows in the tests.
 //!
-//! Only reads, unless asked for the writes too: an event's sync, and a Proton Meet link with its meeting, each made and
-//! deleted again on a lab account.
+//! Only reads, unless asked for the writes too: an event's sync, a Proton Meet link with its meeting and a mail filter
+//! (made off), each made and deleted again on a lab account, and the Sieve template checked.
 
 use std::collections::BTreeSet;
 
@@ -156,7 +156,7 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (eighteen reads at most: Proton's SRP modulus, a page of the
+    /// Makes each request Cera builds itself once (twenty reads at most: the mail settings, the filters, Proton's SRP modulus, a page of the
     /// contacts' cards, the holiday directory, the nine one look at a calendar makes, the three Share… makes and the
     /// three Export… makes besides the events) and gives each answer's shape and whether Cera
     /// read it; with `writes`, an event made and deleted in the first calendar too, and a Proton Meet link made,
@@ -185,6 +185,20 @@ impl OpenAccount {
         let page = self.answer("/contacts/v4/contacts/export", &[("Page", "0"), ("PageSize", "50")]).await?;
         let read = crate::contacts::read_cards_page(&page);
         probes.push(probe("contacts-export", "GET contacts/v4/contacts/export", &page, read));
+
+        // The mail settings as Cera reads them for the auto-reply, which the SDK's type drops (`settings::auto_reply`),
+        // and the filters (`filters`).
+        let mail_settings = self.calendar_get("/mail/v4/settings").await?;
+        let read = mail_settings["MailSettings"]["AutoResponder"].is_object().not_then("no AutoResponder");
+        probes.push(probe("mail-settings", "GET mail/v4/settings", &mail_settings, read));
+        let filters = self.calendar_get("/mail/v4/filters").await?;
+        probes.push(probe("mail-filters", "GET mail/v4/filters", &filters, reads::<crate::filters::Listed>(&filters)));
+        if writes {
+            // A filter made off and deleted again, as the web app's builder makes one, and the template checked.
+            for (name, request, answer, read) in self.filters_contract().await? {
+                probes.push(probe(name, request, &answer, read));
+            }
+        }
 
         let calendars = self.calendar_get("/calendar/v1").await?;
         probes.push(probe("calendars", "GET calendar/v1", &calendars, reads::<Calendars>(&calendars)));

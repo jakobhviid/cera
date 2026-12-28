@@ -24,6 +24,29 @@ pub struct Places {
     pub system: Vec<Place>,
     pub folders: Vec<Place>,
     pub labels: Vec<Place>,
+    /// How the account's folders are coloured (Proton's mail settings).
+    pub folder_colours: FolderColours,
+}
+
+/// Proton's "Use folder colors" and "Inherit color from parent folder" (`EnableFolderColor`,
+/// `InheritParentFolderColor`), as the account's store has them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderColours {
+    pub shown: bool,
+    pub inherited: bool,
+}
+
+impl Places {
+    /// The colour a folder is shown in, as the web app's `useFolderColor` gives it: none unless folder colours are
+    /// on; with Inherit, the colour of the folder at the top it is in (`root`, the folder itself at the top), else its
+    /// own.
+    pub fn folder_colour<'a>(&self, folder: &'a Place, root: &'a Place) -> Option<&'a str> {
+        let colours = self.folder_colours;
+        if !colours.shown {
+            return None;
+        }
+        if colours.inherited { root.color.as_deref() } else { folder.color.as_deref() }
+    }
 }
 
 /// A place mail is kept: a system folder, one of the person's folders, or a label.
@@ -33,7 +56,8 @@ pub struct Place {
     pub id: u64,
     pub name: String,
     pub kind: Kind,
-    /// Proton's colour for it, as `#rrggbb`; system places have none.
+    /// Proton's colour for it, as `#rrggbb`; system places have none. A folder's is the colour it is shown in, as
+    /// the SDK gives it (none while folder colours are off); [`OpenAccount::own_places`] has each folder's own.
     pub color: Option<String>,
     /// The number a sidebar shows beside it: its unread messages, or for Scheduled and Snoozed all of them.
     pub count: u64,
@@ -102,7 +126,10 @@ impl OpenAccount {
         let system = Sidebar.system_labels(&tether).await.map_err(sdk)?;
         let folders = Sidebar.custom_folders(&tether).await.map_err(sdk)?;
         let labels = Sidebar.custom_labels(&tether).await.map_err(sdk)?;
+        let settings = mail_common::models::MailSettings::get_or_default(&tether).await;
+        let folder_colours = FolderColours { shown: settings.enable_folder_color, inherited: settings.inherit_parent_folder_color };
         Ok(Places {
+            folder_colours,
             system: system
                 .into_iter()
                 .map(|label| Place {
@@ -131,6 +158,22 @@ impl OpenAccount {
 }
 
 impl OpenAccount {
+    /// The account's places with each folder's own colour, for its editor. The SDK gives a folder the colour it is
+    /// shown in (none while folder colours are off, the top folder's with Inherit), and an editor that started from
+    /// that would save it over the folder's own (ARCHITECTURE.md, "Using the SDK"). Read from the store, no request.
+    pub async fn own_places(&self) -> Result<Places, MailError> {
+        let mut places = self.places().await?;
+        let tether = self.context().user_stash().connection();
+        let mut stack: Vec<&mut Place> = places.folders.iter_mut().collect();
+        while let Some(folder) = stack.pop() {
+            if let Some(label) = Label::find_by_id(LocalLabelId::from(folder.id), &tether).await.map_err(sdk)? {
+                folder.color = Some(label.color.to_string());
+            }
+            stack.extend(folder.children.iter_mut());
+        }
+        Ok(places)
+    }
+
     /// The account's own Inbox, Archive, Spam or Trash, where triage moves mail; none for another kind, or before
     /// the SDK has the account's places.
     pub async fn system_place(&self, kind: Kind) -> Result<Option<u64>, MailError> {
@@ -160,22 +203,28 @@ impl OpenAccount {
 
 /// Rings when an account's places or their counts change ([`OpenAccount::watch_places`]); a sidebar then reads
 /// [`OpenAccount::places`] again, from the store.
-pub struct PlacesChanged(mail_stash::stash::WatcherHandle);
+pub struct PlacesChanged(mail_stash::stash::WatcherHandle, mail_stash::stash::WatcherHandle);
 
 impl PlacesChanged {
     /// Waits for the next change; changes in a burst ring once.
     pub async fn next(&mut self) {
-        // The watcher lives as long as the store; it does not hang up while this holds it.
-        let _ = self.0.receiver.recv_async().await;
+        // The watchers live as long as the store; they do not hang up while this holds them.
+        let places = self.0.receiver.recv_async();
+        let settings = self.1.receiver.recv_async();
+        futures::pin_mut!(places, settings);
+        let _ = futures::future::select(places, settings).await;
         while self.0.receiver.try_recv().is_ok() {}
+        while self.1.receiver.try_recv().is_ok() {}
     }
 }
 
 impl OpenAccount {
-    /// Watches the account's places and their counts, as Proton's apps keep their sidebars current.
+    /// Watches the account's places and their counts, and its folder colour settings, as Proton's apps keep their
+    /// sidebars current.
     pub async fn watch_places(&self) -> Result<PlacesChanged, MailError> {
         let watch = mail_common::models::LabelWithCounters::watch(self.context().user_stash()).await.map_err(sdk)?;
-        Ok(PlacesChanged(watch))
+        let settings = mail_common::models::MailSettings::watch(self.context().user_stash()).await.map_err(sdk)?;
+        Ok(PlacesChanged(watch, settings))
     }
 }
 
@@ -254,6 +303,47 @@ pub fn name_problem(places: &Places, kind: Kind, name: &str, except: Option<u64>
     }
     let list = if kind == Kind::Label { &places.labels } else { &places.folders };
     taken(list, &name, except).then_some(if kind == Kind::Label { "A label of this name exists" } else { "A folder of this name exists" })
+}
+
+/// How deep a folder may be put: inside a folder at the top or one level down, so three levels in all, as the web
+/// app's parent picker offers (`MAX_FOLDER_NESTING_LEVEL`, `ParentFolderSelector.tsx`).
+pub const PARENT_LEVELS: usize = 2;
+
+/// Why a folder was not put in another: the web app offers only these.
+pub const NOT_A_PARENT: &str = "a folder goes inside a folder at the top or one level down, never inside itself";
+
+/// A folder another may be put in: its ID, its name, and how deep it is (0 at the top).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParentChoice {
+    pub id: u64,
+    pub name: String,
+    pub level: usize,
+}
+
+/// The folders `folder` may be put in, in the sidebar's order, as the web app's parent picker offers them: those at
+/// the top or one level down, never `folder` itself or a folder inside it (which the web app shows dimmed). With no
+/// `folder` (a new one), every folder at those levels. "No parent folder" (the top) is always possible besides.
+pub fn parent_choices(places: &Places, folder: Option<u64>) -> Vec<ParentChoice> {
+    fn walk(list: &[Place], level: usize, folder: Option<u64>, found: &mut Vec<ParentChoice>) {
+        for place in list {
+            if level >= PARENT_LEVELS || Some(place.id) == folder {
+                continue;
+            }
+            found.push(ParentChoice { id: place.id, name: place.name.clone(), level });
+            walk(&place.children, level + 1, folder, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(&places.folders, 0, folder, &mut found);
+    found
+}
+
+/// The folder `id` is in, if it is in one; none at the top or for a place the account lacks.
+pub fn parent_of(places: &Places, id: u64) -> Option<u64> {
+    fn find(list: &[Place], parent: Option<u64>, id: u64) -> Option<Option<u64>> {
+        list.iter().find_map(|place| if place.id == id { Some(parent) } else { find(&place.children, Some(place.id), id) })
+    }
+    find(&places.folders, None, id).flatten()
 }
 
 /// The colours Proton lets folders and labels have, as (name, `#rrggbb`), in Proton's order.
@@ -439,6 +529,49 @@ impl OpenAccount {
         })
     }
 
+    /// Puts the folder `id` inside `parent`, or at the top with none, keeping its name, colour and notifications, as
+    /// the web app's folder editor changes its parent (one request). A parent the web app would not offer
+    /// ([`parent_choices`]: the folder itself, one inside it, or one too deep) is refused unsent; the parent it has
+    /// already asks nothing.
+    pub async fn move_folder(&self, id: u64, parent: Option<u64>) -> Result<Option<Pending>, MailError> {
+        let current = self.editable(id).await?;
+        if current.kind != LabelType::Folder {
+            return Err(MailError::Sdk("only a folder goes inside a folder".into()));
+        }
+        if current.parent == parent {
+            return Ok(None);
+        }
+        let places = self.places().await?;
+        if let Some(parent) = parent
+            && !parent_choices(&places, Some(id)).iter().any(|choice| choice.id == parent)
+        {
+            return Err(MailError::Unsupported(NOT_A_PARENT));
+        }
+        self.edit_folder(id, &current.name, &current.colour, parent, current.notify).await.map(Some)
+    }
+
+    /// Saves a folder's or label's editor as the web app's does (`EditLabelModal`, one request): its name, colour
+    /// and, for a folder, the one it is in (`parent`, `None` for the top), keeping its notifications. Nothing changed
+    /// asks nothing; a parent [`parent_choices`] would not offer is refused unsent.
+    pub async fn change_place(&self, id: u64, name: &str, colour_hex: &str, parent: Option<u64>) -> Result<Option<Pending>, MailError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(MailError::Sdk("a place needs a name".into()));
+        }
+        let current = self.editable(id).await?;
+        let parent = if current.kind == LabelType::Folder { parent } else { None };
+        if current.name == name && current.colour.eq_ignore_ascii_case(colour_hex) && current.parent == parent {
+            return Ok(None);
+        }
+        if current.parent != parent
+            && let Some(parent) = parent
+            && !parent_choices(&self.places().await?, Some(id)).iter().any(|choice| choice.id == parent)
+        {
+            return Err(MailError::Unsupported(NOT_A_PARENT));
+        }
+        self.edit_place(id, current.kind, name, colour_hex, parent, current.notify).await.map(Some)
+    }
+
     /// Deletes a folder (and the folders inside it) or a label; the messages in it stay, in their other places.
     pub async fn delete_place(&self, id: u64) -> Result<Pending, MailError> {
         self.queue_place(Delete::new(id.into())).await
@@ -465,7 +598,7 @@ mod tests {
     }
 
     fn places(system: Vec<Place>) -> Places {
-        Places { system, folders: Vec::new(), labels: Vec::new() }
+        Places { system, folders: Vec::new(), labels: Vec::new(), folder_colours: FolderColours::default() }
     }
 
     #[test]
@@ -475,6 +608,7 @@ mod tests {
             system: Vec::new(),
             folders: vec![place(1, "Work", Kind::Folder, vec![place(2, "Clients", Kind::Folder, Vec::new())])],
             labels: vec![place(3, "Travel", Kind::Label, Vec::new())],
+            folder_colours: FolderColours::default(),
         };
         assert_eq!(name_problem(&places, Kind::Folder, "  ", None), Some("A name is needed"));
         assert!(name_problem(&places, Kind::Folder, " work ", None).is_some(), "case and spaces do not make a new name");

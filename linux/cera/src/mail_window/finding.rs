@@ -77,7 +77,7 @@ impl MailWindow {
 
     /// The places of the open account at `at` as last read, none before the sidebar has read them.
     pub(super) fn places_at(&self, at: usize) -> cera_core::places::Places {
-        self.places.borrow().get(at).cloned().unwrap_or(cera_core::places::Places { system: Vec::new(), folders: Vec::new(), labels: Vec::new() })
+        self.places.borrow().get(at).cloned().unwrap_or(cera_core::places::Places { system: Vec::new(), folders: Vec::new(), labels: Vec::new(), folder_colours: Default::default() })
     }
 
     /// The rows the triage commands act on: the list's selection, or with none, the message opened from the search

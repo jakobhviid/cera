@@ -27,21 +27,27 @@ pub fn groups(mail: &MailWindow) -> Vec<adw::PreferencesGroup> {
         .into_iter()
         .enumerate()
         .map(|(at, (account, open))| {
-            let group = adw::PreferencesGroup::builder()
-                .title("Blocked Senders")
-                .description(if several {
-                    format!("{}: Proton deletes what these addresses send, before it reaches any mailbox", glib::markup_escape_text(&label(&account)))
-                } else {
-                    "Proton deletes what these addresses send, before it reaches any mailbox".to_owned()
-                })
-                .build();
+            let group = group_for(mail, &open, several.then(|| label(&account)).as_deref());
             if at == 0 {
                 group.set_widget_name(SettingId::BlockedSenders.key());
             }
-            fill(mail, &group, &open);
             group
         })
         .collect()
+}
+
+/// One account's blocked senders, its label in the description where `named` (with several accounts on one page).
+pub fn group_for(mail: &MailWindow, open: &Arc<OpenAccount>, named: Option<&str>) -> adw::PreferencesGroup {
+    let meaning = "Proton deletes what these addresses send, before it reaches any mailbox";
+    let group = adw::PreferencesGroup::builder()
+        .title("Blocked Senders")
+        .description(match named {
+            Some(name) => format!("{}: {meaning}", glib::markup_escape_text(name)),
+            None => meaning.to_owned(),
+        })
+        .build();
+    fill(mail, &group, open);
+    group
 }
 
 /// Reads the account's blocked list and puts a row for each in `group`.

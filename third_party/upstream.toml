@@ -607,6 +607,87 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/settings.rs"
+source = "webclients"
+how = "ported"
+# The auto-reply: its form's model and times (`toDateTimes`, `toUnixTime`, the default of a week and two hours), its
+# kinds and their words, the message's longest and the free plan's refusal in the web app's words, its request
+# (`PUT mail/v4/settings/autoresponder`); and the folder colour settings' two requests and words.
+paths = [
+    "packages/mail-settings/autoReply/AutoReplySection.tsx",
+    "packages/mail-settings/autoReply/utils.ts",
+    "packages/mail-settings/autoReply/AutoReplyForm/useAutoReplyForm.ts",
+    "packages/mail-settings/autoReply/AutoReplyForm/interfaces.ts",
+    "packages/mail-settings/autoReply/AutoReplyForm/fields/DurationField.tsx",
+    "packages/mail/api/mailSettings.ts",
+    "packages/shared/lib/constants.ts",
+    "packages/mail-settings/labels/FoldersSection.tsx",
+    "packages/mail-settings/labels/ToggleEnableFolderColor.tsx",
+    "packages/mail-settings/labels/ToggleInheritParentFolderColor.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/filters.rs"
+source = "webclients"
+how = "ported"
+# The filters: each request the web app makes for them, the builder's checks and words, the free plan's one filter
+# on (`FREE_USER_ACTIVE_FILTERS_LIMIT`, `hasReachedFiltersLimit`), the Sieve template, the warning before applying,
+# the places offered by path and split as the editor splits them, and the preview's words.
+paths = [
+    "packages/shared/lib/api/filters.ts",
+    "packages/shared/lib/helpers/filters.ts",
+    "packages/shared/lib/constants.ts",
+    "packages/mail/store/filters/actions.ts",
+    "packages/mail-settings/filters/utils.ts",
+    "packages/mail-settings/filters/constants.ts",
+    "packages/mail-settings/filters/interfaces.ts",
+    "packages/mail-settings/filters/FiltersSection.tsx",
+    "packages/mail-settings/filters/FilterItemRow.tsx",
+    "packages/mail-settings/filters/FilterWarningModal.tsx",
+    "packages/mail-settings/filters/modal/FilterModal.tsx",
+    "packages/mail-settings/filters/modal/FilterActionsFormFolderRow.tsx",
+    "packages/mail-settings/filters/modal/FilterActionsFormLabelsRow.tsx",
+    "packages/mail-settings/filters/modal/FilterPreviewConditions.tsx",
+    "packages/mail-settings/filters/modal/FilterPreviewActions.tsx",
+    "packages/mail-settings/filters/modal/advanced/SieveForm.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/filters/sieve.rs"
+source = "webclients"
+how = "ported"
+# The builder's Sieve, both ways: a filter's tree written as the web app writes it (`toSieveTree`, V1 and V2), read
+# back (`fromSieveTree`), and a filter simple only when its tree is the one the builder writes (`computeFromTree`),
+# with the web app's quirks kept; its tests run on the web app's own fixtures (`sieve_fixtures.json`, dumped from them).
+paths = [
+    "packages/sieve/src/constants.ts",
+    "packages/sieve/src/filterModel.ts",
+    "packages/sieve/src/helpers.ts",
+    "packages/sieve/src/interface.ts",
+    "packages/sieve/src/toSieve/toSieveTree.ts",
+    "packages/sieve/src/toSieve/toSieveTree.helpers.ts",
+    "packages/sieve/src/fromSieve/fromSieveTree.ts",
+    "packages/sieve/src/fromSieve/fromSieveTree.helpers.ts",
+    "packages/sieve/src/toSieve/toTree.test.ts",
+    "packages/sieve/src/fromSieve/fromTree.test.ts",
+    "packages/sieve/fixtures",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/places.rs"
+source = "webclients"
+how = "follows"
+# A folder put inside another: the parent picker's choices (`ParentFolderSelector`, `MAX_FOLDER_NESTING_LEVEL`), the
+# editor's one request for name, colour and parent (`EditLabelModal`), and the colour a folder is shown in
+# (`useFolderColor`).
+paths = [
+    "packages/mail-settings/labels/ParentFolderSelector.tsx",
+    "packages/mail-settings/labels/modals/EditLabelModal.tsx",
+    "packages/shared/lib/constants.ts",
+    "packages/components/hooks/useFolderColor.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/signatures.rs"
 source = "webclients"
 how = "follows"
@@ -774,4 +855,36 @@ paths = [
     "packages/shared/lib/api/user.ts",
     "packages/calendar-settings/settings/CalendarDeleteSection.tsx",
     "packages/components/containers/api/ApiModals.tsx",
+]
+
+[[uses]]
+cera = "linux/cera/src/preferences/rules.rs"
+source = "webclients"
+how = "follows"
+# The account's Auto-Reply and Filters pages in the web app's words: the auto-reply's form and its fields, the filter
+# list's rows and menus, the builder, the Sieve editor, and the questions asked before applying and deleting.
+paths = [
+    "packages/mail-settings/autoReply/AutoReplySection.tsx",
+    "packages/mail-settings/autoReply/AutoReplyForm/fields/DurationField.tsx",
+    "packages/mail-settings/autoReply/AutoReplyForm/fields/TimeZoneField.tsx",
+    "packages/mail-settings/autoReply/AutoReplyForm/fields/DaysOfWeekField.tsx",
+    "packages/mail-settings/filters/FiltersSection.tsx",
+    "packages/mail-settings/filters/FilterItemRow.tsx",
+    "packages/mail-settings/filters/modal/DeleteFilterModal.tsx",
+    "packages/mail-settings/filters/modal/FilterConditionsFormRow.tsx",
+    "packages/mail-settings/filters/modal/FilterActionsForm.tsx",
+    "packages/mail-settings/filters/modal/FilterActionsFormAutoReplyRow.tsx",
+    "packages/mail-settings/filters/modal/advanced/SieveEditor.tsx",
+]
+
+[[uses]]
+cera = "linux/cera/src/preferences/folders.rs"
+source = "webclients"
+how = "follows"
+# Folders and Labels in the web app's words: the sections' descriptions, the folder colour switches and the editor.
+paths = [
+    "packages/mail-settings/labels/FoldersSection.tsx",
+    "packages/mail-settings/labels/LabelsSection.tsx",
+    "packages/mail-settings/labels/modals/EditLabelModal.tsx",
+    "packages/mail-settings/labels/NewLabelForm.tsx",
 ]
