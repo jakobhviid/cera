@@ -124,6 +124,12 @@ pub(crate) struct KeptList {
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
     /// for every follower and warm-up of the account to go by (`poll`, `warm`).
     polled: std::sync::Mutex<HashMap<String, Instant>>,
+    /// When a change log last answered, by the wall clock: what the tray says its events are as of, while the
+    /// background is held back (`poll`, `cera_core::tray`).
+    updated: std::sync::Mutex<Option<jiff::Timestamp>>,
+    /// What holds the account's background poll back on this platform, given as the poll starts (`Rounds::new`), so
+    /// the tray can say its events are not being updated.
+    held_back: std::sync::Mutex<Option<HeldBack>>,
     /// Rung when the list of calendars is to be read again: Proton said a calendar is gone.
     changed: std::sync::OnceLock<tokio::sync::watch::Sender<u64>>,
 }
@@ -869,6 +875,7 @@ impl OpenAccount {
         // The log followed from now: as fresh as a poll.
         self.note_polled(calendar_id);
         let body = self.calendar_get(&format!("/calendar/v1/{calendar_id}/modelevents/latest")).await?;
+        self.note_updated();
         body.get("CalendarModelEventID")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
@@ -904,6 +911,7 @@ impl OpenAccount {
             let flag = |name: &str| body.get(name).and_then(serde_json::Value::as_u64).is_some_and(|value| value != 0);
             if flag("Refresh") {
                 store::forget_calendar(&mut tether, calendar_id).await?;
+                self.note_updated();
                 return Ok(true);
             }
             // A key changed: the bootstrap is fetched again on the next look, as the web calendar refetches it.
@@ -938,6 +946,7 @@ impl OpenAccount {
                 store::keep_since(&mut tether, calendar_id, &since).await?;
             }
             if !flag("More") {
+                self.note_updated();
                 return Ok(changed);
             }
         }

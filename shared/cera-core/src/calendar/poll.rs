@@ -102,6 +102,30 @@ impl OpenAccount {
         self.calendar_list().polled.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
+    /// Notes that a change log answered now: the store's events are as of now.
+    pub(crate) fn note_updated(&self) {
+        *self.calendar_list().updated.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(jiff::Timestamp::now());
+    }
+
+    /// When a change log of the account last answered (a poll by the window or the background), by the wall clock;
+    /// none since Cera started.
+    pub fn calendar_updated(&self) -> Option<jiff::Timestamp> {
+        *self.calendar_list().updated.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Takes what holds the background poll back on this platform (`Rounds::new`): a metered connection, the request
+    /// guard having stopped anything.
+    pub(crate) fn hold_calendar_with(&self, held_back: super::HeldBack) {
+        *self.calendar_list().held_back.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(held_back);
+    }
+
+    /// Whether the background poll is held back now: the account known offline, or the platform holding it back. It
+    /// asks Proton nothing.
+    pub fn calendar_held(&self) -> bool {
+        let held_back = self.calendar_list().held_back.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        self.known_offline() || held_back.is_some_and(|held_back| held_back())
+    }
+
     /// A watch on the calendar's store: rings after each change to the events kept (a poll, Cera's own change, a
     /// range fetched) or to their marks of a refused change, so a window reads its range again. Dropping it stops it.
     pub async fn watch_calendar_store(&self) -> Result<WatcherHandle, MailError> {

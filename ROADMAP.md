@@ -50,12 +50,10 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    **The tray on GNOME is built** (built 2026-12-27; DESIGN.md, "The tray and the menu bar item"): the item and its
    menu, the icon's states, Run in Background and Show in Top Bar in Preferences, General, Quit in each window's main
    menu, the one "Cera is still running" notice, launching again raising the last window. Open at Login (the offer after the first
-   sign-in, the switch, `--background`), Unread Count and Colour Icon are built on GNOME too (2026-12-27), and the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar, Contacts, as command-line options; 2026-12-28). Left, in this order: the
+   sign-in, the switch, `--background`), Unread Count and Colour Icon are built on GNOME too (2026-12-27), and the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar, Contacts, as command-line options; 2026-12-28). The menu lists the events with no Calendar window open, kept current by the background poll, and says "Not updated since 14:05", dimmed, while that poll is held back (2026-12-28; unseen on the VM). Left, in this order: the
    Background portal in the Flatpak (the leave to run with no window, asked at start and at each close, the status
    line in quick settings, and Open at Login through the portal, none of which GNOME 50's portal gives a program
-   outside a sandbox), the tray's events while no Calendar
-   window is open (the background poll keeps the store current now, built 2026-12-28; whether the menu then shows
-   them beyond 30 minutes after the window closes, `EVENTS_FRESH`, is the maintainer's to decide), the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
+   outside a sandbox), the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
    the symbolic ones), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).

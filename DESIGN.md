@@ -1600,7 +1600,8 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   mail that notifies; a sign-in badge while an
   account must sign in again; faded while Proton cannot be reached.
 - **Menu, top to bottom:** the next event ("Design review, 14:00 to 15:00, in 12 min") with Join as its own item,
-  the rest of today (up to three) and "Tomorrow: 2 events"; Invitations (2)…; Inbox: 12 Unread; New Message, New
+  the rest of today (up to three) and "Tomorrow: 2 events", then, dimmed, "Not updated since 14:05" only while the
+  calendar's poll is held back; Invitations (2)…; Inbox: 12 Unread; New Message, New
   Event, New Contact; "Jane Doe Must Sign In Again…" per account, only when needed; Mail, Calendar, Contacts;
   Settings… or Preferences…; Quit Cera.
 - **On GNOME:** a StatusNotifierItem where the desktop has a tray (KDE, GNOME with the AppIndicator extension), as
@@ -1657,9 +1658,13 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   - **What the menu reads:** the store alone, never Proton (nor a fetch of its own: a change to the store reads
     again, a minute's tick makes the countdown anew). The Inbox's unread count over every open account, an item
     "Inbox: 12 Unread" (just "Inbox" with none); the events and the invitations come from the weeks the Calendar window
-    has read, and are shown while that window is open and for 30 minutes after it closed (the store is kept current by
-    the background poll, but the menu keeps to this rule until the maintainer decides to lift it, and a next event
-    that is gone is worse than none); the next event is the first timed one of today not over,
+    has read, and are shown whether that window is open or not, since the background poll keeps each shown calendar
+    current every five minutes with no window (maintainer, 2026-12-28: "drop the limit"). One safeguard stays: while the poll is held back (Proton out of reach, a metered
+    connection, the request guard having stopped anything) and no change log has answered for five minutes, the menu
+    keeps the events and says so under them on a dimmed line, "Not updated since 14:05", the time of the last good
+    poll ("since yesterday, 22:15", "since 26 December" when older; "Not updated" when none has answered since Cera
+    started). The state is the core's (`Summary::not_updated`, from each account's `calendar_held` and
+    `calendar_updated`), so the Mac's menu says the same; the next event is the first timed one of today not over,
     with its Join item from ten minutes before it starts until it ends; all-day events follow the timed ones and are
     never the next. "Offline" is the SDK's network monitor. A click on an event or on Tomorrow shows the Calendar
     window; Invitations shows its list; "Must Sign In Again…" shows that account's sign-in page.

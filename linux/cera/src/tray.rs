@@ -5,30 +5,27 @@
 //! **Nothing here asks Proton.** The summary is read from what the core holds (`OpenAccount::tray_reading`: the Inbox's
 //! count, and the calendar events the store has for the weeks a window read), on a change of the places' counts and
 //! once a minute; a read of the store never fetches, and the request-budget test says so
-//! (`tests/core/guard.rs`, `the_trays_reading_asks_nothing`). The calendar's events are shown only while the Calendar
-//! window is open or was a short while ago: nothing keeps them current otherwise (the window's own timer does), and a
-//! next event that is not there any more is worse than none.
+//! (`tests/core/guard.rs`, `the_trays_reading_asks_nothing`). The calendar's events are shown whether or not the
+//! Calendar window is open: its timer keeps them current while it is, the background poll every five minutes while it
+//! is not (`calendar::keep_current`). While that poll is held back the events stay, and the menu says, dimmed, since
+//! when they are not updated (`cera_core::tray::Summary::not_updated`).
 //!
 //! The pattern, and `focus_next_with`, are Vox Nubis's (`linux/vox-nubis/src/tray.rs`, `util.rs`, revision 76c9a3d),
 //! MIT License, Copyright (c) 2026 Jakob Hviid; Cera depends on none of the maintainer's other apps.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::tray::{Command, Event, Reading, SignIn, Summary};
+use cera_core::tray::{Command, Reading, SignIn, Summary};
 use cera_linux::tray::{Tray, View};
 use gtk::{gio, glib};
 
 use crate::model::{Model, shown_name};
 use crate::tasks;
-
-/// How long after the Calendar window was last open its events still count: the window's timer kept the weeks it read
-/// current, and a change at Proton after that is not known.
-const EVENTS_FRESH: Duration = Duration::from_secs(30 * 60);
 
 /// How often the menu's words (the countdown, the next event) are made again, and the store read again.
 const EVERY: u32 = 60;
@@ -40,8 +37,6 @@ thread_local! {
     static LAST: RefCell<Summary> = RefCell::new(Summary::default());
     /// The accounts whose places are watched, so a new unread message shows at once.
     static WATCHED: RefCell<HashSet<String>> = RefCell::default();
-    /// The last time the Calendar window was seen open.
-    static CALENDAR_SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
     /// What tells the main loop that a store changed.
     static NUDGE: RefCell<Option<async_channel::Sender<()>>> = const { RefCell::new(None) };
     /// The hold that keeps the application running with no window (Run in Background).
@@ -108,9 +103,6 @@ pub fn start(model: &Rc<Model>) {
 
 /// Reads the store anew and shows it: the counts, the events, the accounts to sign in again.
 pub fn refresh(model: &Rc<Model>) {
-    if crate::calendar::open_window().is_some() {
-        CALENDAR_SEEN.with(|seen| seen.set(Some(Instant::now())));
-    }
     watch_places(model);
     let accounts: Vec<_> = model.open_accounts().into_iter().map(|(_, open)| open).collect();
     let model = Rc::clone(model);
@@ -153,28 +145,18 @@ fn watch_places(model: &Rc<Model>) {
 /// The summary of what was read, with the accounts the model knows of.
 fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
     let closed = model.closed_accounts();
-    let fresh = CALENDAR_SEEN.with(|seen| seen.get()).is_some_and(|seen| seen.elapsed() < EVENTS_FRESH);
-    let mut events: Vec<Event> = Vec::new();
-    let mut invitations = 0;
-    if fresh {
-        for reading in readings {
-            events.extend(reading.events.iter().cloned());
-            invitations += reading.invitations;
-        }
-        events.sort_by_key(|event| (event.start.timestamp(), event.title.clone()));
-    }
-    let summary = Summary {
+    let mut summary = Summary {
         unread: readings.iter().map(|reading| reading.unread).sum(),
         unread_all: readings.iter().map(|reading| reading.unread_all).sum(),
         count: crate::settings::get().unread_count,
         quiet_unread: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread).sum(),
         quiet_unread_all: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread_all).sum(),
-        invitations,
-        events,
         sign_in: closed.iter().map(|(account, _)| SignIn { key: account.user_id.clone(), name: shown_name(account) }).collect(),
         offline: !readings.is_empty() && readings.iter().all(|reading| reading.offline),
         has_accounts: !readings.is_empty() || !closed.is_empty() || !model.open_accounts().is_empty(),
+        ..Summary::default()
     };
+    summary.take_calendar(readings);
     LAST.with(|last| last.replace(summary.clone()));
     summary
 }

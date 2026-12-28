@@ -1376,8 +1376,12 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   again after five minutes). A change to the places' counts (`watch_places`) reads it again a moment later, and a
   minute's tick makes the countdown anew; neither fetches, and `the_trays_reading_asks_nothing` (`tests/core/guard.rs`)
   holds a reading, before and after a window read a week, to no request at all. The calendar's events are kept current
-  with the window closed by the background poll ("Calendar"), but the GNOME app still uses them only while the window
-  is open and for 30 minutes after (`EVENTS_FRESH`; whether to lift that now is the maintainer's, ROADMAP.md). "Offline" is the SDK's network monitor, which has been seen
+  with the window closed by the background poll ("Calendar"), so the menu shows them whether the window is open or not
+  (maintainer, 2026-12-28). While that poll is held back the reading says so: `OpenAccount::calendar_held` (the SDK's
+  network monitor, and the platform's `HeldBack`, which `Rounds::new` leaves with the account) and
+  `calendar_updated` (the wall clock's time a change log last answered, a poll by the window or the background, kept
+  in memory), neither a request; `Summary::take_calendar` joins the accounts' and `Summary::not_updated` says "Not
+  updated since 14:05" once no log has answered for five minutes (`NOT_UPDATED_AFTER`), a grey line under the events. "Offline" is the SDK's network monitor, which has been seen
   to say so while reads worked ("Using the SDK", the open row on the network monitor). On Linux `cera_linux::tray` serves a
   StatusNotifierItem and `com.canonical.dbusmenu` from the app's process (zbus on the runtime, as Vox Nubis's:
   stable item ids, every property said each time, registered again whenever a tray starts, the activation token

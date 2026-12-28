@@ -555,4 +555,20 @@ mod tests {
         menu.event(separator, "clicked", none(), 0);
         assert!(asked.try_recv().is_err(), "a separator does nothing");
     }
+
+    #[test]
+    fn events_kept_while_the_poll_is_held_back_say_so_on_a_dimmed_item() {
+        let held = Summary { held: true, updated: Some("2027-01-12T13:05[Europe/Copenhagen]".parse::<jiff::Zoned>().unwrap().timestamp()), ..busy() };
+        let lines = view_of(&held).lines;
+        let place = lines.iter().position(|line| *line == Line::Text("Not updated since 13:05".into())).expect("the line, under the events");
+        assert!(lines[..place].iter().any(|line| matches!(line, Line::Action(_, Command::Event(_)))), "the events are kept above it");
+        assert_eq!(lines[place + 1], Line::Separator, "the last line of the events' part");
+        assert_eq!(properties(&lines[place]).get("enabled").cloned(), Some(OwnedValue::from(false)), "dimmed, and nothing to click");
+        assert_eq!(layout(&lines).2.len(), lines.len(), "an item of the menu");
+        assert!(!view_of(&busy()).lines.iter().any(|line| matches!(line, Line::Text(_))), "kept current, nothing said");
+        let (commands, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let menu = Menu { shared: Arc::new(Shared { view: Mutex::new(view_of(&held)), revision: Mutex::new(1), commands, tray: AtomicU8::new(TRAY_UNKNOWN), activation: Mutex::new(None) }) };
+        menu.event(item_id(&lines, place), "clicked", OwnedValue::from(0), 0);
+        assert!(asked.try_recv().is_err(), "the line does nothing");
+    }
 }

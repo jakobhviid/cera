@@ -23,6 +23,10 @@ pub const REST_OF_TODAY: usize = 3;
 /// The longest status line the Background portal keeps (DESIGN.md).
 pub const STATUS_LINE_LONGEST: usize = 96;
 
+/// How long since a change log last answered before the menu, its poll held back, says its events are not updated:
+/// the background's own interval, so a poll held back a moment after it answered says nothing.
+pub const NOT_UPDATED_AFTER: std::time::Duration = crate::calendar::KEPT_INTERVAL;
+
 /// One event the menu says: the person's own, from the store, not cancelled and not over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -62,6 +66,12 @@ pub struct Summary {
     pub invitations: usize,
     /// The events from now to the end of tomorrow, soonest first (the app has dropped what is over).
     pub events: Vec<Event>,
+    /// The calendar's background poll is held back for an account (offline, a metered connection, the request
+    /// guard having stopped anything): the events are kept, and the menu says since when they are not updated.
+    pub held: bool,
+    /// When the change logs of the accounts held back last answered, the oldest of them; none when one has not since
+    /// Cera started.
+    pub updated: Option<jiff::Timestamp>,
     /// The accounts that must sign in again, in the order they were added.
     pub sign_in: Vec<SignIn>,
     /// Proton cannot be reached.
@@ -183,6 +193,22 @@ fn tomorrow_words(count: usize) -> String {
     if count == 1 { "Tomorrow: 1 event".into() } else { format!("Tomorrow: {count} events") }
 }
 
+/// "Not updated since 14:05", "Not updated since yesterday, 14:05", "Not updated since 26 December", or "Not
+/// updated" when no change log has answered since Cera started: what the menu says, dimmed, under events it keeps
+/// while the poll is held back.
+pub fn not_updated_words(updated: Option<jiff::Timestamp>, now: &Zoned, clock: Clock<'_>) -> String {
+    let Some(updated) = updated else { return "Not updated".into() };
+    let updated = updated.to_zoned(now.time_zone().clone());
+    let today = now.date();
+    if updated.date() == today {
+        format!("Not updated since {}", clock(&updated))
+    } else if today.yesterday().is_ok_and(|yesterday| updated.date() == yesterday) {
+        format!("Not updated since yesterday, {}", clock(&updated))
+    } else {
+        format!("Not updated since {}", updated.strftime("%-d %B"))
+    }
+}
+
 /// "Inbox: 12 Unread", or "Inbox" with none.
 pub fn inbox_words(unread: u64) -> String {
     if unread == 0 { "Inbox".into() } else { format!("Inbox: {unread} Unread") }
@@ -200,6 +226,30 @@ pub fn sign_in_words(name: &str) -> String {
 }
 
 impl Summary {
+    /// Takes the calendar's part of `readings`: their events, soonest first, their invitations, and whether a poll is
+    /// held back, with the oldest last answer of those held.
+    pub fn take_calendar(&mut self, readings: &[Reading]) {
+        self.events = readings.iter().flat_map(|reading| reading.events.iter().cloned()).collect();
+        self.events.sort_by_key(|event| (event.start.timestamp(), event.title.clone()));
+        self.invitations = readings.iter().map(|reading| reading.invitations).sum();
+        let held: Vec<_> = readings.iter().filter(|reading| reading.calendar_held).collect();
+        self.held = !held.is_empty();
+        self.updated = if held.iter().any(|reading| reading.calendar_updated.is_none()) {
+            None
+        } else {
+            held.iter().filter_map(|reading| reading.calendar_updated).min()
+        };
+    }
+
+    /// What the menu says under its events while they are not being updated: a poll held back, and no answer for
+    /// [`NOT_UPDATED_AFTER`].
+    pub fn not_updated(&self, now: &Zoned, clock: Clock<'_>) -> Option<String> {
+        let recent = self.updated.is_some_and(|updated| {
+            now.timestamp().duration_since(updated) < jiff::SignedDuration::try_from(NOT_UPDATED_AFTER).unwrap_or(jiff::SignedDuration::MAX)
+        });
+        (self.held && !recent).then(|| not_updated_words(self.updated, now, clock))
+    }
+
     /// The unread mail the icon counts, by the setting: the Inbox's, all mail's (never fewer than the Inbox's), or none,
     /// less what is in accounts whose new mail notifies of nothing.
     pub fn counted(&self) -> u64 {
@@ -228,8 +278,8 @@ impl Summary {
         split_days(&self.events, now).0.into_iter().find(|event| !event.all_day)
     }
 
-    /// Every line of the menu, in order (DESIGN.md): the next event with its Join, the rest of today and tomorrow;
-    /// invitations and the Inbox; New Message, New Event, New Contact; each account that must sign in again; the three
+    /// Every line of the menu, in order (DESIGN.md): the next event with its Join, the rest of today and tomorrow,
+    /// and, dimmed, since when they are not updated while the poll is held back; invitations and the Inbox; New Message, New Event, New Contact; each account that must sign in again; the three
     /// windows; Preferences…, Quit Cera.
     pub fn lines(&self, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
         let mut lines = Vec::new();
@@ -255,6 +305,9 @@ impl Summary {
             shown += 1;
         }
         if shown > 0 {
+            if let Some(words) = self.not_updated(now, clock) {
+                lines.push(Line::Text(words));
+            }
             lines.push(Line::Separator);
         }
         if self.has_accounts {
@@ -325,6 +378,10 @@ pub struct Reading {
     pub events: Vec<Event>,
     /// The SDK's network monitor says Proton cannot be reached (the monitor's own state, no request).
     pub offline: bool,
+    /// The calendar's background poll is held back now ([`OpenAccount::calendar_held`]).
+    pub calendar_held: bool,
+    /// When a change log of the account last answered ([`OpenAccount::calendar_updated`]).
+    pub calendar_updated: Option<jiff::Timestamp>,
 }
 
 /// How far ahead the menu looks for events: to the end of tomorrow.
@@ -359,7 +416,16 @@ impl OpenAccount {
             self.context().network_monitor_service().combined_status() != ConnectionStatus::Online
         };
         let notifies = self.notification_choices().await?.new_mail != crate::notify::NewMail::None;
-        Ok(Reading { unread, unread_all, notifies, invitations: invitations.len(), events, offline })
+        Ok(Reading {
+            unread,
+            unread_all,
+            notifies,
+            invitations: invitations.len(),
+            events,
+            offline,
+            calendar_held: self.calendar_held(),
+            calendar_updated: self.calendar_updated(),
+        })
     }
 }
 
@@ -731,5 +797,61 @@ mod tests {
             texts(&needs_sign_in.lines(&now, &clock)),
             ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Jane Doe Must Sign In Again…", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
         );
+    }
+
+    fn reading(events: Vec<Event>, held: bool, updated: Option<&str>) -> Reading {
+        Reading { events, calendar_held: held, calendar_updated: updated.map(|time| at(time).timestamp()), ..Reading::default() }
+    }
+
+    #[test]
+    fn the_events_are_kept_with_no_window_and_say_since_when_while_the_poll_is_held_back() {
+        let now = at("15:00");
+        // Kept current: the events, with no note, however long since a window was open.
+        let mut kept = summary();
+        kept.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], false, Some("14:58"))]);
+        assert_eq!(texts(&kept.lines(&now, &clock))[..2], ["Gym, 18:00 to 19:00, in 3 h", "-"]);
+        assert_eq!(kept.not_updated(&now, &clock), None);
+
+        // Held back since 14:05: the events stay, and a grey line says since when.
+        let mut held = summary();
+        held.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], true, Some("14:05"))]);
+        let lines = held.lines(&now, &clock);
+        assert_eq!(lines[0], Line::Action("Gym, 18:00 to 19:00, in 3 h".into(), Command::Event(0)));
+        assert_eq!(lines[1], Line::Text("Not updated since 14:05".into()), "dimmed: a grey line, no action");
+        assert_eq!(lines[2], Line::Separator);
+
+        // Held back a moment after the last answer: nothing is missed yet, nothing said.
+        let mut just = summary();
+        just.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], true, Some("14:56"))]);
+        assert_eq!(just.not_updated(&now, &clock), None);
+
+        // Held back with no events: no note, as there is nothing it would stand under.
+        let mut empty = summary();
+        empty.take_calendar(&[reading(Vec::new(), true, Some("09:00"))]);
+        assert!(!empty.lines(&now, &clock).iter().any(|line| matches!(line, Line::Text(_))));
+    }
+
+    #[test]
+    fn the_oldest_answer_of_the_accounts_held_back_is_the_one_said() {
+        let now = at("15:00");
+        let mut summary = summary();
+        summary.take_calendar(&[
+            reading(vec![event("Gym", "18:00:00", "19:00:00")], true, Some("13:30")),
+            reading(vec![event("Dentist", "16:00:00", "16:30:00")], true, Some("12:10")),
+            reading(Vec::new(), false, Some("08:00")),
+        ]);
+        assert_eq!(summary.events.iter().map(|event| event.title.as_str()).collect::<Vec<_>>(), ["Dentist", "Gym"], "soonest first, over the accounts");
+        assert_eq!(summary.not_updated(&now, &clock).as_deref(), Some("Not updated since 12:10"));
+        // One held back that has not answered since Cera started: no time to say.
+        summary.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], true, Some("13:30")), reading(Vec::new(), true, None)]);
+        assert_eq!(summary.not_updated(&now, &clock).as_deref(), Some("Not updated"));
+    }
+
+    #[test]
+    fn not_updated_words_say_yesterday_and_an_older_day() {
+        let now = at("09:00");
+        assert_eq!(not_updated_words(Some(zoned("2027-01-11T22:15:00[Europe/Copenhagen]").timestamp()), &now, &clock), "Not updated since yesterday, 22:15");
+        assert_eq!(not_updated_words(Some(zoned("2027-01-08T10:00:00[Europe/Copenhagen]").timestamp()), &now, &clock), "Not updated since 8 January");
+        assert_eq!(not_updated_words(None, &now, &clock), "Not updated");
     }
 }

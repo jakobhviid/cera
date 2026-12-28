@@ -1332,6 +1332,38 @@ async fn the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes() 
     assert_eq!(settled_count(&fake).await - before, calendars, "each log asked once when it goes on");
 }
 
+/// The tray's events are kept with no window (DESIGN.md, "The tray and the menu bar item", 2026-12-28): its reading says
+/// when a change log last answered and whether the background is held back, from what the core holds, asking nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trays_reading_says_when_the_background_is_held_back_and_since_when() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::time::Instant;
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut rounds, account) = the_calendar_with_no_window(&fake, account, &held).await;
+    let start = Instant::now();
+    let before_round = jiff::Timestamp::now();
+    rounds.round(start + Duration::from_secs(5 * 60)).await;
+    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
+    let before = settled_count(&fake).await;
+    let kept = account.tray_reading(&now).await.expect("read");
+    assert!(!kept.calendar_held, "nothing holds it back");
+    assert!(kept.calendar_updated.is_some_and(|updated| updated >= before_round), "a log answered in the round: {:?}", kept.calendar_updated);
+
+    held.store(true, Ordering::SeqCst);
+    let read = account.tray_reading(&now).await.expect("read");
+    assert!(read.calendar_held, "the platform holds the background back");
+    assert_eq!(read.calendar_updated, kept.calendar_updated, "as of the last answer");
+    let mut summary = cera_core::tray::Summary { has_accounts: true, ..Default::default() };
+    summary.take_calendar(&[read]);
+    assert!(summary.held);
+    let later = now.checked_add(jiff::SignedDuration::from_mins(20)).expect("later");
+    assert!(summary.not_updated(&later, &|time| format!("{:02}:{:02}", time.hour(), time.minute())).is_some_and(|words| words.starts_with("Not updated since ")));
+    assert_eq!(settled_count(&fake).await, before, "the tray's readings asked Proton for something");
+}
+
 /// With a Calendar window about, its follower asks and the background asks nothing, not even to look; it takes up when
 /// the window closes, asking the logs the window did not ask a moment ago and no more.
 #[tokio::test(flavor = "multi_thread")]

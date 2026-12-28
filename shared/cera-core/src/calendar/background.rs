@@ -51,7 +51,10 @@ pub struct Rounds {
 }
 
 impl Rounds {
+    /// The rounds of `account`, held back while `held_back` says so, which the account keeps for the tray to say
+    /// its events are not being updated ([`OpenAccount::calendar_held`]).
     pub fn new(account: Arc<OpenAccount>, wants: Wants, held_back: HeldBack) -> Self {
+        account.hold_calendar_with(Arc::clone(&held_back));
         Self { account, plan: PollPlan::default(), wants, held_back, gap: BRING_IN_GAP }
     }
 
@@ -63,7 +66,7 @@ impl Rounds {
     }
 
     fn held(&self) -> bool {
-        self.account.known_offline() || (self.held_back)()
+        self.account.calendar_held()
     }
 
     /// One look at `now`: asks the change log of each shown calendar that is due, one at a time (never one nobody has
