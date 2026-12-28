@@ -415,6 +415,63 @@ mod tests {
         assert_eq!(duplicates(&contacts), [vec![1, 2, 3]]);
     }
 
+    #[test]
+    fn duplicates_match_case_and_outer_spaces() {
+        let contacts = [
+            row(1, " Alice Example ", &["one@example.com"]),
+            row(2, "alice example", &["two@example.com"]),
+            row(3, "Bob", &["shared@example.com"]),
+            row(4, "Robert", &[" SHARED@example.com "]),
+        ];
+        assert_eq!(duplicates(&contacts), [vec![1, 2], vec![3, 4]]);
+    }
+
+    #[test]
+    fn duplicates_ignore_contacts_without_identity() {
+        let contacts = [
+            row(1, "", &[]),
+            row(2, " ", &[""]),
+            row(3, "Unknown", &[]),
+            row(4, "<unknown>", &[]),
+            row(5, "", &["same@example.com"]),
+            row(6, "", &["SAME@example.com"]),
+        ];
+        assert_eq!(duplicates(&contacts), [vec![5, 6]]);
+    }
+
+    #[test]
+    fn duplicate_groups_are_independent_of_input_order() {
+        let mut contacts: Vec<ContactRow> = (1..=200)
+            .map(|id| ContactRow {
+                id,
+                name: format!("Person {id}"),
+                emails: vec![format!("person{id}@example.com")],
+            })
+            .collect();
+        contacts[0].name = "Alpha".to_owned();
+        contacts[0].emails = vec!["shared@example.com".to_owned()];
+        contacts[1].name = "Alpha".to_owned();
+        contacts[1].emails = vec!["other@example.com".to_owned()];
+        contacts[2].name = "Different".to_owned();
+        contacts[2].emails = vec!["SHARED@example.com".to_owned()];
+        contacts[49].emails = vec!["second@example.com".to_owned()];
+        contacts[50].emails = vec![" SECOND@example.com ".to_owned()];
+        contacts[99].name = "Same Name".to_owned();
+        contacts[100].name = "same name".to_owned();
+
+        let canonical = |rows: &[ContactRow]| {
+            let mut groups = duplicates(rows);
+            groups.iter_mut().for_each(|group| group.sort_unstable());
+            groups.sort_unstable();
+            groups
+        };
+        let expected = vec![vec![1, 2, 3], vec![50, 51], vec![100, 101]];
+        assert_eq!(canonical(&contacts), expected);
+        let mut reversed = contacts.clone();
+        reversed.reverse();
+        assert_eq!(canonical(&reversed), expected);
+    }
+
     fn card(text: &str) -> Vec<Property> {
         vcard::parse(&format!("BEGIN:VCARD\r\nVERSION:4.0\r\n{text}END:VCARD"))
     }
@@ -465,6 +522,57 @@ mod tests {
     fn a_property_two_cards_both_carry_is_kept_once() {
         let first = card("PRODID:-//Proton//EN\r\nFN:Anna\r\nPRODID:-//Proton//EN\r\nNOTE:x\r\nNOTE:x\r\n");
         assert_eq!(lines(&merge_cards(&[first])), ["PRODID:-//Proton//EN", "FN:Anna", "NOTE:x"]);
+    }
+
+    #[test]
+    fn merge_keeps_the_first_name_and_birthday() {
+        let first = card("FN:First Name\r\nBDAY:19900101\r\n");
+        let second = card("FN:Second Name\r\nBDAY:19910101\r\n");
+        assert_eq!(lines(&merge_cards(&[first, second])), ["FN:First Name", "BDAY:19900101"]);
+    }
+
+    #[test]
+    fn merge_adds_new_values_without_repeating_equivalent_ones() {
+        let first = card(
+            "FN:First Name\r\nEMAIL:first@example.com\r\nTEL:+45 1234\r\n\
+             ADR:;;Main Street;;City;;;Denmark\r\nNOTE:First note\r\n",
+        );
+        let second = card(
+            "FN:Second Name\r\nEMAIL: FIRST@example.com \r\nEMAIL:second@example.com\r\nTEL: +45 1234 \r\n\
+             TEL:+45 9999\r\nADR:;; main street ;; city ;;;denmark\r\nADR:;;Other Road;;Town;;;Sweden\r\n\
+             NOTE: first NOTE \r\nNOTE:Second note\r\nPHOTO:data:image/jpeg;base64,AAA\r\n",
+        );
+        assert_eq!(
+            lines(&merge_cards(&[first, second])),
+            [
+                "FN:First Name",
+                "EMAIL:first@example.com",
+                "TEL:+45 1234",
+                "ADR:;;Main Street;;City;;;Denmark",
+                "NOTE:First note",
+                "EMAIL;PREF=1:second@example.com",
+                "TEL;PREF=1:+45 9999",
+                "ADR;PREF=1:;;Other Road;;Town;;;Sweden",
+                "NOTE:Second note",
+                "PHOTO:data:image/jpeg;base64,AAA",
+            ]
+        );
+    }
+
+    #[test]
+    fn merging_a_result_with_itself_changes_nothing() {
+        let first = card(
+            "FN:Anna\r\nUID:a\r\nITEM1.EMAIL:anna@example.com\r\nITEM1.NOTE:one\r\n\
+             TEL:+45 1234\r\nPHOTO:data:image/jpeg;base64,AAA\r\nBDAY:19900101\r\n",
+        );
+        let second = card(
+            "FN:Anne\r\nUID:b\r\nITEM1.EMAIL:ANNA@example.com\r\nITEM2.EMAIL:anna@work.example\r\n\
+             ITEM2.NOTE:two\r\nTEL:+45 9999\r\nNOTE:three\r\nPHOTO:data:image/jpeg;base64,BBB\r\n\
+             BDAY:19910101\r\n",
+        );
+        let merged = merge_cards(&[first, second]);
+        assert_eq!(merge_cards(std::slice::from_ref(&merged)), merged);
+        assert_eq!(merge_cards(&[merged.clone(), merged.clone()]), merged);
     }
 
     #[test]
