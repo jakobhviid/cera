@@ -2172,6 +2172,14 @@ and for the search field's suggestions, on both platforms. AGENTS.md makes them 
 follows" (the same author's app on the same engine), so Cera's text and Vox's stay one; a person's and an event's
 actions (rule 3's lists) and the search field (rule 11) are Cera's own applications of them.
 
+**One list for a thing, everywhere** (the maintainer, 2026-12-28, after the first beta: muscle memory breaks when a
+person's or a message's actions differ between windows). A person, a message, an event and a contact each have one
+list of actions, the same in Mail, Calendar, Contacts and the tray, reached the same way (Go To with the thing in
+view, its popover, its context menu): what the thing in front of the person makes possible changes the options
+offered (an open email offers what an email allows, an event what an event allows), and what belongs to the context
+comes first, ahead of what is unrelated but still offered. Never a different list, a different order or a different
+key for the same action in another window.
+
 **What it is for.** Getting to a place, or doing something done often, in a few keystrokes, faster than the mouse
 (Vox Nubis's `docs/palette.md`): fast because what it returns is predictable, not because it holds everything. It is
 also how a person learns the keys: every row shows its key, so the next time Go To is not needed.
