@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Cera Calendar
+GenericName=Calendar
+Comment=Proton Calendar (unofficial)
+Exec=cera --calendar
+Icon=dev.hviid.Cera.Calendar
+Terminal=false
+StartupNotify=true
+DBusActivatable=false
+Categories=Office;Calendar;
+Keywords=calendar;events;agenda;proton;schedule;
+Actions=new-event;
+
+[Desktop Action new-event]
+Name=New Event
+Exec=cera --new-event

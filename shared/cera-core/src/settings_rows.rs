@@ -462,7 +462,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)
     },
     SettingRow {
-        meaning: "The window Cera opens when you start it; a start at login opens none, and starting it again raises the window last used",
+        meaning: "The window Cera opens when you start it and no window was open when it last quit; the windows that were open come back first, a start at login opens none, and starting it again raises the window last used",
         keywords: "first window, default window, start with",
         ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
     },

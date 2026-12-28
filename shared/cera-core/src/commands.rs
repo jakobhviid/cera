@@ -369,6 +369,13 @@ pub const COMMANDS: &[Definition] = &[
         ..command("forward-as-attachment", "Forward as Attachment", answerable)
     },
     Definition {
+        aliases: "own window, separate window, viewer",
+        linux: &["<Control>o"],
+        mac: Some("⌘O"),
+        places: &[Menu, ContextMenu, Key],
+        ..command("open-in-window", "Open in New Window", answerable)
+    },
+    Definition {
         linux: &["<Control>z"],
         mac: Some("⌘Z"),
         places: &[Toast, Key],

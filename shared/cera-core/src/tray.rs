@@ -37,6 +37,11 @@ pub struct Event {
     pub all_day: bool,
     /// Its meeting link, for Join (`cera_calendar::links`).
     pub link: Option<String>,
+    /// Where it is kept: the account's key, the calendar and the event, which open it in the Calendar window (Mail's
+    /// Next event row). Empty in a test's event that opens nothing.
+    pub account: String,
+    pub calendar_id: String,
+    pub event_id: String,
 }
 
 /// An account that must sign in again.
@@ -278,6 +283,30 @@ impl Summary {
         split_days(&self.events, now).0.into_iter().find(|event| !event.all_day)
     }
 
+    /// The Next event row of Mail's sidebar (DESIGN.md, "The sidebar"): the first timed event not over, today's or,
+    /// with none left today, the first of tomorrow, in a line ("Next: Design review, 14:00"; begun, "Now: Design
+    /// review, until 15:00"; tomorrow's, "Next: Standup, tomorrow 09:00"), and the event it opens. None while there is
+    /// no such event: the row is not shown. It reads what the tray read, so it asks Proton nothing.
+    pub fn next_row(&self, now: &Zoned, clock: Clock<'_>) -> Option<NextRow> {
+        let timed = |event: &&Event| !event.all_day && event.end.timestamp() > now.timestamp();
+        let today = now.date();
+        let tomorrow = today.tomorrow().unwrap_or(today);
+        let day_of = |event: &Event| event.start.with_time_zone(now.time_zone().clone()).date();
+        let mut events: Vec<&Event> = self.events.iter().filter(timed).collect();
+        events.sort_by_key(|event| event.start.timestamp());
+        let event = events.iter().copied().find(|event| day_of(event) <= today).or_else(|| events.iter().copied().find(|event| day_of(event) == tomorrow))?;
+        // The times are the person's own, as the Calendar window draws them, whatever zone the event was made in.
+        let mine = |time: &Zoned| clock(&time.with_time_zone(now.time_zone().clone()));
+        let (lead, when) = if event.start.timestamp() <= now.timestamp() {
+            ("Now", format!("until {}", mine(&event.end)))
+        } else if day_of(event) > today {
+            ("Next", format!("tomorrow {}", mine(&event.start)))
+        } else {
+            ("Next", mine(&event.start))
+        };
+        Some(NextRow { words: format!("{lead}: {}, {when}", event.title), lead, when, event: event.clone() })
+    }
+
     /// Every line of the menu, in order (DESIGN.md): the next event with its Join, the rest of today and tomorrow,
     /// and, dimmed, since when they are not updated while the poll is held back; invitations and the Inbox; New Message, New Event, New Contact; each account that must sign in again; the three
     /// windows; Preferences…, Quit Cera.
@@ -384,6 +413,18 @@ pub struct Reading {
     pub calendar_updated: Option<jiff::Timestamp>,
 }
 
+/// What Mail's sidebar says of the next event, and which event it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextRow {
+    /// The whole line: "Next: Design review, 14:00".
+    pub words: String,
+    /// Its parts, for a row too narrow for the line: the title is what a window cuts, never the time. `lead` is "Next"
+    /// or "Now"; `when` is "14:00", "tomorrow 09:00" or "until 15:00".
+    pub lead: &'static str,
+    pub when: String,
+    pub event: Event,
+}
+
 /// How far ahead the menu looks for events: to the end of tomorrow.
 const DAYS_AHEAD: i64 = 2;
 
@@ -406,7 +447,7 @@ impl OpenAccount {
             if calendar::waiting(&found, now) {
                 invitations.insert((found.calendar_id.clone(), found.event_id.clone()));
             }
-            if let Some(event) = event_of(&found, now, &end) {
+            if let Some(event) = event_of(&found, now, &end, &self.user_id) {
                 events.push(event);
             }
         }
@@ -430,7 +471,7 @@ impl OpenAccount {
 }
 
 /// An occurrence as the menu says it, none when it is cancelled, over, declined or starts after `end`.
-fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned) -> Option<Event> {
+fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned, account: &str) -> Option<Event> {
     use cera_calendar::recurrence::When;
     use crate::invitations::Answer;
     if found.cancelled || found.invited.is_some_and(|invited| invited.answer == Some(Answer::No)) {
@@ -448,7 +489,16 @@ fn event_of(found: &EventOccurrence, now: &Zoned, end: &Zoned) -> Option<Event> 
     if stop.timestamp() <= now.timestamp() || start.timestamp() >= end.timestamp() {
         return None;
     }
-    Some(Event { title: found.summary.clone(), start, end: stop, all_day, link: found.link.clone() })
+    Some(Event {
+        title: found.summary.clone(),
+        start,
+        end: stop,
+        all_day,
+        link: found.link.clone(),
+        account: account.to_owned(),
+        calendar_id: found.calendar_id.clone(),
+        event_id: found.event_id.clone(),
+    })
 }
 
 /// The icon's name for a badge: `dev.hviid.Cera-symbolic`, or with the badge `dev.hviid.Cera-unread-symbolic`; in
@@ -479,7 +529,7 @@ mod tests {
     }
 
     fn event(title: &str, start: &str, end: &str) -> Event {
-        Event { title: title.into(), start: at(start), end: at(end), all_day: false, link: None }
+        Event { title: title.into(), start: at(start), end: at(end), all_day: false, link: None, account: String::new(), calendar_id: String::new(), event_id: String::new() }
     }
 
     fn summary() -> Summary {
@@ -853,5 +903,63 @@ mod tests {
         assert_eq!(not_updated_words(Some(zoned("2027-01-11T22:15:00[Europe/Copenhagen]").timestamp()), &now, &clock), "Not updated since yesterday, 22:15");
         assert_eq!(not_updated_words(Some(zoned("2027-01-08T10:00:00[Europe/Copenhagen]").timestamp()), &now, &clock), "Not updated since 8 January");
         assert_eq!(not_updated_words(None, &now, &clock), "Not updated");
+    }
+
+    #[test]
+    fn the_next_row_names_the_next_timed_event() {
+        let now = at("09:00");
+        let mut summary = summary();
+        assert_eq!(summary.next_row(&now, &clock), None, "no event, no row");
+        let holiday = Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") };
+        summary.events = vec![holiday, event("Design review", "14:00:00", "15:00:00"), event("Gym", "18:00:00", "19:00:00")];
+        let row = summary.next_row(&now, &clock).expect("a row");
+        assert_eq!(row.words, "Next: Design review, 14:00");
+        assert_eq!(row.event.title, "Design review");
+    }
+
+    #[test]
+    fn the_next_row_says_now_for_an_event_begun() {
+        let mut summary = summary();
+        summary.events = vec![event("Design review", "14:00:00", "15:00:00"), event("Gym", "18:00:00", "19:00:00")];
+        assert_eq!(summary.next_row(&at("14:30"), &clock).expect("a row").words, "Now: Design review, until 15:00");
+        assert_eq!(summary.next_row(&at("15:00"), &clock).expect("a row").words, "Next: Gym, 18:00", "an event over is not named");
+    }
+
+    #[test]
+    fn the_next_row_reaches_tomorrow_when_today_is_done() {
+        let tomorrow = Event {
+            start: "2027-01-13T09:00:00[Europe/Copenhagen]".parse().unwrap(),
+            end: "2027-01-13T09:30:00[Europe/Copenhagen]".parse().unwrap(),
+            ..event("Standup", "09:00:00", "09:30:00")
+        };
+        let mut summary = summary();
+        summary.events = vec![tomorrow.clone(), event("Gym", "18:00:00", "19:00:00")];
+        assert_eq!(summary.next_row(&at("10:00"), &clock).expect("a row").words, "Next: Gym, 18:00", "today's first");
+        assert_eq!(summary.next_row(&at("20:00"), &clock).expect("a row").words, "Next: Standup, tomorrow 09:00");
+        summary.events = vec![Event { all_day: true, ..tomorrow }];
+        assert_eq!(summary.next_row(&at("20:00"), &clock), None, "an all-day event is no next event");
+    }
+
+    #[test]
+    fn the_next_row_says_the_time_in_the_persons_zone() {
+        let mut summary = summary();
+        // 10:00 in New York is 16:00 in Copenhagen, where the person is.
+        let abroad = Event {
+            start: "2027-01-12T10:00:00[America/New_York]".parse().unwrap(),
+            end: "2027-01-12T11:00:00[America/New_York]".parse().unwrap(),
+            ..event("Call", "10:00:00", "11:00:00")
+        };
+        summary.events = vec![abroad];
+        assert_eq!(summary.next_row(&at("09:00"), &clock).expect("a row").words, "Next: Call, 16:00");
+        assert_eq!(summary.next_row(&at("16:30"), &clock).expect("a row").words, "Now: Call, until 17:00");
+    }
+
+    #[test]
+    fn the_next_row_carries_where_the_event_is_kept() {
+        let mut summary = summary();
+        let kept = Event { account: "u1".into(), calendar_id: "c1".into(), event_id: "e1".into(), ..event("Lunch", "12:00:00", "13:00:00") };
+        summary.events = vec![kept];
+        let row = summary.next_row(&at("09:00"), &clock).expect("a row");
+        assert_eq!((row.event.account.as_str(), row.event.calendar_id.as_str(), row.event.event_id.as_str()), ("u1", "c1", "e1"));
     }
 }

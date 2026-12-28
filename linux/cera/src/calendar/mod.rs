@@ -331,13 +331,14 @@ impl CalendarWindow {
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Cera Calendar")
-            .default_width(1100)
-            .default_height(760)
             .width_request(360)
             .height_request(294)
             .content(&toasts)
             .build();
         window.set_widget_name(Self::NAME);
+        // The size it had and maximized if it was; kept again as it changes (`cera_core::windows`).
+        crate::window_state::restore(&window, cera_core::windows::Kind::Calendar);
+        crate::window_state::follow(&window, cera_core::windows::Kind::Calendar);
         let zone = zone();
         let today = today(&zone);
         let this = Self(Rc::new(Inner {

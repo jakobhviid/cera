@@ -29,6 +29,7 @@ mod message_list;
 mod message_tools;
 mod message_mode;
 mod model;
+mod next_event;
 mod notifications;
 mod pickers;
 mod person_popover;
@@ -51,6 +52,7 @@ mod tasks;
 mod tooltips;
 mod tray;
 mod triage;
+mod window_state;
 mod window_switcher;
 
 use gtk::glib;

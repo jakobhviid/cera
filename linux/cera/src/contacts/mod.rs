@@ -365,13 +365,14 @@ impl ContactsWindow {
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Cera Contacts")
-            .default_width(1000)
-            .default_height(700)
             .width_request(360)
             .height_request(294)
             .content(&toasts)
             .build();
         window.set_widget_name(Self::NAME);
+        // The size it had and maximized if it was; kept again as it changes (`cera_core::windows`).
+        crate::window_state::restore(&window, cera_core::windows::Kind::Contacts);
+        crate::window_state::follow(&window, cera_core::windows::Kind::Contacts);
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let item = |object: &glib::Object| object.downcast_ref::<glib::BoxedAnyObject>().map(|boxed| boxed.borrow::<Item>().clone());
         let by_index = gtk::CustomSorter::new(move |a, b| match (item(a), item(b)) {
@@ -595,6 +596,17 @@ impl ContactsWindow {
         focus.connect_leave(move |_| this.update_commands());
         inner.search.add_controller(focus);
 
+        // A window made narrow shows the list, not the groups laid over it; the toggle brings them back.
+        let this = self.clone();
+        inner.split.connect_collapsed_notify(move |split| {
+            let inner = this.inner();
+            if split.is_collapsed() {
+                split.set_show_sidebar(false);
+            } else if inner.has_sidebar.get() {
+                split.set_show_sidebar(true);
+            }
+        });
+
         inner.split.set_content(Some(&inner.nav));
         inner.toasts.set_child(Some(&inner.split));
 
@@ -603,7 +615,11 @@ impl ContactsWindow {
             let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
             match target {
                 "split" => breakpoint.add_setter(&inner.split, "collapsed", Some(&true.to_value())),
-                _ => breakpoint.add_setter(&inner.nav, "collapsed", Some(&true.to_value())),
+                // Only the last breakpoint that holds applies, so the narrower one folds both.
+                _ => {
+                    breakpoint.add_setter(&inner.split, "collapsed", Some(&true.to_value()));
+                    breakpoint.add_setter(&inner.nav, "collapsed", Some(&true.to_value()));
+                }
             }
             inner.window.add_breakpoint(breakpoint);
         }

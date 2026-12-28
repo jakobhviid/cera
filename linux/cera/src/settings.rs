@@ -44,6 +44,7 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     if let Some(mail) = crate::application::mail() {
         mail.settings_changed(&before, &after);
     }
+    crate::application::viewers_follow(&before, &after);
     crate::tray::settings_changed(&before, &after);
     crate::notifications::settings_changed(&before, &after);
     crate::icons::settings_changed(&before, &after);

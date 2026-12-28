@@ -13,6 +13,7 @@ use gtk::{gio, glib};
 
 mod finding;
 mod selecting;
+mod viewer;
 
 use crate::composer::{Composer, ReplyKey};
 use cera_core::sending::Reply;
@@ -166,6 +167,8 @@ pub struct MailWindow {
     /// selection (`finding.rs`), and the count of openings that tells a late answer from the latest.
     found: Rc<RefCell<Option<FeedRow>>>,
     finding_turn: Rc<Cell<u64>>,
+    /// The window is a viewer: one conversation in a window of its own, with no list (`viewer.rs`).
+    viewing: Rc<Cell<bool>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -227,17 +230,24 @@ impl MailWindow {
     pub const NAME: &str = "cera-mail";
 
     pub fn new(app: &adw::Application) -> Self {
+        Self::made(app, cera_core::windows::Kind::Mail)
+    }
+
+    /// The window of `kind`: the Mail window, or a viewer a message was opened in (`viewer.rs`), which is the same
+    /// window with its own conversation and no list.
+    fn made(app: &adw::Application, kind: cera_core::windows::Kind) -> Self {
         let toasts = adw::ToastOverlay::new();
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Cera Mail")
-            .default_width(1100)
-            .default_height(760)
             .width_request(360)
             .height_request(294)
             .content(&toasts)
             .build();
         window.set_widget_name(Self::NAME);
+        // The size it had and maximized if it was; kept again as it changes (`cera_core::windows`).
+        crate::window_state::restore(&window, kind);
+        crate::window_state::follow(&window, kind);
         let this = Self {
             window,
             toasts,
@@ -280,6 +290,7 @@ impl MailWindow {
             skip_read_on_open: Rc::default(),
             found: Rc::default(),
             finding_turn: Rc::default(),
+            viewing: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -406,6 +417,11 @@ impl MailWindow {
         action.set_enabled(false);
         let this = self.clone();
         action.connect_activate(move |_, _| this.forward_as_attachment());
+        self.window.add_action(&action);
+        let action = gio::SimpleAction::new("open-in-window", None);
+        action.set_enabled(false);
+        let this = self.clone();
+        action.connect_activate(move |_, _| this.open_in_new_window());
         self.window.add_action(&action);
         let undo = gio::SimpleAction::new("undo", None);
         let this = self.clone();
@@ -1316,7 +1332,7 @@ impl MailWindow {
         }
         self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
         let answerable = rows.len() == 1 && !matches!(self.kind(), Some(Kind::Drafts | Kind::Scheduled));
-        for name in ["reply", "reply-all", "forward", "forward-as-attachment"] {
+        for name in ["reply", "reply-all", "forward", "forward-as-attachment", "open-in-window"] {
             self.enable(name, answerable);
         }
         for name in crate::message_tools::ACTIONS {
@@ -1339,6 +1355,12 @@ impl MailWindow {
     fn fill_triage_menu(&self, menu: &gio::Menu, rows: &[FeedRow], row_context: bool) {
         menu.remove_all();
         let [read, star, spam] = triage::menu_words(rows, self.kind());
+        // Open in New Window first (DESIGN.md, "The list"), where the viewer's own menu has no use for it.
+        if !self.is_viewer() {
+            let own = gio::Menu::new();
+            own.append(Some("Open in New Window"), Some("win.open-in-window"));
+            menu.append_section(None, &own);
+        }
         let answer = gio::Menu::new();
         answer.append(Some("Reply"), Some("win.reply"));
         answer.append(Some("Reply All"), Some("win.reply-all"));
@@ -1685,6 +1707,10 @@ impl MailWindow {
 
     /// Opens the conversation shown again, as it now reads (Preferences changed its order, its colours, what loads).
     pub fn reopen_conversation(&self) {
+        if self.is_viewer() {
+            self.reopen_viewer();
+            return;
+        }
         let shown = self.opening.borrow().clone();
         if let Some((account, opening)) = shown {
             self.showing.replace(None);
@@ -2248,6 +2274,8 @@ impl MailWindow {
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(places.widget()));
+        // What Calendar holds next, at the sidebar's foot (DESIGN.md, "The sidebar"): from the store, no request.
+        sidebar_toolbar.add_bottom_bar(crate::next_event::NextEvent::new().widget());
 
         let title = adw::WindowTitle::new("", "");
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();

@@ -170,8 +170,19 @@ contact list) are views over each account's state, never copies.
 | **Contacts** | Sidebar (All Contacts, groups by account), the list, the card | One, raised when asked for again |
 
 Plus a **sign-in** page, **Settings** (Mac) or **Preferences** (GNOME), **About**, and the keyboard shortcuts list.
-Closing the last window does not quit: mail notifies and reminders fire. Each window restores its place (mailbox,
-message, date, contact).
+Closing the last window does not quit: mail notifies and reminders fire.
+
+**Where the windows were is kept** (`cera_core::windows`, in `windows.json` in the data folder; Cera's own, never at
+Proton, no account in it). Each kind of window, Mail, Calendar, Contacts and the viewer, opens at the size it had and
+maximized if it was; a maximized window keeps the size it returns to, and a size no screen could show (under the
+window's minimum, or past 8192) is dropped. **The windows open at quit are open again at the next plain start**: quit
+with Calendar and Mail up and both come back, quit with only Calendar up and only Calendar comes back, a start with
+none open (the first run, or Cera quit with every window closed) opens the one **Window at Launch** names (Preferences,
+General). A start at login opens none, as it always has, and what was kept is not what is open then. Closing the last
+window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
+opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
+ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
+windows always do. What each window shows (the mailbox, the message, the date, the contact) is not yet kept.
 
 **Not chosen:** one window with the three as tabs (Proton's web app, Outlook): separate windows let a week sit
 beside the inbox, and each can be its platform's own app.
@@ -183,7 +194,11 @@ beside the inbox, and each can be its platform's own app.
   window's own on and inert, the others raising or opening their window; tooltips with the key ("Calendar
   (Ctrl+Alt+2)"). It is the title of the header bar above the sidebar, with the main menu at its end, in Mail,
   Calendar and Contacts alike; at a width where the sidebar is hidden it goes with it. Each folds to phone width (360sp) through
-  libadwaita's adaptive layouts.
+  libadwaita's adaptive layouts, from the width the window has been given to one pane at a time: Mail's places overlay
+  at most 1000sp and its list and conversation become pages at most 700sp; the Calendar's sidebar overlays at most
+  1000sp and its views give way to Day and Agenda at most 700sp; Contacts' groups overlay at most 860sp and its list
+  and card become pages at most 560sp. **Mail's sidebar ends in the Next event row** ("Mail's sidebar", below), and a
+  message may be **opened in a viewer window of its own** (Open in New Window).
 - **On the Mac:** Mail viewers are a `WindowGroup` that tabs as Mail's ("Prefer tabs", Merge All Windows);
   Calendar and Contacts are single windows that do not tab. Window titles are the content ("Inbox", "December
   2026"), never "Cera". Minimum sizes for tiling: Mail 640 by 420, Calendar 640 by 480, Contacts 560 by 400.
@@ -309,6 +324,18 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Flatpak impact: none within Cera (the private type never leaves the app); a row dragged out to another app is
   written as a head's is, to the sandbox's own staging folder when that app asks, the file-transfer portal still to
   build with the Flatpak.
+- **The Next event row** (built on GNOME, 2026-12-28; the review `docs/design/review-finding-the-windows.md`, option
+  G, limited to one row): at the foot of the sidebar, under the places, a calendar icon and the next event in a line,
+  "Next: Design review, 14:00", opening the Calendar window at that event with its popover open (the same open as a
+  reminder's notification). It names the first timed event of today that is not over; once it has begun,
+  "Now: Design review, until 15:00"; with none left today, tomorrow's first ("Next: Standup, tomorrow 09:00"); with
+  none, the row is not there. An all-day event is never the next event, and a cancelled or declined one is left out,
+  as the tray's menu leaves it out. The words are `cera_core::tray::Summary::next_row`, made from the reading the
+  tray already makes, so **the row asks Proton nothing**: it reads the store, once a minute and whenever the store
+  rings, and says only what the store holds (before Calendar's weeks have been read there is none). The title is cut
+  with an ellipsis at the sidebar's width and said in full in the tooltip and to a screen reader ("…, show in
+  Calendar"). The time is in the desktop's clock format. It is a flat button, so Tab reaches it and Enter or Space
+  opens the event; no key is added. Flatpak impact: none.
 - **Smart Mailboxes:** not planned; far down the list (maintainer, 2026-12-26). Allowed by the rules, should they
   ever come: saved searches kept on this computer as Favorites are, run as Proton's search each time, holding no
   mail (ARCHITECTURE.md, "What Cera may keep itself").
@@ -404,8 +431,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
   Delete Forever… in Trash and Spam), opened by a right click, the Menu key or Shift+F10. A right click on an
   unselected row selects it alone first. A right click never marks mail read. Snooze… (and Unsnooze in Snoozed),
-  Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; Open in New Window
-  (first) joins it when built.
+  Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; **Open in New Window**
+  (Ctrl+O, first section; built on GNOME 2026-12-28, "Viewer windows" below) is one row, offered where one
+  conversation or message is selected that is not a draft or a scheduled message.
 - **On GNOME:** unread is bold on the sender and the time, no dot (GNOME's mail and chat apps, Vox Nubis). **Touch
   selection has no check buttons** (maintainer, 2026-12-28; a checkbox column is the same kind of mode-in-a-list the
   Go To rules forbid, and libadwaita's selection colour says "selected" without one): a long press on a row enters
@@ -520,6 +548,18 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   a paid plan; in conversation mode only, as Proton's SDK offers it), and the rest in menus: Mark as Unread,
   Star, Move to Spam, Block Sender…, Report Phishing…, Unsubscribe, Print…, Show Headers, Show Original, Save as
   File…, New Event from Message…, Open in New Window, Delete.
+- **Viewer windows** (built on GNOME, 2026-12-28): **Open in New Window** (Ctrl+O, ⌘O; the conversation's menu, the
+  row's context menu, Go To) opens the conversation shown in a window of its own, titled by its subject, and as many
+  as are asked for open, each beside the Mail window, which goes on to other mail. The viewer is the reading pane in a
+  window: the same conversation (cards, bodies, attachments, the person popover, message tools), a header with Reply
+  (and Reply All, Forward, Forward as Attachment on its arrow, as Preferences' Default Reply puts them; the replies
+  are the inline ones, or composer windows with Reply in a New Window) and a "…" menu with the message's own tools
+  and the text size. Triage (Archive, Move to…, Label As…, Snooze), Go To, search and Undo are the Mail window's and are
+  not in a viewer (left). A viewer reads the store as the pane does and asks Proton for nothing more than the pane
+  does (marking read follows Preferences' Mark Messages as Read). It closes when its account signs out; its size is
+  kept as one for all viewers and it is not opened again at the next start ("The three windows"). On the Mac
+  the viewers are `WindowGroup` windows that tab ("Prefer tabs"). Not built: **New Viewer Window** (Ctrl+Alt+N, a second
+  whole Mail window on the same mailboxes). Flatpak impact: none.
 - **The sender and the clock** (built on GNOME, 2026-12-27; Proton's requests, one each):
   - **Snooze…** (Ctrl+H, the alarm button, the menu, Go To) opens the picker on Go To's engine, "Snooze until":
     Proton's times as the day allows, each with its date ("Snooze Until Tomorrow", "Mon 28 December, 09:00"), and
@@ -1708,7 +1748,9 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    is selected ("Go To and the keyboard"). Matching and ranking are the core's, so both find the same things.
 9. **The windows themselves:** ⌥⌘1 to ⌥⌘3 or Ctrl+Alt+1 to Ctrl+Alt+3 for Mail, Calendar, Contacts; the Window menu
    or each main menu's first section; the tray or menu bar item; the dock. A window already open is raised, never
-   duplicated. **The window switcher** makes these visible (maintainer, 2026-12-27, after an independent review that
+   duplicated (Calendar and Contacts one each, Mail's main window one, its viewers as many as are opened): asking
+   again for one by any route, the switcher, the keys, the tray, the launcher or its own launcher, a notification or a
+   link, presents the window that is open. **The window switcher** makes these visible (maintainer, 2026-12-27, after an independent review that
    found a first-time person cannot tell Calendar and Contacts exist): a control of three icon toggles, Mail,
    Calendar and Contacts, in the title of each window's sidebar header, the current window's toggle on and inert,
    a click raising or opening the other; each toggle's tooltip and accessible name carry its key, from the core's
@@ -1719,7 +1761,22 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    Proton. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
    `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the desktop file's generic name, "Mail, Calendar and Contacts", and categories
-   (Network, Email, Calendar, ContactManagement) say it is more than a mail app.
+   (Network, Email, Calendar, ContactManagement) say it is more than a mail app. **Calendar and Contacts have launchers
+   of their own** (built 2026-12-28; `linux/packaging/dev.hviid.Cera.Calendar.desktop` and `.Contacts.desktop`): "Cera
+   Calendar" and "Cera Contacts" in the app grid and the overview's search, each with its own icon (the Tablet's wood
+   with a page of days, or a card with a person, sealed in red wax; `icons/dev.hviid.Cera.Calendar.svg` and
+   `.Contacts.svg`), running `cera --calendar` and `cera --contacts`, with New Event and New Contact as their own
+   actions. Their icons are fixed: App Icon changes the main entry's alone. The windows all carry the application's
+   one ID (GTK 4 on Wayland gives a window no ID of its own), so the shell groups a window by the launch that made it:
+   the window a launcher opens is shown under that launcher's icon, and a window opened later from inside Cera under
+   Cera's. The entries have no `StartupWMClass`: with one shared by all three the shell grouped every window under
+   whichever launcher came first (measured on the GNOME VM, 2026-12-28), and both apps still show as running.
+   **Flatpak impact:** both entries and icons are exported by the manifest (names begin with the app's ID as
+   Flatpak asks), and their `Exec` becomes `flatpak run … dev.hviid.Cera --calendar`; the Homebrew cask links the
+   two entries and their icons beside the main one's. **Calendar's window opened first** (the launcher, `cera
+   --calendar`, the restored set) no longer brings Mail's window with it: the core opens behind a Mail window kept
+   hidden (as at a login start), so a person who had only Calendar open finds only Calendar; with Run in Background
+   off the hidden window would keep Cera running after the last close, so Mail shows then, as it always has.
    **A contact dragged out of the Contacts list (GNOME, 2026-12-28)** is a `.vcf` and "Name <address>" text to other
    apps, and Cera's own windows know it as contacts of one account: onto a composer's To, Cc or Bcc, or anywhere on
    the event form's Attendees, they become tokens as typing them would; onto Mail's New Message button a new message
@@ -2007,8 +2064,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Show Week Numbers is. A change at Proton reaches the open Calendar window at once. Go To finds each by name. General holds Run in Background and Show in
   Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
   "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
-  default, Calendar or Contacts, the window a start with none asked for opens; a start at login opens none, and
-  starting Cera again raises the window last used; Cera's own); **Appearance** holds App Icon ("The icon", built
+  default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at
+  quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises the
+  window last used; Cera's own); **Appearance** holds App Icon ("The icon", built
   2026-12-28; the page is left out of a Flatpak, where all of it would be hidden); **AI Agents** holds one switch,
   Allow AI Agents (Cera's own, off until switched on), under a line saying that Cera's server for agents is not built
   yet, so that with the switch on nothing is served and nothing leaves the computer; the server, its tools and which

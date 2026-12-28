@@ -471,6 +471,9 @@ mod tests {
             end: format!("2027-01-12T{end}[Europe/Copenhagen]").parse().unwrap(),
             all_day: false,
             link: Some("https://meet.proton.me/join/id-a#pwd-b".into()),
+            account: String::new(),
+            calendar_id: String::new(),
+            event_id: String::new(),
         };
         let tomorrow = Event { start: "2027-01-13T09:00[Europe/Copenhagen]".parse().unwrap(), end: "2027-01-13T10:00[Europe/Copenhagen]".parse().unwrap(), ..event("Standup", "09:00", "10:00") };
         Summary {

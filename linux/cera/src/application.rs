@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use cera_core::preferences::LaunchWindow;
+use cera_core::windows::Kind;
 
 use crate::calendar::CalendarWindow;
 use crate::contacts::ContactsWindow;
@@ -19,6 +19,8 @@ use crate::model::Model;
 struct Held {
     model: RefCell<Option<Rc<Model>>>,
     mail: RefCell<Option<MailWindow>>,
+    /// The viewers: messages opened in windows of their own (`MailWindow::viewer`), as many as the person opened.
+    viewers: RefCell<Vec<MailWindow>>,
     calendar: RefCell<Option<CalendarWindow>>,
     contacts: RefCell<Option<ContactsWindow>>,
 }
@@ -161,6 +163,33 @@ fn in_mail_now(then: impl FnOnce(&MailWindow) + 'static) {
     });
 }
 
+/// Opens the conversation `opening` names in a viewer window of its own (Open in New Window), over the accounts `model`
+/// has open. Each asking opens one more; a viewer shows what the store holds, as the reading pane does.
+pub fn open_viewer(model: Rc<Model>, opening: crate::conversation::Opening) {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    let Some(window) = MailWindow::viewer(&app, &model, opening) else { return };
+    held.viewers.borrow_mut().push(window.clone());
+    let (closing, application, shut) = (Rc::downgrade(&held), app.clone(), window.clone());
+    window.window().connect_close_request(move |_| {
+        if let Some(held) = closing.upgrade() {
+            held.viewers.borrow_mut().retain(|viewer| viewer.window() != shut.window());
+        }
+        crate::tray::window_closed(&application);
+        glib::Propagation::Proceed
+    });
+    window.window().present();
+}
+
+/// Tells each viewer a setting changed (the text size, the conversation's order and colours), as the Mail window is
+/// told, for what its conversation shows.
+pub fn viewers_follow(before: &cera_core::preferences::Preferences, after: &cera_core::preferences::Preferences) {
+    let Some(held) = HELD.with(|held| held.borrow().upgrade()) else { return };
+    let viewers = held.viewers.borrow().clone();
+    for viewer in viewers {
+        viewer.settings_changed(before, after);
+    }
+}
+
 /// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name.
 const OPTIONS: [(&str, &str); 6] = [
     ("mail", "Open the Mail window"),
@@ -213,6 +242,7 @@ pub fn run() -> glib::ExitCode {
             // Background off nothing would keep Cera running with no window, so it opens as ever. Cera already
             // running has nothing to do.
             if app.windows().is_empty() {
+                crate::window_state::none_open();
                 if crate::settings::get().run_in_background {
                     present_mail_with(app, &held, false);
                 } else {
@@ -315,13 +345,23 @@ pub fn run() -> glib::ExitCode {
         // Launching Cera again raises the window last used (DESIGN.md, "The tray and the menu bar item"); with none open,
         // the Mail window.
         match app.active_window().or_else(|| app.windows().last().cloned()) {
-            Some(window) => window.present(),
-            // Window at Launch (Preferences, General): Mail unless the person chose another.
-            None => match crate::settings::get().launch_window {
-                LaunchWindow::Mail => present_mail(app, &held),
-                LaunchWindow::Calendar => present_calendar(app, &held),
-                LaunchWindow::Contacts => present_contacts(app, &held),
-            },
+            Some(window) => {
+                window.present();
+                // The Mail window made hidden by a start at login, shown now, is open.
+                note_open(&held);
+            }
+            // The windows open when Cera quit are open again; with none (a first run, or every window closed),
+            // Window at Launch (Preferences, General): Mail unless the person chose another (`cera_core::windows`).
+            None => {
+                for kind in crate::window_state::get().at_start(crate::settings::get().launch_window) {
+                    match kind {
+                        Kind::Mail => present_mail(app, &held),
+                        Kind::Calendar => present_calendar(app, &held),
+                        Kind::Contacts => present_contacts(app, &held),
+                        Kind::Viewer => {}
+                    }
+                }
+            }
         }
     });
     app.run()
@@ -581,6 +621,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
     if let Some(window) = held.mail.borrow().as_ref() {
         if visible {
             window.present();
+            crate::window_state::opened(Kind::Mail, true);
         }
         return;
     }
@@ -594,11 +635,13 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
         }
         forget(Opens::Mail);
         MAIL.with(|mail| mail.replace(None));
+        crate::window_state::opened(Kind::Mail, false);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
     if visible {
         window.present();
+        crate::window_state::opened(Kind::Mail, true);
     }
     let known = held.model.borrow().clone();
     match known {
@@ -622,6 +665,14 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         let contacts = held.contacts.borrow().clone();
                         if let Some(contacts) = contacts {
                             contacts.show(Rc::clone(&model));
+                        }
+                        // A viewer of an account that is no longer open closes: its conversation has no account to read.
+                        let open: Vec<String> = model.open_accounts().into_iter().map(|(account, _)| account.user_id).collect();
+                        let viewers = held.viewers.borrow().clone();
+                        for viewer in viewers {
+                            if viewer.viewed_account().is_some_and(|account| !open.contains(&account)) {
+                                viewer.window().close();
+                            }
                         }
                         crate::tray::refresh(&model);
                         crate::notifications::start(&model);
@@ -687,6 +738,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
 fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
     if let Some(window) = held.calendar.borrow().as_ref() {
         window.present();
+        crate::window_state::opened(Kind::Calendar, true);
         return;
     }
     let window = CalendarWindow::new(app);
@@ -699,17 +751,18 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
         }
         forget(Opens::Calendar);
         crate::calendar::window_exists(false);
+        crate::window_state::opened(Kind::Calendar, false);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
     window.present();
+    crate::window_state::opened(Kind::Calendar, true);
     let known = held.model.borrow().clone();
-    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has: so a Calendar
-    // asked for first (the launcher's action, `cera --calendar`) opens Mail's window with it, as Contacts does.
+    // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
     if let Some(model) = known {
         window.show(model);
     } else if held.mail.borrow().is_none() {
-        present_mail(app, held);
+        open_core(app, held);
     }
 }
 
@@ -718,6 +771,7 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
 fn present_contacts(app: &adw::Application, held: &Rc<Held>) {
     if let Some(window) = held.contacts.borrow().as_ref() {
         window.present();
+        crate::window_state::opened(Kind::Contacts, true);
         return;
     }
     let window = ContactsWindow::new(app);
@@ -728,16 +782,40 @@ fn present_contacts(app: &adw::Application, held: &Rc<Held>) {
             held.contacts.replace(None);
         }
         forget(Opens::Contacts);
+        crate::window_state::opened(Kind::Contacts, false);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });
     window.present();
+    crate::window_state::opened(Kind::Contacts, true);
     let known = held.model.borrow().clone();
     // Else the Mail window opens the core (`present_mail`), which shows this window too once it has.
     if let Some(model) = known {
         window.show(model);
     } else if held.mail.borrow().is_none() {
-        present_mail(app, held);
+        open_core(app, held);
+    }
+}
+
+/// Opens the core by making the Mail window, for a Calendar or Contacts window asked for first: Mail's window opens
+/// the core and shows the others once it has. Kept hidden where Cera stays running with no window (Run in Background,
+/// the default), so a person who had only Calendar open finds only Calendar; with Run in Background off the hidden
+/// window would keep Cera running after the last window closed, so Mail shows, as it always has.
+fn open_core(app: &adw::Application, held: &Rc<Held>) {
+    present_mail_with(app, held, !crate::settings::get().run_in_background);
+}
+
+/// Notes each of the three windows that is shown as open, for the next start.
+fn note_open(held: &Rc<Held>) {
+    let shown = [
+        (Kind::Mail, held.mail.borrow().as_ref().is_some_and(|window| window.window().is_visible())),
+        (Kind::Calendar, held.calendar.borrow().as_ref().is_some_and(|window| window.window().is_visible())),
+        (Kind::Contacts, held.contacts.borrow().as_ref().is_some_and(|window| window.window().is_visible())),
+    ];
+    for (kind, open) in shown {
+        if open {
+            crate::window_state::opened(kind, true);
+        }
     }
 }
 

@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Cera Contacts
+GenericName=Contacts
+Comment=Proton Contacts (unofficial)
+Exec=cera --contacts
+Icon=dev.hviid.Cera.Contacts
+Terminal=false
+StartupNotify=true
+DBusActivatable=false
+Categories=Office;ContactManagement;
+Keywords=contacts;address book;people;proton;vcard;
+Actions=new-contact;
+
+[Desktop Action new-contact]
+Name=New Contact
+Exec=cera --new-contact

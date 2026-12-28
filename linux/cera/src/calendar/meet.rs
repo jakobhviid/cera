@@ -259,7 +259,7 @@ pub fn to_join(window: &CalendarWindow) -> Option<Item> {
         .filter(|item| !item.occurrence.cancelled && !item.declined())
         .filter_map(|item| {
             let cera_calendar::recurrence::When::Timed { start, end } = &item.occurrence.occurrence.when else { return None };
-            let event = cera_core::tray::Event { title: String::new(), start: start.clone(), end: end.clone(), all_day: false, link: item.occurrence.link.clone() };
+            let event = cera_core::tray::Event { title: String::new(), start: start.clone(), end: end.clone(), all_day: false, link: item.occurrence.link.clone(), account: String::new(), calendar_id: String::new(), event_id: String::new() };
             cera_core::tray::join_open(&event, &now).then(|| (start.timestamp(), item))
         })
         .min_by_key(|(start, _)| *start)

@@ -412,6 +412,8 @@ mod tests {
         let drawn = std::fs::read_dir(folder).unwrap().flatten().filter(|file| {
             let name = file.file_name().to_string_lossy().into_owned();
             name.starts_with("dev.hviid.Cera") && name.ends_with(".svg") && !name.contains("symbolic") && !name.contains("-tray")
+                // The Calendar and Contacts launchers' icons are fixed, not looks of the App Icon choice.
+                && !name.starts_with("dev.hviid.Cera.Calendar") && !name.starts_with("dev.hviid.Cera.Contacts")
         });
         assert_eq!(drawn.count(), 48, "every drawing draw.py makes is carried");
     }

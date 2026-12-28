@@ -73,6 +73,9 @@ modules:
       - cargo build --release --offline --locked -p cera
       - install -Dm755 target/release/cera /app/bin/cera
       - install -Dm644 linux/packaging/dev.hviid.Cera.desktop /app/share/applications/dev.hviid.Cera.desktop
+      # Calendar's and Contacts' own launchers, exported with the app (their names begin with its ID, as Flatpak asks
+      # of every exported file): the Flatpak writes `flatpak run ... dev.hviid.Cera --calendar` into each.
+      - for window in Calendar Contacts; do install -Dm644 "linux/packaging/dev.hviid.Cera.$window.desktop" "/app/share/applications/dev.hviid.Cera.$window.desktop"; install -Dm644 "linux/packaging/icons/dev.hviid.Cera.$window.svg" "/app/share/icons/hicolor/scalable/apps/dev.hviid.Cera.$window.svg"; desktop-file-validate "/app/share/applications/dev.hviid.Cera.$window.desktop"; done
       - install -Dm644 linux/packaging/dev.hviid.Cera.metainfo.xml /app/share/metainfo/dev.hviid.Cera.metainfo.xml
       # GNOME Shell's search provider, exported with the app (Flatpak exports files named for its ID). It answers
       # from the running app alone, so there is no D-Bus service file to start it.

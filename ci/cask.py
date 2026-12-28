@@ -31,6 +31,15 @@ cask "{token}" do
              target: "#{{Dir.home}}/.local/share/applications/dev.hviid.Cera.desktop"
     artifact "cera/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg",
              target: "#{{Dir.home}}/.local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
+    # Calendar's and Contacts' own launchers (the overview finds a search for "calendar"), each with its icon.
+    artifact "cera/share/applications/dev.hviid.Cera.Calendar.desktop",
+             target: "#{{Dir.home}}/.local/share/applications/dev.hviid.Cera.Calendar.desktop"
+    artifact "cera/share/applications/dev.hviid.Cera.Contacts.desktop",
+             target: "#{{Dir.home}}/.local/share/applications/dev.hviid.Cera.Contacts.desktop"
+    artifact "cera/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Calendar.svg",
+             target: "#{{Dir.home}}/.local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Calendar.svg"
+    artifact "cera/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Contacts.svg",
+             target: "#{{Dir.home}}/.local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.Contacts.svg"
     artifact "cera/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg",
              target: "#{{Dir.home}}/.local/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
 
@@ -56,6 +65,11 @@ cask "{token}" do
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
                 /^Exec=cera --/,
                 "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
+      %w[Calendar Contacts].each do |window|
+        inreplace "cera/share/applications/dev.hviid.Cera.#{{window}}.desktop",
+                  /^Exec=cera --/,
+                  "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"
+      end
       # systemd's environment.d syntax: the value so far, or the system's default where none is set, then Cera's folder.
       write_file "cera/60-cera.conf",
                  "XDG_DATA_DIRS=${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}:{{{{HOMEBREW_PREFIX}}}}/share/cera\\n"

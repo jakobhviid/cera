@@ -4,7 +4,7 @@
 #
 #   bin/cera                 the launcher (cera-launcher.sh), which says why on a system too old for the window
 #   libexec/cera             the window
-#   share/applications/      the desktop entry, `Exec=cera %U` (the links and files the desktop opens with it) and its actions' `Exec=cera --calendar`, which the cask writes its own path into
+#   share/applications/      the desktop entry, `Exec=cera %U` (the links and files the desktop opens with it) and its actions' `Exec=cera --calendar`, which the cask writes its own path into; and Calendar's and Contacts' own entries (`Exec=cera --calendar`, `--contacts`)
 #   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
 #   share/gnome-shell/       the search provider's file, for GNOME Shell's overview
 #   share/krunner/           KDE Plasma's KRunner runner (the same answers), for its search
@@ -46,6 +46,13 @@ install -D -m 0644 linux/packaging/dev.hviid.Cera.desktop "$stage/share/applicat
 grep -qx 'Exec=cera %U' "$stage/share/applications/dev.hviid.Cera.desktop"
 # The entry's line is `Exec=cera %U` and every action's begins `Exec=cera --`, which the cask rewrites; one that does not would stay a bare name.
 ! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.desktop" | grep -qvE '^Exec=cera( %U| --[a-z-]+)$'
+# Calendar's and Contacts' own launchers (DESIGN.md, "The three windows"): an entry each, with its own name and icon, so
+# a search for "calendar" in the overview finds one. Their icons are fixed: App Icon changes the main entry's alone.
+for window in Calendar Contacts; do
+    install -D -m 0644 "linux/packaging/dev.hviid.Cera.$window.desktop" "$stage/share/applications/dev.hviid.Cera.$window.desktop"
+    install -D -m 0644 "linux/packaging/icons/dev.hviid.Cera.$window.svg" "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.$window.svg"
+    ! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.$window.desktop" | grep -qvE '^Exec=cera --[a-z-]+$'
+done
 install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/metainfo/dev.hviid.Cera.metainfo.xml"
 # GNOME Shell's search provider (DESIGN.md, "The desktop's integration"): the Shell reads it from the system's data
 # folders only, so it answers where the prefix's share/ is among them (XDG_DATA_DIRS).

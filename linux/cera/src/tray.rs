@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::tray::{Command, Reading, SignIn, Summary};
+use cera_core::tray::{Command, NextRow, Reading, SignIn, Summary};
 use cera_linux::tray::{Tray, View};
 use gtk::{gio, glib};
 
@@ -29,6 +29,9 @@ use crate::tasks;
 
 /// How often the menu's words (the countdown, the next event) are made again, and the store read again.
 const EVERY: u32 = 60;
+
+/// A follower of the Next event row: told the new row, it answers whether it lives.
+type NextFollower = Box<dyn Fn(Option<NextRow>) -> bool>;
 
 thread_local! {
     /// Where the views go: the task on the runtime that keeps the icon up to date.
@@ -39,6 +42,10 @@ thread_local! {
     static WATCHED: RefCell<HashSet<String>> = RefCell::default();
     /// What tells the main loop that a store changed.
     static NUDGE: RefCell<Option<async_channel::Sender<()>>> = const { RefCell::new(None) };
+    /// What Mail's Next event row says, and the rows that follow it (`crate::next_event`): each is told the new row and
+    /// answers whether it lives.
+    static NEXT: RefCell<Option<NextRow>> = const { RefCell::new(None) };
+    static NEXT_FOLLOWERS: RefCell<Vec<NextFollower>> = const { RefCell::new(Vec::new()) };
     /// The hold that keeps the application running with no window (Run in Background).
     static HOLD: RefCell<Option<gio::ApplicationHoldGuard>> = const { RefCell::new(None) };
 }
@@ -158,7 +165,28 @@ fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
     };
     summary.take_calendar(readings);
     LAST.with(|last| last.replace(summary.clone()));
+    tell_next_row(&summary);
     summary
+}
+
+/// The Next event row as last read: the first timed event not over, today's or tomorrow's.
+pub fn next_row() -> Option<NextRow> {
+    NEXT.with(|next| next.borrow().clone())
+}
+
+/// Calls `follow` with the Next event row each time it is read again, until it answers false.
+pub fn follow_next_row(follow: impl Fn(Option<NextRow>) -> bool + 'static) {
+    NEXT_FOLLOWERS.with(|followers| followers.borrow_mut().push(Box::new(follow)));
+}
+
+/// Makes the Next event row from what was read and tells the rows that follow it, when it changed.
+pub(crate) fn tell_next_row(summary: &Summary) {
+    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
+    let row = summary.next_row(&now, &clock);
+    if NEXT.with(|next| next.replace(row.clone())) == row {
+        return;
+    }
+    NEXT_FOLLOWERS.with(|followers| followers.borrow_mut().retain(|follow| follow(row.clone())));
 }
 
 /// A time of day as the desktop's clock shows it, in the time's own zone.

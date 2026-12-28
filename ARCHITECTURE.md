@@ -33,14 +33,30 @@ Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows, not sep
 
 **What it costs, and how each platform takes it:**
 - **One icon in the dock.** GNOME Shell groups windows by the app's ID and the Mac's Dock by its bundle, so Mail and
-  Calendar share one icon. Extra launchers that start the same app would never show as running, so there are none.
-  On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
+  Calendar share one icon. Calendar and Contacts have launchers of their own on GNOME (`Cera Calendar`, `Cera Contacts`:
+  `dev.hviid.Cera.Calendar.desktop` and `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no
+  `StartupWMClass`): a second process is never started, the first one's `HANDLES_COMMAND_LINE` takes the argument, and
+  the shell groups the window that launch opens under that launcher, later ones under Cera's. On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
   menu and the search provider. On the Mac, the menu bar extra, the Dock menu and the Window menu do.
 - **GNOME has no tray of its own.** The tray icon is a StatusNotifierItem, shown where the desktop has a tray (KDE,
   or GNOME with the AppIndicator extension), as in Vox Nubis. Without one, Cera runs on in the background through the
   Background portal, and a notification or launching it again brings a window back.
 - **Closing the last window does not quit.** Mail must still notify and reminders must still fire. Quit is in the
   tray's and the app's menus.
+
+**Where the windows are kept (GNOME).** `cera_core::windows` holds `windows.json` in the app's folder: per window kind
+(Mail, Calendar, Contacts, Viewer) its last size and whether it was maximized, and the set of kinds open at the last
+quit. It is the person's, not an account's, so it carries no account key, and it holds no mail, event or contact (the
+place inside a window is not kept). A plain start opens the set that was open; with none (first run, or a quit with
+every window closed) Preferences' Window at Launch decides; a start at login opens none. `linux/cera/src/window_state.rs`
+reads and writes it (a window's default size is restored at its construction, its notify on size and maximized is
+debounced to one write, and its close keeps it at once); GTK 4 cannot place a window on Wayland, so size and
+maximized are what is kept. Viewer windows (a message in a window of its own) are made from the Mail window's store
+reading, are never reopened at the next start, and close when their account is signed out. Asking again for a window
+that is open raises it: Mail, Calendar and Contacts are one each, and the core is opened behind a hidden Mail window
+when Calendar or Contacts is asked first. Mail's sidebar carries a Next event row, read from the tray's store-only
+summary (`Summary::next_row`, in the person's time zone, today's or tomorrow's first timed event not over), so it asks
+Proton nothing (`tests/core/guard.rs`, the tray reading's budget). Flatpak impact: none (the file is in the app's own folder).
 
 **Each window is a view over the shared core,** never an owner of state: closing the Calendar window loses nothing,
 and two windows on the same mailbox show the same thing because they read the same store ("How state reaches the

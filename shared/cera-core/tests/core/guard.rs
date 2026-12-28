@@ -1643,6 +1643,14 @@ async fn the_trays_reading_asks_nothing() {
         let summary = cera_core::tray::Summary { unread: read.unread, unread_all: read.unread_all, count, ..Default::default() };
         let _ = (summary.counted(), summary.badge());
     }
+    // Mail's Next event row (DESIGN.md, "The sidebar") is made from this reading, never from another: it names the event
+    // and where it is kept, so a click opens it in Calendar, and asks nothing.
+    let mut row_summary = cera_core::tray::Summary { has_accounts: true, ..Default::default() };
+    row_summary.take_calendar(std::slice::from_ref(&read));
+    let row = row_summary.next_row(&now, &|time| format!("{:02}:{:02}", time.hour(), time.minute())).expect("a Next event row");
+    assert_eq!(row.words, "Next: Lab review, 10:00");
+    assert_eq!((row.event.account.as_str(), row.event.calendar_id.as_str()), (account.user_id.as_str(), CALENDAR), "where the event is kept");
+    assert!(!row.event.event_id.is_empty());
     let after = settled_count(&fake).await - looked;
     assert_eq!(after, 0, "the tray's reading asked Proton for {after} requests");
 }

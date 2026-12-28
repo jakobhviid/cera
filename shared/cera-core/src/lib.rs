@@ -74,6 +74,7 @@ mod stores;
 pub mod threads;
 pub mod tray;
 pub mod views;
+pub mod windows;
 
 #[cfg(test)]
 mod testing;
