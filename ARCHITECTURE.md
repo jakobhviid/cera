@@ -1731,8 +1731,8 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 `lab/kde-vm/deploy.sh`. The Mac has one icon per app and none of this.
 
 - GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
-  the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the window switcher in each
-  sidebar's header, the `.desktop` file's actions, the tray and the search provider call. The `.desktop` file's actions
+  the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the `.desktop` file's actions,
+  the tray and the search provider call. The `.desktop` file's actions
   are command-line options of the one program (`cera --mail`, `--calendar`, `--contacts`, `--new-message`, `--new-event`,
   `--new-contact`, each the action of that name): the application has `HANDLES_COMMAND_LINE`, so a second
   `cera --calendar` is forwarded to the running one, with the launch's activation token, and ends; a cold start does

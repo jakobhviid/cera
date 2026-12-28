@@ -180,11 +180,10 @@ pub struct Inner {
     card_page: adw::NavigationPage,
     title: adw::WindowTitle,
     toggle: gtk::ToggleButton,
-    /// The list header's own main menu and switcher, which stand in for the sidebar's while there is no sidebar
+    /// The list header's own main menu, which stands in for the sidebar's while there is no sidebar
     /// (one account and no groups).
     list_header: adw::HeaderBar,
     list_menu: gtk::MenuButton,
-    list_switcher: gtk::Box,
     sidebar_menu: gtk::MenuButton,
     search: gtk::SearchEntry,
     stack: gtk::Stack,
@@ -412,7 +411,6 @@ impl ContactsWindow {
                 .build(),
             list_header: adw::HeaderBar::new(),
             list_menu: Self::main_menu(),
-            list_switcher: crate::window_switcher::new(crate::window_switcher::Window::Contacts),
             sidebar_menu: Self::main_menu(),
             search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
             stack: gtk::Stack::new(),
@@ -498,9 +496,9 @@ impl ContactsWindow {
         let inner = self.inner();
 
         // The groups, as the sidebar of an overlay split view.
-        // The header above the sidebar, as Mail's and Calendar's: the switcher as its title, the main menu at its end.
+        // The header above the sidebar, as Mail's and Calendar's: no title, the main menu at its end.
         let sidebar_header = adw::HeaderBar::new();
-        sidebar_header.set_title_widget(Some(&crate::window_switcher::new(crate::window_switcher::Window::Contacts)));
+        sidebar_header.set_show_title(false);
         sidebar_header.pack_end(&inner.sidebar_menu);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
@@ -519,8 +517,8 @@ impl ContactsWindow {
             inner.split.bind_property("show-sidebar", &inner.toggle, "active").bidirectional().sync_create().build();
         }
 
-        // The list: a header with the sidebar toggle and the main menu, the search field, and the contacts.
-        // With no sidebar the list's header also holds the switcher and the main menu (`loaded`).
+        // The list: a header with the sidebar toggle, Add and the title, the search field, and the contacts.
+        // With no sidebar the list's header also holds the main menu (`loaded`).
         let list_header = &inner.list_header;
         list_header.pack_start(&inner.toggle);
         list_header.pack_start(&inner.buttons.new);
@@ -745,14 +743,14 @@ impl ContactsWindow {
         }
     }
 
-    /// The main menu and the switcher are above the sidebar; with none, the list's header holds them, the switcher in
-    /// the title's place (DESIGN.md, "The Contacts window").
+    /// The main menu is above the sidebar; with none, the list's header holds it. The list header keeps the window
+    /// title (DESIGN.md, "The Contacts window").
     fn place_chrome(&self, has_sidebar: bool) {
         let inner = self.inner();
         inner.sidebar_menu.set_primary(has_sidebar);
         inner.list_menu.set_primary(!has_sidebar);
         inner.list_menu.set_visible(!has_sidebar);
-        let title: &gtk::Widget = if has_sidebar { inner.title.upcast_ref() } else { inner.list_switcher.upcast_ref() };
+        let title: &gtk::Widget = inner.title.upcast_ref();
         inner.list_header.set_title_widget(Some(title));
     }
 
@@ -926,6 +924,7 @@ impl ContactsWindow {
         inner.quiet.set(true);
         inner.store.remove_all();
         inner.quiet.set(false);
+        inner.title.set_title("Contacts");
         inner.title.set_subtitle("");
         self.enable_card_actions(false);
         self.update_groups();
@@ -1336,11 +1335,13 @@ impl ContactsWindow {
         }
         inner.quiet.set(false);
         let total = inner.entries.borrow().len();
-        inner.title.set_subtitle(&match (count, total) {
-            (0, 0) => String::new(),
-            (shown, total) if shown == total => format!("{total} {}", if total == 1 { "contact" } else { "contacts" }),
-            (shown, total) => format!("{shown} of {total}"),
-        });
+        let title = match (count, total) {
+            (0, 0) => "Contacts".to_owned(),
+            (shown, total) if shown == total => format!("Contacts ({total})"),
+            (shown, total) => format!("Contacts ({shown} of {total})"),
+        };
+        inner.title.set_title(&title);
+        inner.title.set_subtitle("");
         let empty = crate::states::page("system-users-symbolic", "", None);
         if count == 0 {
             let in_group = matches!(&*inner.filter.borrow(), Filter::Group { .. });

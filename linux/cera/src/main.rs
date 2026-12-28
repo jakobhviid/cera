@@ -56,7 +56,6 @@ mod tooltips;
 mod tray;
 mod triage;
 mod window_state;
-mod window_switcher;
 
 use gtk::glib;
 

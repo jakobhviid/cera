@@ -1033,7 +1033,7 @@ From here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 
 - **The Mac's window switcher** (maintainer, 2026-12-27, the review `docs/design/review-finding-the-windows.md`,
   change 5): a three-segment control (envelope, calendar, person.2) in the sidebar column's toolbar of each
   window's `NavigationSplitView`, with the same tooltips and keys (⌥⌘1 to ⌥⌘3), beside the Window menu items and the
-  Dock menu already designed. GNOME's is built (`window_switcher.rs`); `docs/parity.md` has the row.
+  Dock menu already designed (GNOME's was removed, maintainer 2026-12-28; the Mac decides with its windows).
 
 ## Releases: build once, publish the same files (approved)
 

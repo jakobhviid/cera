@@ -215,12 +215,10 @@ beside the inbox, and each can be its platform's own app.
 
 - **On GNOME:** `AdwApplicationWindow`s titled "Cera Mail", "Cera Calendar", "Cera Contacts", each an app of its own to the
   desktop (the three launchers' names, the dock's three icons: see "Calendar and Contacts have launchers of their own"),
-  so the dock, the overview and Alt+Tab tell them apart; the content headers show the content's title, and each window's sidebar header shows the
-  **window switcher** instead of a name (maintainer, 2026-12-27, on an independent review,
-  `docs/design/review-finding-the-windows.md`): three linked icon toggles, Mail, Calendar and Contacts, the
-  window's own on and inert, the others raising or opening their window; tooltips with the key ("Calendar
-  (Ctrl+Alt+2)"). It is the title of the header bar above the sidebar, with the main menu at its end, in Mail,
-  Calendar and Contacts alike; at a width where the sidebar is hidden it goes with it. Each folds to phone width (360sp) through
+  so the dock, the overview and Alt+Tab tell them apart; the content headers show the content's title. Each window's sidebar header shows no
+  title, with the main menu at its end; the window switcher was removed (maintainer, 2026-12-28: each window is its own
+  app in the dock with its own launcher, so the toggles are no longer needed). At a width where the sidebar is hidden,
+  the sidebar header goes with it. Each folds to phone width (360sp) through
   libadwaita's adaptive layouts, from the width the window has been given to one pane at a time: Mail's places overlay
   at most 1000sp and its list and conversation become pages at most 700sp; the Calendar's sidebar overlays at most
   1000sp and its views give way to Day and Agenda at most 700sp; Contacts' groups overlay at most 860sp and its list
@@ -1569,11 +1567,11 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
   (Ctrl+F) finds every word typed in a name or an address, Danish letters typed plainly. The main menu chooses Sort by
   First Name or Surname and Write Names as First Last or Last, First (kept for the window's life). It sits at the end
-  of the Groups sidebar's header, as in Mail and Calendar, with the window switcher as that header's title
-  (maintainer, 2026-12-27); the list pane's header keeps the sidebar toggle, Add and the contacts' count. **With no
-  sidebar** (one account and no groups) the list pane's header holds both instead, the switcher in the title's place
-  and the main menu at the end, so the window never loses them; the count of contacts is not shown then. The sidebar
-  (F9) shows with two accounts or more, or when any has a group: All Contacts, then each account's groups with their
+  of the Groups sidebar's header, as in Mail and Calendar, which shows no title (maintainer, 2026-12-28); the list pane's
+  header keeps the sidebar toggle and Add. The list pane's header reads "Contacts (N)", or "Contacts (shown of total)"
+  while a search or group narrows the list (maintainer, 2026-12-28). **With no sidebar** (one account and no groups) the
+  list pane's header also holds the main menu at its end. The sidebar (F9) shows with two accounts or more, or when any
+  has a group: All Contacts, then each account's groups with their
   colour and members, a group listing its contacts; an account on a free plan has the dimmed line "Contact groups
   need a paid Proton plan". The card, read-only: the picture, the name and organisation, New Message, Show Mail and
   Copy Address (each also in the card's menu and the row's context menu), then Email (each with Copy and New
@@ -1830,16 +1828,11 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 9. **The windows themselves:** ⌥⌘1 to ⌥⌘3 or Ctrl+Alt+1 to Ctrl+Alt+3 for Mail, Calendar, Contacts; the Window menu
    or each main menu's first section; the tray or menu bar item; the dock. A window already open is raised, never
    duplicated (Calendar and Contacts one each, Mail's main window one, its viewers as many as are opened): asking
-   again for one by any route, the switcher, the keys, the tray, the launcher or its own launcher, a notification or a
-   link, presents the window that is open. **The window switcher** makes these visible (maintainer, 2026-12-27, after an independent review that
-   found a first-time person cannot tell Calendar and Contacts exist): a control of three icon toggles, Mail,
-   Calendar and Contacts, in the title of each window's sidebar header, the current window's toggle on and inert,
-   a click raising or opening the other; each toggle's tooltip and accessible name carry its key, from the core's
-   command table; the main menu's first section, the keys and Go To stay as the other ways. The window titles stay
-   "Cera Mail" and so on. At a width where the sidebar is hidden the switcher goes with it, one tap behind the
-   sidebar toggle. **Built on GNOME (2026-12-27)** (`linux/cera/src/window_switcher.rs`); the Mac's, a segmented
-   control of three symbols in the sidebar column's toolbar, comes with the Mac windows. It reads nothing from
-   Proton. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
+   again for one by any route, the keys, the tray, the launcher or its own launcher, a notification or a
+   link, presents the window that is open. The window titles stay "Cera Mail" and so on. The window switcher (three
+   toggles in the sidebar header, 2026-12-27) was removed on GNOME (maintainer, 2026-12-28): the three launchers and
+   the dock's three icons make the windows visible. The Mac, with one Dock icon for the app, decides its own with the
+   Mac windows. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
    `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the categories (Network, Email, Calendar,
    ContactManagement) say it is more than a mail app. **The main entry is "Cera Mail"** (maintainer, 2026-12-28; generic

@@ -2401,7 +2401,7 @@ impl MailWindow {
             .build();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_end(&menu_button);
-        sidebar_header.set_title_widget(Some(&crate::window_switcher::new(crate::window_switcher::Window::Mail)));
+        sidebar_header.set_show_title(false);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(places.widget()));
