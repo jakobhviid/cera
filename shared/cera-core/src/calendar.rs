@@ -33,6 +33,7 @@ mod follow;
 mod importing;
 mod meet;
 mod messages;
+pub mod mirror;
 mod own_settings;
 mod poll;
 mod reminders;
@@ -488,6 +489,19 @@ impl OpenAccount {
     /// minutes.
     pub async fn kept_calendars(&self) -> Vec<CalendarInfo> {
         self.calendar_list().list.lock().await.as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+    }
+
+    /// The calendars as last listed, from memory or else the store, and **no request**: `None` until they have been
+    /// listed once on this computer. For the system's calendar (`mirror`), which must tell a calendar gone from the
+    /// list from a list not read yet.
+    pub(crate) async fn listed_calendars(&self) -> Result<Option<Vec<CalendarInfo>>, MailError> {
+        if let Some((_, list)) = &*self.calendar_list().list.lock().await {
+            return Ok(Some(list.clone()));
+        }
+        match store::list(&mut self.context().user_stash().connection()).await? {
+            Some(answer) => list_of(answer).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// The day the person's weeks start on, as their Proton settings say (`UserSettings.WeekStart`, which the SDK
@@ -1036,6 +1050,21 @@ impl OpenAccount {
         let keys = Arc::new(keys);
         self.calendar_unlocked().keep_keys(calendar_id, bootstrap_print(&bootstrap)?, Arc::clone(&keys));
         Ok((bootstrap, keys))
+    }
+
+    /// The calendar's keys unlocked from the bootstrap the store keeps, and **no request**: `None` while the store has
+    /// none (no window has read the calendar on this computer yet). Keys that no longer open are an error here; a
+    /// window's read fetches the bootstrap again ([`Self::unlocked`]).
+    async fn unlocked_kept<P: PGPProviderSync>(&self, pgp: &P, calendar_id: &str) -> Result<Option<(CalendarBootstrap, Arc<Keys<P>>)>, MailError> {
+        let Some(kept) = store::bootstrap(&mut self.context().user_stash().connection(), calendar_id).await? else { return Ok(None) };
+        let Ok(bootstrap) = serde_json::from_value::<CalendarBootstrap>(kept) else { return Ok(None) };
+        let printed = bootstrap_print(&bootstrap)?;
+        if let Some(keys) = self.calendar_unlocked().keys::<P>(calendar_id, printed) {
+            return Ok(Some((bootstrap, keys)));
+        }
+        let keys = Arc::new(Keys::unlock(self, pgp, &bootstrap).await?);
+        self.calendar_unlocked().keep_keys(calendar_id, printed, Arc::clone(&keys));
+        Ok(Some((bootstrap, keys)))
     }
 
     pub(crate) async fn calendar_get(&self, path: &str) -> Result<serde_json::Value, MailError> {

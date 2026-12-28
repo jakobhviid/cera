@@ -473,7 +473,8 @@ StatusNotifierItem as Vox Nubis's, the same code path.
 - **The first close** says once, in a low-priority notification, "Cera is still running" with how to quit and a
   Quit button, as Vox Nubis.
 - **Not chosen:** feeding GNOME Shell's top bar calendar through Evolution Data Server. It would copy decrypted
-  events into a second store outside Cera (PRINCIPLES.md, 4 and 5). Open question 12.
+  events into a second store outside Cera (PRINCIPLES.md, 4 and 5). Open question 12. (Settled otherwise: an
+  opt-in mirror that says what it copies out, DESIGN.md, "Events in the system calendar".)
 
 ### 3.6 Preferences
 

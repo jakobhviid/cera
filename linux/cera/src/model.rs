@@ -198,6 +198,8 @@ impl Model {
             move |result| match result {
                 Ok(()) => {
                     crate::account_names::forget(&account.user_id);
+                    // Its copies in the system's calendar go with its mail (DESIGN.md).
+                    crate::system_calendar::signed_out(&account.user_id);
                     model.know();
                     done(None);
                 }

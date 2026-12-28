@@ -46,6 +46,7 @@ mod sidebar;
 mod snooze;
 mod sign_in;
 mod states;
+mod system_calendar;
 mod tasks;
 mod tooltips;
 mod tray;

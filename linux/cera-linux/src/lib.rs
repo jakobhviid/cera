@@ -1,7 +1,8 @@
-//! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring, the folders, the tray, the portals a Flatpak needs, and whether WebKit may use the GPU.
+//! What Cera's GNOME app needs from Linux, without GTK (Vox Nubis's `vox-linux`): the keyring, the folders, the tray, the portals a Flatpak needs, the system's calendar (`eds`), and whether WebKit may use the GPU.
 
 pub mod app_icon;
 pub mod autostart;
+pub mod eds;
 pub mod keyring;
 pub mod paths;
 pub mod portal;

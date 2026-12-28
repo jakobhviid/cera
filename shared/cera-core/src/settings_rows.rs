@@ -168,6 +168,7 @@ setting_ids! {
     SecondaryZone = "secondary-zone",
     InvitationsAutomatically = "invitations-automatically",
     MeetLinksAutomatically = "meet-links-automatically",
+    SystemCalendar = "system-calendar",
     BlockedSenders = "blocked-senders",
     NewMailNotifies = "new-mail-notifies",
     RemindersNotify = "reminders-notify",
@@ -207,6 +208,7 @@ pub const VIEW: &str = "View";
 pub const CALENDARS: &str = "Calendars";
 pub const TIME_ZONE: &str = "Time Zone";
 pub const INVITATIONS: &str = "Invitations";
+pub const SYSTEM_CALENDAR: &str = "System Calendar";
 pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
@@ -391,6 +393,12 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "An event you make with guests gets a Proton Meet link when it is saved",
         keywords: "video call, meet link, conference",
         ..row(SettingId::MeetLinksAutomatically, Page::Calendar, INVITATIONS, "Add Proton Meet Links Automatically", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Copies the events of the calendars you choose into this computer's calendar, for the top bar's clock and other apps",
+        keywords: "evolution, top bar clock, gnome calendar",
+        platforms: LINUX,
+        ..row(SettingId::SystemCalendar, Page::Calendar, SYSTEM_CALENDAR, "Show Events in the System Calendar", Owner::Cera)
     },
     SettingRow {
         meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",

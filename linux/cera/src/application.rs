@@ -625,6 +625,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         }
                         crate::tray::refresh(&model);
                         crate::notifications::start(&model);
+                        crate::system_calendar::start(&model);
                         crate::calendar::keep_current(&model);
                         crate::search_provider::start(&model);
                         crate::content_search::fill(&model);
@@ -633,6 +634,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                     held.model.replace(Some(Rc::clone(&model)));
                     crate::tray::start(&model);
                     crate::notifications::start(&model);
+                    crate::system_calendar::start(&model);
                     crate::calendar::keep_current(&model);
                     crate::search_provider::start(&model);
                     // The content index's fill, for each account with Search Message Content on, after the first looks.

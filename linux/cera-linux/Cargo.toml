@@ -1,6 +1,6 @@
 [package]
 name = "cera-linux"
-description = "What Cera's GNOME app needs from Linux, without GTK: the Secret Service, the XDG folders, the tray, and whether WebKit may use the GPU"
+description = "What Cera's GNOME app needs from Linux, without GTK: the Secret Service, the XDG folders, the tray, the system's calendar (Evolution Data Server), and whether WebKit may use the GPU"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,9 @@ oo7 = { workspace = true }
 zbus = { workspace = true }
 futures-util = { workspace = true }
 tokio = { workspace = true }
+async-trait = { workspace = true }
+jiff = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
-jiff = { workspace = true }
 tempfile = { workspace = true }

@@ -1,6 +1,7 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
 //! and Verso's have it: Accounts (the accounts, Add Account…), General, Mail (Reading and Composing), Calendar,
-//! Notifications, Privacy and Security, Appearance (App Icon) and AI Agents.
+//! Notifications, Privacy and Security, Appearance (App Icon) and AI Agents. Calendar ends with the System Calendar
+//! (`system`): Show Events in the System Calendar, per account and calendar.
 //! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`: Appearance
 //! in a Flatpak).
 //! One at a time: asked again, the open one comes to the front. Opened from the main menu, Go To and Ctrl+comma.
@@ -37,6 +38,7 @@ mod blocked;
 mod folders;
 mod index;
 mod rules;
+mod system;
 
 use crate::mail_window::MailWindow;
 use crate::{settings, tasks};
@@ -660,6 +662,7 @@ fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage
         add_proton(&invitations, mail, accounts, SettingId::InvitationsAutomatically, Value::Switch(|now| now.invitations_automatically.unwrap_or(false), ProtonSetting::InvitationsAutomatically));
         add_proton(&invitations, mail, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
         page.add(&invitations);
+        page.add(&system::group(accounts));
     }
     page
 }

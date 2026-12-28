@@ -3862,6 +3862,50 @@ async fn deciding_notifications_asks_nothing() {
     assert_eq!(all, 0, "deciding notifications asked Proton {all} times");
 }
 
+/// The system's calendar (`cera_core::calendar::mirror`) reads Cera's store only: choosing a calendar, its passes as
+/// the store rings (the event's change brought in by the poll, whose own requests are counted apart), the event's
+/// removal, turning it off, and an account's copies taken away at sign-out ask Proton nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_system_calendar_asks_proton_nothing() {
+    use crate::system_calendar::{Memory, with_an_event};
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let (_core, account, _) = with_an_event(&fake).await;
+    let memory = std::sync::Arc::new(Memory::default());
+    let key = cera_core::calendar::mirror::place_key(&account.user_id, CALENDAR);
+
+    let before = settled_count(&fake).await;
+    let mut mirror = account.system_mirror(memory.clone()).await.expect("a mirror");
+    account.choose_system_calendar(CALENDAR, true).await.expect("chosen");
+    for _ in 0..3 {
+        mirror.pass().await.expect("a pass");
+    }
+    assert_eq!(memory.events(&key).len(), 1, "copied");
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "copying asked Proton {all} times");
+
+    // Deleted at Proton: the poll asks (its own budget), the mirror's passes nothing.
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0,
+            "Refresh": 0, "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
+    let before = settled_count(&fake).await;
+    mirror.pass().await.expect("a pass");
+    mirror.allow(&key, 1);
+    mirror.pass().await.expect("a pass");
+    assert!(memory.events(&key).is_empty(), "removed");
+    account.choose_system_calendar(CALENDAR, false).await.expect("left out");
+    mirror.pass().await.expect("a pass");
+    cera_core::calendar::mirror::remove_copies(memory.as_ref(), &account.user_id).await.expect("removed");
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "the mirror asked Proton {all} times");
+}
+
 /// A paragraph typed, over a minute of keystrokes with a few pauses: Proton's apps and Cera save the draft as one types,
 /// and the pace (`cera_core::save_pace`) keeps that to a save after a pause, at the latest every fifteen seconds of
 /// typing on, and no two within five seconds. A keystroke never makes a request.

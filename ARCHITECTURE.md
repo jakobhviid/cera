@@ -1372,10 +1372,11 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
   person picks. In the core (`cera-contacts` writes and reads the cards; the calendar's iCal through the SDK's
   `mail-ical`), so both apps do the same: an export writes the decrypted card or event, an import creates them as the
   window would, one at a time and paced (PRINCIPLES.md, 13), naming those it skipped and why.
-- **The system's calendar, opt-in, after the basics.** A setting, off by default, that mirrors chosen calendars into
+- **The system's calendar, opt-in.** A setting, off by default, that mirrors chosen calendars into
   the system's calendar store so the desktop shows them: Evolution Data Server on Linux (GNOME's top bar clock reads
-  it), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin), and EventKit on the
-  Mac. The setting says plainly that it copies decrypted events out of Cera's encrypted store.
+  it; built, below), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin; not
+  built), and EventKit on the Mac (not built). The setting says plainly that it copies decrypted events out of Cera's
+  encrypted store.
 - **Syncing contacts and calendars with the system's own, later.** The same mirror for address books
   (EDS and Akonadi, the Mac's Contacts framework), either way: out from Proton, or in from a store that is the
   person's source of truth (iCloud's contacts through the system), and two-way once that is designed. Cera only
@@ -1396,18 +1397,67 @@ The guards every sync has, against the ways a sync loses content on its own:
 Prepared now so that later work needs no change of design:
 
 - **One mirror in the core, a store adapter per platform**, as the keyring is: the core walks a calendar's or address
-  book's changes (the same store and event loop the windows read) and calls a trait with `put(id, ics_or_vcard)`,
-  `remove(id)` and `clear()`; `cera-linux` implements it over EDS (and Akonadi on Plasma), `cera-bridge` over
-  EventKit and Contacts. The core keeps which system item is which in its own encrypted store, and each item carries
-  Cera's mark (its source, and an `X-CERA-ID`), so turning the mirror off, or signing the account out, takes away
-  exactly what Cera wrote and nothing else.
+  book's changes (the same store and event loop the windows read) and calls a trait; `cera-linux` implements it over
+  EDS (and Akonadi on Plasma, later), `cera-bridge` over EventKit and Contacts (later). The core keeps which system
+  item is which in its own encrypted store, and each item carries Cera's mark (its source, and an `X-CERA-ID`), so
+  turning the mirror off, or signing the account out, takes away exactly what Cera wrote and nothing else.
 - **Per account, per calendar or address book, off by default.** An account signed out by Proton loses its copies
   with its mail, as the SDK wipes it (Signing in).
 - **Stable IDs and standard formats:** the mirror and the export write the same vCard and ICS, keyed by Proton's IDs
   (an event's UID and occurrence, a contact's UID), so an export, a mirror and a later two-way sync agree.
-- **Flatpak impact:** the mirror needs D-Bus names the sandbox does not give by default (EDS's
-  `org.gnome.evolution.dataserver.*`, Akonadi's), asked for only by the Flatpak that ships the mirror; import and
-  export go through the file chooser portal and need nothing more.
+- **Flatpak impact:** the mirror needs a D-Bus name the sandbox does not give by default (EDS's source registry,
+  `org.gnome.evolution.dataserver.Sources5`; Akonadi's later), which the manifest asks for; import and export go
+  through the file chooser portal and need nothing more.
+
+### The events mirror (built for GNOME)
+
+`cera_core::calendar::mirror` is the mirror; `cera_linux::eds` its store on Linux; `linux/cera/src/system_calendar.rs`
+runs it; `preferences/system.rs` is the setting (DESIGN.md, "Events in the system calendar").
+
+- **The trait,** `SystemCalendar`: `held(key)` (the IDs a copy holds, by Cera's mark), `put(place, events, remove)`
+  (one step that puts and takes away, making, naming and colouring the copy as needed), `back_up(place, ids)`,
+  `clear(key)` and `copies()` (every copy with Cera's mark, of every account). Each call is asynchronous and may be
+  slow; the mirror makes them from its own task on the runtime, never a window's.
+- **Reading the store only.** A pass reads each chosen calendar's kept events (`store::kept_rows`), the ranges fetched
+  and whether the calendar is whole, and decrypts with the bootstrap the store keeps (`unlocked_kept`, no fetch, no
+  second try with a fresh bootstrap as a window's read makes). An event the store holds only by its times stays in the
+  copy as it was until a window or the fill brings it whole; a calendar whose keys the store lacks waits. Budget:
+  `guard::the_system_calendar_asks_proton_nothing`, 0.
+- **Changes since a point** are a diff against a record in the account's store (`cera_system_calendar_copied`: each
+  event's print, a SHA-256 of Proton's event as kept and of the writer's version, its span, and whether it was shown),
+  begun from what the copy holds: new or changed events are put, those in the copy that the store lacks go. The
+  choices are `cera_system_calendar_chosen`, per account. The mirror follows the store's watch on the events, the
+  calendars' list (names, colours) and the choices, and waits for two quiet seconds (at most thirty) after a ring, so
+  a fill or a poll makes one pass; and looks every ten minutes with no ring (a copy removed in another app is made again).
+- **The guards, each met:** an empty source never empties the other side (a calendar whose store holds nothing while
+  its copy holds events asks, whatever the count); an event goes only when the store is known to lack it (the
+  calendar whole, or a fetched range touching its span: a calendar forgotten by Proton's Refresh, or read in part,
+  never loses its copy's other events); more than ten going at once ask (`ASK_ABOVE`), as does a chosen calendar gone
+  from the account's list; once the person agrees (Preferences' Remove…, or the notification that opens it), an
+  iCalendar backup of what goes is written first; every account is a key (a copy's key is
+  `<account tag>-<calendar tag>`, SHA-256 tags that name neither, and a pass touches only its own account's copies);
+  turning a calendar off takes its copy away without asking (the setting said so), and signing out takes the
+  account's (`remove_copies`), with any copy of an account Cera no longer knows taken away at the next start
+  (`remove_strays`). Tested: `mirror` unit tests (the plan and the guards) and `tests/core/system_calendar.rs`.
+- **A crash or a quit mid-write:** `put` is whole or not at all, and the record is written after it; since a pass
+  begins from what the copy holds, a record behind the copy puts the same again, and a copy behind the record is
+  written again.
+- **What a copy holds:** each event's VEVENT as the export writes it (`edit::ics`), without its reminders (Cera's own
+  notifications ring them; the copy's would ring twice) and without invitations the person declined; with its
+  `X-CERA-ID`, Proton's event ID. A recurring event and its changed occurrences are each their own VEVENT, by UID.
+- **On EDS:** each copy is a file of Cera's own, `$XDG_DATA_HOME/cera/system-calendar/<key>.ics` (0600), written to a new
+  file renamed over the old, and an EDS source of the `local` backend under "On This Computer" that reads it,
+  `[Local Backend] CustomFile=` and `Writable=false`, so EDS holds it read-only (GNOME Calendar and Evolution refuse a
+  change) and reloads it when it changes, telling its readers only what changed (EDS's `e-cal-backend-file.c`,
+  `reload_cal` and `notify_changes`). The source is made with the registry's `CreateSources`, renamed or recoloured
+  with its `Write`, and taken away with its `Remove`, over the session bus (zbus); its UID is `cera-<key>`
+  (`cera-dev-<key>` for a build of one's own). Cera never opens a calendar through EDS's calendar factory. Time zones
+  are named as Proton names them (IANA), which EDS resolves from its own list; no VTIMEZONE is fetched for a copy.
+- **Flatpak:** `--talk-name=org.gnome.evolution.dataserver.Sources5` (in `linux/flatpak/dev.hviid.Cera.yml`), the same
+  name GNOME Calendar's own Flatpak talks to. It lets the app list, make and remove the person's EDS sources, more than
+  the mirror needs; accepted because the mirror is opt-in and the alternative (writing EDS's sources folder) needs the
+  host's files. The calendar file sits in the sandbox's data folder, `~/.var/app/dev.hviid.Cera/data/cera`, at the same
+  path for the host's EDS.
 
 ## How state reaches the windows
 

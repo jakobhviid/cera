@@ -18,6 +18,9 @@ pub(crate) const EVENTS: &str = "cera_calendar_events";
 /// The table of events marked with a refused change, which the watch follows too.
 pub(crate) const REFUSED: &str = "cera_calendar_refused";
 
+/// The table of the calendars' list as last fetched, which the system's calendar follows for names and colours.
+pub(crate) const LIST: &str = "cera_calendar_list";
+
 /// The end of a repeating event's span: it may touch any range from its start on.
 const OPEN_END: i64 = i64::MAX;
 
@@ -957,6 +960,35 @@ pub(crate) async fn events_span(tether: &mut Tether, calendar_id: &str) -> Resul
             |mut rows| {
                 let row = rows.next().ok().flatten()?;
                 Some((row.get::<_, i64>(0).ok()?, row.get::<_, i64>(1).ok()?))
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
+/// One event as the store keeps it, for the system's calendar (`calendar::mirror`): its span, and Proton's event as
+/// the text it was kept as, or `None` while only its times are known.
+pub(crate) struct KeptRow {
+    pub id: String,
+    pub start: i64,
+    pub end: i64,
+    pub raw: Option<String>,
+}
+
+/// Every event kept for `calendar_id`, its text unread, in the order of their IDs.
+pub(crate) async fn kept_rows(tether: &mut Tether, calendar_id: &str) -> Result<Vec<KeptRow>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT event_id, start, end, raw FROM cera_calendar_events WHERE calendar_id = ? ORDER BY event_id",
+            params(vec![Box::new(calendar_id.to_owned())]),
+            |mut rows| {
+                let mut found = Vec::new();
+                while let Ok(Some(row)) = rows.next() {
+                    let (Ok(id), Ok(start), Ok(end)) = (row.get::<_, String>(0), row.get::<_, i64>(1), row.get::<_, i64>(2)) else { continue };
+                    found.push(KeptRow { id, start, end, raw: row.get::<_, Option<String>>(3).ok().flatten() });
+                }
+                found
             },
         )
         .await

@@ -731,12 +731,14 @@ dependencies = [
 name = "cera-linux"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "cera-core",
  "futures-util",
  "jiff",
  "oo7",
  "tempfile",
  "tokio",
+ "tracing",
  "zbus",
 ]
 

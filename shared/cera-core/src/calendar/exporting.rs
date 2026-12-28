@@ -105,7 +105,7 @@ fn zones_of(vevent: &str, into: &mut BTreeSet<String>) {
 }
 
 /// The VEVENT of one event's calendar, with `alarms` before its end.
-fn vevent_with(calendar: &str, alarms: &str) -> Option<String> {
+pub(super) fn vevent_with(calendar: &str, alarms: &str) -> Option<String> {
     let start = calendar.find("BEGIN:VEVENT")?;
     let end = calendar.find("END:VEVENT")?;
     Some(format!("{}{alarms}END:VEVENT\r\n", &calendar[start..end]))

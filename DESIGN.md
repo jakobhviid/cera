@@ -1941,7 +1941,23 @@ buttons. A click opens the right window at the message, event or account.
   read them. Turn it off to remove the copies." The copies are read-only there and removed when it is turned off or
   the account signs out. **On GNOME:** Evolution Data Server, which the top bar's calendar reads. **On KDE Plasma:**
   Akonadi, which Plasma's clock reads through its events plugin (**unverified**). **On the Mac:** EventKit, a
-  calendar of Cera's own in the system's store (Calendar.app, widgets, Siri).
+  calendar of Cera's own in the system's store (Calendar.app, widgets, Siri). **Built on GNOME (2026-12-28):** the
+  Calendar page of Preferences ends with a "System Calendar" group: its description ("The events of the calendars
+  you choose, for the top bar's clock, GNOME Calendar and other apps on this computer. They are read-only copies
+  there: a change made to them in another app is not taken back, and the next change in Cera writes over it."), then
+  one expanding row per account, "Show Events in the System Calendar" with the account's address, whose switch asks
+  the words above (Cancel and Show Events; Cancel leaves it off) and then chooses every one of the account's
+  calendars, each a switch in the row to leave out; the last one left out turns the account's switch off, and the
+  account's switch off removes all its copies at once, without asking. Each calendar is a calendar of its own in
+  GNOME Calendar and the top bar, in its Proton name and colour, and a change in Cera reaches it within seconds. A
+  copy holds what the event shows, without its reminders (Cera's own notifications give those) and without an
+  invitation the person declined. A copy changed or removed in another app is written again from Cera's store.
+  Before taking out many events at once (more than 10 in one look, all of a calendar's when Cera's own copy shows
+  none, or a calendar no longer the account's), Cera asks instead: a notification, "Remove Events from the System
+  Calendar?", opens Preferences, where the group lists each question in words ("12 events left "Work" at once.
+  Remove them from the system calendar too?") with Remove…, which saves those events in an `.ics` file in Cera's
+  folder (`system-calendar/backups`) first; until then the copies stay. A computer without Evolution Data Server
+  shows the rows off and says so. **Not yet:** Plasma, the Mac.
 - **Later: syncing with the system's contacts and calendars.** Its settings will live in Settings, Accounts, per
   account, then per address book or calendar, off by default, one way from Proton first (the system's copy following
   Proton's), each saying what leaves Cera's encrypted store, as the events mirror does. Two-way follows only if a
