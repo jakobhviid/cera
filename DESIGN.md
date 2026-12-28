@@ -1060,9 +1060,10 @@ dragging mail in.
   cannot search events on its server** (found 2026-12-27 in the SDK's calendar API, which has no query for text, and in
   WebClients: its calendar search is encrypted search, which downloads every event of every calendar through the
   paginated listing, decrypts them and indexes them in the browser, `applications/calendar/.../encryptedSearch`; the
-  server sees only ranges, never words); the list's foot says so. Whether Cera should offer the web calendar's own
-  answer, a deliberate "Search Every Week" that loads every event once (costing about a request per hundred events,
-  and the count first), is the maintainer's to decide (ROADMAP.md).
+  server sees only ranges, never words); the list's foot says so. The maintainer's answer (2026-12-28): no "Search Every Week"
+  button; every shown calendar is filled whole by default, every event once (about a request per hundred events),
+  paced, nearest weeks first, as the mail index is, held back offline, metered or on Power Saver, and kept current by
+  the change log; the search then covers every event. Not built yet (ROADMAP.md).
 
 **Making and changing events.**
 - Drag across empty time to make an event; double click for an hour; drag to move, drag an edge to resize, with ⌥ (Mac) or
