@@ -278,7 +278,7 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
   in a window too small for both the list holds 320 and the pane takes the rest. The window growing or shrinking
   changes the pane alone. The width is kept across runs in `windows.json` with the window's size, one for the window
   kind, not per place. **The places hide and show with F9** (Go To's Hide Sidebar and Show Sidebar, as in Contacts and
-  Calendar; the header's toggle where they overlay): the choice is kept in `windows.json` with the width, a fold to a
+  Calendar; the header's toggle, there while they overlay or are hidden): the choice is kept in `windows.json` with the width, a fold to a
   narrow window closes them without losing it, and a window made wide again has them as the person left them (shown
   until hidden). Flatpak impact: none (the data folder). A
   drag, Left and Right on the focused handle (16, with Shift 64) and a double click (back to 380) move it; it is a

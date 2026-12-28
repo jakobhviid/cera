@@ -2361,7 +2361,7 @@ impl MailWindow {
         let title = adw::WindowTitle::new("", "");
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         // The places, when they overlay.
-        let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text("Show Mailboxes").build();
+        let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text(crate::tooltips::mail("show-sidebar", "Show Mailboxes")).build();
         content_header.pack_start(&show_places);
         let compose = gtk::Button::builder()
             .icon_name("mail-message-new-symbolic")
@@ -2555,7 +2555,16 @@ impl MailWindow {
             .sidebar_width_fraction(0.22)
             .build();
         overlay.bind_property("show-sidebar", &show_places, "active").bidirectional().sync_create().build();
-        overlay.bind_property("collapsed", &show_places, "visible").sync_create().build();
+        // The toggle shows where the places overlay, and where the person hid them: the way back is in sight (as in
+        // Calendar and Contacts), besides F9.
+        {
+            let sync = |overlay: &adw::OverlaySplitView, toggle: &gtk::ToggleButton| toggle.set_visible(overlay.is_collapsed() || !overlay.shows_sidebar());
+            sync(&overlay, &show_places);
+            let toggle = show_places.clone();
+            overlay.connect_collapsed_notify(move |overlay| sync(overlay, &toggle));
+            let toggle = show_places.clone();
+            overlay.connect_show_sidebar_notify(move |overlay| sync(overlay, &toggle));
+        }
         self.overlay.replace(Some(overlay.clone()));
         self.keep_sidebar_of(&overlay);
         // Back to the list on a narrow window lets the row go: tapping the same row again opens it again, as a selected
