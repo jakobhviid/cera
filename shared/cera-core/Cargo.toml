@@ -64,6 +64,11 @@ non-empty-string = { workspace = true }
 # Sealing a Proton Meet meeting's name (`calendar::meet`), as Proton's apps do; the lock already has it.
 proton-crypto-subtle = { workspace = true }
 
+# Linux: SQLCipher on an OpenSSL built from source (openssl-src) and linked into the binary, so it needs no libcrypto
+# of the system's: Fedora 45 has OpenSSL 4 and no libcrypto.so.3 (ARCHITECTURE.md, "Linux"). The Mac keeps CommonCrypto.
+[target.'cfg(target_os = "linux")'.dependencies]
+libsqlite3-sys = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+
 [features]
 # The lab's own tools (`cera-dev`): the account's session, for the commands that only ever run on the lab's accounts
 # (AGENTS.md). The app never turns it on, so nothing of it is in what the app builds on.

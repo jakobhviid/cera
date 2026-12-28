@@ -168,7 +168,8 @@ locked: a machine off or logged out, a backup, a disk read elsewhere. On the Mac
 other apps; on Linux any unsandboxed program of the person's can ask the Secret Service for it, as for every secret
 there. Losing the key loses only what Proton has again: the stores it opened no longer do, so `Core::open` removes
 them and the accounts sign in again (`cera_core::stores`, which also encrypts a plain store from an older build in
-place). Linux builds SQLCipher on the system's libcrypto, which the distribution updates; the Mac on CommonCrypto.
+place). Linux builds SQLCipher on an OpenSSL built from source into the binary ("Linux", "SQLCipher's OpenSSL"); the
+Mac on CommonCrypto.
 Attachments are kept as Proton sent them, still encrypted to the account's key, in each account's own folder of the
 SDK's cache (`kept-attachments`, patch 0017; checked by a SHA-256 when read back), and decrypted on each read: an
 inline picture into memory only, never to a file; a file opened or saved (the platform opens a file) into the
@@ -210,8 +211,8 @@ since a dependency's `.cargo/config.toml` and `[patch]` entries are not read fro
 - Cera's `Cargo.lock` starts as a copy of the SDK's and moves only on purpose: a fresh resolve moves hundreds of
   versions, Proton's own crypto among them.
 
-The SDK is 18 MB of source. It links the system's SQLite (`sqlite-devel` to build, the library at run
-time), which the packages declare. The eleven crates it takes from Proton's own Cargo registry
+The SDK is 18 MB of source. Its SQLite is SQLCipher, built from the source `libsqlite3-sys` ships into the binary,
+so no SQLite of the system's is linked ("What is kept, and where"; its OpenSSL on Linux in "Linux"). The eleven crates it takes from Proton's own Cargo registry
 (`rust-registry.proton.me`, public: `proton-crypto`, `proton-srp`, `muon` and others) are fetched as dependencies, not
 vendored: `muon-proc` and two others carry no license field, so Cera does not redistribute their source, and
 `muon-proc` is a build-time macro that never ships in a binary. A local `cargo vendor` cache, not committed, guards
@@ -1531,6 +1532,25 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   `plasma-org.kde.plasma.desktop-appletsrc`, watched, else the region's). The libraries are the system's: Kinoite and
   Fedora 45 have OpenSSL 4 where the tarball's SQLCipher needs `libcrypto.so.3` (`openssl3-libs`; the launcher says so). The system calendar's mirror reaches Plasma's clock through
   Akonadi ("The system's calendars and contacts").
+- **SQLCipher's OpenSSL is built in** (decided 2026-12-28): on Linux `cera-core` turns on `libsqlite3-sys`'s
+  `bundled-sqlcipher-vendored-openssl`, so `openssl-sys` builds OpenSSL from the source `openssl-src` ships (OpenSSL
+  4.1, Apache-2.0, recorded in `THIRD-PARTY-NOTICES.md` and the tarball's licenses) and links its `libcrypto`
+  statically. The window needs no OpenSSL of the system's: Fedora 45 and Kinoite 45 ship OpenSSL 4 and no
+  `libcrypto.so.3`, Fedora 44 and Ubuntu 26.04 OpenSSL 3 and no `libcrypto.so.4`, and one tarball runs on both. It is
+  the one OpenSSL Cera links: its TLS is rustls, and `openssl-sys` through `native-tls` is in the SDK's WebAssembly
+  build only. The system's own libraries still load the system's OpenSSL (WebKitGTK, libsoup and what they load), so
+  `ldd` lists `libssl` and `libcrypto` through them. The GNU linker exports a symbol the program defines whenever a
+  library in the link uses one of that name, which would have the system's `libssl` call the window's OpenSSL in place
+  of its own: the window links with `--exclude-libs,ALL` (`linux/cera/build.rs`) and exports none of its archives'
+  symbols (OpenSSL's nor SQLCipher's), so each side keeps its own. The tarball's script checks both: no OpenSSL among
+  the window's `NEEDED`, no OpenSSL symbol in its dynamic table. Debug builds and the tests build the same way, so the
+  gate tests the crypto that ships; `openssl-devel` is not needed. OpenSSL's build runs once in each target folder:
+  about four minutes of a release build from nothing (15 min 47 s in all, 14 cores) and one of a debug build's,
+  beside the rest, and SQLCipher's build waits for it; the window grows by about 5 MB. The cost: a fix to OpenSSL reaches Cera with a new build
+  (`cargo update -p openssl-src`, the `release` skill's traps), not from the distribution. Not chosen: the system's
+  `libcrypto` (a binary for OpenSSL 3 or for 4, never both), a `libcrypto.so.3` carried in the tarball (the same
+  update cost, with a second shared copy and an rpath). **Flatpak impact:** none; the Flatpak builds the same, and
+  the runtime's OpenSSL stays its libraries' own.
 - Packaging as Vox Nubis's: a release tarball with a launcher that checks the system's floor, the Homebrew casks in
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and
   deb packages": systems below the tarball's floor get the Flatpak). A Flatpak kept possible (every design change states its

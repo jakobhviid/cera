@@ -67,6 +67,11 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
 - **The repository must be public** for Homebrew to fetch a release's files anonymously.
 - **A version tagged on another commit** stops `build` (`--version` chooses another); a stable version already
   released stops `publish`.
+- **OpenSSL is built in** on Linux (ARCHITECTURE.md, "Linux", "SQLCipher's OpenSSL"), so a fix to OpenSSL reaches
+  Cera with a build, not from the distribution: before a build, `cargo update -p openssl-src --dry-run` shows whether
+  a newer OpenSSL is out; take it on develop with its own commit (`fix(build): OpenSSL X.Y.Z`), and the gate, before
+  building. The tarball's script stops a window that needs the system's `libssl` or `libcrypto`, or exports OpenSSL's
+  symbols.
 - **`/tmp` on the workstation is RAM:** `ci/release.sh` keeps its temporary files in `target/release-tmp`.
 - **The icons** are drawn by `linux/packaging/icons/draw.py`; the tarball installs `dev.hviid.Cera.svg` and
   `dev.hviid.Cera-symbolic.svg` alone (the other looks are for the App Icon setting, not built).

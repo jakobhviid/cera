@@ -11,9 +11,9 @@
 #   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
 #   share/doc/cera/          the license, and every crate the window links with its license
 #
-# The window links the system's GTK 4, libadwaita, WebKitGTK 6.0 and libcrypto (OpenSSL, for the SDK's SQLCipher), as
-# the desktop's own, so none is carried. Run in the Fedora 44 toolbox `cera`, from the repository's root:
-# linux/packaging/cera-tarball.sh OUT_DIR.
+# The window links the system's GTK 4, libadwaita and WebKitGTK 6.0, as the desktop's own, so none is carried; the
+# SDK's SQLCipher has its OpenSSL built in, since systems ship OpenSSL 3 or 4, not both (ARCHITECTURE.md, "Linux").
+# Run in the Fedora 44 toolbox `cera`, from the repository's root: linux/packaging/cera-tarball.sh OUT_DIR.
 #
 # Its version is CERA_VERSION where given (ci/release.sh build), else the tree's (ci/version.sh), and its build number
 # CERA_BUILD where given (none for a tarball of one's own), both built into the window (`cera_core::product`, which
@@ -65,11 +65,26 @@ for state in "" -unread -sign-in -offline; do
         "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera-tray${state}.svg"
 done
 install -D -m 0644 LICENSE "$stage/share/doc/cera/LICENSE"
-# Our notices for code taken from others, then every crate the window links, with its license.
-python3 linux/packaging/third-party-licenses.py "$stage/share/doc/cera/THIRD-PARTY-LICENSES.md" cera
+# Our notices for code taken from others, then every crate the window links, with its license, then OpenSSL, which
+# openssl-src (a build dependency, so not among the crates linked) builds into the window.
+openssl_src=$(cargo metadata --format-version 1 --locked | python3 -c 'import json, os, sys
+print(*{os.path.dirname(p["manifest_path"]) + " " + p["version"].partition("+")[2] for p in json.load(sys.stdin)["packages"] if p["name"] == "openssl-src"})')
+[ -f "${openssl_src% *}/openssl/LICENSE.txt" ] || { echo "no single openssl-src with OpenSSL's license: $openssl_src" >&2; exit 1; }
+python3 linux/packaging/third-party-licenses.py "$stage/share/doc/cera/THIRD-PARTY-LICENSES.md" cera \
+    --library "OpenSSL ${openssl_src##* } (Apache-2.0), built from source and linked in=${openssl_src% *}/openssl/LICENSE.txt"
 
 # The window finds every library on this system, and says the version it was built as.
 if ldd "$stage/libexec/cera" | grep -E 'not found'; then
+    exit 1
+fi
+# It needs no OpenSSL of the system's (the system's own libraries load theirs), and exports none of its own, so the
+# system's libssl, loaded by libsoup or glib-networking, never binds to the copy built in (ARCHITECTURE.md, "Linux").
+if readelf -d "$stage/libexec/cera" | grep -E 'NEEDED.*\[lib(ssl|crypto)\.'; then
+    echo "the window links the system's OpenSSL" >&2
+    exit 1
+fi
+if nm -D --defined-only "$stage/libexec/cera" | grep -E ' (EVP_|OPENSSL_|CRYPTO_|SSL_)'; then
+    echo "the window exports OpenSSL's symbols" >&2
     exit 1
 fi
 built=$("$stage/bin/cera" --version)

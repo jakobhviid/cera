@@ -17,7 +17,8 @@ quickpick = { path = "shared/quickpick" }
 non-empty-string = "0.2.5"
 regex = "1.12"
 # The SDK's SQLite, built as SQLCipher: every store on disk is encrypted (ARCHITECTURE.md, "What is kept, and where").
-# Linux links the system's libcrypto (OpenSSL, updated by the distribution); the Mac uses CommonCrypto.
+# The Mac uses CommonCrypto; Linux builds OpenSSL from source and links it statically (cera-core's Linux line, the
+# `vendored` openssl-sys), so a build runs on OpenSSL 3 and 4 systems alike (ARCHITECTURE.md, "Linux").
 libsqlite3-sys = { version = "0.36", features = ["bundled-sqlcipher"] }
 tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tempfile = "3.21.0"

@@ -40,3 +40,12 @@ SOFTWARE.
 
 Proton's Rust SDK, vendored and patched in `third_party/proton-sdk/` (`third_party/README.md`), is Proton AG's, under
 the license in `third_party/proton-sdk/license/LICENSE`, with the notices in its files kept.
+
+## OpenSSL
+
+Linux's window has OpenSSL built in, for the SDK's SQLCipher (ARCHITECTURE.md, "Linux"): `openssl-sys` builds it from
+the source the `openssl-src` crate ships (OpenSSL 4.1.0, as `Cargo.lock` has it) and links its `libcrypto` statically,
+unchanged. OpenSSL is the OpenSSL Project's, under the Apache License 2.0
+(<https://www.openssl.org/source/license.html>), which the AGPL-3.0 may include; the tarball carries its license text
+in `share/doc/cera/THIRD-PARTY-LICENSES.md`, from that source's `LICENSE.txt`. The Mac's SQLCipher uses Apple's
+CommonCrypto and has no OpenSSL.

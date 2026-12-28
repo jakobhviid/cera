@@ -90,8 +90,8 @@ The repository is sorted by where the code runs: `shared/` (`cera-core`, `cera-c
 (Proton's SDK, vendored and patched: `third_party/README.md` lists the revision and the patches; change it only through them).
 
 Build in the Fedora 44 toolbox `cera` (`toolbox create -r 44 cera`), with `rust`, `cargo`, `clippy`, `gcc`,
-`gcc-c++`, `cmake`, `perl`, `sqlite-devel` and `openssl-devel` (the SDK's SQLite is built as SQLCipher, on the
-system's libcrypto), and for the window `gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. The window runs
+`gcc-c++`, `cmake`, `make`, `perl` and `sqlite-devel` (the SDK's SQLite is built as SQLCipher, on an OpenSSL built
+from source with perl and make and linked in: ARCHITECTURE.md, "Linux"), and for the window `gtk4-devel`, `libadwaita-devel` and `webkitgtk6.0-devel`. The window runs
 on Erebus's GNOME VMs (`lab/gnome-vm/`, the `lab-desktop-vm` skill), since this machine has no desktop or Secret
 Service. A global cargo linker the toolbox lacks is overridden with
 the environment, as in Vox Nubis:
