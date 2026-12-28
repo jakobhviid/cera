@@ -1,7 +1,9 @@
 //! Where Cera's windows were, kept across runs (DESIGN.md, "The three windows"): each kind's size and whether it was
-//! maximized, and which of Mail, Calendar and Contacts were open when Cera quit, so the next plain start opens them
-//! again. Cera's own, on this computer, in `windows.json` in the app's data folder; never at Proton, and no account
-//! comes into it (AGENTS.md: every account is a key, and none of this speaks of one).
+//! maximized, which of Mail, Calendar and Contacts were open when Cera quit, so the next plain start opens them
+//! again, and the place inside each (the mailbox and message, the view and date, the group and contact). Cera's own,
+//! on this computer, in `windows.json` in the app's data folder; never at Proton, and read without asking it
+//! anything. An account is only ever a key here (its user ID, AGENTS.md: every account is a key), so a place of an
+//! account that is gone is a place that falls back, never one that points at another account.
 //!
 //! What a platform can restore differs: GNOME's compositor places a window itself, so there a window's size and
 //! whether it was maximized are what is kept; the Mac's windows restore their place as well. The platform draws; what
@@ -99,6 +101,111 @@ pub struct Windows {
     /// Which of the three windows are open now, so at quit they are what was open.
     #[serde(default)]
     open: Vec<Kind>,
+    /// Where the person was inside each of the three windows.
+    #[serde(default)]
+    inside: Inside,
+}
+
+/// Where the person was inside each window. Each part is read alone: one that cannot be read is dropped, the rest kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inside {
+    #[serde(default)]
+    pub mail: Option<MailPlace>,
+    #[serde(default)]
+    pub calendar: Option<CalendarPlace>,
+    #[serde(default)]
+    pub contacts: Option<ContactsPlace>,
+}
+
+/// Mail's place: the sidebar row whose list showed, and the conversation or message shown beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailPlace {
+    /// The sidebar row's key, its accounts by user ID ([`kept_key`]); none when no list row was kept.
+    #[serde(default)]
+    pub list: Option<String>,
+    /// What was shown, if anything was.
+    #[serde(default)]
+    pub shown: Option<Shown>,
+}
+
+/// A conversation or a message shown, by the account's user ID and the store's own ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    pub account: String,
+    pub id: u64,
+    pub conversation: bool,
+}
+
+/// The Calendar's place: the view chosen (not the narrow window's Agenda in its place) and the day it was on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarPlace {
+    pub view: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+}
+
+impl CalendarPlace {
+    /// The place for `view` on `date`.
+    pub fn of(view: cera_calendar::view::View, date: jiff::civil::Date) -> Self {
+        CalendarPlace { view: view.name().to_owned(), date: date.to_string() }
+    }
+
+    /// The view and the day kept; none when either cannot be read (a name from a newer Cera, a damaged date), so the
+    /// Calendar opens on the default view and today.
+    pub fn read(&self) -> Option<(cera_calendar::view::View, jiff::civil::Date)> {
+        Some((cera_calendar::view::View::from_name(&self.view)?, self.date.parse().ok()?))
+    }
+}
+
+/// Contacts' place: the group whose members were listed (none for All Contacts) and the contact shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsPlace {
+    #[serde(default)]
+    pub group: Option<GroupAt>,
+    #[serde(default)]
+    pub contact: Option<ContactAt>,
+}
+
+/// A contact group, by its account's user ID and its ID at Proton.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAt {
+    pub account: String,
+    pub id: String,
+}
+
+/// A contact, by its account's user ID, its name and its first address: the store's own ID is renumbered when Proton's
+/// refresh stores the contacts again, so it says nothing from one run to the next.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactAt {
+    pub account: String,
+    pub name: String,
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// A sidebar key as it is kept: the accounts named by user ID, not by their place among the accounts open, which
+/// changes. None for a key that is not kept: a section's heading (an account's own row, which lists nothing), or one
+/// naming an account that is not among `users`.
+pub fn kept_key(key: &str, users: &[String]) -> Option<String> {
+    let user = |at: &str| users.get(at.parse::<usize>().ok()?).map(|user| user.replace('/', "%2F"));
+    match key.split('/').collect::<Vec<_>>().as_slice() {
+        ["all", kind] => Some(format!("all/{kind}")),
+        ["all", kind, account] => Some(format!("all/{kind}/{}", user(account)?)),
+        ["place", account, rest] => Some(format!("place/{}/{rest}", user(account)?)),
+        _ => None,
+    }
+}
+
+/// The sidebar key for a kept one, the accounts as they are now (by their place among the accounts open); none when
+/// the account it names is not open, so the list falls back to the first place.
+pub fn key_from_kept(kept: &str, users: &[String]) -> Option<String> {
+    let at = |user: &str| users.iter().position(|known| known.replace('/', "%2F") == user);
+    match kept.split('/').collect::<Vec<_>>().as_slice() {
+        ["all", kind] => Some(format!("all/{kind}")),
+        ["all", kind, user] => Some(format!("all/{kind}/{}", at(user)?)),
+        ["place", user, rest] => Some(format!("place/{}/{rest}", at(user)?)),
+        _ => None,
+    }
 }
 
 impl Windows {
@@ -112,7 +219,16 @@ impl Windows {
             .filter(|(_, frame)| frame.usable())
             .collect();
         let open: Vec<serde_json::Value> = kept.get("open").and_then(|open| serde_json::from_value(open.clone()).ok()).unwrap_or_default();
-        let mut windows = Windows { frames, open: Vec::new() };
+        let inside = kept
+            .get("inside")
+            .and_then(serde_json::Value::as_object)
+            .map(|inside| Inside {
+                mail: inside.get("mail").and_then(|part| serde_json::from_value(part.clone()).ok()),
+                calendar: inside.get("calendar").and_then(|part| serde_json::from_value(part.clone()).ok()),
+                contacts: inside.get("contacts").and_then(|part| serde_json::from_value(part.clone()).ok()),
+            })
+            .unwrap_or_default();
+        let mut windows = Windows { frames, open: Vec::new(), inside };
         for kind in open.into_iter().filter_map(|kind| serde_json::from_value::<Kind>(kind).ok()) {
             windows.set_open(kind, true);
         }
@@ -177,6 +293,26 @@ impl Windows {
     /// The windows open now.
     pub fn open(&self) -> &[Kind] {
         &self.open
+    }
+
+    /// Where the person was inside each window.
+    pub fn inside(&self) -> &Inside {
+        &self.inside
+    }
+
+    /// Mail was showing `place`.
+    pub fn set_mail(&mut self, place: Option<MailPlace>) {
+        self.inside.mail = place;
+    }
+
+    /// The Calendar was on `place`.
+    pub fn set_calendar(&mut self, place: Option<CalendarPlace>) {
+        self.inside.calendar = place;
+    }
+
+    /// Contacts was showing `place`.
+    pub fn set_contacts(&mut self, place: Option<ContactsPlace>) {
+        self.inside.contacts = place;
     }
 }
 
@@ -260,6 +396,54 @@ mod tests {
         assert_eq!(windows.open(), [Kind::Mail, Kind::Contacts]);
         windows.set_open(Kind::Mail, false);
         assert_eq!(windows.open(), [Kind::Contacts]);
+    }
+
+    fn users() -> Vec<String> {
+        vec!["jane==".to_owned(), "john/x".to_owned()]
+    }
+
+    #[test]
+    fn a_sidebar_key_is_kept_by_its_account_and_found_again_where_the_account_now_is() {
+        let users = users();
+        let kept = kept_key("place/1/42", &users).expect("a folder of the second account");
+        assert_eq!(kept, "place/john%2Fx/42", "the account, not its place among those open");
+        let swapped = vec!["john/x".to_owned(), "jane==".to_owned()];
+        assert_eq!(key_from_kept(&kept, &swapped).as_deref(), Some("place/0/42"), "the account moved to the first place");
+        assert_eq!(key_from_kept(&kept, &users[..1]), None, "the account is not open: the first place");
+        assert_eq!(kept_key("all/Inbox", &users).as_deref(), Some("all/Inbox"));
+        assert_eq!(key_from_kept("all/Inbox", &[]).as_deref(), Some("all/Inbox"), "a merged row names no account");
+        assert_eq!(key_from_kept(&kept_key("all/Inbox/0", &users).unwrap(), &swapped).as_deref(), Some("all/Inbox/1"));
+        assert_eq!(kept_key("account/0", &users), None, "a section's heading lists nothing");
+        assert_eq!(kept_key("place/9/1", &users), None, "an account that is not there");
+        assert_eq!(key_from_kept("junk", &users), None);
+    }
+
+    #[test]
+    fn the_place_inside_each_window_round_trips_and_a_damaged_part_costs_only_itself() {
+        let mut windows = Windows::default();
+        windows.set_mail(Some(MailPlace {
+            list: Some("place/jane==/7".to_owned()),
+            shown: Some(Shown { account: "jane==".to_owned(), id: 12, conversation: true }),
+        }));
+        let date = jiff::civil::Date::constant(2026, 12, 28);
+        windows.set_calendar(Some(CalendarPlace::of(cera_calendar::view::View::Month, date)));
+        windows.set_contacts(Some(ContactsPlace {
+            group: Some(GroupAt { account: "jane==".to_owned(), id: "g1".to_owned() }),
+            contact: Some(ContactAt { account: "jane==".to_owned(), name: "Anna Berg".to_owned(), address: Some("anna@example.com".to_owned()) }),
+        }));
+        let json = serde_json::to_vec(&windows).unwrap();
+        assert_eq!(Windows::from_json(&json), windows);
+        assert_eq!(windows.inside().calendar.as_ref().and_then(CalendarPlace::read), Some((cera_calendar::view::View::Month, date)));
+
+        let damaged = br#"{"inside":{"mail":{"list":5},"calendar":{"view":"week","date":"2026-12-28"},"contacts":"x"}}"#;
+        let read = Windows::from_json(damaged);
+        assert_eq!(read.inside().mail, None, "a part that cannot be read is dropped");
+        assert_eq!(read.inside().contacts, None);
+        assert!(read.inside().calendar.is_some(), "the others are kept");
+        let odd = CalendarPlace { view: "fortnight".to_owned(), date: "2026-12-28".to_owned() };
+        assert_eq!(odd.read(), None, "a view from a newer Cera");
+        assert_eq!(CalendarPlace { view: "day".to_owned(), date: "32 December".to_owned() }.read(), None);
+        assert_eq!(Windows::from_json(b"{}").inside(), &Inside::default(), "a file of before has no places");
     }
 
     #[test]

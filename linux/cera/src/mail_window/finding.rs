@@ -83,6 +83,9 @@ impl MailWindow {
     /// The rows the triage commands act on: the list's selection, or with none, the message opened from the search
     /// field's suggestions, with the open accounts as the places its group is looked up in.
     pub fn acting(&self) -> Option<Acting> {
+        if self.is_viewer() {
+            return self.viewer_acting();
+        }
         let (rows, places) = self.with_list(|list| (list.selected(), list.places()))?;
         if !rows.is_empty() {
             return Some((rows, places));

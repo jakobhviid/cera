@@ -21,7 +21,7 @@ use crate::conversation::{ConversationView, Opening};
 use crate::finding::{Saved, Shapes, sort_name, sort_named};
 use crate::goto::{Before, GoTo, Learned, Level};
 use crate::pickers;
-use crate::message_list::{MessageList, Source};
+use crate::message_list::{MessageList, Source, key_of};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
 use cera_core::finding::{Query, Scope, Token};
 use crate::model::{Model, label, shown_name};
@@ -169,6 +169,14 @@ pub struct MailWindow {
     finding_turn: Rc<Cell<u64>>,
     /// The window is a viewer: one conversation in a window of its own, with no list (`viewer.rs`).
     viewing: Rc<Cell<bool>>,
+    /// The window keeps where it is for the next start (the Mail window; not a viewer, not another Mail window), and
+    /// what was kept at the last quit, put back at the first reading of the places and let go then (`restore_place`).
+    keeping: Rc<Cell<bool>>,
+    restoring: Rc<RefCell<Option<cera_core::windows::MailPlace>>>,
+    /// The row to select again at the start is not marked read by the opening that selects it: it was left unread.
+    restored_row: Rc<Cell<Option<crate::message_list::RowKey>>>,
+    /// What a viewer knows of its message beyond the conversation shown (`viewer.rs`).
+    viewed: Rc<RefCell<Option<viewer::Viewed>>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -230,7 +238,17 @@ impl MailWindow {
     pub const NAME: &str = "cera-mail";
 
     pub fn new(app: &adw::Application) -> Self {
-        Self::made(app, cera_core::windows::Kind::Mail)
+        let this = Self::made(app, cera_core::windows::Kind::Mail);
+        // Where the window was at the last quit, read from Cera's own file: no request to Proton.
+        this.keeping.set(true);
+        this.restoring.replace(crate::window_state::get().inside().mail.clone());
+        this
+    }
+
+    /// Another Mail window on the same mailboxes (New Viewer Window, Ctrl+Alt+N): the places, a list and a conversation of
+    /// its own, at the size secondary windows are kept at, and not opened again at the next start.
+    pub fn another(app: &adw::Application) -> Self {
+        Self::made(app, cera_core::windows::Kind::Viewer)
     }
 
     /// The window of `kind`: the Mail window, or a viewer a message was opened in (`viewer.rs`), which is the same
@@ -291,6 +309,10 @@ impl MailWindow {
             found: Rc::default(),
             finding_turn: Rc::default(),
             viewing: Rc::default(),
+            keeping: Rc::default(),
+            restoring: Rc::default(),
+            restored_row: Rc::default(),
+            viewed: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
@@ -307,13 +329,16 @@ impl MailWindow {
                 move |_: &adw::ApplicationWindow, _, _| this.new_message()
             })
             .build();
+        let new_viewer = gio::ActionEntry::builder("new-viewer-window")
+            .activate(|_: &adw::ApplicationWindow, _, _| crate::application::open_mail_window())
+            .build();
         let preferences = gio::ActionEntry::builder("preferences")
             .activate({
                 let this = this.clone();
                 move |_: &adw::ApplicationWindow, _, _| crate::preferences::show(&this)
             })
             .build();
-        this.window.add_action_entries([add_account, about, new_message, preferences]);
+        this.window.add_action_entries([add_account, about, new_message, new_viewer, preferences]);
         let open_draft = gio::SimpleAction::new("open-draft", None);
         open_draft.set_enabled(false);
         {
@@ -348,6 +373,44 @@ impl MailWindow {
         // The content filter compiles while the list loads, not when the first body opens.
         crate::body_view::prepare();
         this
+    }
+
+    /// Keeps where the window is, for the next start: the sidebar row whose list shows, and the conversation shown. Not
+    /// before the first reading has put back the last one, so the start never overwrites what it is about to restore.
+    fn keep_place(&self) {
+        if !self.keeping.get() || self.restoring.borrow().is_some() || self.restored_row.get().is_some() {
+            return;
+        }
+        let users: Vec<String> = self.opened.borrow().iter().map(|(account, _)| account.user_id.clone()).collect();
+        let list = self.selected.borrow().as_ref().and_then(|selected| cera_core::windows::kept_key(&selected.key, &users));
+        let shown = (*self.showing.borrow()).and_then(|(at, id, conversation)| {
+            Some(cera_core::windows::Shown { account: users.get(at)?.clone(), id, conversation })
+        });
+        crate::window_state::keep_mail(Some(cera_core::windows::MailPlace { list, shown }));
+    }
+
+    /// The first reading of the places is about to be shown: the sidebar is told the row kept at the last quit, which it
+    /// selects if it is still there (a folder deleted since, or an account no longer open, leaves the first place, the
+    /// Inbox). Gives the message kept, to be selected once the list is open ([`Self::restore_shown`]).
+    fn restore_list(&self, sidebar: &Sidebar) -> Option<cera_core::windows::Shown> {
+        let place = self.restoring.borrow_mut().take()?;
+        let users: Vec<String> = self.opened.borrow().iter().map(|(account, _)| account.user_id.clone()).collect();
+        if let Some(key) = place.list.as_deref().and_then(|kept| cera_core::windows::key_from_kept(kept, &users)) {
+            sidebar.prefer(key);
+        }
+        place.shown
+    }
+
+    /// Selects the message kept at the last quit, once the list shows it, from what the store holds: a message no longer
+    /// in the place (moved, deleted, or past what the list loaded) is not shown, and the pane is empty as at any start.
+    /// It is not marked read by being shown again: it was left as it was.
+    fn restore_shown(&self, shown: Option<cera_core::windows::Shown>) {
+        let Some(shown) = shown else { return };
+        let Some(at) = self.opened.borrow().iter().position(|(account, _)| account.user_id == shown.account) else { return };
+        let Some(listed) = self.with_list(|list| list.places().iter().position(|(open, _)| self.account_index(open) == Some(at))).flatten() else { return };
+        let key = (listed, shown.id, shown.conversation);
+        self.restored_row.set(Some(key));
+        self.with_list(|list| list.select_when_listed(key));
     }
 
     fn fold(&self, folded: Folded) {
@@ -532,6 +595,11 @@ impl MailWindow {
         // Ctrl+Shift+K: the search field, with what Go To had typed when it was open (rule 11).
         plain("search", |this| {
             let handed = this.goto.hand_off();
+            // A viewer has no list to search: the Mail window is raised with the text Go To had typed (rule 11).
+            if this.is_viewer() {
+                crate::application::in_mail(move |mail| mail.search_with(handed));
+                return;
+            }
             if let Some(content) = &*this.content.borrow() {
                 let entry = content.field.entry();
                 if let Some(text) = handed.filter(|text| !text.trim().is_empty()) {
@@ -655,9 +723,12 @@ impl MailWindow {
             pending.push_str(text);
             return;
         }
-        self.read_people();
-        if let Some(model) = self.model.borrow().clone() {
-            crate::calendar::goto::refresh(&model);
+        // A viewer's Go To is its message's: no people to read, no events to find.
+        if !self.is_viewer() {
+            self.read_people();
+            if let Some(model) = self.model.borrow().clone() {
+                crate::calendar::goto::refresh(&model);
+            }
         }
         let Some(selection) = triage::selection(self) else {
             let level = self.go_to_level(None);
@@ -691,6 +762,7 @@ impl MailWindow {
             dark: adw::StyleManager::default().is_dark(),
             threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
             unsubscribable: self.unsubscribable.get().is_some(),
+            viewer: self.is_viewer(),
         }
     }
 
@@ -718,15 +790,16 @@ impl MailWindow {
             return;
         }
         self.unsubscribable.set(now);
-        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let rows = self.selected_rows();
         self.triage_follows(&rows);
     }
 
     /// Go To's own list (DESIGN.md, "What Go To is for, and its rules"): the places, the people, and with rows
     /// selected the moves and labels for them, then the commands that apply; the last row searches mail.
     fn go_to_level(&self, selection: Option<triage::Selection>) -> Level {
-        let places = self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default();
-        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let viewer = self.is_viewer();
+        let places = if viewer { Vec::new() } else { self.sidebar.borrow().as_ref().map(Sidebar::places).unwrap_or_default() };
+        let rows = self.selected_rows();
         let context = self.command_context(&rows);
         // With rows selected, where they can go and the labels they can be given or have taken off: "Move to
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
@@ -755,23 +828,33 @@ impl MailWindow {
         });
         let people = self.people.borrow().iter().chain(self.senders.borrow().iter()).map(|(name, address)| person_row(name, address)).collect::<Vec<_>>();
         let mut all: Vec<Row> = place_rows.collect();
-        all.extend(people);
-        // Events by title, from every window (rule 3), each opening its actions.
-        all.extend(crate::calendar::goto::event_rows());
+        if !viewer {
+            all.extend(people);
+            // Events by title, from every window (rule 3), each opening its actions.
+            all.extend(crate::calendar::goto::event_rows());
+        }
         all.extend(move_rows(&moves, Platform::Linux, &pickers::account_names(self)));
         all.extend(labels);
         all.extend(commands::rows(Platform::Linux, &context));
-        // The settings, found by name; Enter opens Preferences at the row (DESIGN.md, "Go To and the keyboard").
-        all.extend(cera_core::settings_rows::goto_rows(Platform::Linux));
+        // The settings, found by name; Enter opens Preferences at the row (DESIGN.md, "Go To and the keyboard"). A viewer
+        // has only its message's rows, so the settings are in the Mail window's Go To.
+        if !viewer {
+            all.extend(cera_core::settings_rows::goto_rows(Platform::Linux));
+        }
         let search_key = cera_core::commands::definition("search-messages").and_then(|definition| definition.key(Platform::Linux));
         let this = self.clone();
         let read = selection.filter(|selection| selection.labels.is_some());
         Level {
             title: "Go To".to_owned(),
-            placeholder: "Go to a mailbox, a person, a command or a setting".to_owned(),
+            placeholder: if viewer {
+                "Do something with this message".to_owned()
+            } else {
+                "Go to a mailbox, a person, a command or a setting".to_owned()
+            },
             header: None,
             rows: all,
-            before: Before::Places(12),
+            // A viewer has no places: what is done to its message shows first, and the folders and labels by typing.
+            before: if viewer { Before::With(&["cmd:"], 12) } else { Before::Places(12) },
             create: None,
             reads: None,
             search: Some(search_key),
@@ -873,8 +956,30 @@ impl MailWindow {
         }
     }
 
+    /// The search field, with `text` in it where there is some, raised: what a viewer's search keys hand over to the
+    /// Mail window.
+    pub fn search_with(&self, text: Option<String>) {
+        self.present();
+        if let Some(content) = &*self.content.borrow() {
+            let entry = content.field.entry();
+            entry.grab_focus();
+            match text.filter(|text| !text.trim().is_empty()) {
+                Some(text) => {
+                    entry.set_text(text.trim());
+                    entry.set_position(-1);
+                }
+                None => entry.select_region(0, -1),
+            }
+        }
+    }
+
     /// Searches mail for `words`, with them in the search field.
     pub fn search_for(&self, words: &str) {
+        if self.is_viewer() {
+            let words = words.to_owned();
+            crate::application::in_mail(move |mail| mail.search_for(&words));
+            return;
+        }
         let query = Query::new(words.trim());
         if let Some(content) = &*self.content.borrow() {
             content.field.set_quietly(&query);
@@ -1090,6 +1195,11 @@ impl MailWindow {
         said
     }
 
+    /// The rows the window's commands are as the selection stands: the list's selection, or in a viewer its one message.
+    fn selected_rows(&self) -> Vec<FeedRow> {
+        if self.is_viewer() { self.viewed_rows() } else { self.with_list(MessageList::selected).unwrap_or_default() }
+    }
+
     pub fn with_list<T>(&self, with: impl FnOnce(&MessageList) -> T) -> Option<T> {
         self.list.borrow().as_ref().map(with)
     }
@@ -1231,6 +1341,11 @@ impl MailWindow {
         self.unsubscribable.set(None);
         if !rows.is_empty() {
             self.found_let_go();
+            // The row put back at the start is shown as it was; any other row chosen ends the wait for it.
+            if rows.len() == 1 && self.restored_row.get() == Some(key_of(&rows[0])) {
+                self.skip_read_on_open.set(true);
+            }
+            self.restored_row.set(None);
         }
         self.triage_follows(rows);
         if self.selecting.get() {
@@ -1310,6 +1425,11 @@ impl MailWindow {
     /// Back to the List, from a conversation that was deleted elsewhere: the pane is cleared, the list shown, and no
     /// row stays selected.
     pub fn back_to_list(&self) {
+        // A viewer has no list to go back to: its way out is closing.
+        if self.is_viewer() {
+            self.window.close();
+            return;
+        }
         self.leave_pane();
         self.with_list(MessageList::unselect);
     }
@@ -1402,10 +1522,13 @@ impl MailWindow {
             }
         }
         if !row_context {
-            let steps = gio::Menu::new();
-            steps.append(Some("Next Unread Message"), Some("win.next-unread"));
-            steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
-            menu.append_section(None, &steps);
+            // The steps go through a list, which a viewer has none of.
+            if !self.is_viewer() {
+                let steps = gio::Menu::new();
+                steps.append(Some("Next Unread Message"), Some("win.next-unread"));
+                steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
+                menu.append_section(None, &steps);
+            }
             menu.append_section(None, &crate::message_tools::menu_section());
             let zoom = gio::Menu::new();
             let item = gio::MenuItem::new(None, None);
@@ -1429,6 +1552,7 @@ impl MailWindow {
 
     fn enable(&self, name: &str, enabled: bool) {
         let enabled = enabled
+            && !(self.is_viewer() && viewer::NEEDS_LIST.contains(&name))
             && !(self.typing.get() && TEXT_KEYS.contains(&name))
             && !(NEEDS_ACCOUNT.contains(&name) && self.opened.borrow().is_empty());
         if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
@@ -1442,7 +1566,7 @@ impl MailWindow {
         if self.typing.replace(typing) == typing {
             return;
         }
-        let rows = self.with_list(MessageList::selected).unwrap_or_default();
+        let rows = self.selected_rows();
         self.triage_follows(&rows);
         for name in ["undo", "go-to", "filter"] {
             self.enable(name, true);
@@ -2020,9 +2144,12 @@ impl MailWindow {
                     Ok(places) => {
                         window.places.replace(places.clone());
                         let named: Vec<(String, cera_core::places::Places)> = names.iter().cloned().zip(places).collect();
+                        let kept = window.restore_list(&sidebar);
                         if let Some(first) = sidebar.show(&named) {
                             window.open_list(&first, false);
+                            window.restore_shown(kept);
                         }
+                        window.keep_place();
                     }
                     Err(problem) => window.toast(&format!("The mailboxes could not be read: {problem}")),
                 }
@@ -2085,6 +2212,7 @@ impl MailWindow {
         // list's first answer has its row (DESIGN.md, "The list").
         let keeps = was_searching.is_none() && before.is_some_and(|before| before.key == selected.key) && self.keep_reading(&list);
         self.put_list(&content, list, keeps);
+        self.keep_place();
         if chosen {
             if let Some(overlay) = &*self.overlay.borrow()
                 && overlay.is_collapsed()
@@ -2131,6 +2259,7 @@ impl MailWindow {
         if let Some(split) = &*self.split.borrow() {
             split.set_show_content(true);
         }
+        self.keep_place();
     }
 
     /// The conversation's pane with nothing in it.
@@ -2145,6 +2274,7 @@ impl MailWindow {
             reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", "No Message Selected", None)));
         }
         self.zoom_actions_follow();
+        self.keep_place();
     }
 
     /// The sign-in for one more account, from the mail, with the way back to it.
@@ -2249,6 +2379,7 @@ impl MailWindow {
         let windows = gio::Menu::new();
         windows.append(Some("Calendar"), Some("app.calendar"));
         windows.append(Some("Contacts"), Some("app.contacts"));
+        windows.append(Some("New Viewer Window"), Some("win.new-viewer-window"));
         menu.append_section(None, &windows);
         let writing = gio::Menu::new();
         writing.append(Some("New Message"), Some("win.new-message"));

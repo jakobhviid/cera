@@ -211,7 +211,9 @@ impl ConversationView {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
         // A conversation deleted elsewhere keeps what was read, with this above it and the way back to the list.
-        let banner = adw::Banner::builder().button_label("Back to the List").revealed(false).build();
+        // A viewer has no list to go back to: its button closes the window.
+        let way_out = if window.is_viewer() { "Close" } else { "Back to the List" };
+        let banner = adw::Banner::builder().button_label(way_out).revealed(false).build();
         {
             let window = window.clone();
             banner.connect_button_clicked(move |_| window.back_to_list());
@@ -597,7 +599,8 @@ fn say_gone(pane: &Rc<RefCell<Pane>>) {
         } else {
             ("This Message Was Deleted", "It was deleted at Proton, or from another device.")
         };
-        let button = gtk::Button::builder().label("Back to the List").halign(gtk::Align::Center).build();
+        let way_out = if pane.window.is_viewer() { "Close" } else { "Back to the List" };
+        let button = gtk::Button::builder().label(way_out).halign(gtk::Align::Center).build();
         button.add_css_class("pill");
         let window = pane.window.clone();
         button.connect_clicked(move |_| window.back_to_list());

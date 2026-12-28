@@ -48,6 +48,9 @@ pub struct Context {
     pub threads: bool,
     /// The message shown offers Unsubscribe (its list has a link the SDK can ask), as its notice found.
     pub unsubscribable: bool,
+    /// The window is a viewer: one message in a window of its own, with no list, so Go To there offers only what can
+    /// be done to that message ([`VIEWER_COMMANDS`]).
+    pub viewer: bool,
 }
 
 impl Context {
@@ -164,9 +167,29 @@ impl Definition {
     }
 }
 
-/// Go To's command rows for `platform` as `context` stands, in the table's order: only those that apply.
+/// The commands a viewer window has (DESIGN.md, "Viewer windows"): what is done to the one message it shows, and the
+/// message tools. What needs a list (the steps between messages, the filter and the order, Mark All as Read, the empty
+/// buttons), another window or another place (Go to Calendar, New Folder…, Preferences…) is not there.
+pub const VIEWER_COMMANDS: &[&str] = &[
+    "archive", "trash", "spam", "not-spam", "snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe", "move-to", "label-as",
+    "mark-read", "mark-unread", "star", "unstar", "delete-forever", "reply", "reply-all", "forward", "forward-as-attachment",
+    "new-event-from-message", "undo", "zoom-in", "zoom-out", "zoom-reset", "show-headers", "show-original", "save-as-file", "print",
+    "light-or-dark", "new-message", "search-messages", "search-field",
+];
+
+/// Whether the command `name` is a viewer's.
+pub fn in_viewer(name: &str) -> bool {
+    VIEWER_COMMANDS.contains(&name)
+}
+
+/// Go To's command rows for `platform` as `context` stands, in the table's order: only those that apply (in a viewer,
+/// only the viewer's).
 pub fn rows(platform: Platform, context: &Context) -> Vec<Row> {
-    COMMANDS.iter().filter(|definition| (definition.applies)(context)).map(|definition| definition.row(platform, context)).collect()
+    COMMANDS
+        .iter()
+        .filter(|definition| (!context.viewer || in_viewer(definition.name)) && (definition.applies)(context))
+        .map(|definition| definition.row(platform, context))
+        .collect()
 }
 
 fn some(context: &Context) -> bool {
@@ -374,6 +397,13 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⌘O"),
         places: &[Menu, ContextMenu, Key],
         ..command("open-in-window", "Open in New Window", answerable)
+    },
+    Definition {
+        aliases: "second window, another window, new mail window",
+        linux: &["<Control><Alt>n"],
+        mac: Some("⌥⌘N"),
+        places: &[Menu, Key],
+        ..command("new-viewer-window", "New Viewer Window", |context| !context.viewer)
     },
     Definition {
         linux: &["<Control>z"],
@@ -666,6 +696,24 @@ mod tests {
         let sorted = titles(&Context { shape: Shape { unread: true, sort: Sort::Sender, ..Shape::default() }, shaped: true, ..inbox(0, 0, 0) });
         assert!(sorted.contains(&"Sort by Date".to_owned()) && !sorted.contains(&"Sort by Sender".to_owned()));
         assert!(!sorted.contains(&"Show Unread Only".to_owned()) && sorted.contains(&"Show All Messages".to_owned()));
+    }
+
+    /// A viewer's Go To lists what is done to its message and what the message offers, in the places the message is
+    /// in, and nothing that needs a list or another window.
+    #[test]
+    fn a_viewer_offers_only_what_its_one_message_allows() {
+        let viewer = Context { viewer: true, conversation: true, threads: true, can_undo: true, ..inbox(1, 1, 0) };
+        let offered = titles(&viewer);
+        for title in ["Archive", "Move to Trash", "Move to…", "Label As…", "Mark as Read", "Star", "Reply", "Print…", "Undo", "Snooze…"] {
+            assert!(offered.contains(&title.to_owned()), "{title}");
+        }
+        for title in ["Next Message", "Previous Unread Message", "Filter and Sort…", "Show Unread Only", "Go to Calendar", "New Folder…", "Preferences…", "Open in New Window", "Mark All as Read"] {
+            assert!(!offered.contains(&title.to_owned()), "{title} is not a viewer's");
+        }
+        for name in VIEWER_COMMANDS {
+            assert!(definition(name).is_some(), "{name} is a command");
+        }
+        assert!(titles(&Context { viewer: false, ..viewer }).contains(&"Next Message".to_owned()), "the Mail window still has them");
     }
 
     /// Rule 5 for each verb with an opposite: none, some and all; rule 2 for its key.

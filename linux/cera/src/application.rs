@@ -19,7 +19,8 @@ use crate::model::Model;
 struct Held {
     model: RefCell<Option<Rc<Model>>>,
     mail: RefCell<Option<MailWindow>>,
-    /// The viewers: messages opened in windows of their own (`MailWindow::viewer`), as many as the person opened.
+    /// The secondary Mail windows: messages opened in windows of their own (`MailWindow::viewer`) and whole Mail windows
+    /// (`MailWindow::another`, New Viewer Window), as many as the person opened.
     viewers: RefCell<Vec<MailWindow>>,
     calendar: RefCell<Option<CalendarWindow>>,
     contacts: RefCell<Option<ContactsWindow>>,
@@ -180,6 +181,25 @@ pub fn open_viewer(model: Rc<Model>, opening: crate::conversation::Opening) {
     window.window().present();
 }
 
+/// Opens another Mail window on the same mailboxes (New Viewer Window, Ctrl+Alt+N, DESIGN.md, "Viewer windows"): its own
+/// places, list and conversation, over the accounts the core has open, reading the store as the first does.
+pub fn open_mail_window() {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    let Some(model) = held.model.borrow().clone() else { return };
+    let window = MailWindow::another(&app);
+    held.viewers.borrow_mut().push(window.clone());
+    let (closing, application, shut) = (Rc::downgrade(&held), app.clone(), window.clone());
+    window.window().connect_close_request(move |_| {
+        if let Some(held) = closing.upgrade() {
+            held.viewers.borrow_mut().retain(|viewer| viewer.window() != shut.window());
+        }
+        crate::tray::window_closed(&application);
+        glib::Propagation::Proceed
+    });
+    window.window().present();
+    window.show(model);
+}
+
 /// Tells each viewer a setting changed (the text size, the conversation's order and colours), as the Mail window is
 /// told, for what its conversation shows.
 pub fn viewers_follow(before: &cera_core::preferences::Preferences, after: &cera_core::preferences::Preferences) {
@@ -273,6 +293,7 @@ pub fn run() -> glib::ExitCode {
     });
     // Nothing keeps a notification current once Cera quits, and the next run cannot know it: it goes with Cera.
     app.connect_shutdown(|_| {
+        crate::window_state::flush();
         crate::attachments::clear_staging();
         crate::notifications::withdraw_all(None);
     });
@@ -672,6 +693,9 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         for viewer in viewers {
                             if viewer.viewed_account().is_some_and(|account| !open.contains(&account)) {
                                 viewer.window().close();
+                            } else if !viewer.is_viewer() {
+                                // Another Mail window shows the accounts as the first does.
+                                viewer.show(Rc::clone(&model));
                             }
                         }
                         crate::tray::refresh(&model);

@@ -2444,6 +2444,40 @@ async fn a_ring_never_fetches_a_conversation_the_store_lacks() {
     assert_eq!(fake.settled_count().await, before, "a read of the store asked Proton for a thread");
 }
 
+/// A viewer window and the places kept in `windows.json` read the store and Cera's own file, never Proton: where a message
+/// is kept, its place, the folders' kinds and the file's places, any number of times, ask for no request; the places
+/// kept are only read (`cera_core::windows`), and a key kept for an account is turned back into the account's place with
+/// no account asked at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewers_reads_and_the_kept_places_ask_nothing() {
+    let (fake, _, _) = crate::threads::conversation_of_three().await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.threads(10, WAIT).await.expect("the threads")[0].id;
+    let shown = account.thread(id).await.expect("the conversation");
+    let folder = std::env::temp_dir().join(format!("cera-places-{}", std::process::id()));
+    let file = folder.join(cera_core::windows::FILE);
+    let mut windows = cera_core::windows::Windows::default();
+    windows.set_mail(Some(cera_core::windows::MailPlace {
+        list: cera_core::windows::kept_key("place/0/7", std::slice::from_ref(&account.user_id)),
+        shown: Some(cera_core::windows::Shown { account: account.user_id.clone(), id, conversation: true }),
+    }));
+    windows.save(&file).expect("kept");
+    let before = settled_count(&fake).await;
+    for _ in 0..25 {
+        let kept = account.kept_in(true, id).await.expect("a read of the store").expect("held");
+        account.kept_in(false, shown[0].id).await.expect("a read of the store");
+        let place = kept.first().map_or(0, |first| first.id);
+        assert!(account.kind_of(place).await.expect("the place's kind").is_some());
+        let read = cera_core::windows::Windows::load(&file);
+        let mail = read.inside().mail.clone().expect("Mail's place");
+        let users = vec![account.user_id.clone()];
+        assert_eq!(mail.list.as_deref().and_then(|kept| cera_core::windows::key_from_kept(kept, &users)).as_deref(), Some("place/0/7"));
+    }
+    std::fs::remove_dir_all(&folder).ok();
+    let asked = settled_count(&fake).await - before;
+    assert_eq!(asked, 0, "a viewer's reads and the kept places asked Proton for {asked} requests");
+}
+
 /// How many contacts' cards Proton has been asked for (`/contacts/v4/contacts/c-…`, the ones by ID).
 async fn card_requests(fake: &crate::common::FakeProton) -> usize {
     let requests = fake.server().received_requests().await.expect("requests are recorded");

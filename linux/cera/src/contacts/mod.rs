@@ -52,6 +52,9 @@ enum Fetch {
     Settled,
     /// At once: the person asked for this contact (Show Contact, Edit Contact from another window).
     Now,
+    /// Never: the contact is shown as it was when Cera last quit, from what the store holds (`restore_place`), and the
+    /// card is asked for only when the person selects the contact themself.
+    Never,
 }
 
 /// The groups of the contact's account, which of them its addresses are in, whether the plan has groups, and the
@@ -231,6 +234,9 @@ pub struct Inner {
     /// The header bar's buttons of the card, which editing turns around.
     buttons: edit::Buttons,
     pending: RefCell<Option<Pending>>,
+    /// Where the window was at the last quit, to be put back once the contacts are first read; none after, and then the
+    /// window keeps its place for the next start (`keep_place`).
+    restoring: RefCell<Option<cera_core::windows::ContactsPlace>>,
     /// The next card read is opened in edit mode (Edit Contact from another window).
     edit_next: Cell<bool>,
     /// The store is being filled by the window, not the person.
@@ -373,6 +379,7 @@ impl ContactsWindow {
         // The size it had and maximized if it was; kept again as it changes (`cera_core::windows`).
         crate::window_state::restore(&window, cera_core::windows::Kind::Contacts);
         crate::window_state::follow(&window, cera_core::windows::Kind::Contacts);
+        let restored = crate::window_state::get().inside().contacts.clone();
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         let item = |object: &glib::Object| object.downcast_ref::<glib::BoxedAnyObject>().map(|boxed| boxed.borrow::<Item>().clone());
         let by_index = gtk::CustomSorter::new(move |a, b| match (item(a), item(b)) {
@@ -420,7 +427,13 @@ impl ContactsWindow {
             entries: RefCell::default(),
             order: Cell::new(Order::FirstName),
             style: Cell::new(Style::FirstLast),
-            filter: RefCell::default(),
+            // The group the list was filtered to at the last quit; the first read finds it (a group that is gone, or of an
+            // account that is not open, is All Contacts).
+            filter: RefCell::new(restored.as_ref().and_then(|place| place.group.as_ref()).map_or(Filter::All, |group| Filter::Group {
+                user_id: group.account.clone(),
+                id: group.id.clone(),
+                members: HashSet::new(),
+            })),
             selected: RefCell::default(),
             chosen: RefCell::default(),
             read_card: RefCell::default(),
@@ -437,6 +450,7 @@ impl ContactsWindow {
             was_offline: Cell::new(false),
             buttons: edit::Buttons::new(),
             pending: RefCell::default(),
+            restoring: RefCell::new(restored),
             edit_next: Cell::new(false),
             quiet: Cell::new(false),
             reads: cera_core::contacts::Reads::default(),
@@ -1067,6 +1081,7 @@ impl ContactsWindow {
         self.update_groups();
         self.resolve_pending();
         self.refresh();
+        self.restore_place();
         if let Some(name) = vanished {
             self.show_gone(name);
         }
@@ -1220,6 +1235,7 @@ impl ContactsWindow {
         let Some(rest) = name.strip_prefix("group:") else {
             inner.filter.replace(Filter::All);
             self.refresh();
+            self.keep_place();
             return;
         };
         let Some((user_id, id)) = rest.split_once('/') else { return };
@@ -1229,6 +1245,7 @@ impl ContactsWindow {
         tasks::run(async move { open.contact_group_members(&asked).await.unwrap_or_default() }, move |ids| {
             this.inner().filter.replace(Filter::Group { user_id, id, members: ids.into_iter().collect() });
             this.refresh();
+            this.keep_place();
             // A group chosen from the sidebar when the list is a page of its own shows the list.
             if this.inner().split.is_collapsed() {
                 this.inner().split.set_show_sidebar(false);
@@ -1381,6 +1398,7 @@ impl ContactsWindow {
             inner.followed.replace(None);
         }
         inner.chosen.replace(keys);
+        self.keep_place();
     }
 
     /// Proton's refresh stored the contacts again: the contact `followed` is the same one under the local ID `id`. What
@@ -1588,6 +1606,7 @@ impl ContactsWindow {
                     Fetch::Settled => {
                         glib::timeout_add_local_once(SETTLE, move || this.fetch_card(&shown, generation));
                     }
+                    Fetch::Never => {}
                 }
             },
         );
@@ -1874,6 +1893,49 @@ impl ContactsWindow {
         self.read_card_of(&entry, Fetch::Now);
         inner.nav.set_show_content(true);
         self.focus_card_row();
+    }
+
+    /// Puts back the contact shown at the last quit, once the contacts are first read (the group was put back by the
+    /// first read itself): the contact with that name and address in that account, shown from what the store holds,
+    /// never asking Proton for its card. One that is gone, or of an account no longer open, leaves the list with no
+    /// contact shown (DESIGN.md, "Contacts"). Whatever was done meanwhile (a search typed, a contact chosen) is not
+    /// undone.
+    fn restore_place(&self) {
+        let inner = self.inner();
+        if inner.entries.borrow().is_empty() && inner.held.borrow().is_empty() {
+            return;
+        }
+        let Some(place) = inner.restoring.take() else { return };
+        let touched = inner.selected.borrow().is_some() || inner.pending.borrow().is_some() || !inner.search.text().is_empty();
+        if let Some(at) = place.contact.filter(|_| !touched && !self.is_editing()) {
+            let found = inner.entries.borrow().find_kept(&at.account, &at.name, at.address.as_deref()).cloned();
+            if let Some(entry) = found {
+                self.choose(vec![entry.key()]);
+                self.enable_card_actions(!entry.emails.is_empty());
+                self.refresh();
+                self.read_card_of(&entry, Fetch::Never);
+            }
+        }
+        self.keep_place();
+    }
+
+    /// Keeps where the window is for the next start: the group listed and the contact shown. Nothing while the first
+    /// read has not put the last one back.
+    fn keep_place(&self) {
+        let inner = self.inner();
+        if inner.restoring.borrow().is_some() {
+            return;
+        }
+        let group = match &*inner.filter.borrow() {
+            Filter::Group { user_id, id, .. } => Some(cera_core::windows::GroupAt { account: user_id.clone(), id: id.clone() }),
+            Filter::All => None,
+        };
+        let contact = self.selected_entry().map(|entry| cera_core::windows::ContactAt {
+            account: entry.user_id.clone(),
+            name: entry.name.clone(),
+            address: entry.emails.first().cloned(),
+        });
+        crate::window_state::keep_contacts(cera_core::windows::ContactsPlace { group, contact });
     }
 
     /// Edit Contact from another window waits for the card to be read, then opens the form.

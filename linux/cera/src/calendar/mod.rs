@@ -341,6 +341,14 @@ impl CalendarWindow {
         crate::window_state::follow(&window, cera_core::windows::Kind::Calendar);
         let zone = zone();
         let today = today(&zone);
+        // The view and the day it was left on (`cera_core::windows`); Week and today where none was kept or it cannot be
+        // read. Agenda is the narrow window's own choice of its view, never kept as the person's.
+        let (view, day) = crate::window_state::get()
+            .inside()
+            .calendar
+            .as_ref()
+            .and_then(cera_core::windows::CalendarPlace::read)
+            .map_or((View::Week, today), |(view, day)| (if view == View::Agenda { View::Week } else { view }, day));
         let this = Self(Rc::new(Inner {
             window,
             toasts,
@@ -383,9 +391,9 @@ impl CalendarWindow {
             model: RefCell::default(),
             accounts: RefCell::default(),
             shown: RefCell::new(shown_path().map(|path| Shown::load(&path)).unwrap_or_default()),
-            chosen: Cell::new(View::Week),
-            anchor: Cell::new(today),
-            mini: Cell::new(today),
+            chosen: Cell::new(view),
+            anchor: Cell::new(day),
+            mini: Cell::new(day),
             narrow: Cell::new(false),
             folded: Cell::new(false),
             items: RefCell::default(),
@@ -1361,6 +1369,8 @@ impl CalendarWindow {
     fn read_then(&self, then: Option<AfterRead>) {
         let inner = self.inner();
         let period = self.period();
+        // Where the Calendar is, for the next start: the view chosen and the day, never asked of Proton.
+        crate::window_state::keep_calendar(cera_core::windows::CalendarPlace::of(inner.chosen.get(), inner.anchor.get()));
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
         inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone()), inner.week_numbers.get());
         self.render_header(&period);

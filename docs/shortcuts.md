@@ -101,7 +101,7 @@ means no key on purpose.
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | Vox Nubis | unverified |
 | Open into the conversation | Return | Return | narrow windows push the page | unverified |
 | Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message | GNOME built and checked on the VM (2026-12-28: the list's key and the context menu; in a viewer it does nothing); Mac verified |
-| New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | GNOME not built; Mac verified |
+| New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | GNOME built and checked on the VM (2026-12-28: opens a second whole Mail window); Mac verified |
 | Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail. Cera has no such command: each account's event loop fetches what changed | Mac verified; GNOME not built |
 | Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27) |
 | Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table) |

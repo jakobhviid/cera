@@ -27,6 +27,24 @@ pub enum View {
     Agenda,
 }
 
+impl View {
+    /// Its name as it is kept (`cera_core::windows`).
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Day => "day",
+            View::Week => "week",
+            View::Month => "month",
+            View::Year => "year",
+            View::Agenda => "agenda",
+        }
+    }
+
+    /// The view a kept name stands for; none for a name from a newer Cera.
+    pub fn from_name(name: &str) -> Option<View> {
+        [View::Day, View::Week, View::Month, View::Year, View::Agenda].into_iter().find(|view| view.name() == name)
+    }
+}
+
 /// Days since 1970-01-01.
 pub fn day_number(date: Date) -> i64 {
     i64::from(date.since(Date::constant(1970, 1, 1)).map_or(0, |span| span.get_days()))

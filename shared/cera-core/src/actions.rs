@@ -553,6 +553,54 @@ impl OpenAccount {
     }
 }
 
+/// A folder a thread is kept in: a system folder or one of the person's own (never All Mail, Starred or a label).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub id: u64,
+    pub name: String,
+    pub kind: crate::places::Kind,
+}
+
+/// The folders of `places` that are among the labels `held`, in the order the sidebar lists them.
+pub fn folders_among(places: &crate::places::Places, held: &HashSet<u64>) -> Vec<Kept> {
+    use crate::places::{Kind, Place};
+    fn walk(into: &mut Vec<Kept>, places: &[Place], held: &HashSet<u64>) {
+        for place in places {
+            let folder = !matches!(place.kind, Kind::AllMail | Kind::Starred | Kind::OtherSystem | Kind::Label);
+            // A system folder has one name however many of Proton's labels stand for it (Drafts and All Drafts).
+            let again = into.iter().any(|kept| kept.kind == place.kind && place.kind != Kind::Folder);
+            if folder && !again && held.contains(&place.id) {
+                into.push(Kept { id: place.id, name: place.name.clone(), kind: place.kind });
+            }
+            walk(into, &place.children, held);
+        }
+    }
+    let mut kept = Vec::new();
+    walk(&mut kept, &places.system, held);
+    walk(&mut kept, &places.folders, held);
+    kept
+}
+
+/// What a window showing one conversation or message says when it has been moved elsewhere: "This conversation is now
+/// in Archive." for the folders it is in now that it was not in `before`; none while it is where it was.
+pub fn moved_words(conversation: bool, before: &[Kept], now: &[Kept]) -> Option<String> {
+    let new: Vec<&str> = now.iter().filter(|kept| !before.iter().any(|was| was.id == kept.id)).map(|kept| kept.name.as_str()).collect();
+    let (last, rest) = new.split_last()?;
+    let places = if rest.is_empty() { (*last).to_owned() } else { format!("{} and {last}", rest.join(", ")) };
+    Some(format!("This {} is now in {places}.", if conversation { "conversation" } else { "message" }))
+}
+
+impl OpenAccount {
+    /// The folders the conversation or message `id` is kept in, from the store alone (no request); none when the store
+    /// has deleted it or lacks it. A window showing it says where it went when the person, or another device, moves it.
+    pub async fn kept_in(&self, conversations: bool, id: u64) -> Result<Option<Vec<Kept>>, MailError> {
+        let held = self.labels_held(conversations, &[id]).await?;
+        let Some(held) = held.get(&id) else { return Ok(None) };
+        let places = self.places().await?;
+        Ok(Some(folders_among(&places, held)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,6 +638,28 @@ mod tests {
         assert_eq!(change.verdict(&held(&[(1, &[20, 4]), (2, &[20])])), Ok(()));
         assert_eq!(change.verdict(&held(&[(1, &[20]), (2, &[4])])), Err(NotUndone::Relabelled), "the label was taken off elsewhere");
         assert_eq!(change.verdict(&held(&[(1, &[20]), (2, &[20, 21])])), Err(NotUndone::Relabelled), "the removed one is back");
+    }
+
+    #[test]
+    fn a_window_says_where_a_thing_went_and_nothing_while_it_stays() {
+        use crate::places::{Kind, Place, Places};
+        let place = |id, name: &str, kind| Place { id, name: name.to_owned(), kind, color: None, count: 0, children: Vec::new() };
+        let places = Places {
+            system: vec![place(0, "Inbox", Kind::Inbox), place(5, "All Mail", Kind::AllMail), place(6, "Archive", Kind::Archive), place(10, "Starred", Kind::Starred)],
+            folders: vec![Place { children: vec![place(31, "Receipts", Kind::Folder)], ..place(30, "Home", Kind::Folder) }],
+            labels: vec![place(40, "Travel", Kind::Label)],
+            ..Places::default()
+        };
+        let set = |ids: &[u64]| ids.iter().copied().collect::<HashSet<u64>>();
+        let inbox = folders_among(&places, &set(&[0, 5, 10, 40]));
+        assert_eq!(inbox.iter().map(|kept| kept.name.as_str()).collect::<Vec<_>>(), ["Inbox"], "no All Mail, Starred or label");
+        assert_eq!(moved_words(true, &inbox, &inbox), None, "where it was");
+        let archived = folders_among(&places, &set(&[6, 5]));
+        assert_eq!(moved_words(true, &inbox, &archived).as_deref(), Some("This conversation is now in Archive."));
+        assert_eq!(moved_words(false, &inbox, &archived).as_deref(), Some("This message is now in Archive."));
+        let nested = folders_among(&places, &set(&[31, 30]));
+        assert_eq!(moved_words(true, &inbox, &nested).as_deref(), Some("This conversation is now in Home and Receipts."));
+        assert_eq!(moved_words(true, &inbox, &[]), None, "in no folder: nothing to name");
     }
 
     #[test]

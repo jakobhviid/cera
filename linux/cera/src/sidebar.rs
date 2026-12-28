@@ -273,6 +273,9 @@ pub struct Sidebar {
     known: Rc<RefCell<HashSet<String>>>,
     /// Building anew: selection changes are the sidebar's own, not the person's.
     building: Rc<Cell<bool>>,
+    /// The row `current` names was kept at the last quit ([`Sidebar::prefer`]): the first reading selects it, opening
+    /// the rows above it, and gives it for its list to open, as if the person had chosen it.
+    restoring: Rc<Cell<bool>>,
     menus: Rc<Menus>,
     /// Each account's problem, by the account's place, as last told: kept to put back when the rows are made again.
     problems: Rc<RefCell<Vec<Option<String>>>>,
@@ -314,6 +317,7 @@ impl Sidebar {
             current: Rc::default(),
             known: Rc::default(),
             building: Rc::default(),
+            restoring: Rc::default(),
             menus,
             problems: Rc::default(),
         };
@@ -404,11 +408,13 @@ impl Sidebar {
         }
         drop(known);
         let current = self.current.borrow().clone();
-        let found = current.as_deref().and_then(|key| self.find(key));
+        let restoring = self.restoring.take();
+        let found = current.as_deref().and_then(|key| self.find(key).or_else(|| restoring.then(|| self.reveal(key)).flatten()));
         let chosen = match found {
             Some(at) => {
                 self.selection.set_selected(at);
-                None
+                // The row kept at the last quit is the list to open; one chosen before and still there is open already.
+                entry_at(&self.selection, at).filter(|entry| restoring && !entry.places.is_empty()).map(Entry::selected)
             }
             None => self.first_place(),
         };
@@ -458,6 +464,31 @@ impl Sidebar {
             }
         }
         found
+    }
+
+    /// The row with `key` is the one the first reading selects: the place the window was showing at the last quit. A key
+    /// that names no row (a folder deleted since) leaves the first place.
+    pub fn prefer(&self, key: String) {
+        self.current.replace(Some(key));
+        self.restoring.set(true);
+    }
+
+    /// The place of the row with `key` in the tree, the rows above it opened so that it shows.
+    fn reveal(&self, key: &str) -> Option<u32> {
+        let mut above = Vec::new();
+        for at in 0..self.root.n_items() {
+            if let Some(item) = self.root.item(at).and_downcast::<EntryObject>()
+                && above_of(&item.entry(), key, &mut above)
+            {
+                break;
+            }
+        }
+        for parent in &above {
+            if let Some(row) = self.find(parent).and_then(|at| self.tree.item(at)).and_downcast::<gtk::TreeListRow>() {
+                row.set_expanded(true);
+            }
+        }
+        self.find(key)
     }
 
     /// Selects the row with `key`, opening the rows above it first, as if the person chose it (Go To).
@@ -550,6 +581,19 @@ impl Entry {
 
 fn entry_of(row: &gtk::TreeListRow) -> Option<Entry> {
     Some(row.item()?.downcast::<EntryObject>().ok()?.entry())
+}
+
+/// Whether `key` is `entry` or under it; `above` gets the keys of the rows above it, outermost first.
+fn above_of(entry: &Entry, key: &str, above: &mut Vec<String>) -> bool {
+    if entry.key == key {
+        return true;
+    }
+    above.push(entry.key.clone());
+    if entry.children.iter().any(|child| above_of(child, key, above)) {
+        return true;
+    }
+    above.pop();
+    false
 }
 
 fn entry_at(selection: &gtk::SingleSelection, at: u32) -> Option<Entry> {
@@ -1504,6 +1548,31 @@ mod tests {
             assert_eq!(row_of(&sidebar, "all/Inbox").0, inbox);
             assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"));
             assert_eq!(sidebar.selection.selected_item().and_downcast::<gtk::TreeListRow>().and_then(|row| entry_of(&row)).map(|entry| entry.key).as_deref(), Some("place/0/3"));
+        });
+    }
+
+    /// The row kept at the last quit is the list the first reading opens (a folder inside a closed folder too); a folder
+    /// deleted since gives the first place, the Inbox, and nothing else is chosen by the keeping.
+    #[test]
+    fn the_row_kept_at_the_last_quit_is_the_first_list_and_one_gone_is_the_inbox() {
+        crate::gtk_test::run("the_row_kept_at_the_last_quit_is_the_first_list_and_one_gone_is_the_inbox", || {
+            let accounts = [("Jane".to_owned(), places(1))];
+
+            let sidebar = Sidebar::new(|_| {}, |_, _| {});
+            sidebar.prefer("place/0/3".to_owned());
+            let first = sidebar.show(&accounts).expect("the kept row's list is the one to open");
+            assert_eq!(first.key, "place/0/3");
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"));
+
+            let sidebar = Sidebar::new(|_| {}, |_, _| {});
+            sidebar.prefer("place/0/999".to_owned());
+            let first = sidebar.show(&accounts).expect("the first place opens");
+            assert_eq!(first.key, "all/Inbox", "a folder deleted since: the Inbox");
+
+            // Nothing kept: as before, the first place; a later reading changes nothing it did not before.
+            let sidebar = Sidebar::new(|_| {}, |_, _| {});
+            assert_eq!(sidebar.show(&accounts).map(|first| first.key).as_deref(), Some("all/Inbox"));
+            assert!(sidebar.show(&accounts).is_none(), "the row chosen stays chosen, and no list is opened again");
         });
     }
 

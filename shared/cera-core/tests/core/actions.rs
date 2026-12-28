@@ -209,6 +209,30 @@ async fn a_move_moved_on_since_is_not_undone() {
     assert_eq!(before, 2, "the two moves, and the check asked nothing");
 }
 
+/// A window showing one message (a viewer) says where it went, from the store alone: the folders it is in are read before
+/// and after a move, and the words are the core's. A message the store lacks is in none, and no read asked Proton.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_says_where_its_message_went_from_the_store() {
+    let (fake, message) = one_unread().await;
+    fake.proton.mock_label_messages(&LabelId::archive(), vec![message.id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let id = inbox[0].id;
+
+    let before = account.kept_in(false, id).await.expect("a read of the store").expect("the store has the message");
+    assert_eq!(before.iter().map(|kept| kept.kind).collect::<Vec<_>>(), [Kind::Inbox], "All Mail is not a folder to say");
+    assert_eq!(cera_core::actions::moved_words(false, &before, &before), None, "where it was: nothing to say");
+
+    let archive = place_id(&account, Kind::Archive).await;
+    let archived = account.act(Act::MoveTo(archive), &[id]).await.expect("archived");
+    archived.done(WAIT).await.expect("Proton has it");
+    let requests = fake.requests("PUT", "/mail/v4/messages/label").await.len();
+    let after = account.kept_in(false, id).await.expect("a read of the store").expect("still held");
+    assert_eq!(cera_core::actions::moved_words(false, &before, &after).as_deref(), Some("This message is now in Archive."));
+    assert_eq!(account.kept_in(false, 987_654).await.expect("a read of the store"), None, "the store lacks it");
+    assert_eq!(fake.requests("PUT", "/mail/v4/messages/label").await.len(), requests, "the reads asked nothing");
+}
+
 /// Which of some rows the store still has, for an undo of a mark: a row it lacks is not among them.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_rows_the_store_still_has_are_told() {

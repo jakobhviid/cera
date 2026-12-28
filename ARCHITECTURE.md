@@ -46,13 +46,25 @@ Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows, not sep
 
 **Where the windows are kept (GNOME).** `cera_core::windows` holds `windows.json` in the app's folder: per window kind
 (Mail, Calendar, Contacts, Viewer) its last size and whether it was maximized, and the set of kinds open at the last
-quit. It is the person's, not an account's, so it carries no account key, and it holds no mail, event or contact (the
-place inside a window is not kept). A plain start opens the set that was open; with none (first run, or a quit with
+quit, and the place inside each of the three (Mail's sidebar row and the message shown, the Calendar's view and day,
+Contacts' group and contact). It is the person's, not an account's: an account comes into it only as the user ID that
+a kept place is keyed by (`kept_key` and `key_from_kept` turn a sidebar row's account position into the key and back,
+so a place of an account no longer open falls back to the first place, never to another account's), it holds no mail,
+event or contact content (a message is its store ID, a contact its name and first address, which survive Proton's
+refresh numbering contacts anew), and reading it asks Proton nothing (`tests/core/guard.rs`,
+`a_viewers_reads_and_the_kept_places_ask_nothing`). A place changed is written a moment later and at close and quit
+(`window_state::flush`). A plain start opens the set that was open; with none (first run, or a quit with
 every window closed) Preferences' Window at Launch decides; a start at login opens none. `linux/cera/src/window_state.rs`
 reads and writes it (a window's default size is restored at its construction, its notify on size and maximized is
 debounced to one write, and its close keeps it at once); GTK 4 cannot place a window on Wayland, so size and
 maximized are what is kept. Viewer windows (a message in a window of its own) are made from the Mail window's store
-reading, are never reopened at the next start, and close when their account is signed out. Asking again for a window
+reading, are never reopened at the next start, and close when their account is signed out. A viewer is a `MailWindow`
+with one conversation and no list: its commands act through the same triage code on the one row it holds
+(`mail_window/viewer.rs`, its marks and folders read from the store on each ring of `watch_threads`, store-only; the
+core's `OpenAccount::kept_in` and `moved_words` say where a message went), so a triage act from a viewer is the request
+the same act is in the Mail window, and Go To there is scoped by `Context::viewer` and `VIEWER_COMMANDS`. New Viewer
+Window is another whole `MailWindow` (`MailWindow::another`) over the same model, shown again on each change of
+accounts as the first is. Asking again for a window
 that is open raises it: Mail, Calendar and Contacts are one each, and the core is opened behind a hidden Mail window
 when Calendar or Contacts is asked first. Mail's sidebar carries a Next event row, read from the tray's store-only
 summary (`Summary::next_row`, in the person's time zone, today's or tomorrow's first timed event not over), so it asks

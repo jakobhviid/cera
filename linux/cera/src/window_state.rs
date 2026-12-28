@@ -14,8 +14,13 @@ use gtk::glib;
 /// How long after the last resize the size is kept: a drag changes it at every frame.
 const SETTLE: Duration = Duration::from_millis(700);
 
+/// How long after the last change of a place it is written: arrowing down a list changes it at every row.
+const PLACE_SETTLE: Duration = Duration::from_millis(400);
+
 thread_local! {
     static KEPT: RefCell<Option<Windows>> = const { RefCell::new(None) };
+    /// The write of the places waiting for the last change to settle.
+    static WRITING: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
 }
 
 fn path() -> Option<PathBuf> {
@@ -45,6 +50,60 @@ fn change(change: impl FnOnce(&mut Windows)) {
     {
         glib::g_warning!("cera", "Cera could not keep where its windows are: {error}");
     }
+}
+
+/// Changes the place inside a window with `change`, in memory at once and on disk once it has settled (and when a window
+/// closes, [`flush`]).
+fn change_place(change: impl FnOnce(&mut Windows)) {
+    let before = get();
+    let mut after = before.clone();
+    change(&mut after);
+    if after == before {
+        return;
+    }
+    KEPT.with(|kept| kept.replace(Some(after)));
+    WRITING.with(|writing| {
+        if let Some(source) = writing.borrow_mut().take() {
+            source.remove();
+        }
+        writing.replace(Some(glib::timeout_add_local_once(PLACE_SETTLE, || {
+            WRITING.with(|writing| writing.take());
+            write();
+        })));
+    });
+}
+
+/// Writes what is kept now.
+fn write() {
+    if let Some(path) = path()
+        && let Err(error) = get().save(&path)
+    {
+        glib::g_warning!("cera", "Cera could not keep where its windows are: {error}");
+    }
+}
+
+/// Writes at once what a change of place waits to write: a window is closing.
+pub fn flush() {
+    let waiting = WRITING.with(|writing| writing.borrow_mut().take());
+    if let Some(source) = waiting {
+        source.remove();
+        write();
+    }
+}
+
+/// Mail's place changed: the list and the message shown.
+pub fn keep_mail(place: Option<cera_core::windows::MailPlace>) {
+    change_place(|windows| windows.set_mail(place));
+}
+
+/// The Calendar's place changed.
+pub fn keep_calendar(place: cera_core::windows::CalendarPlace) {
+    change_place(|windows| windows.set_calendar(Some(place)));
+}
+
+/// Contacts' place changed.
+pub fn keep_contacts(place: cera_core::windows::ContactsPlace) {
+    change_place(|windows| windows.set_contacts(Some(place)));
 }
 
 /// A window of `kind` opened (shown) or closed, which is what the next plain start opens again.
@@ -95,6 +154,7 @@ pub fn follow(window: &adw::ApplicationWindow, kind: Kind) {
             source.remove();
         }
         keep(window, kind);
+        flush();
         glib::Propagation::Proceed
     });
 }

@@ -173,7 +173,7 @@ Plus a **sign-in** page, **Settings** (Mac) or **Preferences** (GNOME), **About*
 Closing the last window does not quit: mail notifies and reminders fire.
 
 **Where the windows were is kept** (`cera_core::windows`, in `windows.json` in the data folder; Cera's own, never at
-Proton, no account in it). Each kind of window, Mail, Calendar, Contacts and the viewer, opens at the size it had and
+Proton, an account only as its user ID, the key). Each kind of window, Mail, Calendar, Contacts and the viewer, opens at the size it had and
 maximized if it was; a maximized window keeps the size it returns to, and a size no screen could show (under the
 window's minimum, or past 8192) is dropped. **The windows open at quit are open again at the next plain start**: quit
 with Calendar and Mail up and both come back, quit with only Calendar up and only Calendar comes back, a start with
@@ -182,7 +182,22 @@ General). A start at login opens none, as it always has, and what was kept is no
 window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
 opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
 ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
-windows always do. What each window shows (the mailbox, the message, the date, the contact) is not yet kept.
+windows always do.
+
+**The place inside each window is kept too** (built on GNOME, 2026-12-28; read from that file, never from Proton: no
+request, and a start asks for no more than a start without it): **Mail** the mailbox or place whose list showed (a folder,
+a label, a merged Inbox, one account's) and the conversation or message shown in it; **Calendar** the view chosen (Day,
+Week, Month or Year; Agenda is the narrow window's own, never kept) and the day it was on, so a start opens on the same
+day, and Today is one key away; **Contacts** the group listed (All Contacts or a group) and the contact shown. A kept
+place that is gone falls back and says nothing about it: a folder, label or group deleted since, or one of an account
+no longer open, gives the first place (Mail's Inbox, All Contacts) and an empty pane; a message no longer in that list
+(moved, deleted, or older than what the list loaded) leaves the pane empty, as any start does; a contact deleted or
+changed to another name or address is not shown, the list as it was. A message put back is not marked read by being
+shown again (it was left as it was), and a contact's card is shown from what the store holds, fetched only when the
+person selects it. A contact is found again by its account, name and address, never by the store's own ID, which
+Proton's refresh numbers anew. The place is written a moment after it changes and when a window closes or Cera quits.
+The first start after an update, with nothing kept, opens at the Inbox, the week and All Contacts. Another Mail window
+(New Viewer Window) and a viewer start at the Inbox and are not kept.
 
 **Not chosen:** one window with the three as tabs (Proton's web app, Outlook): separate windows let a week sit
 beside the inbox, and each can be its platform's own app.
@@ -553,13 +568,37 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   as are asked for open, each beside the Mail window, which goes on to other mail. The viewer is the reading pane in a
   window: the same conversation (cards, bodies, attachments, the person popover, message tools), a header with Reply
   (and Reply All, Forward, Forward as Attachment on its arrow, as Preferences' Default Reply puts them; the replies
-  are the inline ones, or composer windows with Reply in a New Window) and a "…" menu with the message's own tools
-  and the text size. Triage (Archive, Move to…, Label As…, Snooze), Go To, search and Undo are the Mail window's and are
-  not in a viewer (left). A viewer reads the store as the pane does and asks Proton for nothing more than the pane
-  does (marking read follows Preferences' Mark Messages as Read). It closes when its account signs out; its size is
-  kept as one for all viewers and it is not opened again at the next start ("The three windows"). On the Mac
-  the viewers are `WindowGroup` windows that tab ("Prefer tabs"). Not built: **New Viewer Window** (Ctrl+Alt+N, a second
-  whole Mail window on the same mailboxes). Flatpak impact: none.
+  are the inline ones, or composer windows with Reply in a New Window), the conversation's buttons for Archive, Move
+  to Trash, Move to…, Label As… and Snooze, and a "…" menu with the same sections as the conversation's menu (marks,
+  Move to Spam, Block Sender…, Unsubscribe, the message's own tools, the text size; no steps, which need a list).
+  **Inside a viewer** the commands, their keys and their words are the Mail window's, over the one message it shows
+  (`cera_core::commands`, one table; the viewer's rows are `VIEWER_COMMANDS`): Archive (Ctrl+E), Move to Trash, Move to
+  Spam, Mark as Read or Unread (Ctrl+U), Star (Ctrl+D), Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), Snooze… (Ctrl+H),
+  Delete Forever…, Reply, the answers, and Undo (Ctrl+Z, and the toast's Undo): every change is in the store at once
+  and sent by the queue, costs the requests the same act costs in the Mail window, and is taken back by the viewer's
+  own Ctrl+Z, honest by the same rules ("The triage flow"; the viewer's Undo is its own, not the Mail window's).
+  **Go To** (Ctrl+K) in a viewer is scoped to its message: what is done to it first (the commands that apply, as the
+  Mail window's rows say them, with the keys), and typing finds "Move to Receipts", "Label As Travel" and the rest; it
+  lists no places, people, events or settings, which are the Mail window's Go To (rule 3 is for every list on the
+  engine that shows these, and a viewer's shows none of them). **Search's keys** (Ctrl+Shift+K, Ctrl+Alt+F) hand over to
+  the Mail window: it is raised with its search field focused and what Go To had typed in it (rule 11), and a search
+  from Go To's last row is run there. The filter and the steps between messages (Alt+Down, Alt+Up) are off in a viewer.
+  **A viewer says where its message went:** moved by the person or another device, it stays (the message still exists,
+  and a conversation moved elsewhere is not deleted) with a banner under the header, "This conversation is now in
+  Archive." (a message: "This message is now in Archive."), read from the store; put back (Undo, or elsewhere) the
+  banner goes. The commands then act from where it is now: Archive is not offered in Archive. Deleted at Proton or on
+  another device, it says what the Mail window's pane says ("This conversation was deleted at Proton, or from another
+  device. What shows is what was here."), its commands go off, and the one button on it is **Close** (there is no list
+  to go back to). **Next or Previous after triage:** After Archiving or Deleting is the Mail window's list's rule
+  (select the next row), and a viewer has no list, so it stays on its message with the banner; closing is Ctrl+W.
+  A viewer reads the store as the pane does and asks Proton for nothing more than the pane does (marking read follows
+  Preferences' Mark Messages as Read). It closes when its account signs out; its size is kept as one for all viewers
+  and it is not opened again at the next start ("The three windows"). On the Mac the viewers are `WindowGroup` windows
+  that tab ("Prefer tabs"). **New Viewer Window** (Ctrl+Alt+N, ⌥⌘N; Mail's main menu and Go To) opens a second whole
+  Mail window on the same mailboxes (the Mac's name for it, Mail.app's File ▸ New Viewer Window): its own places,
+  list, selection and conversation, at the size viewers are kept at, any number, reading the store as the first does
+  (no request more than the first window's own); it is not opened again at the next start. It is the Mail window's
+  keys and menus in full, so a person can look at the Inbox in one and a folder in the other. Flatpak impact: none.
 - **The sender and the clock** (built on GNOME, 2026-12-27; Proton's requests, one each):
   - **Snooze…** (Ctrl+H, the alarm button, the menu, Go To) opens the picker on Go To's engine, "Snooze until":
     Proton's times as the day allows, each with its date ("Snooze Until Tomorrow", "Mon 28 December, 09:00"), and

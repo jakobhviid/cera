@@ -214,6 +214,15 @@ impl Book {
         Self { entries, haystacks, by_first_name: Default::default(), by_surname: Default::default(), keys }
     }
 
+    /// The contact of `user_id`'s account with this `name` and, where one was kept, this `address` among its addresses:
+    /// how a window finds again a contact it kept from one run to the next, since the store's own IDs are numbered anew
+    /// when Proton's refresh stores the contacts again. None when no contact is so (it is gone, or the account is).
+    pub fn find_kept(&self, user_id: &str, name: &str, address: Option<&str>) -> Option<&Entry> {
+        self.entries.iter().find(|entry| {
+            entry.user_id == user_id && entry.name == name && address.is_none_or(|kept| entry.emails.iter().any(|email| email.eq_ignore_ascii_case(kept)))
+        })
+    }
+
     /// The contact with the key `key` ([`Entry::key`]).
     pub fn get(&self, key: &str) -> Option<&Entry> {
         self.keys.get(key).map(|at| &self.entries[*at])
@@ -360,6 +369,19 @@ mod tests {
 
     fn names(sections: &[Section]) -> Vec<(String, Vec<String>)> {
         sections.iter().map(|section| (section.heading.clone(), section.entries.iter().map(|entry| entry.name.clone()).collect())).collect()
+    }
+
+    /// A contact kept from one run is found by its account, name and address, though Proton's refresh has numbered it anew.
+    #[test]
+    fn a_kept_contact_is_found_again_by_name_and_address_not_by_the_stores_number() {
+        let before = Book::new(merge(&[source("a", vec![row(1, "Anna Berg", &["anna@example.org", "ab@work.test"]), row(2, "Bo", &[])])]));
+        let kept = before.find_kept("a", "Anna Berg", Some("anna@example.org")).map(|entry| (entry.user_id.clone(), entry.name.clone(), entry.emails.first().cloned())).unwrap();
+        let after = Book::new(merge(&[source("a", vec![row(41, "Bo", &[]), row(42, "Anna Berg", &["anna@example.org", "ab@work.test"])])]));
+        assert_eq!(after.find_kept(&kept.0, &kept.1, kept.2.as_deref()).map(|entry| entry.id), Some(42), "numbered anew, the same contact");
+        assert_eq!(after.find_kept("a", "Bo", None).map(|entry| entry.id), Some(41), "a contact with no address is found by its name");
+        assert!(after.find_kept("a", "Anna Berg", Some("someone@else.test")).is_none(), "another address is another contact");
+        assert!(after.find_kept("b", "Anna Berg", Some("anna@example.org")).is_none(), "another account's");
+        assert!(after.find_kept("a", "Deleted Person", None).is_none(), "gone since");
     }
 
     #[test]
