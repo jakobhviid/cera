@@ -402,14 +402,20 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   loaded. Until that sync has finished the list says so ("Sorting 1,200 of 3,400 messages, the rest still
   coming"). Merged places sort across accounts. Subjects sort without "Re:" and "Fwd:"; senders by name, else
   address; a conversation by its first sender, its subject, its size together, its newest date.
-- **A row, in two densities (maintainer, 2026-12-28, review-mail-list.md).** Preferences, Mail, List Density:
-  **Comfortable** (the default) and **Compact**, Cera's own setting, not Proton's `Density` (a merged list spans
+- **A row, in three densities (maintainer, 2026-12-28, review-mail-list.md; Relaxed 2026-12-29).** Preferences, Mail, List Density:
+  **Comfortable** (the default), **Compact** and **Relaxed**, Cera's own setting, not Proton's `Density` (a merged list spans
   accounts whose Proton settings may differ; density is a view, like the sort order). The same numbers in logical
   pixels and in points: Comfortable is **72 high** (14 above, the sender's line 20, 4, the subject's line 20, 14 below)
   with a **40 picture**, 12 at the start, 12 to the text and 12 at the end, 2 between rows; with label chips a third
   line of 20 after a gap of 4 makes it **96**. Compact is **56 high** (6, 20, 4, 20, 6) with a **32 picture**, and
-  its chips are one inline at the subject's end, then "+N", so Compact rows keep one height. The verified mark grows
-  with the picture (12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
+  its chips are one inline at the subject's end, then "+N", so Compact rows keep one height. **Relaxed (2026-12-29,
+  maintainer) is 88 high** with a **48 picture**: 20 above, the sender's line 20, 6, the subject's line 20, 20 below,
+  the two lines centred beside the picture, 16 at the start, 16 to the text and 12 at the end; with label chips (as in
+  Comfortable, a line under the subject) a line of 20 after a gap of 6 makes it **112**. The numbers are the same on
+  the Mac in points. **To decide: a preview line** of the message's text under the subject in Relaxed. It is left out:
+  the list's rows carry no snippet, since bodies are end-to-end encrypted, and only a store that holds the body could
+  give one, never for every row, so Relaxed would show a preview on some rows and none on others, or fetch bodies for
+  it, which AGENTS.md's request rule forbids. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
   rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in its account's
@@ -2178,7 +2184,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
-| List | List Density (Comfortable, Compact) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
+| List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |

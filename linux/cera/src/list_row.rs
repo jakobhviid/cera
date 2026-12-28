@@ -1,7 +1,7 @@
 //! A row of the Mail list as a widget (DESIGN.md, "The list", "A row"; docs/design/review-mail-list.md, section 4): the
-//! picture, then the sender and the time over the subject and its marks, at one of two densities. Built once per
+//! picture, then the sender and the time over the subject and its marks, at one of three densities. Built once per
 //! recycled row, drawn from the feed's row by [`fill`], resized by [`set_density`]. The measures are the same on both
-//! platforms (points on the Mac): Comfortable 72 high with a 40 picture, Compact 56 with a 32 picture, each line 20.
+//! platforms (points on the Mac): Comfortable 72 high with a 40 picture, Compact 56 with a 32 picture, Relaxed 88 with a 48 picture, each line 20.
 
 use std::sync::Arc;
 
@@ -13,10 +13,8 @@ use gtk::glib;
 
 use crate::message_list::when;
 
-/// One line of text: 20 high in both densities.
-pub const LINE: i32 = 20;
-/// Between the two lines.
-pub const GAP: i32 = 4;
+/// One line of text: 20 high in every density.
+pub const LINE: i32 = Density::LINE;
 /// At most this many characters of the account's label show, and only what the sender leaves.
 const ACCOUNT_CHARS: i32 = 14;
 
@@ -25,6 +23,7 @@ fn class_of(density: Density) -> &'static str {
     match density {
         Density::Comfortable => "cera-comfortable",
         Density::Compact => "cera-compact",
+        Density::Relaxed => "cera-relaxed",
     }
 }
 
@@ -134,6 +133,8 @@ impl TopLine {
 /// The widgets of a row, found again from the row's widget.
 pub struct RowParts {
     pub body: gtk::Box,
+    /// The two lines and the chips, beside the picture.
+    pub column: gtk::Box,
     pub avatar: gtk::Overlay,
     pub from: gtk::Label,
     pub count: gtk::Label,
@@ -144,7 +145,7 @@ pub struct RowParts {
     pub inline: gtk::Box,
     pub attachment: gtk::Image,
     pub star: gtk::Image,
-    /// Comfortable's label chips, a third line under the subject.
+    /// Comfortable's and Relaxed's label chips, a third line under the subject.
     pub chips: gtk::Box,
     pub hover: gtk::Box,
 }
@@ -173,6 +174,7 @@ impl RowParts {
         let chips = bottom.next_sibling()?;
         Some(Self {
             body,
+            column: column.clone().downcast().ok()?,
             avatar: avatar.downcast().ok()?,
             from: from.downcast().ok()?,
             count: count.downcast().ok()?,
@@ -230,7 +232,7 @@ pub fn new(density: Density) -> gtk::Overlay {
     bottom.append(&star);
     let chips = gtk::Box::builder().spacing(8).visible(false).build();
     chips.set_height_request(LINE);
-    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(GAP).hexpand(true).valign(gtk::Align::Center).build();
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(density.gap()).hexpand(true).valign(gtk::Align::Center).build();
     column.append(&top);
     column.append(&bottom);
     column.append(&chips);
@@ -260,6 +262,9 @@ pub fn set_density(row: &gtk::Overlay, density: Density) {
             row.remove_css_class(class_of(other));
         }
     }
+    parts.column.set_spacing(density.gap());
+    parts.body.set_margin_start(density.inset());
+    parts.body.set_spacing(density.inset());
     parts.body.set_margin_top(density.padding());
     parts.body.set_margin_bottom(density.padding());
     crate::pictures::set_size(&parts.avatar, density.picture());
@@ -303,13 +308,13 @@ fn set_chips(parts: &RowParts, labels: &[cera_core::mail::RowLabel], density: De
 /// Shows Comfortable's line of chips or Compact's inline ones, whichever has labels and suits `density`.
 fn show_chips(parts: &RowParts, density: Density) {
     let any = parts.chips.first_child().is_some();
-    parts.chips.set_visible(any && density == Density::Comfortable);
+    parts.chips.set_visible(any && density != Density::Compact);
     parts.inline.set_visible(any && density == Density::Compact);
 }
 
 /// The density a row was last given.
 fn density_of(row: &gtk::Widget) -> Density {
-    if row.has_css_class(class_of(Density::Compact)) { Density::Compact } else { Density::Comfortable }
+    Density::ALL.into_iter().find(|density| row.has_css_class(class_of(*density))).unwrap_or(Density::Comfortable)
 }
 
 /// Fills the row from its feed row: `name` is the account's label where several accounts show (with the account, for
@@ -419,18 +424,18 @@ mod tests {
         row.measure(gtk::Orientation::Vertical, width).0.max(row.measure(gtk::Orientation::Vertical, width).1)
     }
 
-    /// Both heights, at the list's narrowest (320, less the rows' inset) and at 560, with a long sender, a long
-    /// subject, a long account label and every mark: the row is 72 or 56 high whatever it holds.
+    /// All three heights, at the list's narrowest (320, less the rows' inset) and at 560, with a long sender, a long
+    /// subject, a long account label and every mark: the row is 72, 56 or 88 high whatever it holds.
     #[test]
-    fn a_row_is_72_or_56_high_at_320_and_560_whatever_it_holds() {
-        crate::gtk_test::run("a_row_is_72_or_56_high_at_320_and_560_whatever_it_holds", || {
+    fn a_row_is_72_56_or_88_high_at_320_and_560_whatever_it_holds() {
+        crate::gtk_test::run("a_row_is_72_56_or_88_high_at_320_and_560_whatever_it_holds", || {
             let long = sample(
                 "A Very Long Sender Name That Goes On, Another Quite Long Sender, And A Third One",
                 "An exceedingly long subject line that would wrap if it were allowed to, with every mark beside it",
                 true,
             );
             let short = sample("Jane Doe", "Hello", false);
-            for (density, expected) in [(Density::Comfortable, 72), (Density::Compact, 56)] {
+            for (density, expected) in [(Density::Comfortable, 72), (Density::Compact, 56), (Density::Relaxed, 88)] {
                 for width in [320, 560] {
                     for (feed, label) in [(&long, Some("ceralab-pimb-account@proton.me")), (&short, None), (&long, None)] {
                         let height = height_at(density, width, feed, label);
@@ -444,10 +449,11 @@ mod tests {
         });
     }
 
-    /// Label chips make a Comfortable row a line taller (96) and leave Compact at 56, whatever the labels' number.
+    /// Label chips make a Comfortable row a line taller (96) and a Relaxed one too (112), and leave Compact at 56,
+    /// whatever the labels' number.
     #[test]
-    fn label_chips_add_a_line_to_comfortable_and_never_to_compact() {
-        crate::gtk_test::run("label_chips_add_a_line_to_comfortable_and_never_to_compact", || {
+    fn label_chips_add_a_line_to_comfortable_and_relaxed_and_never_to_compact() {
+        crate::gtk_test::run("label_chips_add_a_line_to_comfortable_and_relaxed_and_never_to_compact", || {
             use cera_core::mail::RowLabel;
             let mut labelled = sample("Jane Doe", "Hello", true);
             labelled.row.labels = ["Travel", "Receipts", "A label with a rather long name indeed", "Four"]
@@ -457,6 +463,8 @@ mod tests {
             for width in [320, 560] {
                 let comfortable = height_at(Density::Comfortable, width, &labelled, None);
                 assert!((96..=98).contains(&comfortable), "Comfortable with chips at {width}: {comfortable}");
+                let relaxed = height_at(Density::Relaxed, width, &labelled, None);
+                assert!((112..=114).contains(&relaxed), "Relaxed with chips at {width}: {relaxed}");
                 let compact = height_at(Density::Compact, width, &labelled, None);
                 assert!((56..=58).contains(&compact), "Compact with chips at {width}: {compact}");
             }

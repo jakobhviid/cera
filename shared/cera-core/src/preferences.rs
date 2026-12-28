@@ -188,7 +188,8 @@ impl LaunchWindow {
 }
 
 /// How tall the Mail list's rows are (Preferences, Mail: List Density; DESIGN.md, "The list"): Comfortable, the default,
-/// has air between the lines and a 40 pixel picture; Compact is the denser list with a 32 pixel picture. The numbers
+/// has air between the lines and a 40 pixel picture; Compact is the denser list with a 32 pixel picture; Relaxed has
+/// more air still, with a 48 pixel picture (maintainer, 2026-12-29). The numbers
 /// are the same on both platforms (points on the Mac). A view, like the sort order, so Cera's own: a merged list spans
 /// accounts whose Proton settings may differ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,23 +198,26 @@ pub enum Density {
     #[default]
     Comfortable,
     Compact,
+    Relaxed,
 }
 
 impl Density {
-    pub const ALL: [Density; 2] = [Density::Comfortable, Density::Compact];
+    pub const ALL: [Density; 3] = [Density::Comfortable, Density::Compact, Density::Relaxed];
 
     pub fn title(self) -> &'static str {
         match self {
             Density::Comfortable => "Comfortable",
             Density::Compact => "Compact",
+            Density::Relaxed => "Relaxed",
         }
     }
 
-    /// A row of two lines: 72 high, or 56 (a third line of label chips adds 24).
+    /// A row of two lines: 72 high, 56, or 88 (a third line of label chips adds a line and a gap: Comfortable 96, Relaxed 112).
     pub fn row_height(self) -> i32 {
         match self {
             Density::Comfortable => 72,
             Density::Compact => 56,
+            Density::Relaxed => 88,
         }
     }
 
@@ -222,6 +226,7 @@ impl Density {
         match self {
             Density::Comfortable => 40,
             Density::Compact => 32,
+            Density::Relaxed => 48,
         }
     }
 
@@ -230,8 +235,28 @@ impl Density {
         match self {
             Density::Comfortable => 14,
             Density::Compact => 6,
+            Density::Relaxed => 20,
         }
     }
+
+    /// The space between the lines.
+    pub fn gap(self) -> i32 {
+        match self {
+            Density::Comfortable | Density::Compact => 4,
+            Density::Relaxed => 6,
+        }
+    }
+
+    /// The space at the row's start and between the picture and the text.
+    pub fn inset(self) -> i32 {
+        match self {
+            Density::Comfortable | Density::Compact => 12,
+            Density::Relaxed => 16,
+        }
+    }
+
+    /// Each line of text is this high, in every density.
+    pub const LINE: i32 = 20;
 }
 
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.
@@ -534,8 +559,12 @@ mod tests {
         assert_eq!(read.hover_choice.count(), 3, "at most three, whatever a file says");
         assert_eq!(Density::Comfortable.row_height(), 72);
         assert_eq!(Density::Compact.row_height(), 56);
+        assert_eq!(Density::Relaxed.row_height(), 88);
+        assert_eq!(Preferences::from_json(br#"{"listDensity": "relaxed"}"#).list_density, Density::Relaxed);
+        assert_eq!(Density::ALL.map(Density::title), ["Comfortable", "Compact", "Relaxed"]);
         for density in Density::ALL {
-            assert_eq!(density.row_height(), 2 * 20 + 4 + 2 * density.padding(), "two lines of 20, 4 apart, padded");
+            let text = 2 * Density::LINE + density.gap();
+            assert_eq!(density.row_height(), text.max(density.picture()) + 2 * density.padding(), "two lines, a gap apart, or the picture, padded");
         }
     }
 

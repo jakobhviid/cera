@@ -178,11 +178,17 @@ fn pixels_of(texture: &gdk::Texture) -> Option<(i32, i32, Vec<u8>)> {
     Some((width, height, rgba))
 }
 
-/// Gives an [`avatar`] another size, its verified mark grown with it (12 at 40, 10 at 32).
+/// Gives an [`avatar`] another size, its verified mark grown with it (14 at 48, 12 at 40, 10 at 32).
 pub fn set_size(overlay: &gtk::Overlay, size: i32) {
     let Some((avatar, mark)) = parts(overlay) else { return };
     avatar.set_size(size);
-    mark.set_pixel_size(if size >= 40 { 12 } else { 10 });
+    mark.set_pixel_size(if size >= 48 {
+        14
+    } else if size >= 40 {
+        12
+    } else {
+        10
+    });
 }
 
 /// The avatar and the mark of an [`avatar`].

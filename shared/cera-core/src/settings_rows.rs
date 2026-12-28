@@ -287,7 +287,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::MessageZoom, Page::Mail, READING, "Message Text Size", Owner::Cera)
     },
     SettingRow {
-        meaning: "How tall the list's rows are: Comfortable has air and a larger picture, Compact fits more",
+        meaning: "How tall the list's rows are: Comfortable has air and a larger picture, Relaxed more of both, Compact fits more",
         keywords: "density, row height, spacing",
         ..row(SettingId::ListDensity, Page::Mail, LIST, "List Density", Owner::Cera)
     },
