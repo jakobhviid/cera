@@ -4131,3 +4131,30 @@ async fn a_link_made_keeps_to_its_budget() {
     let again = settled_count(&fake).await;
     within("a link made", &LINK_MADE, made - before, again - made);
 }
+
+/// Export… of a calendar of two events, one on screen (kept in the store) and one not: the count, one page of IDs,
+/// the event the store lacks, the zones they name, and once the calendar's default notifications (kept), which an
+/// event with none of its own is exported with; the event kept is not asked for. Exported again, the same but those.
+const EXPORTED: Budget = Budget { first: 5, again: 4 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_keeps_to_its_budget() {
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    let (_core, account) = fake.sign_in().await;
+    let event = crate::exporting::made(&fake, &account).await;
+    let mut other = event.clone();
+    other["ID"] = json!("ev2");
+    crate::exporting::holding(&fake, &[event.clone(), other]).await;
+    // The window has the list, the person's calendar settings and the week on screen, which keeps `ev1`.
+    account.calendars().await.expect("listed");
+    let _ = account.calendar_settings().await;
+    crate::calendar::listing(&fake, &event, 4).await;
+    let week = (crate::calendar::at(0), crate::calendar::at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    account.occurrences(crate::calendar::CALENDAR, &week.0, &week.1).await.expect("read");
+    let before = settled_count(&fake).await;
+    account.export_calendar(crate::calendar::CALENDAR, std::sync::Arc::default()).await.expect("exported");
+    let first = settled_count(&fake).await;
+    account.export_calendar(crate::calendar::CALENDAR, std::sync::Arc::default()).await.expect("exported");
+    let again = settled_count(&fake).await;
+    within("an export", &EXPORTED, first - before, again - first);
+}

@@ -156,8 +156,9 @@ fn probe(name: &'static str, request: &'static str, answer: &Value, unreadable: 
 }
 
 impl OpenAccount {
-    /// Makes each request Cera builds itself once (fifteen reads at most: Proton's SRP modulus, a page of the
-    /// contacts' cards, the holiday directory, the nine one look at a calendar makes, and the three Share… makes) and gives each answer's shape and whether Cera
+    /// Makes each request Cera builds itself once (eighteen reads at most: Proton's SRP modulus, a page of the
+    /// contacts' cards, the holiday directory, the nine one look at a calendar makes, the three Share… makes and the
+    /// three Export… makes besides the events) and gives each answer's shape and whether Cera
     /// read it; with `writes`, an event made and deleted in the first calendar too, and a Proton Meet link made,
     /// checked and deleted with an event a month ahead (`check_meet_link`). For lab accounts only (AGENTS.md).
     pub async fn contract(&self, writes: bool) -> Result<Vec<Probe>, MailError> {
@@ -214,6 +215,16 @@ impl OpenAccount {
                     Err(error) => tracing::info!("{request} was refused: {error}"),
                 }
             }
+            // What Export… reads (`calendar::exporting`): the count, a page of IDs and a time zone.
+            let count = self.calendar_get(&format!("/calendar/v1/{own}/events/count")).await?;
+            let read = count["Total"].is_u64().not_then("no Total");
+            probes.push(probe("calendar-events-count", "GET calendar/v1/{id}/events/count", &count, read));
+            let ids = self.answer(&format!("/calendar/v1/{own}/events/ids"), &[("Limit", "100")]).await?;
+            let read = ids["IDs"].is_array().not_then("no IDs");
+            probes.push(probe("calendar-events-ids", "GET calendar/v1/{id}/events/ids?Limit=100", &ids, read));
+            let zones = self.answer("/calendar/v1/vtimezones", &[("Timezones[]", "Europe/Copenhagen")]).await?;
+            let read = zones["Timezones"]["Europe/Copenhagen"].is_string().not_then("no VTIMEZONE");
+            probes.push(probe("calendar-vtimezones", "GET calendar/v1/vtimezones?Timezones[]=", &zones, read));
         }
 
         let now = Timestamp::now();

@@ -1,0 +1,6 @@
+{
+  "Code": "number",
+  "Timezones": {
+    "Europe/Copenhagen": "string"
+  }
+}

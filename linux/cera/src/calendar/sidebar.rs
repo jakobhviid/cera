@@ -419,9 +419,9 @@ fn heading_menu(label: &gtk::Label, user_id: &str) {
 
 /// A row's menu (DESIGN.md, "The Calendar window"): Show Only This Calendar; Calendar Settings…, which opens the
 /// calendar's own settings (read-only, and saying why, for a calendar that is not the person's own); Share…, for a
-/// calendar of the person's own (`share`); and Delete Calendar…, which opens the calendar's settings at Proton
-/// (deleting asks for the password, which stays with Proton). Export… waits for the window it opens (ROADMAP.md,
-/// "Calendar"). A right click, the Menu key and Shift+F10 open it.
+/// calendar of the person's own (`share`); Export…, for one of the person's own or shared with them (`export`); and
+/// Delete Calendar…, which opens the calendar's settings at Proton (deleting asks for the password, which stays with
+/// Proton). A right click, the Menu key and Shift+F10 open it.
 fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &Toggle) {
     let group = gio::SimpleActionGroup::new();
     let only = gio::SimpleAction::new("show-only", None);
@@ -450,6 +450,16 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
         });
     }
     group.add_action(&share);
+    let export = gio::SimpleAction::new("export", None);
+    {
+        let (weak, key) = (row.downgrade(), format!("{user_id}/{}", calendar.id));
+        export.connect_activate(move |_, _| {
+            if let Some(row) = weak.upgrade() {
+                let _ = WidgetExt::activate_action(&row, "win.export-calendar", Some(&key.to_variant()));
+            }
+        });
+    }
+    group.add_action(&export);
     let delete = gio::SimpleAction::new("delete", None);
     {
         let (weak, key) = (row.downgrade(), format!("{user_id}/{}", calendar.id));
@@ -469,6 +479,9 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
     settings_section.append(Some("Calendar Settings…"), Some("calendar.settings"));
     if calendar.kind == CalendarKind::Mine {
         settings_section.append(Some("Share…"), Some("calendar.share"));
+    }
+    if matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) {
+        settings_section.append(Some("Export…"), Some("calendar.export"));
     }
     model.append_section(None, &settings_section);
     let delete_section = gio::Menu::new();

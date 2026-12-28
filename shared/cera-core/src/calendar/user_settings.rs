@@ -34,6 +34,8 @@ pub struct CalendarSettings {
     pub secondary_zone: Option<String>,
     /// "Add invitations automatically": an invitation is added to the calendar, marked pending, rather than waiting.
     pub invitations_automatically: bool,
+    /// The person's time zone at Proton (`PrimaryTimezone`), which an export names (`X-WR-TIMEZONE`).
+    pub primary_zone: Option<String>,
     /// "Add Proton Meet links automatically": a new event with guests gets a Proton Meet link.
     pub meet_links_automatically: bool,
 }
@@ -132,6 +134,8 @@ struct Raw {
     secondary_timezone: Option<String>,
     #[serde(default)]
     auto_import_invite: u8,
+    #[serde(default)]
+    primary_timezone: Option<String>,
     /// An object in Proton's answers (`{Provider, DisplayNotification}`), a number in what is sent.
     #[serde(default)]
     auto_add_conference_link: Option<serde_json::Value>,
@@ -150,6 +154,7 @@ impl From<Raw> for CalendarSettings {
             secondary_zone_shown: raw.display_secondary_timezone != 0,
             secondary_zone: raw.secondary_timezone.filter(|zone| !zone.is_empty()),
             invitations_automatically: raw.auto_import_invite != 0,
+            primary_zone: raw.primary_timezone.filter(|zone| !zone.is_empty()),
             meet_links_automatically: meet_is_on(raw.auto_add_conference_link.as_ref()),
         }
     }

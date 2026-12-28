@@ -395,6 +395,28 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/exporting.rs"
+source = "webclients"
+how = "ported"
+# A calendar as the web calendar's export writes it: the count, the IDs a hundred at a time, each event decrypted
+# with its alarms (the calendar's defaults where it keeps none, each saying the title, an email one to the calendar's
+# address), the time zones ten at a time, the header and the file's name; its words in linux/cera/src/calendar/
+# export.rs. Unlike the web calendar, events kept in the store are not asked for, the others are paced, and one that
+# fails is left out alone.
+paths = [
+    "packages/calendar/export/export.ts",
+    "packages/calendar/export/createExportIcs.ts",
+    "packages/calendar/vtimezoneHelper.ts",
+    "packages/calendar/vcal.ts",
+    "packages/calendar/veventHelper.ts",
+    "packages/calendar/valarmHelper.ts",
+    "packages/calendar-settings/exportModal/ExportModal.tsx",
+    "packages/calendar-settings/exportModal/ExportingModalContent.tsx",
+    "packages/calendar-settings/exportModal/ExportSummaryModalContent.tsx",
+    "packages/shared/lib/api/calendars.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/sharing.rs"
 source = "webclients"
 how = "ported"

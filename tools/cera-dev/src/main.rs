@@ -88,6 +88,8 @@ usage:
                                 joins one of Proton's holiday calendars
   cera-dev remove-holidays <account> <calendar>
                                 removes a holiday calendar (Proton asks no password for it)
+  cera-dev export <account> <calendar> <file>
+                                writes the calendar as an .ics file, as Export… makes it
   cera-dev sharing <account> <calendar>
                                 who and what one's own calendar is shared with, as Share… reads it
                                 (on a free plan, the web calendar's upgrade notice, asking nothing)
@@ -308,6 +310,7 @@ fn command(args: &[&str]) -> ExitCode {
         ["add-holidays", account, calendar] => run(holidays(account, Some(calendar))),
         ["remove-holidays", account, calendar] => run(remove_holidays(account, calendar)),
         ["sharing", account, calendar] => run(sharing(account, calendar)),
+        ["export", account, calendar, file] => run(export(account, calendar, file)),
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
@@ -1288,6 +1291,18 @@ async fn holidays(which: &str, join: Option<&str>) -> Result<(), String> {
     let found = directory.iter().find(|calendar| calendar.calendar_id == id).ok_or("no such holiday calendar")?;
     let colour = cera_core::calendar::CALENDAR_COLOURS[13];
     println!("{}", account.add_holidays(found, colour, &[], false).await.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn export(which: &str, calendar: &str, file: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let exported = account.export_calendar(calendar, std::sync::Arc::default()).await.map_err(|error| error.to_string())?;
+    std::fs::write(file, &exported.ics).map_err(|error| error.to_string())?;
+    println!("{} ({}); {}", exported.counted(), exported.file_name, exported.summary());
+    for failure in &exported.failed {
+        println!("  {failure}");
+    }
     Ok(())
 }
 

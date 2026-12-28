@@ -830,7 +830,7 @@ fn now_stamp() -> Result<ical::DtStamp, MailError> {
 
 /// One part as a calendar of its own. Its zones are named by TZID alone, with no VTIMEZONE, as the web calendar
 /// writes them, so the check finds them unknown; that is expected.
-fn ics(part: ical::VEvent) -> String {
+pub(super) fn ics(part: ical::VEvent) -> String {
     match ical::VCalendar::new(prodid()).with_event(part).validate() {
         ical::ValidatedVCalendar::Clean(calendar) => calendar.to_string(),
         ical::ValidatedVCalendar::Dirty(calendar) => calendar.to_string(),

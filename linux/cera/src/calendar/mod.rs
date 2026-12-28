@@ -11,6 +11,7 @@ mod canvas;
 mod drag;
 mod drag_out;
 mod edit;
+mod export;
 mod form;
 pub mod goto;
 mod invitations;
@@ -860,6 +861,19 @@ impl CalendarWindow {
             });
         }
         self.inner().window.add_action(&delete);
+        // Export…, from a calendar row's menu: the account's and the calendar's ID as one text (`export`).
+        let export = gio::SimpleAction::new("export-calendar", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            export.connect_activate(move |_, key| {
+                if let Some(key) = key.and_then(|key| key.get::<String>())
+                    && let Some((user, calendar)) = key.split_once('/')
+                {
+                    export::show(&this, user, calendar);
+                }
+            });
+        }
+        self.inner().window.add_action(&export);
         // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
         let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
         {

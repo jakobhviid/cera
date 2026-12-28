@@ -895,8 +895,8 @@ dragging mail in.
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
   browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on GNOME: Show
-  Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own) and Delete Calendar…; Export…
-  joins the menu with the window it opens (ROADMAP.md).
+  Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Export… (for one of the
+  person's own or shared with them) and Delete Calendar….
 - **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
   2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
   header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
@@ -1224,7 +1224,14 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   else Edit on Proton… opens the web calendar's page.
 - **Import and export, a basic:** an `.ics` dropped, opened or chosen with Import… asks which calendar and shows
   how many events it holds before adding them; Export… writes one calendar, or the selected events, as `.ics`.
-  Syncing with the system's calendars is later ("The desktop's integration").
+  Syncing with the system's calendars is later ("The desktop's integration"). **Export… built on GNOME
+  (2026-12-28):** from a calendar row's menu, for one of the person's own or shared with them (Proton keeps a
+  subscription's and a holiday calendar's), an "Export calendar" dialog that starts at once, as the web calendar's
+  does, with a bar and its words ("Loading events", then "Decrypting events from your calendar: 3/40"); then the
+  count ("40/40 events exported") and the web calendar's summary ("Calendar successfully exported. You can now save
+  the ICS file.", or that some or none could be, with the first ten left out named), and Save ICS File… opens the
+  file chooser on the web calendar's name for it ("Work-2026-12-28.ics"); "Calendar exported" when written. Cancel
+  stops it, asking Proton nothing more. The selected events go out as a drag (an event's `.ics`).
 - **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
   (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
   account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's
