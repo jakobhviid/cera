@@ -56,9 +56,6 @@ find_library() {
 
 adwaita=$(find_library libadwaita-1.so.0)
 webkit=$(find_library libwebkitgtk-6.0.so.4)
-# OpenSSL 3's libcrypto, which the SDK's SQLCipher is built on: Fedora 45 moved to OpenSSL 4 (libcrypto.so.4), and keeps
-# the old name in a package of its own (openssl3-libs), as Kinoite 45 does not layer by itself.
-crypto=$(find_library libcrypto.so.3)
 
 # The C library's version, as `glibc 2.43`.
 glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')
@@ -75,21 +72,19 @@ adwaita_new_enough() {
     [ -n "$adwaita" ] && LC_ALL=C grep -q adw_shortcuts_dialog_new "$adwaita" 2>/dev/null
 }
 
-if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ] && [ -n "$crypto" ]; then
+if glibc_new_enough && adwaita_new_enough && [ -n "$webkit" ]; then
     exec "$window" "$@"
 fi
 
-needs="Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8 and GTK 4.18), WebKitGTK 6.0 and OpenSSL 3's libcrypto, or newer"
+needs="Cera needs glibc 2.43, GNOME 49's libraries (libadwaita 1.8 and GTK 4.18), and WebKitGTK 6.0, or newer"
 if ! glibc_new_enough; then
     reason="$needs, and this system's C library is glibc $glibc."
 elif [ -z "$adwaita" ]; then
     reason="$needs, and this system has no libadwaita."
 elif ! adwaita_new_enough; then
     reason="$needs, and this system's libadwaita is older."
-elif [ -z "$webkit" ]; then
-    reason="$needs, and this system has no WebKitGTK 6.0 (Fedora: webkitgtk6.0; Ubuntu and Debian: libwebkitgtk-6.0-4)."
 else
-    reason="$needs, and this system has no libcrypto.so.3 (Fedora 45 and newer: openssl3-libs; Kinoite: rpm-ostree install openssl3-libs)."
+    reason="$needs, and this system has no WebKitGTK 6.0 (Fedora: webkitgtk6.0; Ubuntu and Debian: libwebkitgtk-6.0-4)."
 fi
 systems="New enough: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions."
 printf 'error: %s\n%s\nSee %s\n' "$reason" "$systems" "$address" >&2

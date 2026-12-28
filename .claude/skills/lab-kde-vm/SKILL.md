@@ -89,9 +89,9 @@ first). After each `session.sh` the wallet is locked again and asks for the pass
 - **`incus stop` hangs on Kinoite** (SDDM and Plasma's power management keep the power button): the scripts power the
   guest off from inside (`systemctl poweroff`); do the same by hand.
 - **`EREBUS_DIR` from a worktree:** export it (common.sh's default is right for the main checkout only).
-- **Fedora 45 has OpenSSL 4:** the toolbox (Fedora 44) builds against `libcrypto.so.3`, so the VM carries
-  `openssl3-libs` (a binary that cannot start says `libcrypto.so.3: cannot open shared object file`). A release
-  tarball has the same need on Fedora 45 and Kinoite 45 (the launcher says so; ROADMAP.md).
+- **Fedora 45 has OpenSSL 4:** Cera builds its own OpenSSL into SQLCipher, so no build needs the system's; the VM
+  still carries `openssl3-libs` from before, harmless (a binary that says `libcrypto.so.3: cannot open shared object
+  file` is a 0.1.0 beta, built before that).
 - **Plasma's tray looks an icon name up with its last dash-parts cut** (`dev.hviid.Cera-unread-symbolic`, then
   `dev.hviid.Cera-unread`, then `dev.hviid.Cera`) in the theme before it reads the item's `IconThemePath`: with only
   the app icon installed, the tray shows the app icon. `deploy.sh` installs the symbolic icons into the theme as the

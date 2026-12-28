@@ -72,8 +72,8 @@ else
 
   # What a Cera build links (ldd), and Kinoite lacks: layered with rpm-ostree, which takes a reboot to apply. Cera's
   # window is GTK 4 and libadwaita (Kinoite has both), WebKitGTK 6 for message bodies, libspelling for the composer,
-  # and OpenSSL 3 (the SDK's SQLCipher links libcrypto.so.3, which the toolbox's Fedora 44 has and Fedora 45 replaced
-  # with OpenSSL 4: openssl3-libs keeps the old name).
+  # and OpenSSL 3 only so a 0.1.0 beta, built before Cera carried its own OpenSSL, can still be tried (openssl3-libs keeps
+  # the old libcrypto.so.3 that Fedora 45 replaced with OpenSSL 4).
   step "rpm-ostree install webkitgtk6.0 libspelling openssl3-libs, then a reboot"
   vm sh -c 'rpm-ostree install --idempotent --allow-inactive -y webkitgtk6.0 libspelling openssl3-libs >/var/log/rpm-ostree-cera.log 2>&1' \
     || die "rpm-ostree install failed (/var/log/rpm-ostree-cera.log in $VM)"
