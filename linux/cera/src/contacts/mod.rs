@@ -9,10 +9,15 @@
 //! it is made.
 
 mod card;
+mod drops;
 mod edit;
+mod export;
 mod form;
 mod goto;
+mod import;
 mod line;
+mod photo;
+mod share;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -514,6 +519,10 @@ impl ContactsWindow {
         card_menu.append(Some("New Message"), Some("win.new-message-to"));
         card_menu.append(Some("Show Mail"), Some("win.show-mail-with"));
         card_menu.append(Some("Copy Address"), Some("win.copy-address"));
+        let sharing = gio::Menu::new();
+        sharing.append(Some("Share as QR Code…"), Some("win.share-contact"));
+        sharing.append(Some("Export…"), Some("win.export-contacts"));
+        card_menu.append_section(None, &sharing);
         let change = gio::Menu::new();
         change.append(Some("Edit"), Some("win.edit-contact"));
         change.append(Some("Delete…"), Some("win.delete-contacts"));
@@ -530,6 +539,7 @@ impl ContactsWindow {
         inner.nav.set_content(Some(&inner.card_page));
         inner.card.show_none("");
         self.add_form_keys();
+        self.add_drops();
         // Ctrl+Z is the window's only while no text field has the focus.
         let focus = gtk::EventControllerFocus::new();
         let this = self.clone();
@@ -574,12 +584,13 @@ impl ContactsWindow {
                 row.append(&text);
                 // A right click selects the row and opens its menu.
                 let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
-                let (this, weak) = (this.clone(), row.downgrade());
+                let (menu_of, weak) = (this.clone(), row.downgrade());
                 click.connect_pressed(move |_, _, x, y| {
                     let Some(row) = weak.upgrade() else { return };
-                    this.row_menu(&row, x, y);
+                    menu_of.row_menu(&row, x, y);
                 });
                 row.add_controller(click);
+                this.row_drag(&row);
                 list_item.set_child(Some(&row));
             });
         }
@@ -676,6 +687,11 @@ impl ContactsWindow {
         let finding = gio::Menu::new();
         finding.append(Some("Search Mail"), Some("win.search-messages"));
         menu.append_section(None, &finding);
+        let files = gio::Menu::new();
+        files.append(Some("New Contact from Clipboard"), Some("win.new-contact-from-clipboard"));
+        files.append(Some("Import Contacts…"), Some("win.import-contacts"));
+        files.append(Some("Export Contacts…"), Some("win.export-contacts"));
+        menu.append_section(None, &files);
         let order = gio::Menu::new();
         for (title, name) in [("Sort by First Name", "first"), ("Sort by Surname", "surname")] {
             let item = gio::MenuItem::new(Some(title), None);
@@ -717,6 +733,10 @@ impl ContactsWindow {
         plain("new-contact", |this| this.begin_new(None, None));
         plain("edit-contact", |this| this.begin_edit());
         plain("delete-contacts", |this| this.delete_chosen());
+        plain("import-contacts", |this| this.import_dialog());
+        plain("export-contacts", |this| this.export_chosen());
+        plain("share-contact", |this| this.share_chosen());
+        plain("new-contact-from-clipboard", |this| this.new_contact_from_clipboard());
         plain("undo", |this| this.undo());
         plain("save-contact", |this| this.save_contact());
         plain("cancel-edit", |this| this.cancel_edit());
@@ -1808,7 +1828,9 @@ impl ContactsWindow {
                 menu.append(Some("Copy Address"), Some("win.copy-address"));
             }
             menu.append(Some("Edit"), Some("win.edit-contact"));
+            menu.append(Some("Share as QR Code…"), Some("win.share-contact"));
         }
+        menu.append(Some("Export…"), Some("win.export-contacts"));
         menu.append(Some("Delete…"), Some("win.delete-contacts"));
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(row);

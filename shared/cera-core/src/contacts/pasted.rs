@@ -63,67 +63,60 @@ pub fn parse_pasted(text: &str) -> ContactFields {
 
     // The first line was only words: it is the name (more than one line) or the name and what follows it (one line,
     // "Anna Berg Acme" being too short to tell apart, all of it the name).
-    if name_words.is_empty() {
-        if let Some(Some(first)) = plain.first_mut().map(Option::take) {
-            let (name, comma_rest) = split_name(&first);
-            name_words = name.split_whitespace().map(str::to_owned).collect();
-            if let Some(rest) = comma_rest {
-                fields.organizations.push(rest);
-            }
-        }
+    if name_words.is_empty()
+        && let Some(Some(first)) = plain.first_mut().map(Option::take)
+    {
+        let (name, comma_rest) = split_name(&first);
+        name_words = name.split_whitespace().map(str::to_owned).collect();
+        fields.organizations.extend(comma_rest);
     }
     fields.name = tidy_name(&name_words.join(" "));
 
-    // Postal lines in the rest: a postal code and a town, the line before the street, the line after the country.
-    let mut taken = vec![false; plain.len()];
-    for at in 1..plain.len() {
-        let Some(Some(line)) = plain.get(at) else { continue };
-        if taken[at] {
-            continue;
-        }
-        let Some((postal_code, city)) = postal_and_town(line) else { continue };
-        let mut address = PostalAddress { postal_code, city, ..PostalAddress::default() };
-        taken[at] = true;
-        if at > 1 && !taken[at - 1] {
-            if let Some(Some(street)) = plain.get(at - 1) {
-                address.street = street.clone();
-                taken[at - 1] = true;
+    // Postal lines in the rest: a postal code and a town, the line before the street, the line after the country. A line
+    // used is taken out (none).
+    let mut at = 1;
+    while at < plain.len() {
+        if let Some((postal_code, city)) = plain[at].as_deref().and_then(postal_and_town) {
+            let mut address = PostalAddress { postal_code, city, ..PostalAddress::default() };
+            plain[at] = None;
+            if at > 1
+                && let Some(street) = plain[at - 1].take()
+            {
+                address.street = street;
             }
-        }
-        if let Some(Some(country)) = plain.get(at + 1) {
-            if !taken[at + 1] && country.split_whitespace().count() <= 3 && !country.chars().any(|c| c.is_ascii_digit()) {
-                address.country = country.clone();
-                taken[at + 1] = true;
+            let country = plain.get(at + 1).cloned().flatten().filter(|text| text.split_whitespace().count() <= 3 && !text.chars().any(|c| c.is_ascii_digit()));
+            if let Some(country) = country {
+                address.country = country;
+                plain[at + 1] = None;
             }
+            fields.addresses.push(address);
         }
-        fields.addresses.push(address);
+        at += 1;
     }
     // The same on one line: "Vestergade 12, 5000 Odense C".
-    for at in 1..plain.len() {
-        let Some(Some(line)) = plain.get(at) else { continue };
-        if taken[at] {
-            continue;
-        }
-        if let Some((street, rest)) = line.rsplit_once(',') {
-            if let Some((postal_code, city)) = postal_and_town(rest.trim()) {
-                fields.addresses.push(PostalAddress { street: street.trim().to_owned(), postal_code, city, ..PostalAddress::default() });
-                taken[at] = true;
-            }
+    for line in plain.iter_mut().skip(1) {
+        let found = line.as_deref().and_then(|text| {
+            let (street, rest) = text.rsplit_once(',')?;
+            let (postal_code, city) = postal_and_town(rest.trim())?;
+            Some((street.trim().to_owned(), postal_code, city))
+        });
+        if let Some((street, postal_code, city)) = found {
+            fields.addresses.push(PostalAddress { street, postal_code, city, ..PostalAddress::default() });
+            *line = None;
         }
     }
-    for (at, line) in plain.iter().enumerate().skip(1) {
-        let Some(line) = line.as_ref().filter(|_| !taken[at]) else { continue };
+    for line in plain.into_iter().skip(1).flatten() {
         if fields.organizations.is_empty() && !line.chars().any(|c| c.is_ascii_digit()) {
-            fields.organizations.push(line.clone());
+            fields.organizations.push(line);
         } else {
-            fields.notes.push(line.clone());
+            fields.notes.push(line);
         }
     }
 
-    if fields.name.is_empty() {
-        if let Some(email) = fields.emails.first() {
-            fields.name = name_from_address(email);
-        }
+    if fields.name.is_empty()
+        && let Some(email) = fields.emails.first()
+    {
+        fields.name = name_from_address(email);
     }
     fields.emails.dedup();
     fields.phones.dedup();
@@ -161,14 +154,14 @@ fn read_line(line: &str) -> Line {
             continue;
         }
         let word = bare.trim_end_matches(':').to_lowercase();
-        if BIRTHDAY_WORDS.contains(&word.as_str()) {
-            if let Some((birthday, used)) = birthday_after(&tokens[at + 1..]) {
-                read.birthday = Some(birthday);
-                seen = true;
-                after.clear();
-                at += 1 + used;
-                continue;
-            }
+        if BIRTHDAY_WORDS.contains(&word.as_str())
+            && let Some((birthday, used)) = birthday_after(&tokens[at + 1..])
+        {
+            read.birthday = Some(birthday);
+            seen = true;
+            after.clear();
+            at += 1 + used;
+            continue;
         }
         if LABELS.contains(&word.as_str()) && (token.ends_with(':') || phone_run(&tokens[at + 1..]).is_some() || email_follows(&tokens[at + 1..])) {
             seen = true;

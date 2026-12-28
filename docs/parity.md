@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 99 | 0 |
+| Built | 103 | 0 |
 | Partly | 46 | 0 |
-| Designed | 60 | 179 |
+| Designed | 56 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 134 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 43 of them differ **on purpose** too), 1 **not planned**, 51 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 25 are the same on both. No gaps.
+Of the 218 rows, 136 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 43 of them differ **on purpose** too), 1 **not planned**, 51 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 23 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -242,19 +242,19 @@ Of the 218 rows, 134 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | The Contacts window | Partly | Designed | not yet: built on GNOME, seeing the contacts (every open account's contacts merged and grouped by letter, sorted by first name or surname, written First Last or Last, First, searched by name and address, the card with New Message, Show Mail and Copy Address, following Proton with no request of its own, a card that is not whole saying what it lacks in a line at its top with no Edit on it, one banner when offline and changes that cannot be sent saying why with Try Again, Undo for ten minutes and asking first when the contact changed elsewhere, a card fetched only once the selection has rested, every card and picture kept on this computer by a paced fill after start-up, 20,000 contacts read in one query of the store and searched a keystroke at a time within their bounds, only the account that changed read again, a contact or group deleted or changed elsewhere told in words and followed through Proton's refresh by its Proton ID, a form for it keeping what was typed; editing, below); the card's other sections and the rest below later; the Mac (M3) |
 | Groups sidebar by account; free plans told why in one line | Partly | Designed | on purpose: hidden with one account and no groups on GNOME (GNOME Contacts' two panes); always there on the Mac (Contacts.app). Not yet: built on GNOME (All Contacts and each account's groups with their members; the line for a free plan); a contact dropped on a group, making and renaming groups |
 | List: sort, name order, letter headings, account label | Built | Designed | not yet: the Mac; kept for the window's life, not across runs |
-| Batch: Add to Group, Export, Merge, Delete | Partly | Designed | not yet: Delete… is built on GNOME (several contacts selected in the list with Ctrl and Shift clicks, asked first, one request however many; no Undo, as Delete Forever in Mail); Add to Group, Export and Merge later |
+| Batch: Add to Group, Export, Merge, Delete | Partly | Designed | not yet: Delete… is built on GNOME (several contacts selected in the list with Ctrl and Shift clicks, asked first, one request however many; no Undo, as Delete Forever in Mail), and Export… (the contacts selected, or all, as one `.vcf`; Go To's "Export 4 Contacts…"); Add to Group and Merge later |
 | Card with actions: New Message, New Event, Copy Address | Partly | Designed | not yet: built on GNOME with New Message, Show Mail and Copy Address; New Event waits for the Calendar window's form and a contact dragged there; the Mac (M3) |
 | Encryption section: keys, pinning, Encrypt and Sign, PGP scheme, import key | Designed | Designed | on purpose: expander rows on GNOME; a sheet from the Card menu on the Mac |
 | Recent Mail and Upcoming Events on the card, from the store | Designed | Designed | |
 | Signed card shown; failed signature said | Designed | Designed | |
-| Edit in place, Add Field, saved against Proton's copy | Partly | Designed | on purpose: on GNOME the card becomes a form in place with Cancel and Save in its header (Ctrl+L, Ctrl+S or Ctrl+Return, Escape), the list out of reach meanwhile as in GNOME Contacts, every field shown with Add rows rather than an Add Field… menu; Save writes against Proton's fresh copy, keeps what the form does not show, and is taken back with Ctrl+Z or the toast's Undo. Not yet: each address's and number's type (the core keeps a type unchanged, `ContactFields` has none), the name's parts, the picture; the Mac (M3) |
+| Edit in place, Add Field, saved against Proton's copy | Partly | Designed | on purpose: on GNOME the card becomes a form in place with Cancel and Save in its header (Ctrl+L, Ctrl+S or Ctrl+Return, Escape), the list out of reach meanwhile as in GNOME Contacts, every field shown with Add rows rather than an Add Field… menu; Save writes against Proton's fresh copy, keeps what the form does not show, and is taken back with Ctrl+Z or the toast's Undo. Not yet: each address's and number's type (the core keeps a type unchanged, `ContactFields` has none), the name's parts; the Mac (M3) |
 | New Contact (header button, Ctrl+N, Go To), Add to Contacts… | Built | Designed | not yet: the Mac. On GNOME the same form, the account asked with two accounts (the first choice the group shown's, else the card's), Add to Contacts… from a person's list in Mail's Go To filled with name and address (the row waits for people who are not contacts: Mail's Go To lists contacts and the senders of the mail on this computer as people); Undo deletes it |
 | Join and leave groups from the card | Partly | Designed | not yet: built on GNOME (a Groups section with Remove from Group and Add to Group, dimmed with the reason on a free plan, Undo); not tried live, since the lab accounts are free plans; the Mac (M3) |
-| New contact from pasted text | Designed | Designed | |
-| Photos | Designed | Designed | on purpose: a file chooser and crop on GNOME; the system's picture picker on the Mac |
+| New contact from pasted text | Built (unchecked) | Designed | not yet: the Mac. On GNOME New Contact begins with a Paste Details field that fills the fields as it is typed, shown before saving (`parse_pasted`: name, addresses, numbers, birthday, postal address, organisation, notes; English and Danish forms), text dropped on the list and New Contact from Clipboard open it filled; unchecked on the VM |
+| Photos | Built (unchecked) | Designed | on purpose: a file chooser and crop on GNOME; the system's picture picker on the Mac. On GNOME Choose Photo… and Remove Photo in the form, a crop to move and zoom, a JPEG of at most 180 pixels as the web app writes it, a picture dropped on a card saved as a change Undo takes back; a picture on the web is shown on asking (below); unchecked on the VM |
 | Duplicates within one account, merge | Designed | Designed | on purpose: also a "Possible Duplicates" row on GNOME (GNOME Contacts); Look for Duplicates… on the Mac (Contacts.app) |
-| vCard import and export, drag out (a basic) | Designed | Designed | |
-| Share a card | Designed | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac |
+| vCard import and export, drag out (a basic) | Built (unchecked) | Designed | not yet: the Mac. On GNOME Import Contacts… (Ctrl+O, or `.vcf` files dropped on the list; vCard 3.0 and 4.0, asks how many and in which account, ten to a request with a pause, Stop, Undo), Export… (as one `.vcf`, named as the web app names it), a row dragged out as a `.vcf` and as text from the cards on this computer (no request); unchecked on the VM |
+| Share a card | Built (unchecked) | Designed | on purpose: a QR code on GNOME (GNOME Contacts); the system's sharing on the Mac. On GNOME the card's vCard without its picture, with less of itself when a code cannot hold it, said in the dialog; unchecked on the VM |
 | Person popover from any name, Add to Contacts | Partly | Designed | not yet: built on GNOME for the sender's and each recipient's name in a message's head (the core's `person_actions`: Show Mail, New Message, Show Contact and Edit Contact or Add to Contacts…, Copy Address; the New Contact form filled in the message's account; Enter or Space opens it); not on invitees, attendees or search rows, and without the lock, New Event With…, Block Sender…, Recent Mail, Upcoming or the pinned key; the Mac (M3) |
 | Drag a contact to a composer, the grid or New Message | Designed | Designed | |
 

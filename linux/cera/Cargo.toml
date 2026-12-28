@@ -11,6 +11,7 @@ publish.workspace = true
 adw = { workspace = true }
 async-channel = { workspace = true }
 futures = { workspace = true }
+qrcode = { workspace = true }
 cera-calendar = { workspace = true }
 cera-core = { workspace = true }
 cera-linux = { workspace = true }

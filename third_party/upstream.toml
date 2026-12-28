@@ -172,6 +172,31 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/contacts/transfer.rs"
+source = "webclients"
+how = "follows"
+# A contact file in and out: ten contacts to a request (`ADD_CONTACTS_MAX_SIZE`), the largest file (`MAX_IMPORT_FILE_SIZE`),
+# the name's length, vCard 3 upgraded, a card with no name refused, and an export's cards joined and named.
+paths = [
+    "packages/contacts/import/encryptAndSubmit.ts",
+    "packages/contacts/import/ContactImportModal.tsx",
+    "packages/shared/lib/contacts/helpers/export.ts",
+    "packages/shared/lib/contacts/constants.ts",
+    "packages/shared/lib/contacts/vcard.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/contacts/photo.rs"
+source = "webclients"
+how = "follows"
+# A contact's photo: a JPEG of at most 180 pixels a side, shrunk and never enlarged (`CONTACT_IMG_SIZE`, `resizeImage`).
+paths = [
+    "packages/contacts/modals/ContactImageModal.tsx",
+    "packages/shared/lib/helpers/image.ts",
+    "packages/shared/lib/contacts/constants.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/layout.rs"
 source = "webclients"
 how = "ported"

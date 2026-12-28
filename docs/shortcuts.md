@@ -217,11 +217,12 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Finish editing; cancel | Ctrl+Return or Ctrl+S; Escape | ⌘S; Escape | GNOME Contacts; Contacts.app. On GNOME the list is out of reach while the form is open | GNOME verified (VM, 2026-12-27: both saving keys and Escape); Mac verified |
 | Next, previous card | Alt+Down, Alt+Up | ⌘], ⌘[ | the GNOME stepping keys (brackets need AltGr on Danish layouts); Contacts.app | Mac verified |
 | Merge Selected Cards | Ctrl+Shift+L | ⇧⌘L | Contacts.app; GNOME the Mac's | Mac verified |
-| Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app | verified |
+| Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app. On GNOME Import Contacts…, from the main menu and Go To too | GNOME built (2026-12-28, unchecked on the VM); Mac verified |
 | Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key. On GNOME the list's own key (never a field's), acting on every contact selected and asking first | GNOME verified (VM, 2026-12-27, two contacts selected with Shift+Down) |
 | Undo the last change to a contact (an edit, a new contact, a group) | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, off while a form is open or the search field has the focus (their text's undo); a deletion is not undone | GNOME verified (VM, 2026-12-27: an edit) |
 | Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`) | verified (the key on the GNOME VM not yet read) |
 | New Message, New Event with the card | none (Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | unverified |
+| Export…, Share as QR Code…, New Contact from Clipboard | none (menus, Go To) | none (Export…, Share and the clipboard's paste are menu items) | no key in GNOME Contacts or Contacts.app that these would not take from another command | GNOME built (2026-12-28, unchecked on the VM) |
 
 ### Go To and pickers
 

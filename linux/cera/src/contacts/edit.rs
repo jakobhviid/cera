@@ -55,12 +55,16 @@ pub enum Undo {
     Made { user_id: String, id: u64, fields: Box<ContactFields> },
     /// A contact's addresses put in the group (`joined`) or taken out of it.
     Group { user_id: String, id: u64, group: String, addresses: Vec<String>, joined: bool },
+    /// Contacts made from a file, by Proton's IDs, which a refresh of Proton's numbering does not change.
+    Imported { user_id: String, remote: Vec<String> },
 }
 
 impl Undo {
     pub(super) fn contact(&self) -> (&str, u64) {
         match self {
             Self::Edit { user_id, id, .. } | Self::Made { user_id, id, .. } | Self::Group { user_id, id, .. } => (user_id, *id),
+            // Not one contact's: no contact is numbered 0.
+            Self::Imported { user_id, .. } => (user_id, 0),
         }
     }
 
@@ -68,6 +72,7 @@ impl Undo {
     fn moved(&mut self, to: u64) {
         match self {
             Self::Edit { id, .. } | Self::Made { id, .. } | Self::Group { id, .. } => *id = to,
+            Self::Imported { .. } => {}
         }
     }
 }
@@ -107,7 +112,7 @@ pub(super) fn why(error: &MailError) -> String {
 
 /// Whether trying again as it is may help: Proton out of reach, busy or slowing Cera down, or Cera's request guard
 /// having stopped the kind for a while.
-fn retry_helps(error: &MailError) -> bool {
+pub(super) fn retry_helps(error: &MailError) -> bool {
     cera_core::calendar::out_of_reach(error)
 }
 
@@ -163,6 +168,7 @@ impl ContactsWindow {
         let can_save = inner.editing.borrow().as_ref().is_some_and(|editing| editing.elsewhere != Elsewhere::Deleted && self.account_lost(editing).is_none());
         set("save-contact", editing && can_save);
         set("cancel-edit", editing);
+        self.update_transfer_commands();
     }
 
     /// Edit Contact: the card of the contact shown, as a form.
@@ -207,6 +213,7 @@ impl ContactsWindow {
             ..ContactFields::default()
         };
         inner.form.fill(&fields);
+        inner.form.set_pasting(true);
         inner.form.elsewhere(None);
         inner.form.set_accounts(&accounts, first);
         inner.editing.replace(Some(Editing { id: None, user_id, ..Editing::default() }));
@@ -645,13 +652,13 @@ impl ContactsWindow {
     }
 
     /// A toast that says why a change failed, with Try Again.
-    fn toast_retry(&self, text: &str, retry: impl Fn() + 'static) {
+    pub(super) fn toast_retry(&self, text: &str, retry: impl Fn() + 'static) {
         let toast = adw::Toast::builder().title(text).button_label("Try Again").timeout(10).priority(adw::ToastPriority::High).build();
         toast.connect_button_clicked(move |_| retry());
         self.inner().toasts.add_toast(toast);
     }
 
-    fn push_undo(&self, undo: Undo) {
+    pub(super) fn push_undo(&self, undo: Undo) {
         let inner = self.inner();
         if let Some(toast) = inner.undo_toast.take() {
             toast.dismiss();
@@ -684,7 +691,7 @@ impl ContactsWindow {
     }
 
     /// A toast with Undo, which takes back the last change as Ctrl+Z does.
-    fn toast_with_undo(&self, text: &str) {
+    pub(super) fn toast_with_undo(&self, text: &str) {
         let toast = adw::Toast::builder().title(text).button_label("Undo").action_name("win.undo").priority(adw::ToastPriority::High).build();
         self.inner().toasts.add_toast(toast.clone());
         self.inner().undo_toast.replace(Some(toast));
@@ -722,7 +729,7 @@ impl ContactsWindow {
                 match &checked.undo {
                     Undo::Edit { id, before, after, .. } => open.standing(*id, after, before).await.unwrap_or(UndoStanding::AsLeft),
                     Undo::Made { id, fields, .. } => open.standing(*id, fields, &ContactFields::default()).await.unwrap_or(UndoStanding::AsLeft),
-                    Undo::Group { .. } => UndoStanding::AsLeft,
+                    Undo::Group { .. } | Undo::Imported { .. } => UndoStanding::AsLeft,
                 }
             },
             move |standing| match standing {
@@ -777,6 +784,18 @@ impl ContactsWindow {
                     }
                     Undo::Group { id, group, addresses, joined, .. } => {
                         open.set_contact_group(id, &group, &addresses, !joined).await.map(|()| Waited::Done)
+                    }
+                    Undo::Imported { remote, .. } => {
+                        // By Proton's IDs, so a refresh that numbered the contacts anew deletes the ones made, no others.
+                        let mut ids = Vec::new();
+                        for remote in &remote {
+                            ids.extend(open.contact_local_id(remote).await);
+                        }
+                        if ids.is_empty() {
+                            return Ok(Waited::Done);
+                        }
+                        let queued = open.delete_contacts(&ids).await?;
+                        if open.offline() { Ok(Waited::Waiting) } else { queued.done_or_waiting(PROTON_WAITS).await }
                     }
                 }
             },

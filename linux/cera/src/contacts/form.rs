@@ -8,7 +8,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::contacts::{Birthday, ContactFields, PostalAddress};
+use cera_core::contacts::{Birthday, ContactFields, ContactPicture, PostalAddress};
+
+use super::photo::PhotoRow;
 
 /// What is done when the form changes, which can be set once the window exists.
 type Hook = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -134,6 +136,12 @@ pub struct Form {
     /// a place in a list that may have changed since.
     accounts: RefCell<Vec<(String, String)>>,
     name: adw::EntryRow,
+    /// The photo, which the form holds as the person left it (`fields` gives it back) and shows in its avatar.
+    photo: PhotoRow,
+    picture: RefCell<Option<ContactPicture>>,
+    /// The pasted text of a new contact, which fills the fields below it as it is typed (`parse_pasted`).
+    paste_section: gtk::Box,
+    paste: gtk::TextView,
     emails: Rows,
     phones: Rows,
     organizations: Rows,
@@ -180,6 +188,23 @@ impl Form {
         account_group.append(&account);
         root.append(&account_group);
 
+        let photo = PhotoRow::new();
+        root.append(photo.widget());
+        let paste = gtk::TextView::builder()
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .accepts_tab(false)
+            .top_margin(8)
+            .bottom_margin(8)
+            .left_margin(12)
+            .right_margin(12)
+            .build();
+        paste.update_property(&[gtk::accessible::Property::Label("Paste details")]);
+        let paste_frame = gtk::ScrolledWindow::builder().min_content_height(64).max_content_height(160).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).child(&paste).css_classes(["card"]).build();
+        let paste_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).visible(false).build();
+        paste_section.append(&gtk::Label::builder().label("Paste Details").xalign(0.0).css_classes(["heading"]).build());
+        paste_section.append(&paste_frame);
+        paste_section.append(&gtk::Label::builder().label("A name, addresses, numbers and the rest: the fields below fill in as you type").xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).build());
+        root.append(&paste_section);
         let name = adw::EntryRow::builder().title("Name").build();
         let name_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
         name_list.append(&name);
@@ -231,6 +256,10 @@ impl Form {
             account_group,
             accounts: RefCell::default(),
             name,
+            photo,
+            picture: RefCell::default(),
+            paste_section,
+            paste,
             emails,
             phones,
             organizations,
@@ -253,9 +282,37 @@ impl Form {
             }
         };
         this.name.connect_changed({
-            let hear = hear(&this);
-            move |_| hear()
+            let (hear, this) = (hear(&this), Rc::downgrade(&this));
+            move |_| {
+                // Initials follow the name while there is no picture.
+                if let Some(form) = this.upgrade() {
+                    let picture = form.picture.borrow().clone();
+                    form.photo.show(picture.as_ref(), &form.name.text());
+                }
+                hear()
+            }
         });
+        {
+            let weak = Rc::downgrade(&this);
+            this.photo.on_chosen(move |picture| {
+                if let Some(form) = weak.upgrade() {
+                    form.set_picture(Some(picture));
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.photo.on_removed(move || {
+                if let Some(form) = weak.upgrade() {
+                    form.set_picture(None);
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.paste.buffer().connect_changed(move |buffer| {
+                if let Some(form) = weak.upgrade() {
+                    let (start, end) = buffer.bounds();
+                    form.apply_pasted(buffer.text(&start, &end, false).as_str());
+                }
+            });
+        }
         this.account.connect_selected_notify({
             let hear = hear(&this);
             move |_| hear()
@@ -306,10 +363,21 @@ impl Form {
         self.accounts.borrow().get(self.account.selected() as usize).cloned()
     }
 
-    /// Fills the form with `fields`, which a change is held against and whose picture is kept.
+    /// Fills the form with `fields`, which a change is held against.
     pub fn fill(self: &Rc<Self>, fields: &ContactFields) {
         self.loading.set(true);
         self.base.replace(fields.clone());
+        self.picture.replace(fields.picture.clone());
+        self.paste.buffer().set_text("");
+        self.paste_section.set_visible(false);
+        self.show_fields(fields);
+        self.photo.show(fields.picture.as_ref(), &fields.name);
+        self.loading.set(false);
+        self.problem.set_visible(false);
+    }
+
+    /// The fields in their rows (the picture and the base are the caller's).
+    fn show_fields(self: &Rc<Self>, fields: &ContactFields) {
         self.name.set_text(&fields.name);
         self.emails.set(&fields.emails);
         self.phones.set(&fields.phones);
@@ -322,8 +390,37 @@ impl Form {
         for address in fields.addresses.iter().filter(|address| !address.is_empty()) {
             self.push_address(address);
         }
+    }
+
+    /// Puts a photo in the form (none: takes it out), as a change the person made.
+    pub fn set_picture(&self, picture: Option<ContactPicture>) {
+        self.picture.replace(picture.clone());
+        self.photo.show(picture.as_ref(), &self.name.text());
+        (self.changed)();
+    }
+
+    /// A new contact has the pasted-text field (DESIGN.md, "The Contacts window"): `shown` says whether it is there.
+    pub fn set_pasting(&self, shown: bool) {
+        self.paste_section.set_visible(shown);
+    }
+
+    /// Puts `text` in the pasted-text field, which fills the fields from it.
+    pub fn paste_text(&self, text: &str) {
+        self.paste_section.set_visible(true);
+        self.paste.buffer().set_text(text);
+    }
+
+    /// Fills the fields from pasted `text`, the photo and the account as they are: the fields are the person's to
+    /// correct, and what is pasted next fills them again. Nothing pasted leaves them as they are.
+    fn apply_pasted(self: &Rc<Self>, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let fields = cera_core::contacts::parse_pasted(text);
+        self.loading.set(true);
+        self.show_fields(&fields);
         self.loading.set(false);
-        self.problem.set_visible(false);
+        (self.changed)();
     }
 
     /// A postal address as a list of its parts, with a Remove row; gives its first row.
@@ -386,7 +483,7 @@ impl Form {
             phones: trimmed(self.phones.values()),
             addresses: self.addresses.borrow().iter().map(AddressRows::address).filter(|address| !address.is_empty()).collect(),
             birthday,
-            picture: base.picture.clone(),
+            picture: self.picture.borrow().clone(),
             organizations: trimmed(self.organizations.values()),
             notes,
         };

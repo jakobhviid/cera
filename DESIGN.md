@@ -1282,10 +1282,50 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
   Group; on a free plan both are dimmed with "Contact groups need a paid Proton plan" beside them (not tried live: the
   lab accounts are free). An edit, a new contact and a group change are each taken back by Ctrl+Z or the toast's Undo
   (an edit by writing the card as it was, so a change made elsewhere meanwhile stays; a new contact by deleting it),
-  and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's
-  parts, each address's and number's type, Add Field…, New Contact from pasted text, New Group, photos, Recent Mail
-  and Upcoming Events, the Encryption section, duplicates, import and export, drags, Add to Group… for several and
-  groups as Go To rows.
+  and each shows in the list at once, since the core keeps the store current. Left for the next parts: Add
+  Field…, New Group, Recent Mail and Upcoming Events, the Encryption section, duplicates, Add to Group… for several
+  and groups as Go To rows. Photos, import and export, drags and New Contact from pasted text are built
+  (the next point).
+- **Photos, files and pasted text (GNOME, 2026-12-28).** **A photo** is set in the form: its top has the avatar as it
+  will be, **Choose Photo…** and **Remove Photo**. Choose Photo… is the file chooser (the portal's in a Flatpak) for any
+  picture GdkPixbuf reads, at most 40 MB (more is said, not read), then a crop: the picture with a square to move (drag,
+  or the arrow keys) and zoom (the slider, the scroll wheel, plus and minus) and the avatar's circle drawn inside it;
+  **Use Photo** cuts the square and shrinks it as Proton's web app does (`CONTACT_IMG_SIZE`): a JPEG of at most 180
+  pixels a side, quality 95, never enlarged, at most 150 KB, kept in the card as a `data:` URI (`cera_core::contacts::
+  photo` holds the numbers and the crop's geometry). A contact's picture on the web, another client's, is kept as it
+  is until a photo replaces it or Remove Photo takes it away. A picture file dropped on a card that is shown is cropped
+  and saved as a change Undo takes back ("Photo changed"); dropped while the form is open, it is the form's photo.
+  **Import Contacts…** (Ctrl+O, the main menu, Go To; or `.vcf` files dropped on the list) reads the files (each at most
+  10 MB, vCard 3.0 or 4.0, version 3 upgraded; a card with no name takes one from its name parts, its address or its
+  organisation; a card nothing names, or of another version, is skipped and named), then asks, naming the first three:
+  "Import 23 Contacts?", in which account (asked with two or more, the group shown's or the card shown's first), and
+  which cards cannot be imported and why. **Import** makes them ten to a request, two seconds between two requests
+  (the web app's batch of ten; at most five contacts a second, and a time said before it begins when it is long), with
+  a progress and a Stop that ends it after the request under way; each contact is kept in the store from Proton's own
+  answer, so the import asks Proton for the creating and nothing else. Each gets a UID of its own, so importing a file
+  twice makes the contacts twice (finding them is Merge's). A card Proton refuses is named afterwards and the rest go on;
+  offline or Proton out of reach stops it, saying how many were made, with Try Again for the rest. The toast's Undo and
+  Ctrl+Z delete the contacts made, found by Proton's IDs, in one request. **Export…** (the main menu, the card's
+  menu, the row's menu, Go To's "Export “Anna Berg”…", "Export 4 Contacts…" and "Export All Contacts…") writes the
+  contacts selected, or every contact when none is, as one `.vcf` through the file chooser: vCard 4.0, each contact's
+  cards joined, its picture and groups kept, Proton's own `X-PM-` settings and `PRODID` left out, named as the web app
+  names a file ("Anna Berg-2026-12-28.vcf", "Contacts-2026-12-28.vcf"). Cards this computer lacks are fetched first, a few
+  at a time (Proton's pages of fifty when many); a contact whose card does not decrypt or verify is left out and named.
+  **A drag out** of the list carries the contacts selected (this one when it is not among them) as a `.vcf` file and as
+  plain text, "Anna Berg <anna@example.com>" a line each; the file is written only when the receiving app asks, from the
+  cards on this computer, so a drag asks Proton nothing (a contact whose card is not on this computer is not in the
+  file). **Share as QR Code…** (the card's menu, the row's menu, Go To) shows the card as a code for a phone's camera,
+  black on white in any theme: its vCard 3.0 without the picture, and when that is more than a code holds, without
+  the notes, then without the addresses and the birthday, then with one address and one number; the dialog says what
+  is not in the code. **New Contact** begins with **Paste Details**: a field that takes pasted text and fills the
+  fields below it as it is typed, shown before anything is saved (`cera_core::contacts::parse_pasted`: the words before
+  the first address, number or label are the name, "Berg, Anna" turned round, "Anna Berg <anna@example.com>" ending
+  at the angle; addresses; numbers of six to fifteen digits, a postal code or a date is not one; a birthday after
+  "born", "bday" or "birthday"; a line of a postal code and a town with the line before it the street and the line
+  after it the country; the first line of words that is nothing else the organisation; the rest notes). Text dropped
+  on the list and **New Contact from Clipboard** (the main menu, Go To) open the form with the field filled. **Flatpak
+  impact:** the file chooser, the save dialog and dropped files go through the portals (`gtk::FileDialog`, the file
+  transfer portal), with no `--filesystem`; a drag out is written in the app's own runtime folder, as an event's.
 - **Accounts and the card (GNOME, 2026-12-27).** Two accounts number their contacts alike, so a card is kept with the
   account and the contact it was read for, never the number alone: moving from one account's contact to another's
   clears the card at once, and Edit, Add to Group and Go To's Edit Contact act only on the card read for the contact

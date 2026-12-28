@@ -257,6 +257,16 @@ impl OpenAccount {
     /// requests, or by Proton's pages of fifty when many are missing: the person asked for these cards, and nothing
     /// else is fetched. A contact whose card does not decrypt or verify is left out and named.
     pub async fn export_contacts(&self, ids: &[u64]) -> Result<Exported, MailError> {
+        self.export(ids, true).await
+    }
+
+    /// The contacts `ids` as one `.vcf` text from what the store holds, asking Proton nothing: a contact whose cards the
+    /// store lacks is left out and named. For a drag out, which must never cause a request.
+    pub async fn export_stored_contacts(&self, ids: &[u64]) -> Result<Exported, MailError> {
+        self.export(ids, false).await
+    }
+
+    async fn export(&self, ids: &[u64], fetch: bool) -> Result<Exported, MailError> {
         let mut exported = Exported::default();
         let mut missing = Vec::new();
         for &id in ids {
@@ -264,7 +274,7 @@ impl OpenAccount {
                 missing.push(id);
             }
         }
-        if !missing.is_empty() && !self.known_offline() {
+        if fetch && !missing.is_empty() && !self.known_offline() {
             if missing.len() > CARDS_PAGE / 5 {
                 exported.asked += self.fill_contact_cards(FILL_GAP).await?.asked;
             } else {

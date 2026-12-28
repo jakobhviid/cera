@@ -1789,8 +1789,8 @@ async fn changing_contacts_keeps_to_its_budget() {
 #[tokio::test(flavor = "multi_thread")]
 async fn importing_and_exporting_contacts_keeps_to_its_budget() {
     use cera_core::contacts::read_vcards;
+    use wiremock::Mock;
     use wiremock::matchers::{method, path};
-    use wiremock::{Mock, ResponseTemplate};
     let fake = crate::contacts::two_contacts().await;
     Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
     let (_core, account) = fake.sign_in().await;
@@ -1813,6 +1813,9 @@ async fn importing_and_exporting_contacts_keeps_to_its_budget() {
     let (_core, account) = fake.sign_in().await;
     let ids: Vec<u64> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.id).collect();
     let before = settled_count(&fake).await;
+    let stored = account.export_stored_contacts(&ids[..3]).await.expect("nothing fetched");
+    assert_eq!((stored.count, stored.left_out.len()), (0, 3), "a drag out leaves out what is not on this computer");
+    assert_eq!(settled_count(&fake).await, before, "and asks nothing");
     let few = account.export_contacts(&ids[..3]).await.expect("a few exported");
     assert_eq!(few.count, 3);
     let few_asked = settled_count(&fake).await;

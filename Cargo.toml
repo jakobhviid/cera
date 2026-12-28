@@ -38,6 +38,8 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 webkit6 = { version = "0.6", features = ["v2_50"] }
 libc = "0.2"
 async-channel = "2"
+# Share a card as a QR code (GNOME): the code's modules only, no image encoders. Pure Rust, MIT or Apache-2.0.
+qrcode = { version = "0.14", default-features = false }
 # Joining a calendar's reads and its four kinds of event (cera-core, "calendar.rs"); the lock already has it for the SDK.
 futures = "0.3"
 # The tray (cera-linux, "tray.rs"): StatusNotifierItem and dbusmenu on the session bus, as Vox Nubis's. oo7 already pulls
