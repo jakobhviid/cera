@@ -118,6 +118,9 @@ mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon" }
 # build of the app: the same backtraces and debugging, a fraction of the disk and a faster link.
 [profile.dev]
 split-debuginfo = "unpacked"
+# Line tables for Cera's own crates too: backtraces name files and lines everywhere; full debug info (variables for a
+# step-by-step debugger) is for a local session, turned on for the one crate it is about.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = "line-tables-only"
