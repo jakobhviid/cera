@@ -352,7 +352,7 @@ Plasma's sources, and Apple's pages; links at the end.
     Ctrl+Shift+L; Import Ctrl+O; Delete Ctrl+Delete → Delete (GNOME Contacts binds no Ctrl+Delete, and in text it
     deletes a word); New Message Ctrl+Shift+M removed, as it reads as Move to….
 16. **Mail:** Delete Forever on the Mac ⌥⌘⌫ (was the menu); Empty Spam on GNOME Ctrl+Alt+J; Mark All as Read
-    ⌥⇧⌘C, Ctrl+Alt+Shift+C; Open in New Window ⌘O, Ctrl+O (was Return, which now opens in place).
+    ⌥⇧⌘C, Ctrl+Alt+Shift+C (these two and New Folder… on Ctrl+Shift+N approved by the maintainer, 2026-12-28); Open in New Window ⌘O, Ctrl+O (was Return, which now opens in place).
 17. **Next and previous message on the Mac** ↓ ↑ → ⌃⌘↓, ⌃⌘↑ from any area (↓ ↑ still move in the list), and
     next unread on both, as Vox Nubis. Proposed as Vox Nubis's ⌃Tab, changed in the check: ⌃Tab is the system's Show
     Next Tab, and Cera's Mail viewers tab as Mail's do.
