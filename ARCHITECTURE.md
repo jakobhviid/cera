@@ -22,7 +22,8 @@ native already.
 ## The process and its windows
 
 Cera is one app: one process, an icon in the menu bar (the top bar's tray on Linux), and a window each for Mail,
-Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows, not separate apps.
+Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows (and, on GNOME, the launchers each shows
+under); they are not separate apps.
 
 **Why one app, not two:**
 - **One sign-in, with no fighting over it.** Proton rotates the refresh token on each refresh, so two processes
@@ -32,11 +33,13 @@ Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows, not sep
 - **A Flatpak stays possible.** Two Flatpaks cannot share keyring items; one app has no such problem.
 
 **What it costs, and how each platform takes it:**
-- **One icon in the dock.** GNOME Shell groups windows by the app's ID and the Mac's Dock by its bundle, so Mail and
-  Calendar share one icon. Calendar and Contacts have launchers of their own on GNOME (`Cera Calendar`, `Cera Contacts`:
-  `dev.hviid.Cera.Calendar.desktop` and `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no
-  `StartupWMClass`): a second process is never started, the first one's `HANDLES_COMMAND_LINE` takes the argument, and
-  the shell groups the window that launch opens under that launcher, later ones under Cera's. On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
+- **One icon in the dock on the Mac, three on GNOME.** The Mac's Dock groups windows by the bundle, so Mail, Calendar
+  and Contacts share one icon. On GNOME each of the three is an app of its own to the desktop: `Cera Mail`
+  (`dev.hviid.Cera.desktop`), `Cera Calendar` and `Cera Contacts` (`dev.hviid.Cera.Calendar.desktop` and
+  `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no `StartupWMClass`), each with its own dock icon,
+  running dot and pin, and its own entry in Alt+Tab. Still one process: a second is never started, the first one's
+  `HANDLES_COMMAND_LINE` takes the argument, and each Calendar or Contacts window tells the desktop it is its launcher's
+  app (`linux/cera/src/dock.rs`, "The app ID of each window" below). On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
   menu and the search provider. On the Mac, the menu bar extra, the Dock menu and the Window menu do.
 - **GNOME has no tray of its own.** The tray icon is a StatusNotifierItem, shown where the desktop has a tray (KDE,
   or GNOME with the AppIndicator extension), as in Vox Nubis. Without one, Cera runs on in the background through the
@@ -1695,6 +1698,31 @@ keyring, the XDG folders), and `linux/cera`, the app (the binary `cera`). Its UI
 Nubis's frame is; the core works on a tokio runtime and GTK awaits the results on its main loop (`tasks::run`). A
 build of one's own (debug) runs as `dev.hviid.Cera.Dev`, with folders (`cera-dev-build`) and keyring items of its
 own, so it never opens an installed Cera's stores or `cera-dev`'s.
+
+**The app ID of each window (GNOME, KDE Plasma).** The process is one `GApplication`, `dev.hviid.Cera`, and GTK tells
+the desktop every window is that app, so GNOME Shell would draw one Cera however many windows there are. `dock.rs`
+gives the Calendar and Contacts windows the ID of their launchers' desktop files (`dev.hviid.Cera.Calendar`,
+`dev.hviid.Cera.Contacts`; the Dev build's begin `dev.hviid.Cera.Dev.`), once their surface exists and again as they map.
+Mail, the messages opened in windows of their own, the composers and Preferences keep `dev.hviid.Cera`. On Wayland it
+is the `xdg_toplevel`'s app ID (`gdk_wayland_toplevel_set_application_id`, which `gdk4-wayland` does not wrap, so it is
+declared in `dock.rs` as `quit_on_signals` declares GLib's); on X11 the `_GTK_APPLICATION_ID` property
+(`gdk_x11_surface_set_utf8_property`), since GDK writes `WM_CLASS` once for the program and the window cannot have its
+own. What GNOME Shell matches on (`shell-window-tracker.c`, `get_app_for_window`): a window with a parent
+(`transient-for`) follows its parent; then `WM_CLASS` (on Wayland, the app ID) against the desktop files' names and
+`StartupWMClass`; then the sandbox's ID; then the window's GApplication ID (X11's `_GTK_APPLICATION_ID`); then the
+process; then the launch's startup notification. So Calendar's and Contacts' windows are found by name on Wayland and by
+the property on X11, which is why the entries need no `StartupWMClass` (one shared by the three would pull them into
+one app again, as it was measured to on 2026-12-28). The dialogs of a window are `adw::Dialog`s inside it and a file chooser is
+transient for it, so they follow it. KDE Plasma's task manager matches the app ID to the desktop file's name, so it
+shows three icons the same way (checked on `ind-cera-kde-1`). A window the launcher's `Exec` starts, asked for again by
+`cera --calendar`, is raised by the first process through the activation token as before; the startup notification the
+Shell made for the launcher ends when a window of that launcher's app appears, which is now the Calendar window itself.
+**Flatpak impact:** none to the manifest. In a sandbox the Shell looks the `WM_CLASS` up first and only accepts a
+desktop file whose ID begins with the sandbox's own (`dev.hviid.Cera.`), which both launchers do, and the manifest
+exports both (names begin with the app's ID); so on Wayland the grouping holds there as well. On X11 in a Flatpak the
+sandbox's ID is tried before the GApplication ID, so every window stays under `dev.hviid.Cera` (Mail's icon): the
+fallback, harmless. Both read from the Shell's source and not yet seen in a built Flatpak. A debug build's launchers are installed by `lab/gnome-vm/deploy.sh` and
+`lab/kde-vm/deploy.sh`. The Mac has one icon per app and none of this.
 
 - GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
   the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the window switcher in each

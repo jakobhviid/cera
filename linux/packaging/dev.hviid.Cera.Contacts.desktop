@@ -9,7 +9,7 @@ Terminal=false
 StartupNotify=true
 DBusActivatable=false
 Categories=Office;ContactManagement;
-Keywords=contacts;address book;people;proton;vcard;
+Keywords=cera;contacts;address book;people;proton;vcard;
 Actions=new-contact;
 
 [Desktop Action new-contact]

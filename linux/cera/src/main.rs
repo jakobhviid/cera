@@ -11,6 +11,7 @@ mod clock;
 mod composer;
 mod contacts;
 mod divider;
+mod dock;
 mod drag;
 mod content_search;
 mod conversation;

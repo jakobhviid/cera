@@ -202,8 +202,9 @@ The first start after an update, with nothing kept, opens at the Inbox, the week
 **Not chosen:** one window with the three as tabs (Proton's web app, Outlook): separate windows let a week sit
 beside the inbox, and each can be its platform's own app.
 
-- **On GNOME:** `AdwApplicationWindow`s titled "Cera Mail", "Cera Calendar", "Cera Contacts" so the overview and
-  Alt+Tab tell them apart; the content headers show the content's title, and each window's sidebar header shows the
+- **On GNOME:** `AdwApplicationWindow`s titled "Cera Mail", "Cera Calendar", "Cera Contacts", each an app of its own to the
+  desktop (the three launchers' names, the dock's three icons: see "Calendar and Contacts have launchers of their own"),
+  so the dock, the overview and Alt+Tab tell them apart; the content headers show the content's title, and each window's sidebar header shows the
   **window switcher** instead of a name (maintainer, 2026-12-27, on an independent review,
   `docs/design/review-finding-the-windows.md`): three linked icon toggles, Mail, Calendar and Contacts, the
   window's own on and inert, the others raising or opening their window; tooltips with the key ("Calendar
@@ -1813,20 +1814,29 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    control of three symbols in the sidebar column's toolbar, comes with the Mac windows. It reads nothing from
    Proton. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
-   `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the desktop file's generic name, "Mail, Calendar and Contacts", and categories
-   (Network, Email, Calendar, ContactManagement) say it is more than a mail app. **Calendar and Contacts have launchers
+   `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the categories (Network, Email, Calendar,
+   ContactManagement) say it is more than a mail app. **The main entry is "Cera Mail"** (maintainer, 2026-12-28; generic
+   name "Mail", comment "Proton Mail (unofficial)"), the name of the window it shows and in line with "Cera Calendar" and
+   "Cera Contacts"; "Cera" stays findable by the keywords (`cera`, `proton`, on all three entries), and the AppStream
+   name stays the product's, "Cera" (`dev.hviid.Cera.metainfo.xml`: it names the product in a software centre, not a
+   launcher, and its launchable is the entry). **Calendar and Contacts have launchers
    of their own** (built 2026-12-28; `linux/packaging/dev.hviid.Cera.Calendar.desktop` and `.Contacts.desktop`): "Cera
    Calendar" and "Cera Contacts" in the app grid and the overview's search, each with its own icon (the Tablet's wood
    with a page of days, or a card with a person, sealed in red wax; `icons/dev.hviid.Cera.Calendar.svg` and
    `.Contacts.svg`), running `cera --calendar` and `cera --contacts`, with New Event and New Contact as their own
-   actions. Their icons are fixed: App Icon changes the main entry's alone. The windows all carry the application's
-   one ID (GTK 4 on Wayland gives a window no ID of its own), so the shell groups a window by the launch that made it:
-   the window a launcher opens is shown under that launcher's icon, and a window opened later from inside Cera under
-   Cera's. The entries have no `StartupWMClass`: with one shared by all three the shell grouped every window under
-   whichever launcher came first (measured on the GNOME VM, 2026-12-28), and both apps still show as running.
-   **Flatpak impact:** both entries and icons are exported by the manifest (names begin with the app's ID as
-   Flatpak asks), and their `Exec` becomes `flatpak run … dev.hviid.Cera --calendar`; the Homebrew cask links the
-   two entries and their icons beside the main one's. **Calendar's window opened first** (the launcher, `cera
+   actions. Their icons are fixed: App Icon changes the main entry's alone. **Each window is its own app in the dock**
+   (maintainer, 2026-12-28; `linux/cera/src/dock.rs`, ARCHITECTURE.md, "The app ID of each window"): the Calendar window
+   tells the desktop it is `dev.hviid.Cera.Calendar`, the Contacts window `dev.hviid.Cera.Contacts`, and Mail (with the
+   messages opened in windows of their own, the composers and Preferences) `dev.hviid.Cera`, so GNOME's dock, overview
+   and Alt+Tab show Cera Mail, Cera Calendar and Cera Contacts as three apps, each with its own icon, running dot and
+   pin; the dialogs of a window follow it. KDE Plasma's task manager shows the same three. One process still: clicking
+   a launcher while Cera runs raises that window. The entries have no `StartupWMClass`: one shared by all three would
+   put every window under whichever launcher came first (measured on the GNOME VM, 2026-12-28), and the windows are
+   found by their IDs instead. **Flatpak impact:** both entries and icons are exported by the manifest (names begin
+   with the app's ID as Flatpak asks), and their `Exec` becomes `flatpak run … dev.hviid.Cera --calendar`; the
+   per-window IDs need nothing more on Wayland, where the Shell accepts the launchers' IDs under the sandbox's own
+   prefix; on X11 in a Flatpak the windows stay under Mail's icon. The Homebrew cask links the two entries and their
+   icons beside the main one's. **Calendar's window opened first** (the launcher, `cera
    --calendar`, the restored set) no longer brings Mail's window with it: the core opens behind a Mail window kept
    hidden (as at a login start), so a person who had only Calendar open finds only Calendar; with Run in Background
    off the hidden window would keep Cera running after the last close, so Mail shows then, as it always has.

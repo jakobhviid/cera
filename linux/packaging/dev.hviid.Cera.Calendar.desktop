@@ -9,7 +9,7 @@ Terminal=false
 StartupNotify=true
 DBusActivatable=false
 Categories=Office;Calendar;
-Keywords=calendar;events;agenda;proton;schedule;
+Keywords=cera;calendar;events;agenda;proton;schedule;
 Actions=new-event;
 
 [Desktop Action new-event]

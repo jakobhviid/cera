@@ -21,10 +21,24 @@ step "program -> /opt/cera/cera ($(du -h "$stripped" | cut -f1))"
 # packaged one, renamed for it and pointed at /opt/cera/cera.
 desktop=$(mktemp)
 trap 'rm -f "$stripped" "$desktop"' EXIT
-sed -e 's/^Name=Cera$/Name=Cera (Dev)/' -e 's|^Exec=cera|Exec=/opt/cera/cera|' \
+sed -e 's/^Name=Cera Mail$/Name=Cera Mail (Dev)/' -e 's|^Exec=cera|Exec=/opt/cera/cera|' \
   "$repo/linux/packaging/dev.hviid.Cera.desktop" >"$desktop"
 vm mkdir -p /usr/local/share/applications
 inc file push --project "$P" "$desktop" "$VM/usr/local/share/applications/dev.hviid.Cera.Dev.desktop" --mode 0644 </dev/null
+# Calendar's and Contacts' launchers for the Dev build: each of those windows is its own app for the desktop
+# (`linux/cera/src/dock.rs`), `dev.hviid.Cera.Dev.Calendar` and `.Contacts`, which the Shell finds by these files' names.
+# Their icons go in the system icon theme, which the Shell reads by name.
+for window in Calendar Contacts; do
+  launcher=$(mktemp)
+  sed -e "s/^Name=Cera $window\$/Name=Cera $window (Dev)/" -e "s|^Exec=cera|Exec=/opt/cera/cera|" \
+    "$repo/linux/packaging/dev.hviid.Cera.$window.desktop" >"$launcher"
+  inc file push --project "$P" "$launcher" "$VM/usr/local/share/applications/dev.hviid.Cera.Dev.$window.desktop" --mode 0644 </dev/null
+  rm -f "$launcher"
+  vm mkdir -p /usr/local/share/icons/hicolor/scalable/apps
+  inc file push --project "$P" "$repo/linux/packaging/icons/dev.hviid.Cera.$window.svg" \
+    "$VM/usr/local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.$window.svg" --mode 0644 </dev/null
+done
+vm gtk-update-icon-cache -f -t /usr/local/share/icons/hicolor 2>/dev/null || true
 # GNOME Shell's search provider for the Dev build (its own bus name and desktop file), in a system data folder, the
 # only ones the Shell reads; the Shell reads it as it starts, so session.sh after the first deploy.
 provider=$(mktemp)

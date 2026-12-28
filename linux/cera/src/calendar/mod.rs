@@ -336,6 +336,8 @@ impl CalendarWindow {
             .content(&toasts)
             .build();
         window.set_widget_name(Self::NAME);
+        // Its own app in the dock and the window switcher (`dock`).
+        crate::dock::group(&window, crate::dock::Own::Calendar);
         // The size it had and maximized if it was; kept again as it changes (`cera_core::windows`).
         crate::window_state::restore(&window, cera_core::windows::Kind::Calendar);
         crate::window_state::follow(&window, cera_core::windows::Kind::Calendar);

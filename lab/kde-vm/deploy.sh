@@ -19,7 +19,7 @@ vm mkdir -p /opt/cera
 inc file push --project "$P" "$tmp/cera" "$VM/opt/cera/cera" --mode 0755 </dev/null
 step "program -> /opt/cera/cera ($(du -h "$tmp/cera" | cut -f1))"
 # A debug build is dev.hviid.Cera.Dev: the packaged desktop file, renamed for it and pointed at /opt/cera/cera.
-sed -e 's/^Name=Cera$/Name=Cera (Dev)/' -e 's|^Exec=cera|Exec=/opt/cera/cera|' \
+sed -e 's/^Name=Cera Mail$/Name=Cera Mail (Dev)/' -e 's|^Exec=cera|Exec=/opt/cera/cera|' \
   "$repo/linux/packaging/dev.hviid.Cera.desktop" >"$tmp/dev.desktop"
 # The icons as the tarball lays them out (cera-tarball.sh): the app icon and the tray's colour icons in scalable/apps, the
 # symbolic ones in symbolic/apps. Plasma looks a tray icon's name up in the theme first and, failing, with its last
@@ -33,6 +33,15 @@ for icon in "$repo"/linux/packaging/icons/dev.hviid.Cera*-symbolic.svg; do
   inc file push --project "$P" "$icon" "$VM/usr/local/share/icons/hicolor/symbolic/apps/$(basename "$icon")" --mode 0644 </dev/null
 done
 inc file push --project "$P" "$tmp/dev.desktop" "$VM/usr/local/share/applications/dev.hviid.Cera.Dev.desktop" --mode 0644 </dev/null
+# Calendar's and Contacts' launchers for the Dev build: each of those windows is its own app (`linux/cera/src/dock.rs`),
+# `dev.hviid.Cera.Dev.Calendar` and `.Contacts`, which the task manager matches to these files' names.
+for window in Calendar Contacts; do
+  sed -e "s/^Name=Cera $window\$/Name=Cera $window (Dev)/" -e "s|^Exec=cera|Exec=/opt/cera/cera|" \
+    "$repo/linux/packaging/dev.hviid.Cera.$window.desktop" >"$tmp/dev.$window.desktop"
+  inc file push --project "$P" "$tmp/dev.$window.desktop" "$VM/usr/local/share/applications/dev.hviid.Cera.Dev.$window.desktop" --mode 0644 </dev/null
+  inc file push --project "$P" "$repo/linux/packaging/icons/dev.hviid.Cera.$window.svg" \
+    "$VM/usr/local/share/icons/hicolor/scalable/apps/dev.hviid.Cera.$window.svg" --mode 0644 </dev/null
+done
 # KRunner finds a runner by its desktop file (X-KDE-ServiceTypes=Plasma/Runner, in a data folder's kf6/krunner/dbusplugins),
 # which names the bus name and path the app serves.
 if [ -f "$repo/linux/packaging/dev.hviid.Cera.krunner.desktop" ]; then
