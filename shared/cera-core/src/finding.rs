@@ -53,7 +53,7 @@ pub const PROTON_PAGE: usize = 10;
 pub const GATHERED: usize = 2000;
 /// At most this many rows of each kind are suggested.
 const PEOPLE_SHOWN: usize = 5;
-const MESSAGES_SHOWN: usize = 8;
+pub const MESSAGES_SHOWN: usize = 8;
 const RECIPIENTS_SHOWN: usize = 3;
 const PLACES_SHOWN: usize = 3;
 
@@ -302,6 +302,12 @@ impl Query {
     }
 
     /// The question as the SDK's search and Proton take it, as of `now`.
+    /// Whether the SDK's search looks in the account's content index too (Search Message Content on): for words
+    /// alone, since the index knows only words; a token (From, a date, With Attachments) sends it to Proton alone.
+    pub fn searches_index(&self, now: &Zoned) -> bool {
+        !self.text().trim().is_empty() && self.options(now).keywords_only()
+    }
+
     pub fn options(&self, now: &Zoned) -> SearchOptions {
         let mut options = SearchOptions { keywords: (!self.text().is_empty()).then(|| self.text().to_owned()), ..SearchOptions::default() };
         for token in &self.tokens {
@@ -816,6 +822,10 @@ impl Said {
 /// What Proton's search covers without the local index of bodies, said over the results (DESIGN.md, "Search"):
 /// subjects, senders and recipients, never what a message says (Proton's web app's own search guide).
 pub const CONTENT_NOTE: &str = "Proton searches subjects, senders and recipients, not what messages say.";
+
+/// The note with Search Message Content on for an account searched, for words alone (docs/design/caching.md, step
+/// 5): the SDK's search lists the index's matches first, then Proton's ([`Query::searches_index`]).
+pub const CONTENT_NOTE_ON: &str = "Searching message content on this computer, and subjects, senders and recipients at Proton.";
 
 impl OpenAccount {
     /// The local ID of the place a search covers: `place`, or the account's All Mail as its setting has it (Almost All

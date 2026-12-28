@@ -259,3 +259,55 @@ async fn a_large_address_book_is_measured() {
     }
     eprintln!("MEASURE sections per keystroke: {:?} (the last found {shown})", started.elapsed() / TYPED.len() as u32);
 }
+
+/// Content search's index at 10,000 messages (docs/design/caching.md, step 5), measured rather than held: run by hand
+/// (`cargo test -p cera-core --test core -- --ignored the_content_index_at_ten_thousand`), it prints the requests,
+/// the time the fill took with no pace, the index's size and a search's time. At the pace (two seconds between
+/// requests) the requests alone take about 1,000 × 2 s, some 35 minutes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, minutes long"]
+async fn the_content_index_at_ten_thousand_messages() {
+    use crate::content_search::{Mailbox, until_done};
+    let made = Instant::now();
+    let mailbox = Mailbox::of(10_000);
+    eprintln!("10,000 bodies encrypted in {:?}", made.elapsed());
+    let fake = FakeProton::new().await;
+    mailbox.serve(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    core.content_pace().set_gap(Duration::ZERO);
+    let before = fake.settled_count().await;
+    let started = Instant::now();
+    account.set_content_search(true).await.expect("on");
+    let state = until_done(&account, Duration::from_secs(3600)).await;
+    let filled = started.elapsed();
+    let asked = fake.settled_count().await - before;
+    let searched = Instant::now();
+    let found = account.content_matches("zebra4321", 10).await.expect("matches");
+    let search = searched.elapsed();
+    let shared = Instant::now();
+    let many = account.content_matches("quarterly", 50).await.expect("matches");
+    let shared = shared.elapsed();
+    eprintln!(
+        "content index at 10,000: {} indexed, {asked} requests ({} pages, {} batches), filled in {filled:?} with no pace, \
+         index {} ({} bytes), a rare word found in {search:?}, a word every message says in {shared:?} ({} shown)",
+        state.indexed,
+        mailbox.pages.load(std::sync::atomic::Ordering::SeqCst),
+        mailbox.batches.load(std::sync::atomic::Ordering::SeqCst),
+        cera_core::content_search::size_words(state.size),
+        state.size,
+        many.len(),
+    );
+    // What else the account asked while the fill ran (its event loop's polls, over minutes): not the fill's.
+    let mut others: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for request in &fake.server().received_requests().await.expect("recorded")[before..] {
+        let path = request.url.path();
+        if !path.ends_with("/mail/v4/messages") && !path.ends_with("/mail/v4/messages/batch") {
+            *others.entry(format!("{} {path}", request.method)).or_default() += 1;
+        }
+    }
+    eprintln!("content index at 10,000: besides the fill, {others:?}");
+    let fill = mailbox.pages.load(std::sync::atomic::Ordering::SeqCst) + mailbox.batches.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(state.indexed, 10_000);
+    assert_eq!(found.first().map(|found| found.row.subject.as_str()), Some("Subject 04321"));
+    assert!(fill <= 1_001, "{fill} requests to fill the index of 10,000 messages");
+}

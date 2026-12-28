@@ -404,7 +404,20 @@ impl MailSearchService {
         // Create intent (content hash check happens in worker using separate table)
         // The table watcher will automatically notify the worker after commit
         SearchIndexIntent::create_or_ignore(message_id, SearchOperation::Index, bond).await?;
+        Self::keep_index_intents_only_when_enabled(bond).await
+    }
 
+    /// Drops the index intents queued when content search is off for the account, in the transaction that queued
+    /// them (Cera's patch 0020): a stored body was queued whatever the person chose, so with a historic-indexing
+    /// provider given (which every account of the context then has) an account with content search off still kept an
+    /// index of each body it opened. Removals are kept: they only ever take something out.
+    async fn keep_index_intents_only_when_enabled(bond: &WriteTx<'_>) -> Result<(), StashError> {
+        bond.execute(
+            "DELETE FROM search_index_intents WHERE operation = 'index' AND NOT EXISTS
+             (SELECT 1 FROM content_search_indexing_state WHERE enabled = 1)",
+            mail_stash::params![],
+        )
+        .await?;
         Ok(())
     }
 
@@ -433,7 +446,7 @@ impl MailSearchService {
         SearchIndexIntent::create_or_ignore_batch(message_ids, SearchOperation::Index, bond)
             .await?;
         // Table watcher will automatically notify the worker after commit
-        Ok(())
+        Self::keep_index_intents_only_when_enabled(bond).await
     }
 
     /// Queue a message for removal from search index

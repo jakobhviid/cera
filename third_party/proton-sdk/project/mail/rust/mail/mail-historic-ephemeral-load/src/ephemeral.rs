@@ -3,22 +3,24 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::EPHEMERAL_BODY_SUBCHUNK_SIZE;
-use futures::stream::{self, StreamExt};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use mail_action_queue::action::ActionGroup;
 use mail_action_queue::queue::{Queue, QueuedError};
 use mail_action_queue::rebase::RebaseChangeSet;
 use mail_api::services::proton::ProtonMail;
 use mail_api::services::proton::common::MessageId;
 use mail_api::services::proton::prelude::MessageMetadata as ApiMessageMetadata;
+use mail_api::services::proton::responses::BatchMessage;
+use mail_common::historic_mailbox_walker::HistoricPace;
 use mail_common::datatypes::EncryptedMessageBody;
 use mail_common::datatypes::dependencies::DependencyFetcher;
 use mail_common::models::{Message, MessageBodyMetadata};
 use mail_common::{AppError, MailContextError, MailUserContext};
-use mail_core_api::service::ApiServiceError;
 use mail_core_api::services::proton::LabelId;
 use mail_core_api::session::Session;
 use mail_crypto_inbox::message::{DecryptableMessage as _, DecryptedBody};
 use mail_crypto_inbox::proton_crypto;
+use mail_crypto_inbox::proton_crypto::crypto::{ArmorerSync as _, PGPProviderSync};
 use mail_crypto_inbox::proton_crypto_account::keys::AddressKeySelector;
 use mail_html_transformer::html_to_text_fast;
 use mail_search::{MessageMetadata, PreparedIndexCommit, save_blobs_in_write_tx};
@@ -58,6 +60,10 @@ pub struct EphemeralHistoricLoadResult {
 /// with Foundation Search blobs per sub-chunk persist. When nothing was
 /// indexed in the batch, the checkpoint row is left unchanged.
 ///
+/// Each sub-chunk's bodies come in one request (`POST mail/v4/messages/batch`, as Proton's web app fetches them for
+/// its content search), sent after `pace` allows it (Cera's patch 0020): the SDK fetched each body by itself, eight at
+/// a time with no pace. A message the answer leaves out is skipped as one whose body is missing.
+///
 /// `cancel` is observed at cooperative yield points: around each sub-chunk
 /// body fetch and between per-message decrypt iterations. A signal while a
 /// sub-chunk is in flight aborts cleanly with
@@ -66,7 +72,7 @@ pub struct EphemeralHistoricLoadResult {
 /// blobs and leave the checkpoint unchanged until the batch completes.
 pub async fn ephemeral_index_batch(
     user_ctx: &Arc<MailUserContext>,
-    concurrent_body_fetches: usize,
+    pace: Option<&HistoricPace>,
     messages: Vec<ApiMessageMetadata>,
     mailbox_messages_total: Option<u64>,
     cancel: CancellationToken,
@@ -81,8 +87,8 @@ pub async fn ephemeral_index_batch(
 
     let total_fetched = messages.len();
     info!(
-        "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search (concurrency={})",
-        total_fetched, concurrent_body_fetches
+        "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search",
+        total_fetched
     );
 
     let mut total_metadata_saved = 0usize;
@@ -104,36 +110,25 @@ pub async fn ephemeral_index_batch(
             sync_missing_addresses_for_messages(user_ctx, session, subchunk).await?;
 
             let message_ids: Vec<_> = subchunk.iter().map(|m| m.id.clone()).collect();
-            let session_clone = session.clone();
-            let body_fetch_future = stream::iter(message_ids)
-                .map(|mid| {
-                    let s = session_clone.clone();
-                    let key = mid.to_string();
-                    async move {
-                        (
-                            key,
-                            ProtonMail::get_message(&s, mid).await.map(|r| r.message),
-                        )
-                    }
-                })
-                .buffer_unordered(concurrent_body_fetches)
-                .collect::<Vec<_>>();
-
-            let mut fetched_bodies: HashMap<String, Result<_, _>> = tokio::select! {
+            if !HistoricPace::allows(pace, &cancel).await {
+                return Err(EphemeralHistoricLoadError::Cancelled);
+            }
+            let batch = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(EphemeralHistoricLoadError::Cancelled),
-                results = body_fetch_future => results.into_iter().collect(),
+                result = ProtonMail::get_messages_batch(session, message_ids) => result,
             };
-
-            if let Some((first_id, first_err, total)) =
-                take_first_retryable_body_error(&mut fetched_bodies)
-            {
-                tracing::warn!(
-                    "ephemeral historic load: {total} body fetch(es) failed with retryable network errors \
-                     (first: {first_id} - {first_err})"
-                );
-                return Err(EphemeralHistoricLoadError::RetryableApi(first_err));
-            }
+            let mut fetched_bodies: HashMap<String, BatchMessage> = match batch {
+                Ok(response) => response
+                    .messages
+                    .into_iter()
+                    .map(|message| (message.id.to_string(), message))
+                    .collect(),
+                Err(e) => {
+                    tracing::warn!("ephemeral historic load: the bodies' batch failed ({e})");
+                    return Err(EphemeralHistoricLoadError::from_api(e));
+                }
+            };
 
             let pgp = proton_crypto::new_pgp_provider();
             let mut subchunk_docs: Vec<(MessageId, String, MessageMetadata)> =
@@ -143,28 +138,28 @@ pub async fn ephemeral_index_batch(
                 if cancel.is_cancelled() {
                     return Err(EphemeralHistoricLoadError::Cancelled);
                 }
-                let Some(body_result) = fetched_bodies.get(meta_msg.id.as_str()) else {
-                    tracing::warn!("Body fetch result missing for {}", meta_msg.id);
+                let Some(batch_msg) = fetched_bodies.remove(meta_msg.id.as_str()) else {
+                    tracing::warn!("Body not returned by the batch for {}", meta_msg.id);
                     total_skipped_missing_body += 1;
                     continue;
                 };
-                let api_msg = match body_result {
-                    Ok(m) => m.clone(),
+
+                let remote_id = meta_msg.id.clone();
+                let address_id = meta_msg.address_id.clone();
+
+                let encrypted_body = match armored_body(&pgp, &batch_msg.body) {
+                    Ok(body) => body,
                     Err(e) => {
-                        tracing::warn!("Failed to fetch body for {}: {e}", meta_msg.id);
+                        tracing::warn!("Unreadable body in the batch for {}: {e}", remote_id);
                         total_skipped_missing_body += 1;
                         continue;
                     }
                 };
-
-                let remote_id = meta_msg.id.clone();
-                let address_id = api_msg.metadata.address_id.clone();
-
                 let encrypted = EncryptedMessageBody {
-                    encrypted_body: api_msg.body.body,
+                    encrypted_body,
                     metadata: MessageBodyMetadata {
                         remote_message_id: Some(remote_id.clone()),
-                        mime_type: api_msg.body.mime_type.into(),
+                        mime_type: batch_msg.mime_type.into(),
                         ..Default::default()
                     },
                 };
@@ -567,39 +562,17 @@ fn push_doc(
     page_docs.push((remote_id, body, metadata));
 }
 
-/// Find the first body-fetch result whose error is a transient network
-/// failure, remove it from the map, and return it alongside the total
-/// number of network-failure results in the same page.
-///
-/// Returns `None` when no body-fetch result has
-/// [`ApiServiceError::is_network_failure`] set.
-///
-/// Extracted as a free function so the classification can be unit-tested
-/// without standing up the full ephemeral pipeline (which requires a live
-/// `MailUserContext` and Proton API session).
-fn take_first_retryable_body_error<T>(
-    fetched_bodies: &mut HashMap<String, Result<T, ApiServiceError>>,
-) -> Option<(String, ApiServiceError, usize)> {
-    let total = fetched_bodies
-        .values()
-        .filter(|result| matches!(result, Err(e) if e.is_network_failure()))
-        .count();
-
-    if total == 0 {
-        return None;
-    }
-
-    let first_id = fetched_bodies.iter().find_map(|(id, result)| {
-        matches!(result, Err(e) if e.is_network_failure()).then(|| id.clone())
-    })?;
-    // `unwrap()` chains are safe: we just observed the entry above and
-    // confirmed it is `Err(_)` with a network-failure classification.
-    let first_err = fetched_bodies
-        .remove(&first_id)
-        .expect("entry must exist; we just iterated it")
-        .err()
-        .expect("entry must be Err; we filtered on Err above");
-    Some((first_id, first_err, total))
+/// A body of the batch's answer (an OpenPGP message in base64, binary) armored as the SDK reads and stores a body
+/// from `GET mail/v4/messages/{id}`.
+fn armored_body<P: PGPProviderSync>(pgp: &P, base64_body: &str) -> Result<String, String> {
+    let binary = BASE64_STANDARD
+        .decode(base64_body)
+        .map_err(|e| format!("not base64: {e}"))?;
+    let armored = pgp
+        .armorer()
+        .armor_message(binary)
+        .map_err(|e| format!("not armored: {e}"))?;
+    String::from_utf8(armored).map_err(|e| format!("armor not text: {e}"))
 }
 
 #[cfg(test)]
@@ -705,81 +678,16 @@ mod tests {
         assert_eq!(id, MessageId::from("msg-a"));
     }
 
-    #[allow(clippy::result_large_err, reason = "test helper")]
-    fn ok_body() -> Result<(), ApiServiceError> {
-        Ok(())
-    }
-
-    #[allow(clippy::result_large_err, reason = "test helper")]
-    fn err_network() -> Result<(), ApiServiceError> {
-        Err(ApiServiceError::NetworkError("offline".into()))
-    }
-
-    #[allow(clippy::result_large_err, reason = "test helper")]
-    fn err_timeout() -> Result<(), ApiServiceError> {
-        Err(ApiServiceError::Timeout("slow".into()))
-    }
-
-    #[allow(clippy::result_large_err, reason = "test helper")]
-    fn err_unauthorized() -> Result<(), ApiServiceError> {
-        Err(ApiServiceError::Unauthorized("expired".into(), None))
-    }
-
     #[test]
-    fn take_first_retryable_returns_none_when_all_bodies_succeed() {
-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
-            HashMap::from([("m1".into(), ok_body()), ("m2".into(), ok_body())]);
-        assert!(take_first_retryable_body_error(&mut bodies).is_none());
-        assert_eq!(bodies.len(), 2);
-    }
-
-    #[test]
-    fn take_first_retryable_returns_none_for_only_non_network_errors() {
-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
-            HashMap::from([("m1".into(), err_unauthorized()), ("m2".into(), ok_body())]);
-        assert!(take_first_retryable_body_error(&mut bodies).is_none());
-        // Non-network failures must remain in the map so the caller can
-        // count them as per-message skips.
-        assert_eq!(bodies.len(), 2);
-    }
-
-    #[test]
-    fn take_first_retryable_surfaces_network_error_and_counts_it() {
-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
-            HashMap::from([("m1".into(), err_network()), ("m2".into(), ok_body())]);
-
-        let (id, err, total) =
-            take_first_retryable_body_error(&mut bodies).expect("network failure should surface");
-        assert_eq!(id, "m1");
-        assert!(matches!(err, ApiServiceError::NetworkError(_)));
-        assert_eq!(total, 1);
-        // The surfaced entry is removed; remaining entries are untouched.
-        assert!(!bodies.contains_key("m1"));
-        assert!(bodies.contains_key("m2"));
-    }
-
-    #[test]
-    fn take_first_retryable_counts_all_network_errors_but_returns_one() {
-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> = HashMap::from([
-            ("m1".into(), err_network()),
-            ("m2".into(), err_timeout()),
-            ("m3".into(), err_unauthorized()),
-            ("m4".into(), ok_body()),
-        ]);
-
-        let (id, err, total) =
-            take_first_retryable_body_error(&mut bodies).expect("network failure should surface");
-        assert_eq!(total, 2, "both network and timeout should count");
-        assert!(matches!(
-            err,
-            ApiServiceError::NetworkError(_) | ApiServiceError::Timeout(_)
-        ));
-        // The returned id corresponds to one of the two retryable entries.
-        assert!(id == "m1" || id == "m2");
-        // Exactly one retryable entry has been taken out; the other plus
-        // the non-network and Ok results remain in the map.
-        assert_eq!(bodies.len(), 3);
-        assert!(bodies.contains_key("m3"));
-        assert!(bodies.contains_key("m4"));
+    fn a_batch_body_is_armored_as_the_sdk_reads_a_body() {
+        use mail_crypto_inbox::proton_crypto::crypto::ArmorerSync as _;
+        let pgp = proton_crypto::new_pgp_provider();
+        // A body as `GET mail/v4/messages/{id}` sends it, and as the batch does: its packets in base64.
+        let armored = "-----BEGIN PGP MESSAGE-----\n\nwV4DGS71hsmM2EQSAQdAYdJSo4eHIE7InFrOSN3+7nIR\n-----END PGP MESSAGE-----\n";
+        let packets = pgp.armorer().unarmor(armored).expect("armored");
+        let again = armored_body(&pgp, &BASE64_STANDARD.encode(&packets)).expect("read");
+        assert!(again.starts_with("-----BEGIN PGP MESSAGE-----"), "{again}");
+        assert_eq!(pgp.armorer().unarmor(&again).expect("armored again"), packets);
+        assert!(armored_body(&pgp, "not base64!").is_err());
     }
 }

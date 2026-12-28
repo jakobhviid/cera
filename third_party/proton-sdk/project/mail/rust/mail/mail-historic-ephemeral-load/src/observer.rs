@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use mail_common::MailUserContext;
 use mail_common::historic_mailbox_walker::{
     HistoricBatchOutcome, HistoricMailboxBatch, HistoricMailboxObserverError,
-    HistoricMailboxWalkerIncompleteReason, HistoricMailboxWalkerObserver,
+    HistoricMailboxWalkerIncompleteReason, HistoricMailboxWalkerObserver, HistoricPace,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -33,15 +33,14 @@ use crate::error::EphemeralHistoricLoadError;
 /// Observer that drives content-search indexing for every batch yielded by
 /// the historic mailbox walker.
 pub struct ContentSearchHistoricObserver {
-    concurrent_body_fetches: usize,
+    /// Asked before each batch of bodies is fetched.
+    pace: Option<HistoricPace>,
 }
 
 impl ContentSearchHistoricObserver {
     #[must_use]
-    pub fn new(concurrent_body_fetches: usize) -> Self {
-        Self {
-            concurrent_body_fetches,
-        }
+    pub fn new(pace: Option<HistoricPace>) -> Self {
+        Self { pace }
     }
 }
 
@@ -61,7 +60,7 @@ impl HistoricMailboxWalkerObserver for ContentSearchHistoricObserver {
 
         let result = ephemeral_index_batch(
             ctx,
-            self.concurrent_body_fetches,
+            self.pace.as_ref(),
             messages,
             mailbox_messages_total,
             cancel,

@@ -329,7 +329,9 @@ mod tests {
             );
         }
 
-        // 4. Queue intents in a transaction (simulating MessageBody::store)
+        // 4. Queue intents in a transaction (simulating MessageBody::store), with content search on: off, a stored
+        // body is not queued (Cera's patch 0020).
+        search_service.set_indexing_enabled(true).await.unwrap();
         let mut tether = mail_stash.connection();
         tether
             .write_tx::<_, (), SE>(async |bond| {

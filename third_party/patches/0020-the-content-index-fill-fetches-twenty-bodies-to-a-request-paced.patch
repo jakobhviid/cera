@@ -1,0 +1,760 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 49b47e3..ff2986f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5137,6 +5137,7 @@ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "async-trait",
++ "base64",
+  "futures",
+  "mail-action-queue",
+  "mail-api",
+diff --git a/project/mail/rust/mail/mail-api/src/lib.rs b/project/mail/rust/mail/mail-api/src/lib.rs
+index d3f2754..6cd124a 100644
+--- a/project/mail/rust/mail/mail-api/src/lib.rs
++++ b/project/mail/rust/mail/mail-api/src/lib.rs
+@@ -6,6 +6,9 @@ pub const MAX_PAGE_ELEMENT_COUNT: usize = 200;
+ pub const MAX_PAGE_ELEMENT_COUNT_U64: u64 = 200;
+ 
+ pub const MAX_LIMIT_VALUE: usize = 150;
++/// The most messages one `POST mail/v4/messages/batch` asks for, as Proton's web app asks
++/// (`BODY_BATCH_MAX_MESSAGES`).
++pub const MAX_MESSAGES_BATCH: usize = 20;
+ pub const MAX_LIMIT_VALUE_U64: u64 = 150;
+ 
+ pub const INCOMING_DEFAULTS_PAGE_SIZE: u64 = 100;
+diff --git a/project/mail/rust/mail/mail-api/src/services/proton.rs b/project/mail/rust/mail/mail-api/src/services/proton.rs
+index fa9ff5e..4a7c206 100644
+--- a/project/mail/rust/mail/mail-api/src/services/proton.rs
++++ b/project/mail/rust/mail/mail-api/src/services/proton.rs
+@@ -138,6 +138,13 @@ pub trait ProtonMail {
+     ) -> ApiServiceResult<GetConversationsCountResponse>;
+     async fn get_message(&self, message_id: MessageId) -> ApiServiceResult<GetMessageResponse>;
+ 
++    /// The bodies of up to [`crate::MAX_MESSAGES_BATCH`] messages in one request, at the lowest priority, as Proton's
++    /// web app fetches them for its content search (`getMessagesBatch`).
++    async fn get_messages_batch(
++        &self,
++        message_ids: Vec<MessageId>,
++    ) -> ApiServiceResult<GetMessagesBatchResponse>;
++
+     async fn get_messages(
+         &self,
+         options: GetMessagesOptions,
+diff --git a/project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs b/project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs
+index d1c9715..acbef5f 100644
+--- a/project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs
++++ b/project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs
+@@ -249,6 +249,27 @@ impl<This: ?Sized + Sender<ProtonRequest, ProtonResponse>> ProtonMail for This {
+             .into_body_json()?)
+     }
+ 
++    async fn get_messages_batch(
++        &self,
++        mut message_ids: Vec<MessageId>,
++    ) -> ApiServiceResult<GetMessagesBatchResponse> {
++        #[derive(Serialize)]
++        struct Request {
++            #[serde(rename = "MessageIDs")]
++            message_ids: Vec<MessageId>,
++        }
++        message_ids.truncate(crate::MAX_MESSAGES_BATCH);
++        Ok(POST!("{MAIL_V4}/messages/batch")
++            // Behind the person's own requests, as the web app's indexing asks (`silentRequest`).
++            .header(("Priority", "u=7"))
++            .allowed_time(2.m())
++            .body_json(Request { message_ids })?
++            .send_with(self)
++            .await?
++            .ok()?
++            .into_body_json()?)
++    }
++
+     async fn get_messages(
+         &self,
+         mut options: GetMessagesOptions,
+diff --git a/project/mail/rust/mail/mail-api/src/services/proton/responses.rs b/project/mail/rust/mail/mail-api/src/services/proton/responses.rs
+index b9f7738..5c7d230 100644
+--- a/project/mail/rust/mail/mail-api/src/services/proton/responses.rs
++++ b/project/mail/rust/mail/mail-api/src/services/proton/responses.rs
+@@ -56,6 +56,30 @@ pub struct GetMessageResponse {
+     pub message: Message,
+ }
+ 
++/// Proton's answer to `POST mail/v4/messages/batch`: the bodies of the messages asked for, each as it was sent, with
++/// no metadata beyond what reading it takes. A message Proton has no longer is left out.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
++#[cfg_attr(feature = "mocks", derive(Serialize))]
++#[serde(rename_all = "PascalCase")]
++pub struct GetMessagesBatchResponse {
++    pub messages: Vec<BatchMessage>,
++}
++
++/// One message of [`GetMessagesBatchResponse`] (WebClients, `BatchMessage`).
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
++#[cfg_attr(feature = "mocks", derive(Serialize))]
++#[serde(rename_all = "PascalCase")]
++pub struct BatchMessage {
++    #[serde(rename = "ID")]
++    pub id: MessageId,
++    /// The encrypted body: an OpenPGP message in base64, binary rather than armored as
++    /// `GET mail/v4/messages/{id}` sends it.
++    pub body: String,
++    /// Mime type of the body.
++    #[serde(rename = "MIMEType")]
++    pub mime_type: crate::services::proton::response_data::MimeType,
++}
++
+ #[serde_as]
+ #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+ #[cfg_attr(feature = "mocks", derive(Serialize))]
+diff --git a/project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs b/project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs
+index f2643a4..41013f3 100644
+--- a/project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs
++++ b/project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs
+@@ -165,6 +165,41 @@ pub trait HistoricMailboxWalkerObserver: Send + Sync {
+     ) -> Result<HistoricBatchOutcome, HistoricMailboxObserverError>;
+ }
+ 
++// -- Pace ------------------------------------------------------------------
++
++/// Asked before each request a historic walk sends to Proton: the metadata pages here, and the bodies an observer
++/// fetches. It may wait (a pace between requests, a pause the person asked for, a metered network) and says whether
++/// the walk goes on; `false` ends it as [`HistoricMailboxWalkOutcome::Cancelled`], to be started again later from
++/// its checkpoint. Without one a walk asks as fast as Proton answers.
++#[async_trait]
++pub trait HistoricFetchPace: Send + Sync {
++    async fn before_request(&self) -> bool;
++}
++
++/// A shared [`HistoricFetchPace`], kept in the walker's and an observer's configuration.
++#[derive(Clone)]
++pub struct HistoricPace(pub Arc<dyn HistoricFetchPace>);
++
++impl std::fmt::Debug for HistoricPace {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("HistoricPace")
++    }
++}
++
++impl HistoricPace {
++    /// Waits for the pace, or for `cancel`: whether the walk may send its next request.
++    pub async fn allows(pace: Option<&Self>, cancel: &CancellationToken) -> bool {
++        let Some(pace) = pace else {
++            return !cancel.is_cancelled();
++        };
++        tokio::select! {
++            biased;
++            () = cancel.cancelled() => false,
++            goes_on = pace.0.before_request() => goes_on && !cancel.is_cancelled(),
++        }
++    }
++}
++
+ // -- Walker types ------------------------------------------------------------
+ 
+ /// Knobs controlling the walker's loop behaviour.
+@@ -176,6 +211,8 @@ pub struct HistoricMailboxWalkerConfig {
+     pub retry_cool_down: Duration,
+     /// Maximum consecutive non-retryable observer failures before giving up.
+     pub max_retry_attempts: u32,
++    /// Asked before each metadata page (see [`HistoricFetchPace`]).
++    pub pace: Option<HistoricPace>,
+ }
+ 
+ impl Default for HistoricMailboxWalkerConfig {
+@@ -184,6 +221,7 @@ impl Default for HistoricMailboxWalkerConfig {
+             batch_size: DEFAULT_HISTORIC_BATCH_SIZE,
+             retry_cool_down: DEFAULT_HISTORIC_RETRY_COOL_DOWN,
+             max_retry_attempts: DEFAULT_HISTORIC_MAX_RETRY_ATTEMPTS,
++            pace: None,
+         }
+     }
+ }
+@@ -276,6 +314,7 @@ impl HistoricMailboxWalker {
+                 ctx,
+                 self.config.batch_size,
+                 current_anchor.as_ref(),
++                self.config.pace.as_ref(),
+                 &cancel,
+             )
+             .await
+@@ -408,6 +447,7 @@ async fn fetch_metadata_batch_with_resilience(
+     ctx: &Arc<MailUserContext>,
+     batch_size: usize,
+     from: Option<&HistoricFetchContinuation>,
++    pace: Option<&HistoricPace>,
+     cancel: &CancellationToken,
+ ) -> Result<FetchedBatch, WalkerFetchControl> {
+     loop {
+@@ -415,7 +455,7 @@ async fn fetch_metadata_batch_with_resilience(
+             return Err(WalkerFetchControl::Cancelled);
+         }
+ 
+-        match fetch_metadata_batch(ctx, batch_size, from, cancel).await {
++        match fetch_metadata_batch(ctx, batch_size, from, pace, cancel).await {
+             Ok(batch) => return Ok(batch),
+             Err(WalkerFetchError::Cancelled) => return Err(WalkerFetchControl::Cancelled),
+             Err(WalkerFetchError::InvalidContinuation) => {
+@@ -457,6 +497,7 @@ async fn fetch_metadata_batch(
+     ctx: &Arc<MailUserContext>,
+     batch_size: usize,
+     from: Option<&HistoricFetchContinuation>,
++    pace: Option<&HistoricPace>,
+     cancel: &CancellationToken,
+ ) -> Result<FetchedBatch, WalkerFetchError> {
+     let session = ctx.session();
+@@ -507,6 +548,9 @@ async fn fetch_metadata_batch(
+             opts.anchor_id = Some(anchor_id.clone());
+         }
+ 
++        if !HistoricPace::allows(pace, cancel).await {
++            return Err(WalkerFetchError::Cancelled);
++        }
+         let response = tokio::select! {
+             biased;
+             () = cancel.cancelled() => return Err(WalkerFetchError::Cancelled),
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/Cargo.toml b/project/mail/rust/mail/mail-historic-ephemeral-load/Cargo.toml
+index ec6fac2..3d9c773 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/Cargo.toml
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/Cargo.toml
+@@ -10,6 +10,7 @@ publish = false
+ [dependencies]
+ anyhow = { workspace = true }
+ async-trait = { workspace = true }
++base64 = { workspace = true }
+ futures = { workspace = true }
+ mail-action-queue = { workspace = true }
+ mail-api = { workspace = true }
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
+index 05c73e2..f4e490a 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs
+@@ -3,22 +3,24 @@ use std::sync::Arc;
+ use std::time::Instant;
+ 
+ use crate::EPHEMERAL_BODY_SUBCHUNK_SIZE;
+-use futures::stream::{self, StreamExt};
++use base64::prelude::{BASE64_STANDARD, Engine as _};
+ use mail_action_queue::action::ActionGroup;
+ use mail_action_queue::queue::{Queue, QueuedError};
+ use mail_action_queue::rebase::RebaseChangeSet;
+ use mail_api::services::proton::ProtonMail;
+ use mail_api::services::proton::common::MessageId;
+ use mail_api::services::proton::prelude::MessageMetadata as ApiMessageMetadata;
++use mail_api::services::proton::responses::BatchMessage;
++use mail_common::historic_mailbox_walker::HistoricPace;
+ use mail_common::datatypes::EncryptedMessageBody;
+ use mail_common::datatypes::dependencies::DependencyFetcher;
+ use mail_common::models::{Message, MessageBodyMetadata};
+ use mail_common::{AppError, MailContextError, MailUserContext};
+-use mail_core_api::service::ApiServiceError;
+ use mail_core_api::services::proton::LabelId;
+ use mail_core_api::session::Session;
+ use mail_crypto_inbox::message::{DecryptableMessage as _, DecryptedBody};
+ use mail_crypto_inbox::proton_crypto;
++use mail_crypto_inbox::proton_crypto::crypto::{ArmorerSync as _, PGPProviderSync};
+ use mail_crypto_inbox::proton_crypto_account::keys::AddressKeySelector;
+ use mail_html_transformer::html_to_text_fast;
+ use mail_search::{MessageMetadata, PreparedIndexCommit, save_blobs_in_write_tx};
+@@ -58,6 +60,10 @@ pub struct EphemeralHistoricLoadResult {
+ /// with Foundation Search blobs per sub-chunk persist. When nothing was
+ /// indexed in the batch, the checkpoint row is left unchanged.
+ ///
++/// Each sub-chunk's bodies come in one request (`POST mail/v4/messages/batch`, as Proton's web app fetches them for
++/// its content search), sent after `pace` allows it (Cera's patch 0020): the SDK fetched each body by itself, eight at
++/// a time with no pace. A message the answer leaves out is skipped as one whose body is missing.
++///
+ /// `cancel` is observed at cooperative yield points: around each sub-chunk
+ /// body fetch and between per-message decrypt iterations. A signal while a
+ /// sub-chunk is in flight aborts cleanly with
+@@ -66,7 +72,7 @@ pub struct EphemeralHistoricLoadResult {
+ /// blobs and leave the checkpoint unchanged until the batch completes.
+ pub async fn ephemeral_index_batch(
+     user_ctx: &Arc<MailUserContext>,
+-    concurrent_body_fetches: usize,
++    pace: Option<&HistoricPace>,
+     messages: Vec<ApiMessageMetadata>,
+     mailbox_messages_total: Option<u64>,
+     cancel: CancellationToken,
+@@ -81,8 +87,8 @@ pub async fn ephemeral_index_batch(
+ 
+     let total_fetched = messages.len();
+     info!(
+-        "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search (concurrency={})",
+-        total_fetched, concurrent_body_fetches
++        "Ephemeral historic batch: fetched={} fetch/decrypt bodies + Foundation Search",
++        total_fetched
+     );
+ 
+     let mut total_metadata_saved = 0usize;
+@@ -104,36 +110,25 @@ pub async fn ephemeral_index_batch(
+             sync_missing_addresses_for_messages(user_ctx, session, subchunk).await?;
+ 
+             let message_ids: Vec<_> = subchunk.iter().map(|m| m.id.clone()).collect();
+-            let session_clone = session.clone();
+-            let body_fetch_future = stream::iter(message_ids)
+-                .map(|mid| {
+-                    let s = session_clone.clone();
+-                    let key = mid.to_string();
+-                    async move {
+-                        (
+-                            key,
+-                            ProtonMail::get_message(&s, mid).await.map(|r| r.message),
+-                        )
+-                    }
+-                })
+-                .buffer_unordered(concurrent_body_fetches)
+-                .collect::<Vec<_>>();
+-
+-            let mut fetched_bodies: HashMap<String, Result<_, _>> = tokio::select! {
++            if !HistoricPace::allows(pace, &cancel).await {
++                return Err(EphemeralHistoricLoadError::Cancelled);
++            }
++            let batch = tokio::select! {
+                 biased;
+                 () = cancel.cancelled() => return Err(EphemeralHistoricLoadError::Cancelled),
+-                results = body_fetch_future => results.into_iter().collect(),
++                result = ProtonMail::get_messages_batch(session, message_ids) => result,
++            };
++            let mut fetched_bodies: HashMap<String, BatchMessage> = match batch {
++                Ok(response) => response
++                    .messages
++                    .into_iter()
++                    .map(|message| (message.id.to_string(), message))
++                    .collect(),
++                Err(e) => {
++                    tracing::warn!("ephemeral historic load: the bodies' batch failed ({e})");
++                    return Err(EphemeralHistoricLoadError::from_api(e));
++                }
+             };
+-
+-            if let Some((first_id, first_err, total)) =
+-                take_first_retryable_body_error(&mut fetched_bodies)
+-            {
+-                tracing::warn!(
+-                    "ephemeral historic load: {total} body fetch(es) failed with retryable network errors \
+-                     (first: {first_id} - {first_err})"
+-                );
+-                return Err(EphemeralHistoricLoadError::RetryableApi(first_err));
+-            }
+ 
+             let pgp = proton_crypto::new_pgp_provider();
+             let mut subchunk_docs: Vec<(MessageId, String, MessageMetadata)> =
+@@ -143,28 +138,28 @@ pub async fn ephemeral_index_batch(
+                 if cancel.is_cancelled() {
+                     return Err(EphemeralHistoricLoadError::Cancelled);
+                 }
+-                let Some(body_result) = fetched_bodies.get(meta_msg.id.as_str()) else {
+-                    tracing::warn!("Body fetch result missing for {}", meta_msg.id);
++                let Some(batch_msg) = fetched_bodies.remove(meta_msg.id.as_str()) else {
++                    tracing::warn!("Body not returned by the batch for {}", meta_msg.id);
+                     total_skipped_missing_body += 1;
+                     continue;
+                 };
+-                let api_msg = match body_result {
+-                    Ok(m) => m.clone(),
++
++                let remote_id = meta_msg.id.clone();
++                let address_id = meta_msg.address_id.clone();
++
++                let encrypted_body = match armored_body(&pgp, &batch_msg.body) {
++                    Ok(body) => body,
+                     Err(e) => {
+-                        tracing::warn!("Failed to fetch body for {}: {e}", meta_msg.id);
++                        tracing::warn!("Unreadable body in the batch for {}: {e}", remote_id);
+                         total_skipped_missing_body += 1;
+                         continue;
+                     }
+                 };
+-
+-                let remote_id = meta_msg.id.clone();
+-                let address_id = api_msg.metadata.address_id.clone();
+-
+                 let encrypted = EncryptedMessageBody {
+-                    encrypted_body: api_msg.body.body,
++                    encrypted_body,
+                     metadata: MessageBodyMetadata {
+                         remote_message_id: Some(remote_id.clone()),
+-                        mime_type: api_msg.body.mime_type.into(),
++                        mime_type: batch_msg.mime_type.into(),
+                         ..Default::default()
+                     },
+                 };
+@@ -567,39 +562,17 @@ fn push_doc(
+     page_docs.push((remote_id, body, metadata));
+ }
+ 
+-/// Find the first body-fetch result whose error is a transient network
+-/// failure, remove it from the map, and return it alongside the total
+-/// number of network-failure results in the same page.
+-///
+-/// Returns `None` when no body-fetch result has
+-/// [`ApiServiceError::is_network_failure`] set.
+-///
+-/// Extracted as a free function so the classification can be unit-tested
+-/// without standing up the full ephemeral pipeline (which requires a live
+-/// `MailUserContext` and Proton API session).
+-fn take_first_retryable_body_error<T>(
+-    fetched_bodies: &mut HashMap<String, Result<T, ApiServiceError>>,
+-) -> Option<(String, ApiServiceError, usize)> {
+-    let total = fetched_bodies
+-        .values()
+-        .filter(|result| matches!(result, Err(e) if e.is_network_failure()))
+-        .count();
+-
+-    if total == 0 {
+-        return None;
+-    }
+-
+-    let first_id = fetched_bodies.iter().find_map(|(id, result)| {
+-        matches!(result, Err(e) if e.is_network_failure()).then(|| id.clone())
+-    })?;
+-    // `unwrap()` chains are safe: we just observed the entry above and
+-    // confirmed it is `Err(_)` with a network-failure classification.
+-    let first_err = fetched_bodies
+-        .remove(&first_id)
+-        .expect("entry must exist; we just iterated it")
+-        .err()
+-        .expect("entry must be Err; we filtered on Err above");
+-    Some((first_id, first_err, total))
++/// A body of the batch's answer (an OpenPGP message in base64, binary) armored as the SDK reads and stores a body
++/// from `GET mail/v4/messages/{id}`.
++fn armored_body<P: PGPProviderSync>(pgp: &P, base64_body: &str) -> Result<String, String> {
++    let binary = BASE64_STANDARD
++        .decode(base64_body)
++        .map_err(|e| format!("not base64: {e}"))?;
++    let armored = pgp
++        .armorer()
++        .armor_message(binary)
++        .map_err(|e| format!("not armored: {e}"))?;
++    String::from_utf8(armored).map_err(|e| format!("armor not text: {e}"))
+ }
+ 
+ #[cfg(test)]
+@@ -705,81 +678,16 @@ mod tests {
+         assert_eq!(id, MessageId::from("msg-a"));
+     }
+ 
+-    #[allow(clippy::result_large_err, reason = "test helper")]
+-    fn ok_body() -> Result<(), ApiServiceError> {
+-        Ok(())
+-    }
+-
+-    #[allow(clippy::result_large_err, reason = "test helper")]
+-    fn err_network() -> Result<(), ApiServiceError> {
+-        Err(ApiServiceError::NetworkError("offline".into()))
+-    }
+-
+-    #[allow(clippy::result_large_err, reason = "test helper")]
+-    fn err_timeout() -> Result<(), ApiServiceError> {
+-        Err(ApiServiceError::Timeout("slow".into()))
+-    }
+-
+-    #[allow(clippy::result_large_err, reason = "test helper")]
+-    fn err_unauthorized() -> Result<(), ApiServiceError> {
+-        Err(ApiServiceError::Unauthorized("expired".into(), None))
+-    }
+-
+-    #[test]
+-    fn take_first_retryable_returns_none_when_all_bodies_succeed() {
+-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
+-            HashMap::from([("m1".into(), ok_body()), ("m2".into(), ok_body())]);
+-        assert!(take_first_retryable_body_error(&mut bodies).is_none());
+-        assert_eq!(bodies.len(), 2);
+-    }
+-
+-    #[test]
+-    fn take_first_retryable_returns_none_for_only_non_network_errors() {
+-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
+-            HashMap::from([("m1".into(), err_unauthorized()), ("m2".into(), ok_body())]);
+-        assert!(take_first_retryable_body_error(&mut bodies).is_none());
+-        // Non-network failures must remain in the map so the caller can
+-        // count them as per-message skips.
+-        assert_eq!(bodies.len(), 2);
+-    }
+-
+-    #[test]
+-    fn take_first_retryable_surfaces_network_error_and_counts_it() {
+-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> =
+-            HashMap::from([("m1".into(), err_network()), ("m2".into(), ok_body())]);
+-
+-        let (id, err, total) =
+-            take_first_retryable_body_error(&mut bodies).expect("network failure should surface");
+-        assert_eq!(id, "m1");
+-        assert!(matches!(err, ApiServiceError::NetworkError(_)));
+-        assert_eq!(total, 1);
+-        // The surfaced entry is removed; remaining entries are untouched.
+-        assert!(!bodies.contains_key("m1"));
+-        assert!(bodies.contains_key("m2"));
+-    }
+-
+     #[test]
+-    fn take_first_retryable_counts_all_network_errors_but_returns_one() {
+-        let mut bodies: HashMap<String, Result<(), ApiServiceError>> = HashMap::from([
+-            ("m1".into(), err_network()),
+-            ("m2".into(), err_timeout()),
+-            ("m3".into(), err_unauthorized()),
+-            ("m4".into(), ok_body()),
+-        ]);
+-
+-        let (id, err, total) =
+-            take_first_retryable_body_error(&mut bodies).expect("network failure should surface");
+-        assert_eq!(total, 2, "both network and timeout should count");
+-        assert!(matches!(
+-            err,
+-            ApiServiceError::NetworkError(_) | ApiServiceError::Timeout(_)
+-        ));
+-        // The returned id corresponds to one of the two retryable entries.
+-        assert!(id == "m1" || id == "m2");
+-        // Exactly one retryable entry has been taken out; the other plus
+-        // the non-network and Ok results remain in the map.
+-        assert_eq!(bodies.len(), 3);
+-        assert!(bodies.contains_key("m3"));
+-        assert!(bodies.contains_key("m4"));
++    fn a_batch_body_is_armored_as_the_sdk_reads_a_body() {
++        use mail_crypto_inbox::proton_crypto::crypto::ArmorerSync as _;
++        let pgp = proton_crypto::new_pgp_provider();
++        // A body as `GET mail/v4/messages/{id}` sends it, and as the batch does: its packets in base64.
++        let armored = "-----BEGIN PGP MESSAGE-----\n\nwV4DGS71hsmM2EQSAQdAYdJSo4eHIE7InFrOSN3+7nIR\n-----END PGP MESSAGE-----\n";
++        let packets = pgp.armorer().unarmor(armored).expect("armored");
++        let again = armored_body(&pgp, &BASE64_STANDARD.encode(&packets)).expect("read");
++        assert!(again.starts_with("-----BEGIN PGP MESSAGE-----"), "{again}");
++        assert_eq!(pgp.armorer().unarmor(&again).expect("armored again"), packets);
++        assert!(armored_body(&pgp, "not base64!").is_err());
+     }
+ }
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
+index 8e35b8e..362b047 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/lib.rs
+@@ -69,6 +69,6 @@ pub use mail_search::ContentSearchStartOutcome;
+ pub use observer::ContentSearchHistoricObserver;
+ pub use orchestrator::{
+     ContentSearchIndexingOrchestrator, ContentSearchIndexingOrchestratorConfig,
+-    DEFAULT_CANCEL_WAIT_BEFORE_CLEAR, DEFAULT_CONCURRENT_BODY_FETCHES, DEFAULT_MAX_RETRY_ATTEMPTS,
++    DEFAULT_CANCEL_WAIT_BEFORE_CLEAR, DEFAULT_MAX_RETRY_ATTEMPTS,
+     DEFAULT_RETRY_COOL_DOWN, IndexingRunOutcome, StartDecision, persist_run_outcome,
+ };
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
+index 43b7231..b2c72dc 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs
+@@ -22,7 +22,7 @@ use async_trait::async_trait;
+ use mail_common::MailUserContext;
+ use mail_common::historic_mailbox_walker::{
+     HistoricBatchOutcome, HistoricMailboxBatch, HistoricMailboxObserverError,
+-    HistoricMailboxWalkerIncompleteReason, HistoricMailboxWalkerObserver,
++    HistoricMailboxWalkerIncompleteReason, HistoricMailboxWalkerObserver, HistoricPace,
+ };
+ use tokio_util::sync::CancellationToken;
+ use tracing::warn;
+@@ -33,15 +33,14 @@ use crate::error::EphemeralHistoricLoadError;
+ /// Observer that drives content-search indexing for every batch yielded by
+ /// the historic mailbox walker.
+ pub struct ContentSearchHistoricObserver {
+-    concurrent_body_fetches: usize,
++    /// Asked before each batch of bodies is fetched.
++    pace: Option<HistoricPace>,
+ }
+ 
+ impl ContentSearchHistoricObserver {
+     #[must_use]
+-    pub fn new(concurrent_body_fetches: usize) -> Self {
+-        Self {
+-            concurrent_body_fetches,
+-        }
++    pub fn new(pace: Option<HistoricPace>) -> Self {
++        Self { pace }
+     }
+ }
+ 
+@@ -61,7 +60,7 @@ impl HistoricMailboxWalkerObserver for ContentSearchHistoricObserver {
+ 
+         let result = ephemeral_index_batch(
+             ctx,
+-            self.concurrent_body_fetches,
++            self.pace.as_ref(),
+             messages,
+             mailbox_messages_total,
+             cancel,
+diff --git a/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs b/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs
+index 9d5b647..e1c39cc 100644
+--- a/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs
++++ b/project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs
+@@ -30,7 +30,7 @@ use std::time::Duration;
+ use mail_common::MailUserContext;
+ use mail_common::historic_mailbox_walker::{
+     HistoricMailboxWalkOutcome, HistoricMailboxWalker, HistoricMailboxWalkerConfig,
+-    HistoricMailboxWalkerError,
++    HistoricMailboxWalkerError, HistoricPace,
+ };
+ use mail_search::{
+     ContentSearchIndexingLastErrorCode, ContentSearchIndexingState, ContentSearchIndexingStatus,
+@@ -59,10 +59,6 @@ pub const DEFAULT_RETRY_COOL_DOWN: Duration = Duration::from_secs(20);
+ /// up and persists `Interrupted` with the last error.
+ pub const DEFAULT_MAX_RETRY_ATTEMPTS: u32 = 3;
+ 
+-/// Default body-fetch concurrency the orchestrator passes through to the
+-/// inner batch helper when one is not configured explicitly.
+-pub const DEFAULT_CONCURRENT_BODY_FETCHES: usize = 8;
+-
+ /// Maximum time to wait for the in-process orchestrator slot to clear before
+ /// wiping local content-search data ([`Self::cancel_indexing`] with
+ /// `clear_data: true`).
+@@ -76,7 +72,9 @@ pub const DEFAULT_CANCEL_WAIT_BEFORE_CLEAR: Duration = Duration::from_secs(5);
+ pub struct ContentSearchIndexingOrchestratorConfig {
+     pub retry_cool_down: Duration,
+     pub max_retry_attempts: u32,
+-    pub concurrent_body_fetches: usize,
++    /// Asked before each request the walk sends, metadata and bodies alike (Cera's patch 0020): without one it asks
++    /// as fast as Proton answers.
++    pub pace: Option<HistoricPace>,
+ }
+ 
+ impl Default for ContentSearchIndexingOrchestratorConfig {
+@@ -84,7 +82,7 @@ impl Default for ContentSearchIndexingOrchestratorConfig {
+         Self {
+             retry_cool_down: DEFAULT_RETRY_COOL_DOWN,
+             max_retry_attempts: DEFAULT_MAX_RETRY_ATTEMPTS,
+-            concurrent_body_fetches: DEFAULT_CONCURRENT_BODY_FETCHES,
++            pace: None,
+         }
+     }
+ }
+@@ -225,8 +223,9 @@ async fn run_walker_with_observer(
+         batch_size: EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE,
+         retry_cool_down: config.retry_cool_down,
+         max_retry_attempts: config.max_retry_attempts,
++        pace: config.pace.clone(),
+     });
+-    let observer = ContentSearchHistoricObserver::new(config.concurrent_body_fetches);
++    let observer = ContentSearchHistoricObserver::new(config.pace.clone());
+ 
+     let outcome = walker.run(user_ctx, &observer, resume, cancel).await;
+     IndexingRunOutcome::from_walk_outcome(outcome)
+diff --git a/project/mail/rust/mail/mail-search-perf/examples/historic_load_test.rs b/project/mail/rust/mail/mail-search-perf/examples/historic_load_test.rs
+index aff3bfc..616e261 100644
+--- a/project/mail/rust/mail/mail-search-perf/examples/historic_load_test.rs
++++ b/project/mail/rust/mail/mail-search-perf/examples/historic_load_test.rs
+@@ -256,10 +256,8 @@ async fn main() -> Result<(), anyhow::Error> {
+     // run wants a knob (`--ephemeral-concurrency`) that the production
+     // default provider does not expose, and constructing directly keeps the
+     // perf-tuned config out of the per-session service registry.
+-    let orchestrator_config = ContentSearchIndexingOrchestratorConfig {
+-        concurrent_body_fetches: ephemeral_concurrency,
+-        ..Default::default()
+-    };
++    // Bodies come twenty to a request since Cera's patch 0020, so `--ephemeral-concurrency` sets nothing now.
++    let orchestrator_config = ContentSearchIndexingOrchestratorConfig::default();
+     let orchestrator = Arc::new(ContentSearchIndexingOrchestrator::with_config(
+         orchestrator_config,
+     ));
+diff --git a/project/mail/rust/mail/mail-search/src/indexing_state.rs b/project/mail/rust/mail/mail-search/src/indexing_state.rs
+index c7c8cf2..341bea8 100644
+--- a/project/mail/rust/mail/mail-search/src/indexing_state.rs
++++ b/project/mail/rust/mail/mail-search/src/indexing_state.rs
+@@ -685,6 +685,53 @@ mod tests {
+         assert!((fraction - 195.0 / 10_100.0).abs() < f64::EPSILON);
+     }
+ 
++    #[tokio::test]
++    async fn a_stored_body_is_queued_for_the_index_only_with_content_search_on() {
++        let svc = test_search_service().await;
++        let intents = async |svc: &MailSearchService| -> i64 {
++            svc.mail_stash()
++                .connection()
++                .sync_query(|conn| {
++                    conn.query_row("SELECT COUNT(*) FROM search_index_intents", [], |row| {
++                        row.get(0)
++                    })
++                    .map_err(StashError::from)
++                })
++                .await
++                .unwrap()
++        };
++        let queue = async |svc: &MailSearchService, ids: &[u64]| {
++            let mut tether = svc.mail_stash().connection();
++            tether
++                .write_tx::<_, (), StashError>(async |bond| {
++                    svc.queue_index(ids[0], bond).await?;
++                    svc.queue_index_batch(&ids[1..], bond).await
++                })
++                .await
++                .unwrap();
++        };
++
++        queue(&svc, &[1, 2, 3]).await;
++        assert_eq!(intents(&svc).await, 0, "off: nothing is queued");
++
++        svc.set_indexing_enabled(true).await.unwrap();
++        queue(&svc, &[4, 5, 6]).await;
++        assert_eq!(intents(&svc).await, 3, "on: each stored body is queued");
++
++        let mut tether = svc.mail_stash().connection();
++        tether
++            .write_tx::<_, (), StashError>(async |bond| svc.queue_remove(7, bond).await)
++            .await
++            .unwrap();
++        svc.set_indexing_enabled(false).await.unwrap();
++        queue(&svc, &[8, 9]).await;
++        assert_eq!(
++            intents(&svc).await,
++            1,
++            "off again: what was waiting to be indexed is dropped, a removal kept"
++        );
++    }
++
+     #[tokio::test]
+     async fn set_indexing_enabled_toggles_preference_and_bumps_updated_at() {
+         let svc = test_search_service().await;
+diff --git a/project/mail/rust/mail/mail-search/src/lib.rs b/project/mail/rust/mail/mail-search/src/lib.rs
+index f3225f3..4276870 100644
+--- a/project/mail/rust/mail/mail-search/src/lib.rs
++++ b/project/mail/rust/mail/mail-search/src/lib.rs
+@@ -329,7 +329,9 @@ mod tests {
+             );
+         }
+ 
+-        // 4. Queue intents in a transaction (simulating MessageBody::store)
++        // 4. Queue intents in a transaction (simulating MessageBody::store), with content search on: off, a stored
++        // body is not queued (Cera's patch 0020).
++        search_service.set_indexing_enabled(true).await.unwrap();
+         let mut tether = mail_stash.connection();
+         tether
+             .write_tx::<_, (), SE>(async |bond| {
+diff --git a/project/mail/rust/mail/mail-search/src/service.rs b/project/mail/rust/mail/mail-search/src/service.rs
+index 2276895..e52e550 100644
+--- a/project/mail/rust/mail/mail-search/src/service.rs
++++ b/project/mail/rust/mail/mail-search/src/service.rs
+@@ -404,7 +404,20 @@ impl MailSearchService {
+         // Create intent (content hash check happens in worker using separate table)
+         // The table watcher will automatically notify the worker after commit
+         SearchIndexIntent::create_or_ignore(message_id, SearchOperation::Index, bond).await?;
++        Self::keep_index_intents_only_when_enabled(bond).await
++    }
+ 
++    /// Drops the index intents queued when content search is off for the account, in the transaction that queued
++    /// them (Cera's patch 0020): a stored body was queued whatever the person chose, so with a historic-indexing
++    /// provider given (which every account of the context then has) an account with content search off still kept an
++    /// index of each body it opened. Removals are kept: they only ever take something out.
++    async fn keep_index_intents_only_when_enabled(bond: &WriteTx<'_>) -> Result<(), StashError> {
++        bond.execute(
++            "DELETE FROM search_index_intents WHERE operation = 'index' AND NOT EXISTS
++             (SELECT 1 FROM content_search_indexing_state WHERE enabled = 1)",
++            mail_stash::params![],
++        )
++        .await?;
+         Ok(())
+     }
+ 
+@@ -433,7 +446,7 @@ impl MailSearchService {
+         SearchIndexIntent::create_or_ignore_batch(message_ids, SearchOperation::Index, bond)
+             .await?;
+         // Table watcher will automatically notify the worker after commit
+-        Ok(())
++        Self::keep_index_intents_only_when_enabled(bond).await
+     }
+ 
+     /// Queue a message for removal from search index

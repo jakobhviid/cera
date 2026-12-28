@@ -56,6 +56,30 @@ pub struct GetMessageResponse {
     pub message: Message,
 }
 
+/// Proton's answer to `POST mail/v4/messages/batch`: the bodies of the messages asked for, each as it was sent, with
+/// no metadata beyond what reading it takes. A message Proton has no longer is left out.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[cfg_attr(feature = "mocks", derive(Serialize))]
+#[serde(rename_all = "PascalCase")]
+pub struct GetMessagesBatchResponse {
+    pub messages: Vec<BatchMessage>,
+}
+
+/// One message of [`GetMessagesBatchResponse`] (WebClients, `BatchMessage`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[cfg_attr(feature = "mocks", derive(Serialize))]
+#[serde(rename_all = "PascalCase")]
+pub struct BatchMessage {
+    #[serde(rename = "ID")]
+    pub id: MessageId,
+    /// The encrypted body: an OpenPGP message in base64, binary rather than armored as
+    /// `GET mail/v4/messages/{id}` sends it.
+    pub body: String,
+    /// Mime type of the body.
+    #[serde(rename = "MIMEType")]
+    pub mime_type: crate::services::proton::response_data::MimeType,
+}
+
 #[serde_as]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[cfg_attr(feature = "mocks", derive(Serialize))]

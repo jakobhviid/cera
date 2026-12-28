@@ -9,6 +9,7 @@ mod actions;
 mod bodies;
 mod calendar;
 mod contacts;
+mod content_search;
 mod drafts;
 mod extras;
 mod files;

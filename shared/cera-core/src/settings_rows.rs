@@ -130,6 +130,7 @@ setting_ids! {
     AskLinks = "ask-links",
     UsageDiagnostics = "usage-diagnostics",
     ForgetGoTo = "forget-go-to",
+    SearchContent = "search-content",
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
     ShowDeclined = "show-declined",
@@ -172,6 +173,7 @@ pub const MESSAGES: &str = "Messages";
 pub const LINKS: &str = "Links";
 pub const PROTON: &str = "Proton";
 pub const GO_TO: &str = "Go To";
+pub const MESSAGE_CONTENT: &str = "Message Content";
 pub const UPDATES: &str = "Updates";
 pub const VIEW: &str = "View";
 pub const CALENDARS: &str = "Calendars";
@@ -402,6 +404,13 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "history, ranking, learned",
         platforms: LINUX,
         ..row(SettingId::ForgetGoTo, Page::Privacy, GO_TO, "Forget What Go To Has Learned", Owner::Cera)
+    },
+    SettingRow {
+        // Proton's own words for its web app's switch (docs/design/caching.md, step 5).
+        meaning: "To search your messages' content, Cera downloads a copy of them to this computer. The first download may take a while",
+        keywords: "body, full text, index",
+        platforms: LINUX,
+        ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)
     },
 ];
 

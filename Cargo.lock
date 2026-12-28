@@ -625,6 +625,7 @@ dependencies = [
  "cera-core",
  "cera-linux",
  "futures",
+ "gio",
  "gtk4",
  "jiff",
  "libadwaita",
@@ -651,6 +652,7 @@ dependencies = [
 name = "cera-core"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "base64",
  "cera-calendar",
  "chrono",
@@ -677,11 +679,13 @@ dependencies = [
  "mail-crypto-calendar",
  "mail-crypto-inbox",
  "mail-event-service",
+ "mail-historic-ephemeral-load",
  "mail-ical",
  "mail-issue-reporter-service",
  "mail-log-service",
  "mail-muon",
  "mail-parser",
+ "mail-search",
  "mail-stash",
  "mail-vcard",
  "non-empty-string",
@@ -4195,6 +4199,29 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "mail-historic-ephemeral-load"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64",
+ "futures",
+ "mail-action-queue",
+ "mail-api",
+ "mail-common",
+ "mail-core-api",
+ "mail-crypto-inbox",
+ "mail-html-transformer",
+ "mail-search",
+ "mail-stash",
+ "parking_lot",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 

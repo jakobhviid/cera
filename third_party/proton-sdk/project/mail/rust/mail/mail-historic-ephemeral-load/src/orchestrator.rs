@@ -30,7 +30,7 @@ use std::time::Duration;
 use mail_common::MailUserContext;
 use mail_common::historic_mailbox_walker::{
     HistoricMailboxWalkOutcome, HistoricMailboxWalker, HistoricMailboxWalkerConfig,
-    HistoricMailboxWalkerError,
+    HistoricMailboxWalkerError, HistoricPace,
 };
 use mail_search::{
     ContentSearchIndexingLastErrorCode, ContentSearchIndexingState, ContentSearchIndexingStatus,
@@ -59,10 +59,6 @@ pub const DEFAULT_RETRY_COOL_DOWN: Duration = Duration::from_secs(20);
 /// up and persists `Interrupted` with the last error.
 pub const DEFAULT_MAX_RETRY_ATTEMPTS: u32 = 3;
 
-/// Default body-fetch concurrency the orchestrator passes through to the
-/// inner batch helper when one is not configured explicitly.
-pub const DEFAULT_CONCURRENT_BODY_FETCHES: usize = 8;
-
 /// Maximum time to wait for the in-process orchestrator slot to clear before
 /// wiping local content-search data ([`Self::cancel_indexing`] with
 /// `clear_data: true`).
@@ -76,7 +72,9 @@ pub const DEFAULT_CANCEL_WAIT_BEFORE_CLEAR: Duration = Duration::from_secs(5);
 pub struct ContentSearchIndexingOrchestratorConfig {
     pub retry_cool_down: Duration,
     pub max_retry_attempts: u32,
-    pub concurrent_body_fetches: usize,
+    /// Asked before each request the walk sends, metadata and bodies alike (Cera's patch 0020): without one it asks
+    /// as fast as Proton answers.
+    pub pace: Option<HistoricPace>,
 }
 
 impl Default for ContentSearchIndexingOrchestratorConfig {
@@ -84,7 +82,7 @@ impl Default for ContentSearchIndexingOrchestratorConfig {
         Self {
             retry_cool_down: DEFAULT_RETRY_COOL_DOWN,
             max_retry_attempts: DEFAULT_MAX_RETRY_ATTEMPTS,
-            concurrent_body_fetches: DEFAULT_CONCURRENT_BODY_FETCHES,
+            pace: None,
         }
     }
 }
@@ -225,8 +223,9 @@ async fn run_walker_with_observer(
         batch_size: EPHEMERAL_HISTORIC_LOAD_BATCH_SIZE,
         retry_cool_down: config.retry_cool_down,
         max_retry_attempts: config.max_retry_attempts,
+        pace: config.pace.clone(),
     });
-    let observer = ContentSearchHistoricObserver::new(config.concurrent_body_fetches);
+    let observer = ContentSearchHistoricObserver::new(config.pace.clone());
 
     let outcome = walker.run(user_ctx, &observer, resume, cancel).await;
     IndexingRunOutcome::from_walk_outcome(outcome)

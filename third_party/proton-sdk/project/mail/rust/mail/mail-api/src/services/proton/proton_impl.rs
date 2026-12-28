@@ -249,6 +249,27 @@ impl<This: ?Sized + Sender<ProtonRequest, ProtonResponse>> ProtonMail for This {
             .into_body_json()?)
     }
 
+    async fn get_messages_batch(
+        &self,
+        mut message_ids: Vec<MessageId>,
+    ) -> ApiServiceResult<GetMessagesBatchResponse> {
+        #[derive(Serialize)]
+        struct Request {
+            #[serde(rename = "MessageIDs")]
+            message_ids: Vec<MessageId>,
+        }
+        message_ids.truncate(crate::MAX_MESSAGES_BATCH);
+        Ok(POST!("{MAIL_V4}/messages/batch")
+            // Behind the person's own requests, as the web app's indexing asks (`silentRequest`).
+            .header(("Priority", "u=7"))
+            .allowed_time(2.m())
+            .body_json(Request { message_ids })?
+            .send_with(self)
+            .await?
+            .ok()?
+            .into_body_json()?)
+    }
+
     async fn get_messages(
         &self,
         mut options: GetMessagesOptions,

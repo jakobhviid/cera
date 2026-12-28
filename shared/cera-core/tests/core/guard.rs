@@ -195,6 +195,15 @@ const MEETING_RENAMED: Budget = Budget { first: 1, again: 0 };
 /// are kept.
 const REMINDERS_KEPT: Budget = Budget { first: 1, again: 0 };
 
+/// The desktop's search (GNOME Shell's overview) gathering and matching an account's contacts, events and messages:
+/// the store alone, nothing asked of Proton, however often it is asked.
+const DESKTOP_SEARCHED: Budget = Budget { first: 0, again: 0 };
+
+/// Content search's fill (docs/design/caching.md, step 5), 95 messages: per twenty messages a page of All Mail and one
+/// request for the twenty bodies (`third_party/patches/0020`), ten in all, about one per ten messages, once. Started
+/// again once done, in the same run and after a restart: nothing. With the switch off: nothing at all.
+const CONTENT_SEARCH_FILLED: Budget = Budget { first: 10, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -3921,4 +3930,57 @@ async fn email_attendees_asks_what_a_new_message_to_them_asks() {
     }
     eprintln!("a new message to the attendees: {}; with the event's title: {}", asked[0], asked[1]);
     assert_eq!(asked[1], asked[0], "the subject asks nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_search_fills_at_about_one_request_per_ten_messages_once() {
+    use crate::content_search::{Mailbox, until_done};
+    let mailbox = Mailbox::of(95);
+    let fake = FakeProton::new().await;
+    mailbox.serve(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    core.content_pace().set_gap(Duration::ZERO);
+    let before = settled_count(&fake).await;
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran with the switch off");
+    assert_eq!(settled_count(&fake).await, before, "the switch off, Proton was asked");
+
+    account.set_content_search(true).await.expect("on");
+    let state = until_done(&account, Duration::from_secs(60)).await;
+    assert_eq!(state.indexed, 95, "{state:?}");
+    let first = settled_count(&fake).await - before;
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran once done");
+    let (_core, account) = fake.restart(core).await;
+    let restarted = settled_count(&fake).await;
+    assert!(!account.start_content_search().await.expect("started"), "a fill ran after a restart, once done");
+    let again = settled_count(&fake).await - restarted;
+    within("content search filled", &CONTENT_SEARCH_FILLED, first, again);
+    assert_eq!(mailbox.batches.load(std::sync::atomic::Ordering::SeqCst), 5, "the bodies twenty to a request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_desktops_search_asks_proton_nothing() {
+    use cera_core::calendar::shown::Shown;
+    use cera_core::desktop_search::{Kind as Found, matches};
+    // As Proton labels every message: its place, All Mail and Almost All Mail.
+    let messages = [("d-1", "Quarterly budget", 1_700_000_300), ("d-2", "Lunch on Friday", 1_700_000_200)].map(|(id, subject, time)| {
+        let mut message = inbox_message(id, subject, time, false);
+        message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+        message
+    });
+    let fake = inbox_with(messages.to_vec()).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 2).await;
+    let zone = jiff::tz::TimeZone::UTC;
+    let before = settled_count(&fake).await;
+    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+    let found = matches(&items, &["budg".to_owned()], jiff::Timestamp::now());
+    assert_eq!(found.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(), [(Found::Message, "Quarterly budget")]);
+    let first = settled_count(&fake).await - before;
+    for typed in ["l", "lu", "lunch", "quarterly"] {
+        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+        let _ = matches(&items, &[typed.to_owned()], jiff::Timestamp::now());
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("the desktop's search", &DESKTOP_SEARCHED, first, again);
 }

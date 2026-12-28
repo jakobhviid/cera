@@ -69,6 +69,6 @@ pub use mail_search::ContentSearchStartOutcome;
 pub use observer::ContentSearchHistoricObserver;
 pub use orchestrator::{
     ContentSearchIndexingOrchestrator, ContentSearchIndexingOrchestratorConfig,
-    DEFAULT_CANCEL_WAIT_BEFORE_CLEAR, DEFAULT_CONCURRENT_BODY_FETCHES, DEFAULT_MAX_RETRY_ATTEMPTS,
+    DEFAULT_CANCEL_WAIT_BEFORE_CLEAR, DEFAULT_MAX_RETRY_ATTEMPTS,
     DEFAULT_RETRY_COOL_DOWN, IndexingRunOutcome, StartDecision, persist_run_outcome,
 };

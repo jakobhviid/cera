@@ -54,6 +54,10 @@ quickpick = { workspace = true }
 psl = { workspace = true }
 unicode-normalization = { workspace = true }
 mail-api = { workspace = true }
+# Content search (`content_search`): the SDK's index and its historic fill, paced by Cera (third_party/patches/0020).
+mail-search = { workspace = true }
+mail-historic-ephemeral-load = { workspace = true }
+async-trait = { workspace = true }
 non-empty-string = { workspace = true }
 # Sealing a Proton Meet meeting's name (`calendar::meet`), as Proton's apps do; the lock already has it.
 proton-crypto-subtle = { workspace = true }

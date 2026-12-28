@@ -165,6 +165,41 @@ pub trait HistoricMailboxWalkerObserver: Send + Sync {
     ) -> Result<HistoricBatchOutcome, HistoricMailboxObserverError>;
 }
 
+// -- Pace ------------------------------------------------------------------
+
+/// Asked before each request a historic walk sends to Proton: the metadata pages here, and the bodies an observer
+/// fetches. It may wait (a pace between requests, a pause the person asked for, a metered network) and says whether
+/// the walk goes on; `false` ends it as [`HistoricMailboxWalkOutcome::Cancelled`], to be started again later from
+/// its checkpoint. Without one a walk asks as fast as Proton answers.
+#[async_trait]
+pub trait HistoricFetchPace: Send + Sync {
+    async fn before_request(&self) -> bool;
+}
+
+/// A shared [`HistoricFetchPace`], kept in the walker's and an observer's configuration.
+#[derive(Clone)]
+pub struct HistoricPace(pub Arc<dyn HistoricFetchPace>);
+
+impl std::fmt::Debug for HistoricPace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HistoricPace")
+    }
+}
+
+impl HistoricPace {
+    /// Waits for the pace, or for `cancel`: whether the walk may send its next request.
+    pub async fn allows(pace: Option<&Self>, cancel: &CancellationToken) -> bool {
+        let Some(pace) = pace else {
+            return !cancel.is_cancelled();
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => false,
+            goes_on = pace.0.before_request() => goes_on && !cancel.is_cancelled(),
+        }
+    }
+}
+
 // -- Walker types ------------------------------------------------------------
 
 /// Knobs controlling the walker's loop behaviour.
@@ -176,6 +211,8 @@ pub struct HistoricMailboxWalkerConfig {
     pub retry_cool_down: Duration,
     /// Maximum consecutive non-retryable observer failures before giving up.
     pub max_retry_attempts: u32,
+    /// Asked before each metadata page (see [`HistoricFetchPace`]).
+    pub pace: Option<HistoricPace>,
 }
 
 impl Default for HistoricMailboxWalkerConfig {
@@ -184,6 +221,7 @@ impl Default for HistoricMailboxWalkerConfig {
             batch_size: DEFAULT_HISTORIC_BATCH_SIZE,
             retry_cool_down: DEFAULT_HISTORIC_RETRY_COOL_DOWN,
             max_retry_attempts: DEFAULT_HISTORIC_MAX_RETRY_ATTEMPTS,
+            pace: None,
         }
     }
 }
@@ -276,6 +314,7 @@ impl HistoricMailboxWalker {
                 ctx,
                 self.config.batch_size,
                 current_anchor.as_ref(),
+                self.config.pace.as_ref(),
                 &cancel,
             )
             .await
@@ -408,6 +447,7 @@ async fn fetch_metadata_batch_with_resilience(
     ctx: &Arc<MailUserContext>,
     batch_size: usize,
     from: Option<&HistoricFetchContinuation>,
+    pace: Option<&HistoricPace>,
     cancel: &CancellationToken,
 ) -> Result<FetchedBatch, WalkerFetchControl> {
     loop {
@@ -415,7 +455,7 @@ async fn fetch_metadata_batch_with_resilience(
             return Err(WalkerFetchControl::Cancelled);
         }
 
-        match fetch_metadata_batch(ctx, batch_size, from, cancel).await {
+        match fetch_metadata_batch(ctx, batch_size, from, pace, cancel).await {
             Ok(batch) => return Ok(batch),
             Err(WalkerFetchError::Cancelled) => return Err(WalkerFetchControl::Cancelled),
             Err(WalkerFetchError::InvalidContinuation) => {
@@ -457,6 +497,7 @@ async fn fetch_metadata_batch(
     ctx: &Arc<MailUserContext>,
     batch_size: usize,
     from: Option<&HistoricFetchContinuation>,
+    pace: Option<&HistoricPace>,
     cancel: &CancellationToken,
 ) -> Result<FetchedBatch, WalkerFetchError> {
     let session = ctx.session();
@@ -507,6 +548,9 @@ async fn fetch_metadata_batch(
             opts.anchor_id = Some(anchor_id.clone());
         }
 
+        if !HistoricPace::allows(pace, cancel).await {
+            return Err(WalkerFetchError::Cancelled);
+        }
         let response = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(WalkerFetchError::Cancelled),

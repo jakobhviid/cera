@@ -256,10 +256,8 @@ async fn main() -> Result<(), anyhow::Error> {
     // run wants a knob (`--ephemeral-concurrency`) that the production
     // default provider does not expose, and constructing directly keeps the
     // perf-tuned config out of the per-session service registry.
-    let orchestrator_config = ContentSearchIndexingOrchestratorConfig {
-        concurrent_body_fetches: ephemeral_concurrency,
-        ..Default::default()
-    };
+    // Bodies come twenty to a request since Cera's patch 0020, so `--ephemeral-concurrency` sets nothing now.
+    let orchestrator_config = ContentSearchIndexingOrchestratorConfig::default();
     let orchestrator = Arc::new(ContentSearchIndexingOrchestrator::with_config(
         orchestrator_config,
     ));

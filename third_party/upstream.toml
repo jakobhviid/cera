@@ -52,6 +52,8 @@ paths = [
     "project/mail/rust/shared/log-service",
     "project/mail/rust/forks/muon",
     "project/mail/rust/shared/action-queue",
+    "project/mail/rust/mail/mail-search",
+    "project/mail/rust/mail/mail-historic-ephemeral-load",
 ]
 
 [[uses]]
@@ -576,3 +578,34 @@ source = "webclients"
 how = "follows"
 # The scroller's cap on pages that bring nothing (patch 0018) follows the web client's cap on loading a list again.
 paths = ["applications/mail/src/app/constants.ts", "applications/mail/src/app/store/elements/elementsSelectors.ts"]
+
+[[uses]]
+cera = "shared/cera-core/src/content_search.rs"
+source = "sdk"
+how = "follows"
+# Search Message Content: the SDK's index and its historic fill (patch 0020), the per-account switch that the store's
+# queueing honours, the bodies fetched twenty to a request, one request at a time at the pace Cera gives, the state
+# Preferences reads, and the search over the index.
+paths = [
+    "project/mail/rust/mail/mail-search/src/service.rs",
+    "project/mail/rust/mail/mail-search/src/indexing_state.rs",
+    "project/mail/rust/mail/mail-historic-ephemeral-load/src/ephemeral.rs",
+    "project/mail/rust/mail/mail-historic-ephemeral-load/src/orchestrator.rs",
+    "project/mail/rust/mail/mail-historic-ephemeral-load/src/observer.rs",
+    "project/mail/rust/mail/mail-common/src/historic_mailbox_walker.rs",
+    "project/mail/rust/mail/mail-common/src/search/search_results.rs",
+    "project/mail/rust/mail/mail-api/src/services/proton/proton_impl.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/content_search.rs"
+source = "webclients"
+how = "follows"
+# The fill's batch of bodies (patch 0020) as the web app's content search fetches them: `POST mail/v4/messages/batch`,
+# twenty to a request, the body as binary OpenPGP read again as armour, and the progress in its words.
+paths = [
+    "packages/shared/lib/api/messages.ts",
+    "applications/mail/src/app/contentSearch/indexation/MailApiBridge.ts",
+    "applications/mail/src/app/contentSearch/indexation/batchBodyDecryptor.ts",
+    "applications/mail/src/app/contentSearch/indexation/worker/IndexApi.ts",
+]

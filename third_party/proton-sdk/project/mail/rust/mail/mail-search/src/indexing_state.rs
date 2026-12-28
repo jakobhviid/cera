@@ -686,6 +686,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stored_body_is_queued_for_the_index_only_with_content_search_on() {
+        let svc = test_search_service().await;
+        let intents = async |svc: &MailSearchService| -> i64 {
+            svc.mail_stash()
+                .connection()
+                .sync_query(|conn| {
+                    conn.query_row("SELECT COUNT(*) FROM search_index_intents", [], |row| {
+                        row.get(0)
+                    })
+                    .map_err(StashError::from)
+                })
+                .await
+                .unwrap()
+        };
+        let queue = async |svc: &MailSearchService, ids: &[u64]| {
+            let mut tether = svc.mail_stash().connection();
+            tether
+                .write_tx::<_, (), StashError>(async |bond| {
+                    svc.queue_index(ids[0], bond).await?;
+                    svc.queue_index_batch(&ids[1..], bond).await
+                })
+                .await
+                .unwrap();
+        };
+
+        queue(&svc, &[1, 2, 3]).await;
+        assert_eq!(intents(&svc).await, 0, "off: nothing is queued");
+
+        svc.set_indexing_enabled(true).await.unwrap();
+        queue(&svc, &[4, 5, 6]).await;
+        assert_eq!(intents(&svc).await, 3, "on: each stored body is queued");
+
+        let mut tether = svc.mail_stash().connection();
+        tether
+            .write_tx::<_, (), StashError>(async |bond| svc.queue_remove(7, bond).await)
+            .await
+            .unwrap();
+        svc.set_indexing_enabled(false).await.unwrap();
+        queue(&svc, &[8, 9]).await;
+        assert_eq!(
+            intents(&svc).await,
+            1,
+            "off again: what was waiting to be indexed is dropped, a removal kept"
+        );
+    }
+
+    #[tokio::test]
     async fn set_indexing_enabled_toggles_preference_and_bumps_updated_at() {
         let svc = test_search_service().await;
         let before = svc.load_indexing_state().await.unwrap();

@@ -93,6 +93,8 @@ pub struct OpenAccount {
     calendar_unlocked: crate::calendar::Unlocked,
     /// The keys of the Proton Meet meetings made or opened, for renaming them with their events (`calendar::meet`).
     meetings: crate::calendar::Meetings,
+    /// The account's content-search fill as this run holds it: paused or not (`content_search`).
+    content: crate::content_search::Held,
 }
 
 impl OpenAccount {
@@ -126,6 +128,10 @@ impl OpenAccount {
 
     pub(crate) fn calendar_unlocked(&self) -> &crate::calendar::Unlocked {
         &self.calendar_unlocked
+    }
+
+    pub(crate) fn content_held(&self) -> &crate::content_search::Held {
+        &self.content
     }
 
     /// Signs the account out, as the person asks: its sessions end at Proton, its mail and caches leave the disk, and
@@ -199,6 +205,8 @@ pub struct Core {
     paths: Paths,
     /// Asked before every request of every account (`guard`, `third_party/patches/0015`).
     guard: Arc<crate::guard::Guard>,
+    /// The pace of every account's content-search fill (`content_search`).
+    content: Arc<crate::content_search::ContentPace>,
 }
 
 impl Drop for Core {
@@ -297,6 +305,10 @@ impl Core {
         // Written out: the SDK's `ApiConfig::default` exists only for its tests.
         let api_config =
             ApiConfig { app_details: identity::app_details(), user_agent: None, env_id, proxy: None, resolver: None };
+        let guard = Arc::new(crate::guard::Guard::new(crate::guard::LIMITS));
+        // Every account's content-search fill asks this one pace; the SDK takes the provider for every account, and
+        // each account's own switch decides whether it indexes (`content_search`).
+        let content = Arc::new(crate::content_search::ContentPace::new(Arc::clone(&guard)));
         let mail = MailContext::new(
             Origin::App,
             tokio::runtime::Handle::current(),
@@ -314,14 +326,13 @@ impl Core {
             EventPollMode::Automatic(EVENT_INTERVAL),
             Default::default(),
             Arc::new(NoopIssueReporter),
-            None,
+            Some(content.provider()),
         )
         .await
         .map_err(|error| CoreError::Sdk(error.to_string()))?;
         // Before any account opens, so every account's session asks it (ARCHITECTURE.md, "The request guard").
-        let guard = Arc::new(crate::guard::Guard::new(crate::guard::LIMITS));
         mail.core_context().set_request_guard(Arc::clone(&guard) as Arc<dyn mail_api_session::session::RequestGuard>);
-        Ok(Self { mail, paths: paths.clone(), guard })
+        Ok(Self { mail, paths: paths.clone(), guard, content })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -364,6 +375,12 @@ impl Core {
     /// made, for a window to show once each ([`crate::guard::Guard::stops`]), and the counts each account reached.
     pub fn guard(&self) -> &Arc<crate::guard::Guard> {
         &self.guard
+    }
+
+    /// The pace every account's content-search fill keeps: the platform says whether a window is in use and what else
+    /// holds the fills back (a metered connection, Power Saver).
+    pub fn content_pace(&self) -> &Arc<crate::content_search::ContentPace> {
+        &self.content
     }
 
     fn config(&self) -> &EventPollConfigService {
@@ -434,6 +451,7 @@ impl Core {
             range_locks: Default::default(),
             calendar_unlocked: Default::default(),
             meetings: Default::default(),
+            content: Default::default(),
         })
     }
 }

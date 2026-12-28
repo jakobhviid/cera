@@ -34,6 +34,8 @@ cera-linux = { path = "linux/cera-linux" }
 # GNOME (ARCHITECTURE.md, "Linux"), as Vox Nubis's: GTK 4.18 and libadwaita 1.8 at least.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+# Power Saver (`PowerProfileMonitor`, GLib 2.70), which the content index's fill waits for; the same gio as GTK's.
+gio = { version = "0.22", features = ["v2_70"] }
 # Mail bodies (ARCHITECTURE.md, "Linux"): WebKitGTK 6.0, 2.50 at least (Fedora 44 has 2.54).
 webkit6 = { version = "0.6", features = ["v2_50"] }
 libc = "0.2"
@@ -42,6 +44,8 @@ async-channel = "2"
 qrcode = { version = "0.14", default-features = false }
 # Joining a calendar's reads and its four kinds of event (cera-core, "calendar.rs"); the lock already has it for the SDK.
 futures = "0.3"
+# The SDK's historic fill asks Cera's pace through an async trait (`content_search`); the lock already has it.
+async-trait = "0.1"
 # The tray (cera-linux, "tray.rs"): StatusNotifierItem and dbusmenu on the session bus, as Vox Nubis's. oo7 already pulls
 # zbus; the lock has both.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
@@ -51,6 +55,8 @@ serde = { version = "1", features = ["derive"] }
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
 mail-api = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-api" }
+mail-search = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-search" }
+mail-historic-ephemeral-load = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-historic-ephemeral-load" }
 mail-stash = { path = "third_party/proton-sdk/project/mail/rust/shared/stash" }
 mail-action-queue = { path = "third_party/proton-sdk/project/mail/rust/shared/action-queue" }
 mail-core-common = { path = "third_party/proton-sdk/project/mail/rust/core/core-common" }

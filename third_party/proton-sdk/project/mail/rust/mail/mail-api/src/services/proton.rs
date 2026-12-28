@@ -138,6 +138,13 @@ pub trait ProtonMail {
     ) -> ApiServiceResult<GetConversationsCountResponse>;
     async fn get_message(&self, message_id: MessageId) -> ApiServiceResult<GetMessageResponse>;
 
+    /// The bodies of up to [`crate::MAX_MESSAGES_BATCH`] messages in one request, at the lowest priority, as Proton's
+    /// web app fetches them for its content search (`getMessagesBatch`).
+    async fn get_messages_batch(
+        &self,
+        message_ids: Vec<MessageId>,
+    ) -> ApiServiceResult<GetMessagesBatchResponse>;
+
     async fn get_messages(
         &self,
         options: GetMessagesOptions,
