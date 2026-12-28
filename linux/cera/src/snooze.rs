@@ -178,8 +178,7 @@ pub fn open(window: &MailWindow) {
 /// Snoozes the rows selected until `until` (Unix seconds): they leave the list, the next row is selected, a toast says
 /// when they come back and Undo takes it back.
 pub fn snooze_until(window: &MailWindow, selection: Selection, until: u64) {
-    window.departing();
-    window.with_list(|list| list.select_after(&selection.keys));
+    triage::leaving(window, &selection.keys);
     let (window, count) = (window.clone(), selection.keys.len());
     let words = format!("{} snoozed until {}", counted(count, true, false), when_words(until));
     let groups = selection.groups;
@@ -215,8 +214,7 @@ pub fn snooze_until(window: &MailWindow, selection: Selection, until: u64) {
 /// Unsnooze: the conversations selected in Snoozed go back to the Inbox now. One request.
 pub fn unsnooze(window: &MailWindow) {
     let Some(selection) = triage::selection(window) else { return };
-    window.departing();
-    window.with_list(|list| list.select_after(&selection.keys));
+    triage::leaving(window, &selection.keys);
     let (window, count) = (window.clone(), selection.keys.len());
     let words = format!("{} back in the Inbox", counted(count, true, false));
     let groups = selection.groups;

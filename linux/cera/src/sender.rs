@@ -77,8 +77,7 @@ pub fn report_phishing(window: &MailWindow) {
 /// The rows selected leave the list with the message moved to Spam, and the next row is selected, as after any move.
 fn leave_list(window: &MailWindow) {
     if let Some(selection) = triage::selection(window) {
-        window.departing();
-        window.with_list(|list| list.select_after(&selection.keys));
+        triage::leaving(window, &selection.keys);
     }
 }
 

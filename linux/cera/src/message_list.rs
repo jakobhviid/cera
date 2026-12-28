@@ -65,6 +65,7 @@ pub struct MessageList {
     selection: gtk::MultiSelection,
     places: Rc<Vec<(Arc<OpenAccount>, u64)>>,
     follow: Rc<RefCell<Option<Follow>>>,
+    menus: Rc<RowMenus>,
     /// The row whose conversation the pane keeps through this list being made anew, and what to do if the list's first
     /// answer has no such row.
     keeping: Rc<RefCell<Option<Keeping>>>,
@@ -110,6 +111,7 @@ impl MessageList {
             selection.connect_selection_changed(move |selection, _, _| tell(selection));
         }
         let row_menus = RowMenus::new(window.clone(), selection.clone());
+        let menus_kept = Rc::clone(&row_menus);
         let list = gtk::ListView::builder()
             .model(&selection)
             .factory(&factory(names, accounts, recipients, Rc::clone(&row_menus)))
@@ -362,7 +364,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keeping, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, menus: menus_kept, keeping, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -391,6 +393,17 @@ impl MessageList {
     /// No row selected.
     pub fn unselect(&self) {
         self.selection.unselect_all();
+    }
+
+    /// Adds the row at `at` to the selection (touch selection's long press), keeping those selected.
+    pub fn select_more(&self, at: u32) {
+        self.selection.select_item(at, false);
+    }
+
+    /// Gives the rows `density`'s measures: Preferences, Mail, List Density changed.
+    pub fn set_density(&self, density: cera_core::preferences::Density) {
+        self.menus.set_density(density);
+        self.view.queue_resize();
     }
 
     /// The rows selected, in the list's order.
@@ -424,6 +437,9 @@ impl MessageList {
     /// Deleting says is selected (DESIGN.md, the triage flow: Next by default, the one before at the list's end;
     /// Previous; or Back to the List, nothing selected).
     pub fn select_after(&self, leaving: &[RowKey]) {
+        if !self.any_selected(leaving) {
+            return;
+        }
         let keys: Vec<RowKey> = (0..self.store.n_items()).filter_map(|at| self.key_at(at)).collect();
         let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
         if positions.is_empty() {
@@ -437,6 +453,11 @@ impl MessageList {
         }
         let next = after.pick(keys.len(), &positions);
         self.follow.replace(next.map(|at| Follow { next: keys[at], leaving: leaving.to_vec(), waited: 0 }));
+    }
+
+    /// Whether one of `keys` is selected.
+    pub fn any_selected(&self, keys: &[RowKey]) -> bool {
+        selected_rows(&self.selection).iter().any(|row| keys.contains(&key_of(row)))
     }
 
     /// The conversation of the row `key` stays in the pane while this list is made: the row is selected again in the
@@ -489,15 +510,22 @@ struct RowMenus {
     selection: gtk::MultiSelection,
     items: RefCell<HashMap<u32, glib::WeakRef<gtk::ListItem>>>,
     focused: Cell<Option<u32>>,
+    /// Every row widget made, to give them a new density at once.
+    rows: RefCell<Vec<glib::WeakRef<gtk::Overlay>>>,
+    /// What a hover button does: its action on its one row.
+    hover: Rc<dyn Fn(cera_core::hover::HoverAction, FeedRow)>,
 }
 
 impl RowMenus {
     fn new(window: MailWindow, selection: gtk::MultiSelection) -> Rc<Self> {
+        let acting = window.clone();
         let this = Rc::new(Self {
             window,
             selection: selection.clone(),
             items: RefCell::new(HashMap::new()),
             focused: Cell::new(None),
+            rows: RefCell::new(Vec::new()),
+            hover: Rc::new(move |action, row| crate::row_hover::act(&acting, action, row)),
         });
         let weak = Rc::downgrade(&this);
         selection.connect_selection_changed(move |selection, position, _| {
@@ -517,7 +545,49 @@ impl RowMenus {
     }
 
     /// Registers a row widget and its pointer controller. `ListItem` is recycled, so look it up again on each event.
-    fn attach(self: &Rc<Self>, item: &gtk::ListItem, row: &gtk::Box) {
+    fn attach(self: &Rc<Self>, item: &gtk::ListItem, row: &gtk::Overlay) {
+        {
+            let mut rows = self.rows.borrow_mut();
+            rows.retain(|known| known.upgrade().is_some());
+            rows.push(row.downgrade());
+        }
+        if let Some(parts) = crate::list_row::RowParts::of(row.upcast_ref()) {
+            // The pointer's stay on the row shows its buttons (`crate::row_hover`); nothing else does.
+            let (this, item) = (Rc::downgrade(self), item.downgrade());
+            crate::row_hover::watch(row.upcast_ref(), &parts.hover, move || {
+                if let (Some(this), Some(item)) = (this.upgrade(), item.upgrade()) {
+                    this.reveal(&item);
+                }
+            });
+        }
+        // Touch selection: a long press enters the mode with the row selected, and taps then add and remove rows.
+        {
+            let (weak, item_weak) = (Rc::downgrade(self), item.downgrade());
+            let press = gtk::GestureLongPress::builder().touch_only(true).propagation_phase(gtk::PropagationPhase::Capture).build();
+            press.connect_pressed(move |gesture, _, _| {
+                if let (Some(this), Some(item)) = (weak.upgrade(), item_weak.upgrade()) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    this.window.enter_selecting(item.position());
+                }
+            });
+            row.add_controller(press);
+            let (weak, item_weak) = (Rc::downgrade(self), item.downgrade());
+            let tap = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).propagation_phase(gtk::PropagationPhase::Capture).build();
+            tap.connect_pressed(move |gesture, _, _, _| {
+                let (Some(this), Some(item)) = (weak.upgrade(), item_weak.upgrade()) else { return };
+                if !this.window.is_selecting() {
+                    return;
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                let at = item.position();
+                if this.selection.is_selected(at) {
+                    this.selection.unselect_item(at);
+                } else {
+                    this.selection.select_item(at, false);
+                }
+            });
+            row.add_controller(tap);
+        }
         self.items.borrow_mut().insert(item.position(), item.downgrade());
         let weak = Rc::downgrade(self);
         item.connect_position_notify(move |item| {
@@ -540,8 +610,34 @@ impl RowMenus {
         row.add_controller(click);
     }
 
+    /// Shows the hover buttons on the row of `item`, as the row stands and the place shown allows.
+    fn reveal(&self, item: &gtk::ListItem) {
+        let (Some(object), Some(child)) = (item.item().and_downcast::<RowObject>(), item.child()) else { return };
+        let Some(parts) = crate::list_row::RowParts::of(&child) else { return };
+        let kept = crate::settings::get();
+        let feed = object.row();
+        if !kept.hover_actions {
+            crate::row_hover::hide(&parts.hover);
+            return;
+        }
+        let buttons = cera_core::hover::buttons(kept.hover_choice, self.window.kind(), &feed.row);
+        crate::row_hover::show(&parts.hover, &buttons, &feed, &self.hover);
+    }
+
+    /// Gives every row the measures of `density`.
+    fn set_density(&self, density: cera_core::preferences::Density) {
+        for row in self.rows.borrow().iter().filter_map(glib::WeakRef::upgrade) {
+            crate::list_row::set_density(&row, density);
+        }
+    }
+
     /// Handles the Menu key and Shift+F10 while the list has the focus.
     fn key(&self, key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> glib::Propagation {
+        // Escape leaves touch selection's mode.
+        if key == gtk::gdk::Key::Escape && self.window.is_selecting() {
+            self.window.leave_selecting();
+            return glib::Propagation::Stop;
+        }
         let wanted = key == gtk::gdk::Key::Menu
             || (key == gtk::gdk::Key::F10 && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK));
         if wanted && self.open_focused() {
@@ -708,7 +804,8 @@ fn apply(store: &gio::ListStore, taken: Taken) {
     debug_assert_eq!(store.n_items() as usize, taken.count, "the list follows the feed");
 }
 
-/// The row: the sender and the time on one line, the subject under them; unread rows in bold.
+/// The row: the picture, the sender and the time on one line, the subject under them (`crate::list_row`); unread rows
+/// have the sender and the time in bold.
 fn factory(
     names: Rc<Vec<Option<String>>>,
     accounts: Rc<Vec<Arc<OpenAccount>>>,
@@ -717,48 +814,19 @@ fn factory(
 ) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     let menus = row_menus;
-    factory.connect_setup(move |_, item| {
-        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let avatar = crate::pictures::avatar(32);
-        let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        // A conversation's count of messages as a pill beside its senders, as Proton's and Apple's mail apps show
-        // it; a bare number would read as an unread count.
-        let count = gtk::Label::builder().visible(false).valign(gtk::Align::Center).build();
-        count.add_css_class("cera-count");
-        count.add_css_class("caption");
-        count.add_css_class("numeric");
-        let filler = gtk::Box::builder().hexpand(true).build();
-        let account = gtk::Label::builder().visible(false).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(20).build();
-        account.add_css_class("dimmed");
-        account.add_css_class("caption");
-        let time = gtk::Label::new(None);
-        time.add_css_class("dimmed");
-        time.add_css_class("caption");
-        time.add_css_class("numeric");
-        let top = gtk::Box::builder().spacing(6).build();
-        top.append(&from);
-        top.append(&count);
-        top.append(&filler);
-        top.append(&account);
-        top.append(&time);
-        let subject = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let attachment = gtk::Image::builder().icon_name("mail-attachment-symbolic").visible(false).build();
-        attachment.add_css_class("dimmed");
-        let star = gtk::Image::builder().icon_name("starred-symbolic").visible(false).build();
-        let bottom = gtk::Box::builder().spacing(6).build();
-        bottom.append(&subject);
-        bottom.append(&attachment);
-        bottom.append(&star);
-        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
-        column.append(&top);
-        column.append(&bottom);
-        let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-        row.append(&avatar);
-        row.append(&column);
-        item.set_child(Some(&row));
-        menus.attach(item, &row);
-    });
-    let draw = Rc::new(move |item: &gtk::ListItem| draw(item, &names, &accounts, recipients));
+    {
+        let menus = Rc::clone(&menus);
+        factory.connect_setup(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+            let row = crate::list_row::new(crate::settings::get().list_density);
+            item.set_child(Some(&row));
+            menus.attach(item, &row);
+        });
+    }
+    let draw = {
+        let menus = Rc::clone(&menus);
+        Rc::new(move |item: &gtk::ListItem| draw(item, &names, &accounts, recipients, &menus))
+    };
     {
         let draw = Rc::clone(&draw);
         // The row redraws when its item changes in place, through the item it holds now.
@@ -784,68 +852,25 @@ fn factory(
     }
     factory.connect_bind(move |_, item| {
         if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            // A row bound to another one starts with no buttons: the pointer's stay is counted anew.
+            if let Some(parts) = item.child().and_then(|child| crate::list_row::RowParts::of(&child)) {
+                crate::row_hover::hide(&parts.hover);
+            }
             draw(item);
         }
     });
     factory
 }
 
-/// Fills a row's widgets from its item.
-fn draw(item: &gtk::ListItem, names: &[Option<String>], accounts: &[Arc<OpenAccount>], recipients: bool) {
-    {
-        let (Some(object), Some(child)) = (item.item().and_downcast::<RowObject>(), item.child()) else { return };
-        let Some(parts) = RowParts::of(&child) else { return };
-        let feed = object.row();
-        let row = &feed.row;
-        // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
-        // message names no one.
-        if recipients {
-            parts.from.set_label(if row.to.is_empty() { "(No Recipients)" } else { &row.to });
-            parts.from.set_tooltip_text(None);
-        } else {
-            let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
-            parts.from.set_label(from.unwrap_or("(No Sender)"));
-            parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
-        }
-        // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
-        // where the rules allow one (none for recipients, whose mail this is not).
-        let first = parts.from.label().split(", ").next().unwrap_or_default().to_owned();
-        match accounts.get(feed.account).filter(|_| !recipients) {
-            Some(account) => crate::pictures::show(&parts.avatar, account, row, &first, |_| {}),
-            None => crate::pictures::initials(&parts.avatar, &first),
-        }
-        parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
-        parts.time.set_label(&when(row.time));
-        parts.count.set_label(&row.messages.to_string());
-        parts.count.set_visible(row.messages > 1);
-        parts.attachment.set_visible(row.attachments);
-        parts.star.set_visible(row.starred);
-        for label in [&parts.from, &parts.subject] {
-            if row.unread {
-                label.add_css_class("heading");
-            } else {
-                label.remove_css_class("heading");
-            }
-        }
-        match names.get(feed.account).cloned().flatten() {
-            Some(name) => {
-                parts.account.set_label(&name);
-                crate::account_names::tinted(&parts.account, crate::account_names::tint_of_label(&name));
-                parts.account.set_visible(true);
-            }
-            None => parts.account.set_visible(false),
-        }
-        let unread = if row.unread { "Unread. " } else { "" };
-        let starred = if row.starred { "Starred. " } else { "" };
-        let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
-        let attachment = if row.attachments { ", with attachments" } else { "" };
-        child.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{unread}{starred}{} {}, {}{messages}{attachment}, {}",
-            if recipients { "To" } else { "From" },
-            parts.from.label(),
-            parts.subject.label(),
-            parts.time.label()
-        ))]);
+/// Fills a row's widgets from its item. A row whose buttons are showing (the pointer is on it) has them made again, as
+/// the row now stands (its mark read, its star turned).
+fn draw(item: &gtk::ListItem, names: &[Option<String>], accounts: &[Arc<OpenAccount>], recipients: bool, menus: &RowMenus) {
+    let (Some(object), Some(child)) = (item.item().and_downcast::<RowObject>(), item.child()) else { return };
+    let feed = object.row();
+    let name = names.get(feed.account).cloned().flatten();
+    crate::list_row::fill(&child, &feed, name.as_deref(), accounts.get(feed.account), recipients);
+    if crate::list_row::RowParts::of(&child).is_some_and(|parts| parts.hover.is_visible()) {
+        menus.reveal(item);
     }
 }
 
@@ -896,46 +921,6 @@ impl RowObject {
     fn set(&self, row: FeedRow) {
         self.imp().row.replace(Some(row));
         self.emit_by_name::<()>("changed", &[]);
-    }
-}
-
-/// The widgets of a row, found again from its widget.
-struct RowParts {
-    avatar: gtk::Overlay,
-    from: gtk::Label,
-    count: gtk::Label,
-    account: gtk::Label,
-    time: gtk::Label,
-    subject: gtk::Label,
-    attachment: gtk::Image,
-    star: gtk::Image,
-}
-
-impl RowParts {
-    /// The row's widgets, by their place: the avatar; the top line's senders, count, account and time; the subject
-    /// line's subject and marks.
-    fn of(child: &gtk::Widget) -> Option<Self> {
-        let avatar = child.first_child()?;
-        let column = avatar.next_sibling()?;
-        let top = column.first_child()?;
-        let from = top.first_child()?;
-        let count = from.next_sibling()?;
-        let account = count.next_sibling()?.next_sibling()?;
-        let time = account.next_sibling()?;
-        let bottom = top.next_sibling()?;
-        let subject = bottom.first_child()?;
-        let attachment = subject.next_sibling()?;
-        let star = attachment.next_sibling()?;
-        Some(Self {
-            avatar: avatar.downcast().ok()?,
-            from: from.downcast().ok()?,
-            count: count.downcast().ok()?,
-            account: account.downcast().ok()?,
-            time: time.downcast().ok()?,
-            subject: subject.downcast().ok()?,
-            attachment: attachment.downcast().ok()?,
-            star: star.downcast().ok()?,
-        })
     }
 }
 
@@ -1003,6 +988,7 @@ mod tests {
                 size: 0,
                 draft: false,
                 recipients: Vec::new(),
+                labels: Vec::new(),
             },
         }
     }

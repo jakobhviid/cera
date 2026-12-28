@@ -977,12 +977,16 @@ fn fill(item: &gtk::ListItem) {
     name.set_label(&entry.name);
     let heading = entry.places.is_empty();
     if heading {
-        name.add_css_class("heading");
+        // Drawn as `AdwSidebarSection` draws its titles: a caption heading, dim, so a heading is never the boldest text
+        // in the column (DESIGN.md, "The sidebar").
+        name.add_css_class("caption-heading");
+        name.add_css_class("dimmed");
         line.set_margin_top(12);
         // A section is an account's: its tint, where the person gave it one.
         crate::account_names::tinted(&name, crate::account_names::tint_of_label(&entry.name));
     } else {
-        name.remove_css_class("heading");
+        name.remove_css_class("caption-heading");
+        name.remove_css_class("dimmed");
         line.set_margin_top(3);
         crate::account_names::tinted(&name, None);
     }

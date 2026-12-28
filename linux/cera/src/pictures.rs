@@ -70,6 +70,13 @@ pub fn avatar(size: i32) -> gtk::Overlay {
     overlay
 }
 
+/// Gives an [`avatar`] another size, its verified mark grown with it (12 at 40, 10 at 32).
+pub fn set_size(overlay: &gtk::Overlay, size: i32) {
+    let Some((avatar, mark)) = parts(overlay) else { return };
+    avatar.set_size(size);
+    mark.set_pixel_size(if size >= 40 { 12 } else { 10 });
+}
+
 /// The avatar and the mark of an [`avatar`].
 fn parts(overlay: &gtk::Overlay) -> Option<(adw::Avatar, gtk::Image)> {
     let avatar = overlay.child()?.downcast::<adw::Avatar>().ok()?;

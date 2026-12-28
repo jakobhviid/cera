@@ -21,7 +21,8 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::notify::{Choices as NotifyChoices, NewMail};
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
+use cera_core::hover::HoverAction;
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
@@ -522,6 +523,14 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     add_proton(&reading, mail, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
     add_proton(&reading, mail, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));
     page.add(&reading);
+    let list = adw::PreferencesGroup::builder().title(cera_core::settings_rows::LIST).build();
+    list.add(&own_choice(SettingId::ListDensity, &Density::ALL, Density::title, |kept| kept.list_density, |kept, choice| {
+        kept.list_density = choice;
+    }));
+    let hover = own_switch(SettingId::HoverActions, |kept| kept.hover_actions, |kept, on| kept.hover_actions = on);
+    list.add(&hover);
+    page.add(&list);
+    page.add(&hover_actions_group(&hover));
     let composing = adw::PreferencesGroup::builder().title(cera_core::settings_rows::COMPOSING).build();
     composing.add(&own_choice(SettingId::DefaultReply, &DefaultReply::ALL, DefaultReply::title, |kept| kept.default_reply, |kept, choice| {
         kept.default_reply = choice;
@@ -539,6 +548,56 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     );
     page.add(&composing);
     page
+}
+
+/// The actions a row's hover buttons may be (DESIGN.md, "The list", Hover actions): a switch for each, the one order
+/// they show in, up to three on at once. A fourth switch is insensitive until one is turned off, and says why; all are
+/// insensitive while the Hover Actions switch above is off.
+fn hover_actions_group(master: &adw::SwitchRow) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("Hover Actions")
+        .description("Up to three. They always show in this order, and only where they apply to the row.")
+        .build();
+    let rows: Rc<Vec<(HoverAction, adw::SwitchRow)>> = Rc::new(
+        HoverAction::ALL
+            .iter()
+            .map(|action| {
+                let row = adw::SwitchRow::builder().title(action.title()).active(settings::get().hover_choice.has(*action)).build();
+                row.set_widget_name(&format!("hover-{action:?}").to_lowercase());
+                (*action, row)
+            })
+            .collect(),
+    );
+    let refresh: Rc<dyn Fn()> = {
+        let (rows, master) = (Rc::clone(&rows), master.downgrade());
+        Rc::new(move || {
+            let kept = settings::get();
+            let on = master.upgrade().is_none_or(|master| master.is_active());
+            for (_, row) in rows.iter() {
+                let blocked = !row.is_active() && !kept.hover_choice.has_room();
+                row.set_sensitive(on && !blocked);
+                row.set_subtitle(if blocked { "Up to three" } else { "" });
+            }
+        })
+    };
+    for (action, row) in rows.iter() {
+        let (action, refresh) = (*action, Rc::clone(&refresh));
+        row.connect_active_notify(move |row| {
+            let on = row.is_active();
+            settings::change(|kept| kept.hover_choice = kept.hover_choice.with(action, on));
+            if on && !settings::get().hover_choice.has(action) {
+                row.set_active(false);
+            }
+            refresh();
+        });
+        group.add(row);
+    }
+    {
+        let refresh = Rc::clone(&refresh);
+        master.connect_active_notify(move |_| refresh());
+    }
+    refresh();
+    group
 }
 
 /// Calendar: how the grids look (Proton's Week Starts On and Show Week Numbers, each account's own; Cera's own Days per

@@ -1,0 +1,488 @@
+//! A row of the Mail list as a widget (DESIGN.md, "The list", "A row"; docs/design/review-mail-list.md, section 4): the
+//! picture, then the sender and the time over the subject and its marks, at one of two densities. Built once per
+//! recycled row, drawn from the feed's row by [`fill`], resized by [`set_density`]. The measures are the same on both
+//! platforms (points on the Mac): Comfortable 72 high with a 40 picture, Compact 56 with a 32 picture, each line 20.
+
+use std::sync::Arc;
+
+use adw::prelude::*;
+use cera_core::core::OpenAccount;
+use cera_core::preferences::Density;
+use cera_core::views::feed::FeedRow;
+use gtk::glib;
+
+use crate::message_list::when;
+
+/// One line of text: 20 high in both densities.
+pub const LINE: i32 = 20;
+/// Between the two lines.
+pub const GAP: i32 = 4;
+/// At most this many characters of the account's label show, and only what the sender leaves.
+const ACCOUNT_CHARS: i32 = 14;
+
+/// The CSS class of each density, on the row.
+fn class_of(density: Density) -> &'static str {
+    match density {
+        Density::Comfortable => "cera-comfortable",
+        Density::Compact => "cera-compact",
+    }
+}
+
+/// The first line: the sender and its count, the account's label, the time. The sender has priority for the width: the
+/// time keeps what it needs, the sender takes what it wants of the rest, and the account's label gets what is left, if
+/// that is enough to read (a box would squeeze the sender first, as it satisfies the smallest first).
+mod top_line {
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+    use gtk::{glib, graphene, gsk};
+
+    const SPACING: i32 = 6;
+    /// Narrower than this, the account's label is left out rather than shown as an ellipsis.
+    const ACCOUNT_LEAST: i32 = 36;
+
+    #[derive(Default)]
+    pub struct Imp;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Imp {
+        const NAME: &'static str = "CeraTopLine";
+        type Type = super::TopLine;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Imp {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl Imp {
+        /// The lead (sender and count), the account's label and the time, in the order they were appended.
+        fn parts(&self) -> Option<(gtk::Widget, gtk::Widget, gtk::Widget)> {
+            let lead = self.obj().first_child()?;
+            let account = lead.next_sibling()?;
+            let time = account.next_sibling()?;
+            Some((lead, account, time))
+        }
+    }
+
+    fn size(widget: &gtk::Widget, orientation: gtk::Orientation) -> (i32, i32) {
+        let (minimum, natural, _, _) = widget.measure(orientation, -1);
+        (minimum, natural)
+    }
+
+    impl WidgetImpl for Imp {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let Some((lead, account, time)) = self.parts() else { return (0, 0, -1, -1) };
+            let (lead, account, time) = (size(&lead, orientation), size(&account, orientation), size(&time, orientation));
+            let with_account = account.1 > 0;
+            match orientation {
+                gtk::Orientation::Horizontal => {
+                    // At least the lead's ellipsis and the whole time; naturally all three.
+                    let minimum = lead.0 + SPACING + time.1;
+                    let natural = lead.1 + SPACING + time.1 + if with_account { SPACING + account.1 } else { 0 };
+                    (minimum, natural, -1, -1)
+                }
+                _ => {
+                    let height = lead.1.max(account.1).max(time.1);
+                    (lead.0.max(account.0).max(time.0), height, -1, -1)
+                }
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            let Some((lead, account, time)) = self.parts() else { return };
+            let put = |child: &gtk::Widget, x: i32, wide: i32| {
+                let at = gsk::Transform::new().translate(&graphene::Point::new(x as f32, 0.0));
+                child.allocate(wide.max(1), height, baseline, Some(at));
+            };
+            let time_wide = size(&time, gtk::Orientation::Horizontal).1.min(width);
+            put(&time, width - time_wide, time_wide);
+            let rest = (width - time_wide - SPACING).max(0);
+            let (lead_least, lead_natural) = size(&lead, gtk::Orientation::Horizontal);
+            let lead_wide = lead_natural.min(rest).max(lead_least.min(rest));
+            put(&lead, 0, lead_wide);
+            let left = rest - lead_wide - SPACING;
+            let account_natural = size(&account, gtk::Orientation::Horizontal).1;
+            if account.is_visible() && account_natural > 0 && left >= ACCOUNT_LEAST {
+                let wide = account_natural.min(left);
+                account.set_child_visible(true);
+                put(&account, width - time_wide - SPACING - wide, wide);
+            } else {
+                account.set_child_visible(false);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct TopLine(ObjectSubclass<top_line::Imp>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl TopLine {
+    fn new(lead: &impl IsA<gtk::Widget>, account: &impl IsA<gtk::Widget>, time: &impl IsA<gtk::Widget>) -> Self {
+        let line: Self = glib::Object::new();
+        for child in [lead.upcast_ref::<gtk::Widget>(), account.upcast_ref(), time.upcast_ref()] {
+            child.set_parent(&line);
+        }
+        line
+    }
+}
+
+/// The widgets of a row, found again from the row's widget.
+pub struct RowParts {
+    pub body: gtk::Box,
+    pub avatar: gtk::Overlay,
+    pub from: gtk::Label,
+    pub count: gtk::Label,
+    pub account: gtk::Label,
+    pub time: gtk::Label,
+    pub subject: gtk::Label,
+    /// Compact's one label chip and "+N", at the subject's end.
+    pub inline: gtk::Box,
+    pub attachment: gtk::Image,
+    pub star: gtk::Image,
+    /// Comfortable's label chips, a third line under the subject.
+    pub chips: gtk::Box,
+    pub hover: gtk::Box,
+}
+
+impl RowParts {
+    /// The row's widgets, by their place: the overlay holds the body, which holds the picture and the column of two
+    /// lines (the top line's sender, count, account and time; the subject and its marks), and the hover buttons over
+    /// them.
+    pub fn of(child: &gtk::Widget) -> Option<Self> {
+        let overlay = child.downcast_ref::<gtk::Overlay>()?;
+        let body = overlay.child()?.downcast::<gtk::Box>().ok()?;
+        let hover = overlay.last_child()?.downcast::<gtk::Box>().ok()?;
+        let avatar = body.first_child()?;
+        let column = avatar.next_sibling()?;
+        let top = column.first_child()?;
+        let lead = top.first_child()?;
+        let from = lead.first_child()?;
+        let count = from.next_sibling()?;
+        let account = lead.next_sibling()?;
+        let time = account.next_sibling()?;
+        let bottom = top.next_sibling()?;
+        let subject = bottom.first_child()?;
+        let inline = subject.next_sibling()?;
+        let attachment = inline.next_sibling()?;
+        let star = attachment.next_sibling()?;
+        let chips = bottom.next_sibling()?;
+        Some(Self {
+            body,
+            avatar: avatar.downcast().ok()?,
+            from: from.downcast().ok()?,
+            count: count.downcast().ok()?,
+            account: account.downcast().ok()?,
+            time: time.downcast().ok()?,
+            subject: subject.downcast().ok()?,
+            inline: inline.downcast().ok()?,
+            attachment: attachment.downcast().ok()?,
+            star: star.downcast().ok()?,
+            chips: chips.downcast().ok()?,
+            hover,
+        })
+    }
+}
+
+/// A new row at `density`. The widget is the list item's child: the body under, the hover buttons' bar over.
+pub fn new(density: Density) -> gtk::Overlay {
+    let avatar = crate::pictures::avatar(density.picture());
+    let from = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    // A conversation's count of messages as a pill beside its senders, as Proton's and Apple's mail apps show it; a
+    // bare number would read as an unread count.
+    let count = gtk::Label::builder().visible(false).valign(gtk::Align::Center).build();
+    count.add_css_class("cera-count");
+    count.add_css_class("caption");
+    count.add_css_class("numeric");
+    let lead = gtk::Box::builder().spacing(6).build();
+    lead.append(&from);
+    lead.append(&count);
+    let account = gtk::Label::builder()
+        .visible(false)
+        .xalign(1.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(ACCOUNT_CHARS)
+        .width_chars(1)
+        .build();
+    account.add_css_class("dimmed");
+    account.add_css_class("caption");
+    let time = gtk::Label::builder().valign(gtk::Align::Center).build();
+    time.add_css_class("dimmed");
+    time.add_css_class("caption");
+    time.add_css_class("numeric");
+    let top = TopLine::new(&lead, &account, &time);
+    top.set_height_request(LINE);
+    let subject = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    subject.add_css_class("cera-subject");
+    let attachment = gtk::Image::builder().icon_name("mail-attachment-symbolic").visible(false).build();
+    attachment.add_css_class("dimmed");
+    let star = gtk::Image::builder().icon_name("starred-symbolic").visible(false).build();
+    let inline = gtk::Box::builder().spacing(4).visible(false).valign(gtk::Align::Center).build();
+    let bottom = gtk::Box::builder().spacing(6).build();
+    bottom.set_height_request(LINE);
+    bottom.append(&subject);
+    bottom.append(&inline);
+    bottom.append(&attachment);
+    bottom.append(&star);
+    let chips = gtk::Box::builder().spacing(8).visible(false).build();
+    chips.set_height_request(LINE);
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(GAP).hexpand(true).valign(gtk::Align::Center).build();
+    column.append(&top);
+    column.append(&bottom);
+    column.append(&chips);
+    let body = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).build();
+    body.append(&avatar);
+    body.append(&column);
+    // The hover buttons' bar: made when the pointer has stayed (`crate::row_hover`), over the row's top right.
+    let hover = gtk::Box::builder().spacing(4).halign(gtk::Align::End).valign(gtk::Align::Start).visible(false).build();
+    hover.add_css_class("cera-hover");
+    let overlay = gtk::Overlay::builder().child(&body).build();
+    overlay.add_overlay(&hover);
+    overlay.set_measure_overlay(&hover, false);
+    overlay.set_clip_overlay(&hover, true);
+    overlay.add_css_class("cera-row");
+    set_density(&overlay, density);
+    overlay
+}
+
+/// Gives the row `density`'s measures and class: the air above and below, the picture's size, where the hover buttons
+/// sit (centred on the first line).
+pub fn set_density(row: &gtk::Overlay, density: Density) {
+    let Some(parts) = RowParts::of(row.upcast_ref()) else { return };
+    for other in Density::ALL {
+        if other == density {
+            row.add_css_class(class_of(other));
+        } else {
+            row.remove_css_class(class_of(other));
+        }
+    }
+    parts.body.set_margin_top(density.padding());
+    parts.body.set_margin_bottom(density.padding());
+    crate::pictures::set_size(&parts.avatar, density.picture());
+    // Centred on the first line: 32 high buttons over a 20 high line.
+    parts.hover.set_margin_top(density.padding() + LINE / 2 - crate::row_hover::BUTTON / 2);
+    parts.hover.set_margin_end(6);
+    show_chips(&parts, density);
+}
+
+/// A label's chip: its name in its colour on a quiet pill, or "+N" for the labels left out.
+fn chip(text: &str, colour: Option<&str>) -> gtk::Label {
+    let chip = gtk::Label::builder().label(text).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).build();
+    chip.add_css_class("cera-chip");
+    chip.add_css_class("caption");
+    if let Some(colour) = colour.and_then(|hex| gtk::gdk::RGBA::parse(hex).ok()) {
+        let channel = |value: f32| (value * 65535.0) as u16;
+        let attributes = gtk::pango::AttrList::new();
+        attributes.insert(gtk::pango::AttrColor::new_foreground(channel(colour.red()), channel(colour.green()), channel(colour.blue())));
+        chip.set_attributes(Some(&attributes));
+    }
+    chip
+}
+
+/// Puts the row's labels in both places they may show (Comfortable's line of the first two and "+N"; Compact's one
+/// chip and "+N" at the subject's end), and shows the one `density` uses.
+fn set_chips(parts: &RowParts, labels: &[cera_core::mail::RowLabel], density: Density) {
+    for (boxed, most) in [(&parts.chips, 2), (&parts.inline, 1)] {
+        while let Some(old) = boxed.first_child() {
+            boxed.remove(&old);
+        }
+        for label in labels.iter().take(most) {
+            boxed.append(&chip(&label.name, Some(&label.colour)));
+        }
+        if labels.len() > most {
+            boxed.append(&chip(&format!("+{}", labels.len() - most), None));
+        }
+    }
+    show_chips(parts, density);
+}
+
+/// Shows Comfortable's line of chips or Compact's inline ones, whichever has labels and suits `density`.
+fn show_chips(parts: &RowParts, density: Density) {
+    let any = parts.chips.first_child().is_some();
+    parts.chips.set_visible(any && density == Density::Comfortable);
+    parts.inline.set_visible(any && density == Density::Compact);
+}
+
+/// The density a row was last given.
+fn density_of(row: &gtk::Widget) -> Density {
+    if row.has_css_class(class_of(Density::Compact)) { Density::Compact } else { Density::Comfortable }
+}
+
+/// Fills the row from its feed row: `name` is the account's label where several accounts show (with the account, for
+/// the sender's picture, none for initials only); `recipients` says Sent's and Drafts' rows name who the mail went to.
+pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Option<&Arc<OpenAccount>>, recipients: bool) {
+    let Some(parts) = RowParts::of(child) else { return };
+    let row = &feed.row;
+    // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
+    // message names no one.
+    if recipients {
+        parts.from.set_label(if row.to.is_empty() { "(No Recipients)" } else { &row.to });
+        parts.from.set_tooltip_text(None);
+    } else {
+        let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
+        parts.from.set_label(from.unwrap_or("(No Sender)"));
+        parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
+    }
+    // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
+    // where the rules allow one (none for recipients, whose mail this is not).
+    let first = parts.from.label().split(", ").next().unwrap_or_default().to_owned();
+    match account.filter(|_| !recipients) {
+        Some(account) => crate::pictures::show(&parts.avatar, account, row, &first, |_| {}),
+        None => crate::pictures::initials(&parts.avatar, &first),
+    }
+    parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
+    parts.time.set_label(&when(row.time));
+    parts.count.set_label(&row.messages.to_string());
+    parts.count.set_visible(row.messages > 1);
+    parts.attachment.set_visible(row.attachments);
+    parts.star.set_visible(row.starred);
+    set_chips(&parts, &row.labels, density_of(child));
+    // Unread is bold on the sender and the time alone; the subject stays regular, at full colour when unread and
+    // quieter when read, so the eye has a step between the two lines (review-mail-list.md, B2).
+    for label in [&parts.from, &parts.time] {
+        if row.unread {
+            label.add_css_class(if label == &parts.time { "cera-unread-time" } else { "heading" });
+        } else {
+            label.remove_css_class("heading");
+            label.remove_css_class("cera-unread-time");
+        }
+    }
+    if row.unread {
+        parts.subject.remove_css_class("cera-read-subject");
+    } else {
+        parts.subject.add_css_class("cera-read-subject");
+    }
+    match name {
+        Some(name) => {
+            parts.account.set_label(name);
+            crate::account_names::tinted(&parts.account, crate::account_names::tint_of_label(name));
+            parts.account.set_visible(true);
+        }
+        None => parts.account.set_visible(false),
+    }
+    let unread = if row.unread { "Unread. " } else { "" };
+    let starred = if row.starred { "Starred. " } else { "" };
+    let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
+    let attachment = if row.attachments { ", with attachments" } else { "" };
+    child.update_property(&[gtk::accessible::Property::Label(&format!(
+        "{unread}{starred}{} {}, {}{messages}{attachment}, {}",
+        if recipients { "To" } else { "From" },
+        parts.from.label(),
+        parts.subject.label(),
+        parts.time.label()
+    ))]);
+}
+
+#[cfg(test)]
+mod tests {
+    use cera_core::mail::MessageRow;
+
+    use super::*;
+
+    fn sample(from: &str, subject: &str, unread: bool) -> FeedRow {
+        FeedRow {
+            account: 0,
+            row: MessageRow {
+                id: 1,
+                conversation: true,
+                from: "sender@example.org".into(),
+                from_name: from.into(),
+                to: String::new(),
+                subject: subject.into(),
+                time: 1_700_000_000,
+                unread,
+                messages: 12,
+                starred: true,
+                attachments: true,
+                size: 0,
+                draft: false,
+                recipients: Vec::new(),
+                labels: Vec::new(),
+            },
+        }
+    }
+
+    /// The height a row takes at `width` (the list's inner width): its measure, as the list gives it.
+    fn height_at(density: Density, width: i32, feed: &FeedRow, account_label: Option<&str>) -> i32 {
+        let row = new(density);
+        fill(row.upcast_ref(), feed, account_label, None, false);
+        row.measure(gtk::Orientation::Vertical, width).0.max(row.measure(gtk::Orientation::Vertical, width).1)
+    }
+
+    /// Both heights, at the list's narrowest (320, less the rows' inset) and at 560, with a long sender, a long
+    /// subject, a long account label and every mark: the row is 72 or 56 high whatever it holds.
+    #[test]
+    fn a_row_is_72_or_56_high_at_320_and_560_whatever_it_holds() {
+        crate::gtk_test::run("a_row_is_72_or_56_high_at_320_and_560_whatever_it_holds", || {
+            let long = sample(
+                "A Very Long Sender Name That Goes On, Another Quite Long Sender, And A Third One",
+                "An exceedingly long subject line that would wrap if it were allowed to, with every mark beside it",
+                true,
+            );
+            let short = sample("Jane Doe", "Hello", false);
+            for (density, expected) in [(Density::Comfortable, 72), (Density::Compact, 56)] {
+                for width in [320, 560] {
+                    for (feed, label) in [(&long, Some("ceralab-pimb-account@proton.me")), (&short, None), (&long, None)] {
+                        let height = height_at(density, width, feed, label);
+                        assert!(
+                            (expected..=expected + 2).contains(&height),
+                            "{density:?} at {width}: {height} high, not {expected} (a font taller than 20 may add a pixel or two)"
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    /// Label chips make a Comfortable row a line taller (96) and leave Compact at 56, whatever the labels' number.
+    #[test]
+    fn label_chips_add_a_line_to_comfortable_and_never_to_compact() {
+        crate::gtk_test::run("label_chips_add_a_line_to_comfortable_and_never_to_compact", || {
+            use cera_core::mail::RowLabel;
+            let mut labelled = sample("Jane Doe", "Hello", true);
+            labelled.row.labels = ["Travel", "Receipts", "A label with a rather long name indeed", "Four"]
+                .iter()
+                .map(|name| RowLabel { name: (*name).to_owned(), colour: "#8080FF".to_owned() })
+                .collect();
+            for width in [320, 560] {
+                let comfortable = height_at(Density::Comfortable, width, &labelled, None);
+                assert!((96..=98).contains(&comfortable), "Comfortable with chips at {width}: {comfortable}");
+                let compact = height_at(Density::Compact, width, &labelled, None);
+                assert!((56..=58).contains(&compact), "Compact with chips at {width}: {compact}");
+            }
+        });
+    }
+
+    /// The sender wins the width: the account's label gives way first, and is left out when too little is left, while
+    /// the time always shows whole (320, a long sender: the sender takes what it wants of what the time leaves).
+    #[test]
+    fn the_account_label_gives_way_to_the_sender() {
+        crate::gtk_test::run("the_account_label_gives_way_to_the_sender", || {
+            let place = |width: i32, feed: &FeedRow, label: &str| {
+                let row = new(Density::Comfortable);
+                fill(row.upcast_ref(), feed, Some(label), None, false);
+                let window = gtk::Window::builder().default_width(width).default_height(200).child(&row).build();
+                window.present();
+                let main = glib::MainContext::default();
+                for _ in 0..40 {
+                    while main.iteration(false) {}
+                }
+                let parts = RowParts::of(row.upcast_ref()).expect("parts");
+                let result = (parts.from.width(), parts.account.width(), parts.account.is_child_visible(), parts.time.width());
+                window.destroy();
+                result
+            };
+            let short = sample("Jane Doe", "Hello", false);
+            let (from, account, shown, _) = place(560, &short, "Work account");
+            assert!(shown && account > 0 && from > 0, "room for all three at 560: {from} {account}");
+            let long = sample("A Very Long Sender Name That Goes On, Another Quite Long Sender", "Hello", false);
+            let (from, _, shown, time) = place(320, &long, "ceralab-pimb-account@proton.me");
+            assert!(!shown, "no room left for the account's label beside a long sender at 320");
+            assert!(from > 120 && time > 20, "the sender and the time keep their room: {from} {time}");
+        });
+    }
+}

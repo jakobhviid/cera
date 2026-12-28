@@ -108,7 +108,7 @@ pub struct Selection {
 
 /// The rows selected in the window's list; none when no row is.
 pub fn selection(window: &MailWindow) -> Option<Selection> {
-    let (rows, places) = window.acting()?;
+    let (rows, places) = acting(window)?;
     if rows.is_empty() {
         return None;
     }
@@ -225,9 +225,43 @@ pub fn deletes_forever(here: Option<Kind>) -> bool {
     matches!(here, Some(Kind::Trash | Kind::Spam))
 }
 
+thread_local! {
+    /// The one row a hover button acts on, while its action runs: the commands below read it where they read the
+    /// selection, so a hover action is the key's act on that row alone, never on the selection and never selecting.
+    static ON_ROW: std::cell::RefCell<Option<FeedRow>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The rows acted on, with the accounts and places they belong to.
+type Acted = (Vec<FeedRow>, std::rc::Rc<Vec<(Arc<OpenAccount>, u64)>>);
+
+/// The rows the commands act on: the one a hover button was pressed on, else the window's (the list's selection).
+fn acting(window: &MailWindow) -> Option<Acted> {
+    match ON_ROW.with_borrow(Clone::clone) {
+        Some(row) => Some((vec![row], window.with_list(|list| list.places())?)),
+        None => window.acting(),
+    }
+}
+
+/// Runs `command` over the one `row`: a hover button's act, which the selection never joins.
+pub fn on_row(row: FeedRow, command: impl FnOnce()) {
+    ON_ROW.replace(Some(row));
+    command();
+    ON_ROW.replace(None);
+}
+
+/// Rows leave the list by the person's own act: the pane may clear as the selection empties, and the row Preferences'
+/// After Archiving or Deleting names is selected next. Both only when one of the rows is selected: a hover button acts
+/// on a row the person is not reading, and the row being read stays as it is.
+pub fn leaving(window: &MailWindow, keys: &[RowKey]) {
+    if window.with_list(|list| list.any_selected(keys)).unwrap_or(false) {
+        window.departing();
+        window.with_list(|list| list.select_after(keys));
+    }
+}
+
 /// Does `verb` to the rows selected in the window's list.
 pub fn run(window: &MailWindow, verb: Verb) {
-    let Some((rows, places)) = window.acting() else { return };
+    let Some((rows, places)) = acting(window) else { return };
     if rows.is_empty() {
         return;
     }
@@ -255,7 +289,7 @@ pub fn run(window: &MailWindow, verb: Verb) {
 /// Sets `act` (Mark as Read or Unread, Star or Unstar) on the rows selected, whichever way they stand: Go To's rows
 /// for the two ways of a verb, each making every row selected match it (rule 5).
 pub fn set_mark(window: &MailWindow, act: Act) {
-    let Some((rows, places)) = window.acting() else { return };
+    let Some((rows, places)) = acting(window) else { return };
     let changed: Vec<FeedRow> = rows.iter().filter(|row| changes(act, row)).cloned().collect();
     if changed.is_empty() {
         return;
@@ -356,8 +390,7 @@ async fn place_named(
 
 /// Moves the rows `to` a place, the next row selected once they leave the list.
 pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: To, threads: bool) {
-    window.departing();
-    window.with_list(|list| list.select_after(&keys));
+    leaving(window, &keys);
     let (window, count, first) = (window.clone(), keys.len(), keys.first().copied());
     let words = match &to {
         To::System(kind) => moved_words(*kind, count, threads),
@@ -419,13 +452,12 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
 /// found) in each account and added; `words` is the toast's. Rows listed under a label taken off them leave the list,
 /// and the next row is selected.
 pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option<String>, keys: Vec<RowKey>, words: String) {
-    let leaving = groups.iter().any(|(group, change)| change.remove.contains(&group.place));
-    if leaving {
-        window.departing();
-        window.with_list(|list| list.select_after(&keys));
+    let leaves = groups.iter().any(|(group, change)| change.remove.contains(&group.place));
+    if leaves {
+        leaving(window, &keys);
     }
     // Undo selects the first row again when it comes back, as after a move.
-    let first = if leaving { keys.first().copied() } else { None };
+    let first = if leaves { keys.first().copied() } else { None };
     let (count, threads) = (keys.len(), groups.iter().all(|(group, _)| group.threads));
     let window = window.clone();
     tasks::run(
@@ -485,8 +517,7 @@ fn delete(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, threads: b
         if response != "delete" {
             return;
         }
-        target.departing();
-        target.with_list(|list| list.select_after(&keys));
+        leaving(&target, &keys);
         let (window, groups) = (target.clone(), groups.clone());
         tasks::run(
             async move {
@@ -684,6 +715,7 @@ mod tests {
                 size: 0,
                 draft: false,
                 recipients: Vec::new(),
+                labels: Vec::new(),
             },
         }
     }

@@ -667,6 +667,19 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
 .cera-message.cera-arrived { box-shadow: 0 0 0 2px @accent_color; }
 /* A conversation's count of messages, as a pill (DESIGN.md, \"The list\"). */
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
+/* A row's hierarchy (DESIGN.md, \"The list\"): unread is bold on the sender and the time; the subject is never bold, at
+   full colour when unread and quieter when read. */
+.cera-unread-time { font-weight: bold; }
+/* A label's chip under a row's subject (DESIGN.md, \"The list\"): its name in its colour on a quiet pill, 20 high. */
+.cera-chip { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 8px; min-height: 20px; }
+.cera-read-subject { opacity: 0.75; }
+/* The hover buttons over a row's top right: a fade from the row's own colour over the text behind them, so nothing
+   moves and nothing is cut hard. */
+.cera-hover { padding: 0 0 0 24px; background-image: linear-gradient(to right, alpha(@sidebar_bg_color, 0), @sidebar_bg_color 24px); }
+.cera-row:selected .cera-hover, row:selected .cera-hover { background-image: none; }
+/* The divider's handle (DESIGN.md, \"Layout\"): a 6 pixel hit area over the 1 pixel separator, a line on hover. */
+.cera-divider { background: transparent; min-width: 6px; }
+.cera-divider:hover, .cera-divider:focus-visible, .cera-divider.dragging { background-image: linear-gradient(to right, transparent 2px, alpha(@accent_bg_color, 0.6) 2px, alpha(@accent_bg_color, 0.6) 4px, transparent 4px); }
 /* Proton's verified mark on a sender's avatar (DESIGN.md, \"Sender pictures\"): the accent's check in a ring of the
    window's colour, so it stands off any picture. */
 /* The composer (DESIGN.md, \"The composer\"). From's address in the text's weight, its words where the fields'

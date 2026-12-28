@@ -12,6 +12,7 @@ use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 
 mod finding;
+mod selecting;
 
 use crate::composer::{Composer, ReplyKey};
 use cera_core::sending::Reply;
@@ -61,6 +62,9 @@ struct Content {
     notice: NoticeBanner,
     /// "Updating…" in the header, while the list shows what the store held and Proton is asked afresh and slow.
     updating: Updating,
+    /// Touch selection's Cancel, in the header, and its bar of actions under the list, while the mode is on.
+    cancel: gtk::Button,
+    bar: gtk::Box,
 }
 
 /// The conversation's pane, with the menu of the triage commands that turn around (DESIGN.md, "The conversation").
@@ -125,6 +129,9 @@ pub struct MailWindow {
     selected: Rc<RefCell<Option<Selected>>>,
     /// What the list shows search results for.
     searching: Rc<RefCell<Option<Query>>>,
+    /// Touch selection mode is on (`selecting.rs`), and the header's words from before it.
+    selecting: Rc<Cell<bool>>,
+    selecting_was: Rc<RefCell<Option<(String, String)>>>,
     /// Searches look in the place the list showed, not every mailbox: the scope last chosen, for the window's life.
     narrow: Rc<Cell<bool>>,
     /// The scope's switch is being set by the window, not the person.
@@ -257,6 +264,8 @@ impl MailWindow {
             searching: Rc::default(),
             narrow: Rc::default(),
             scope_quiet: Rc::default(),
+            selecting: Rc::default(),
+            selecting_was: Rc::default(),
             shapes: Rc::new(RefCell::new(Shapes::load())),
             goto: GoTo::new(),
             goto_learned: Learned::open("goto.json"),
@@ -1231,6 +1240,9 @@ impl MailWindow {
             self.found_let_go();
         }
         self.triage_follows(rows);
+        if self.selecting.get() {
+            return self.selecting_follows(rows);
+        }
         if rows.len() != 1 || self.kind() == Some(Kind::Drafts) {
             self.skip_read_on_open.set(false);
         }
@@ -1631,6 +1643,9 @@ impl MailWindow {
         }
         if before.newest_first != after.newest_first || before.dark_backgrounds != after.dark_backgrounds {
             self.reopen_conversation();
+        }
+        if before.list_density != after.list_density {
+            self.with_list(|list| list.set_density(after.list_density));
         }
         if before.message_zoom != after.message_zoom {
             if let Some(view) = &*self.conversation.borrow() {
@@ -2261,7 +2276,27 @@ impl MailWindow {
         let scope_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).visible(false).build();
         scope.set_hexpand(true);
         scope_bar.append(&scope);
+        // Touch selection's Cancel and bar of actions (`selecting.rs`), shown only while the mode is on.
+        let cancel = gtk::Button::builder().label("Cancel").visible(false).build();
+        {
+            let this = self.clone();
+            cancel.connect_clicked(move |_| this.leave_selecting());
+        }
+        content_header.pack_start(&cancel);
+        let bar = gtk::Box::builder().homogeneous(true).visible(false).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+        for (icon, command, title, action) in [
+            ("package-x-generic-symbolic", "archive", "Archive", "win.archive"),
+            ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
+            ("mail-read-symbolic", "mark-read", "Mark as Read or Unread", "win.read"),
+            ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
+        ] {
+            let button = gtk::Button::builder().icon_name(icon).tooltip_text(crate::tooltips::mail(command, title)).action_name(action).build();
+            button.add_css_class("flat");
+            button.update_property(&[gtk::accessible::Property::Label(title)]);
+            bar.append(&button);
+        }
         let content_toolbar = adw::ToolbarView::new();
+        content_toolbar.add_bottom_bar(&bar);
         content_toolbar.add_top_bar(&content_header);
         content_toolbar.add_top_bar(field.widget());
         content_toolbar.add_top_bar(&scope_bar);
@@ -2292,6 +2327,8 @@ impl MailWindow {
             banner: Rc::new(RefCell::new(banner)),
             notice,
             updating,
+            cancel,
+            bar,
         }));
 
         let reading_title = adw::WindowTitle::new("", "");
@@ -2360,18 +2397,15 @@ impl MailWindow {
         }));
         self.clear_reading();
 
-        let split = adw::NavigationSplitView::builder()
-            .sidebar(&content)
-            .content(&reading)
-            .min_sidebar_width(320.0)
-            .max_sidebar_width(480.0)
-            .sidebar_width_fraction(0.4)
-            .build();
+        // The list's width is the person's, kept (`crate::divider`), not a fraction; the places are 200 to 260 wide.
+        let split = adw::NavigationSplitView::builder().sidebar(&content).content(&reading).build();
+        let framed = crate::divider::install(&split);
         let overlay = adw::OverlaySplitView::builder()
             .sidebar(&sidebar_toolbar)
-            .content(&split)
-            .min_sidebar_width(220.0)
-            .max_sidebar_width(300.0)
+            .content(&framed)
+            .min_sidebar_width(200.0)
+            .max_sidebar_width(260.0)
+            .sidebar_width_fraction(0.22)
             .build();
         overlay.bind_property("show-sidebar", &show_places, "active").bidirectional().sync_create().build();
         overlay.bind_property("collapsed", &show_places, "visible").sync_create().build();
