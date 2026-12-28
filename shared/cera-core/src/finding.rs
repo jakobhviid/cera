@@ -1032,6 +1032,16 @@ mod tests {
         suggested.rows.iter().map(|(row, _)| row.title.as_str()).collect()
     }
 
+    fn token_from_row<'a>(suggested: &'a Suggested, title: &str) -> &'a Token {
+        let (_, pick) = suggested
+            .rows
+            .iter()
+            .find(|(row, _)| row.title == title)
+            .unwrap_or_else(|| panic!("no suggestion row {title:?}"));
+        let Pick::Token(token) = pick else { panic!("not a token row {title:?}") };
+        token
+    }
+
     fn gathered() -> Vec<Gathered> {
         let day = |offset: u64| 1_798_369_200 - offset * 86_400;
         vec![Gathered {
@@ -1215,6 +1225,237 @@ mod tests {
         assert_eq!(searched(&Query::new("ab").with(label), &all[1], Some(7)), Searched::In(Some(105)));
         assert_eq!(searched(&Query::new("ab"), &all[1], Some(7)), Searched::In(Some(7)), "no token, the scope's place");
         assert_eq!(searched(&Query::new("ab").with(Token::Folder { name: "All Mail".into() }), &all[0], None), Searched::Nowhere);
+    }
+
+    #[test]
+    fn typed_new_tokens_are_rows_and_their_chip_text() {
+        let gathered = gathered();
+        let accounts = [("u1".to_owned(), "Work".to_owned())];
+        let all = [places(0)];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+
+        let suggested = suggestions(&Query::new("ann"), &sources, &now());
+        let to = token_from_row(&suggested, "To: Anna Berg");
+        assert_eq!(to.words(), "To: Anna Berg");
+        let query = Query::new("ann").with(to.clone());
+        assert_eq!(query.text(), "", "the words that found the token are gone");
+        assert_eq!(query.describe(), "To: Anna Berg");
+        assert_eq!(query.options(&now()).to.as_deref(), Some("anna@example.org"));
+        assert!(query.searchable(), "a recipient narrows the mail");
+
+        for words in ["Budget for 2027", "\"Budget for 2027\""] {
+            let typed = Query::new(words);
+            let suggested = suggestions(&typed, &sources, &now());
+            let title = format!("Subject: {words}");
+            let subject = token_from_row(&suggested, &title);
+            assert_eq!(subject.clone(), Token::Subject(words.to_owned()));
+            let query = typed.with(subject.clone());
+            assert_eq!(query.text(), "");
+            assert_eq!(query.describe(), title);
+            assert_eq!(query.options(&now()).subject.as_deref(), Some(words));
+            assert!(query.searchable(), "a subject narrows the mail");
+        }
+        assert_eq!(
+            Token::Subject("\"Budget for 2027\"".into()).id(),
+            Token::Subject("budget for 2027".into()).id(),
+            "quotes and case do not make another question"
+        );
+        assert_eq!(
+            Token::Subject("Budget   for 2027".into()).id(),
+            Token::Subject("budget for 2027".into()).id(),
+            "spacing does not make another question"
+        );
+
+        for (typed, title, name) in [("rec", "Folder: Receipts", "Receipts"), ("trav", "Label: Travel", "Travel")] {
+            let typed = Query::new(typed);
+            let suggested = suggestions(&typed, &sources, &now());
+            let token = token_from_row(&suggested, title);
+            assert_eq!(token.words(), title);
+            assert_eq!(token.place_name(), Some(name));
+            assert!(token.is_place());
+            let query = typed.with(token.clone());
+            assert_eq!(query.text(), "");
+            assert_eq!(query.describe(), title);
+        }
+    }
+
+    #[test]
+    fn a_to_token_without_a_name_uses_its_address_on_the_chip() {
+        let gathered = [Gathered {
+            messages: Vec::new(),
+            people: vec![(" ".into(), "anna@example.org".into())],
+        }];
+        let accounts = [("u1".to_owned(), "Work".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let suggested = suggestions(&Query::new("anna"), &sources, &now());
+        let to = token_from_row(&suggested, "To: anna@example.org");
+        assert_eq!(to.words(), "To: anna@example.org");
+        let query = Query::new("anna").with(to.clone());
+        assert_eq!(query.describe(), "To: anna@example.org");
+        assert_eq!(query.options(&now()).to.as_deref(), Some("anna@example.org"));
+    }
+
+    #[test]
+    fn new_tokens_replace_their_kind_and_keep_other_kinds() {
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        let to = Token::To { name: "Anna".into(), address: "anna@example.org".into() };
+        let bo = Token::To { name: "Bo".into(), address: "bo@example.org".into() };
+        let budget = Token::Subject("budget".into());
+        let lunch = Token::Subject("lunch".into());
+        let folder = Token::Folder { name: "Receipts".into() };
+        let label = Token::Label { name: "travel".into() };
+        let date = Token::Date(Period::Today);
+
+        let query = Query::new("typed")
+            .with(anna.clone())
+            .with(to.clone())
+            .with(budget.clone())
+            .with(date.clone())
+            .with(folder.clone());
+        assert_eq!(query.tokens, vec![anna.clone(), to.clone(), budget.clone(), date.clone(), folder.clone()]);
+
+        // A second recipient or subject replaces the first, not the other kinds.
+        let query = query.with(bo.clone());
+        assert_eq!(query.tokens, vec![anna.clone(), budget.clone(), date.clone(), folder.clone(), bo.clone()]);
+        let query = query.with(lunch.clone());
+        assert_eq!(query.tokens, vec![anna.clone(), date.clone(), folder.clone(), bo.clone(), lunch.clone()]);
+
+        // A folder and a label are one place, so either one replaces the other.
+        let query = query.with(label.clone());
+        assert_eq!(query.tokens, vec![anna.clone(), date.clone(), bo.clone(), lunch.clone(), label.clone()]);
+        assert_eq!(query.describe(), "From: Anna · Date: Today · To: Bo · Subject: lunch · Label: travel");
+        let options = query.options(&now());
+        assert_eq!(options.from.as_deref(), Some("anna@example.org"));
+        assert_eq!(options.to.as_deref(), Some("bo@example.org"));
+        assert_eq!(options.subject.as_deref(), Some("lunch"));
+        let (begin, end) = Period::Today.span(&now());
+        assert_eq!((options.begin, options.end), (Some(begin), end));
+
+        // Backspace at the field's start takes off the last chip and nothing else.
+        let removed = query.without_last();
+        assert_eq!(removed.tokens, vec![anna.clone(), date.clone(), bo.clone(), lunch.clone()]);
+        assert_eq!(removed.describe(), "From: Anna · Date: Today · To: Bo · Subject: lunch");
+
+        for (first, second) in [
+            (to.clone(), bo.clone()),
+            (budget.clone(), lunch.clone()),
+            (folder.clone(), Token::Folder { name: "Taxes".into() }),
+            (label.clone(), Token::Label { name: "Work".into() }),
+        ] {
+            let replaced = Query::default().with(first).with(second.clone());
+            assert_eq!(replaced.tokens, vec![second], "only the last token of one kind remains");
+        }
+        let reverse = Query::default().with(label).with(folder.clone());
+        assert_eq!(reverse.tokens, vec![folder]);
+        assert_eq!(reverse.describe(), "Folder: Receipts");
+    }
+
+    #[test]
+    fn new_tokens_compose_with_date_and_from_for_both_searches() {
+        let query = Query {
+            words: "plan".into(),
+            tokens: vec![
+                Token::From { name: "Anna".into(), address: "anna@example.org".into() },
+                Token::To { name: "Bo".into(), address: "bo@example.org".into() },
+                Token::Subject("budget for 2027".into()),
+                Token::Folder { name: "Receipts".into() },
+                Token::Date(Period::Today),
+            ],
+        };
+        let options = query.options(&now());
+        assert_eq!(options.keywords.as_deref(), Some("plan"));
+        assert_eq!(options.from.as_deref(), Some("anna@example.org"));
+        assert_eq!(options.to.as_deref(), Some("bo@example.org"));
+        assert_eq!(options.subject.as_deref(), Some("budget for 2027"));
+        let (begin, end) = Period::Today.span(&now());
+        assert_eq!((options.begin, options.end), (Some(begin), end));
+
+        let mut mine = found(1, "BUDGET for 2027", "Carl", "ANNA@example.org", begin, false);
+        mine.row.recipients = vec![canonical("bo@example.org")];
+        assert!(query.keeps(&mine, &now()), "all the different kinds keep one message");
+        mine.row.subject = "budget for 2026".into();
+        assert!(!query.keeps(&mine, &now()), "the subject still narrows the message");
+    }
+
+    #[test]
+    fn empty_new_tokens_keep_their_chip_text_and_stay_tokens() {
+        let cases = [
+            (Token::To { name: String::new(), address: String::new() }, "To: "),
+            (Token::Subject(String::new()), "Subject: "),
+            (Token::Folder { name: String::new() }, "Folder: "),
+            (Token::Label { name: String::new() }, "Label: "),
+        ];
+        for (token, text) in cases {
+            assert_eq!(token.words(), text);
+            let query = Query::default().with(token.clone());
+            assert!(!query.is_empty(), "a token is present even when its text is empty");
+            assert_eq!(query.describe(), text);
+            assert_eq!(query.tokens, vec![token]);
+        }
+    }
+
+    #[test]
+    fn place_and_person_matching_fold_case_and_danish_letters() {
+        let mut first = places(0);
+        first.folders.push(place(10, "Ærø", Kind::Folder, vec![]));
+        first.folders.push(place(11, "Århus", Kind::Folder, vec![]));
+        first.labels.push(place(12, "Søren", Kind::Label, vec![]));
+        let mut second = places(100);
+        second.folders.clear();
+        second.folders.push(place(103, "RECEIPTS", Kind::Folder, vec![]));
+        second.labels.clear();
+        second.labels.push(place(105, "travel", Kind::Label, vec![]));
+        let all = [first, second];
+        let gathered = [
+            Gathered { messages: Vec::new(), people: vec![("Søren Åse".into(), "soren@example.org".into())] },
+            Gathered::default(),
+        ];
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+        let has = |text: &str, title: &str| {
+            suggestions(&Query::new(text), &sources, &now())
+                .rows
+                .iter()
+                .any(|(row, _)| row.kind == RowKind::Filter && row.title == title)
+        };
+        let count = |text: &str, title: &str| {
+            suggestions(&Query::new(text), &sources, &now())
+                .rows
+                .iter()
+                .filter(|(row, _)| row.kind == RowKind::Filter && row.title == title)
+                .count()
+        };
+
+        // Case is folded both in the rows and when the place is resolved in each account.
+        assert_eq!(count("REC", "Folder: Receipts"), 1, "case variants are offered once");
+        assert_eq!(count("TRAV", "Label: Travel"), 1, "case variants are offered once");
+        let folder = Query::default().with(Token::Folder { name: " rEcEiPtS ".into() });
+        assert_eq!(searched(&folder, &all[0], None), Searched::In(Some(3)));
+        assert_eq!(searched(&folder, &all[1], None), Searched::In(Some(103)));
+        let mut missing = places(200);
+        missing.folders.clear();
+        assert_eq!(searched(&folder, &missing, Some(7)), Searched::Nowhere, "an account without the folder is left out");
+        let label = Query::default().with(Token::Label { name: " TrAvEl ".into() });
+        assert_eq!(searched(&label, &all[0], None), Searched::In(Some(5)));
+        assert_eq!(searched(&label, &all[1], None), Searched::In(Some(105)));
+
+        // Danish letters and their plain second spellings find the same token rows.
+        assert_eq!(Token::Subject("Søren".into()).id(), Token::Subject("soren".into()).id());
+        assert_eq!(Token::Subject("Søren".into()).id(), Token::Subject("soeren".into()).id());
+        for (text, title) in [
+            ("æro", "Folder: Ærø"),
+            ("aero", "Folder: Ærø"),
+            ("århus", "Folder: Århus"),
+            ("aarhus", "Folder: Århus"),
+            ("arhus", "Folder: Århus"),
+            ("søren", "Label: Søren"),
+            ("soren", "Label: Søren"),
+            ("soeren", "Label: Søren"),
+            ("soren", "To: Søren Åse"),
+            ("soeren", "To: Søren Åse"),
+        ] {
+            assert!(has(text, title), "{text} should find {title}");
+        }
     }
 
     #[test]
