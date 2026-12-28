@@ -1441,7 +1441,18 @@ impl Composer {
             let weak = Rc::downgrade(self);
             move |drop: &gdk::Drop| -> gdk::DragAction {
                 let Some(this) = weak.upgrade() else { return gdk::DragAction::empty() };
-                let Some(crate::drag::What::Rows(rows)) = crate::drag::current().filter(|_| crate::drag::is_ours(drop)) else {
+                let held = crate::drag::current().filter(|_| crate::drag::is_ours(drop));
+                // An event dragged from the Calendar window: its details join the text and its `.ics` is attached.
+                if let Some(crate::drag::What::Event(_)) = held {
+                    if this.held.borrow().is_none() || this.closing.get() {
+                        return gdk::DragAction::empty();
+                    }
+                    crate::drag::say(Some(cera_core::drag::EVENT_ATTACH_WORDS), false);
+                    this.show_drop(None);
+                    this.drop_hint.set_visible(true);
+                    return crate::drag::offered(drop, gdk::DragAction::COPY);
+                }
+                let Some(crate::drag::What::Rows(rows)) = held else {
                     return gdk::DragAction::empty();
                 };
                 if this.held.borrow().is_none() || this.closing.get() {
@@ -1472,9 +1483,14 @@ impl Composer {
             }
         });
         let weak = Rc::downgrade(self);
-        target.connect_drop(move |_, drop, _, _| {
+        target.connect_drop(move |_, drop, x, y| {
             let Some(this) = weak.upgrade() else { return false };
             this.drop_hint.set_visible(false);
+            if let Some(crate::drag::What::Event(event)) = crate::drag::current().filter(|_| crate::drag::is_ours(drop)) {
+                drop.finish(crate::drag::offered(drop, gdk::DragAction::COPY));
+                this.take_event(&event, x, y);
+                return true;
+            }
             let rows = match crate::drag::current() {
                 Some(crate::drag::What::Rows(rows)) if !rows.dragged.drafts && this.drop_refused.take().is_none() => rows,
                 _ => {
@@ -1498,6 +1514,41 @@ impl Composer {
             true
         });
         self.root.add_controller(target);
+    }
+
+    /// An event dropped on the composer (`docs/design/drag-and-drop.md`, section 3): its details as a line of text where it
+    /// was dropped on the text, else at the caret, and its `.ics` attached. The event's text was read from the store as the
+    /// drag began; where it is not read yet only the details go in.
+    fn take_event(self: &Rc<Self>, event: &crate::drag::Event, x: f64, y: f64) {
+        if self.held.borrow().is_none() || self.closing.get() {
+            return;
+        }
+        let buffer = self.body.view().buffer();
+        let at = match self.text_mark_at(x, y) {
+            Some(mark) => {
+                let iter = buffer.iter_at_mark(&mark);
+                buffer.delete_mark(&mark);
+                iter
+            }
+            None => buffer.iter_at_mark(&buffer.get_insert()),
+        };
+        let mut at = at;
+        buffer.insert(&mut at, &event.words);
+        let ics = event.ics.borrow().clone();
+        match ics {
+            Some(ics) => match crate::calendar::drag_out::staged(&crate::calendar::drag_out::file_name(&event.title), &ics) {
+                Ok(path) => {
+                    self.attach(vec![path], None);
+                    crate::drag::announce(&self.root, cera_core::drag::EVENT_ATTACHED_WORDS);
+                }
+                Err(problem) => self.toast(&format!("The event's .ics could not be attached: {problem}")),
+            },
+            None => {
+                self.toast("The event's details were added; its .ics was not ready to attach");
+                crate::drag::announce(&self.root, "Event details added");
+            }
+        }
+        self.changed();
     }
 
     /// A mark in the text at `x`, `y` of the composer, when that is over the text and the draft takes pictures in it.

@@ -97,7 +97,7 @@ impl EventContent {
 }
 
 /// "Design review.ics": the title, with what a file name cannot hold taken out.
-fn file_name(title: &str) -> String {
+pub fn file_name(title: &str) -> String {
     let clean: String = title.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { ' ' } else { c }).collect();
     let clean = clean.trim().trim_start_matches('.');
     let clean: String = clean.chars().take(120).collect();
@@ -105,8 +105,8 @@ fn file_name(title: &str) -> String {
 }
 
 /// Writes `ics` as `name` in the runtime folder's drag folder, where only the last event dragged out stays: a drop
-/// reads the file after it is given, so it is kept until the next drag.
-fn staged(name: &str, ics: &str) -> std::io::Result<PathBuf> {
+/// reads the file after it is given, so it is kept until the next drag. A composer in Cera attaches it from there.
+pub fn staged(name: &str, ics: &str) -> std::io::Result<PathBuf> {
     let folder = glib::user_runtime_dir().join("cera").join("drag");
     if folder.exists() {
         for entry in std::fs::read_dir(&folder)?.flatten() {
@@ -126,7 +126,7 @@ thread_local! {
 
 /// Begins the system drag of an event from `native` with `device`, `offset` from where the press was, showing `icon`.
 /// False where the window cannot begin one (no surface yet).
-pub fn begin(native: &impl IsA<gtk::Native>, device: &gdk::Device, content: &EventContent, offset: (f64, f64), icon: &gtk::Widget) -> bool {
+pub fn begin(native: &impl IsA<gtk::Native>, device: &gdk::Device, content: &gdk::ContentProvider, offset: (f64, f64), icon: &gtk::Widget) -> bool {
     let Some(surface) = native.surface() else { return false };
     let Some(drag) = gdk::Drag::begin(&surface, device, content, gdk::DragAction::COPY, offset.0, offset.1) else { return false };
     gtk::DragIcon::for_drag(&drag).set_child(Some(icon));
@@ -138,6 +138,7 @@ pub fn begin(native: &impl IsA<gtk::Native>, device: &gdk::Device, content: &Eve
 
 fn forget() {
     OUT.with(|out| out.replace(None));
+    crate::drag::release();
 }
 
 #[cfg(test)]

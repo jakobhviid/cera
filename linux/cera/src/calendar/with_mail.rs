@@ -139,7 +139,7 @@ fn invitees(people: Vec<(String, String)>) -> Vec<cera_calendar::quick::Contact>
 /// The time an event made by dropping people at `hit` takes: in the hours, an hour from the half hour under the
 /// pointer; on a day (the all-day row, Month), that day, all day, as a double click there makes. `zone` is the
 /// person's, in which the grid's minutes are.
-fn dropped_when(hit: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
+pub(super) fn dropped_when(hit: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
     match hit {
         Hit::Time(at) => {
             let start = at.div_euclid(30) * 30;

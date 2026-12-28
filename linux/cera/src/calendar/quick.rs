@@ -275,7 +275,7 @@ pub fn open(_window: &CalendarWindow) {
 }
 
 /// Opens the field with `text` typed: where the question of inviting people was cancelled, to be answered again.
-fn open_with(window: &CalendarWindow, text: &str) {
+pub(super) fn open_with(window: &CalendarWindow, text: &str) {
     PRESET.with(|preset| preset.replace(Some(text.to_owned())));
     open(window);
 }

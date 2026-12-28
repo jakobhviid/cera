@@ -20,6 +20,7 @@ use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
 use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
 use cera_core::core::OpenAccount;
+use cera_core::drag::{CalendarOnto, Carry, EventDragged, Modifier, Outcome, event_done_words, event_onto};
 use cera_core::mail::MailError;
 use gtk::{gdk, glib};
 
@@ -150,7 +151,9 @@ where
             next();
         }
         Err(problem) => {
-            window.toast(&format!("Proton did not take the change: {problem}"));
+            let said = format!("Proton did not take the change: {problem}");
+            window.toast(&said);
+            window.announce(&said);
             super::drag::release_ghost(&window);
             window.read();
             next();
@@ -350,6 +353,17 @@ pub fn new_event(window: &CalendarWindow, when: Times) {
     super::placeholder::open(window, user_id, Draft::new(calendar_id, when.into()));
 }
 
+/// [`new_event`] with the title already typed: text dropped on the grid that reads as no day or time of its own.
+pub fn new_event_titled(window: &CalendarWindow, when: Times, title: &str) {
+    let Some((user_id, calendar_id)) = new_event_calendar(window) else {
+        window.toast("No calendar shown can take new events");
+        return;
+    };
+    let mut draft = Draft::new(calendar_id, when.into());
+    draft.set_title(title);
+    super::placeholder::open(window, user_id, draft);
+}
+
 /// Makes the event a placeholder named: through the core, which sends nothing for one with no title, with its Undo and
 /// toast as any event made. Its ghost stays in the grid until the store shows the event.
 pub fn make_draft(window: &CalendarWindow, user_id: String, draft: Draft) {
@@ -533,41 +547,47 @@ pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &s
     queued(move || run(&window, &open, "Calendar Change", said, async move { writing.move_to(&target, &to).await }, |_| {}));
 }
 
-/// Whether `item`'s event may be dropped on the calendar `calendar_id` of `user_id`'s account, else why not
-/// (`docs/design/drag-and-drop.md`, 5): within its account it moves there (or with `copy` is copied), into another
-/// account it is copied, never moved, as Proton cannot move one between accounts; a read-only calendar takes none, and
-/// an event with attendees or an invitation goes to no other account, where it would have a second organiser.
-pub fn onto_calendar_check(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, copy: bool) -> Result<(), String> {
-    let calendar = window
-        .accounts()
-        .into_iter()
+/// What `item`'s event dropped on the calendar `calendar_id` of `user_id`'s account does with `modifier` held, or why
+/// it is refused (`docs/design/drag-and-drop.md`, 5, decided by `cera_core::drag::event_onto`): within its account it
+/// moves there (Ctrl copies), into another account it is copied, never moved (Shift is refused); a read-only calendar
+/// takes none, and an event with attendees or an invitation goes to no other account, where it would have a second
+/// organiser.
+pub fn onto_outcome(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, modifier: Modifier) -> Outcome {
+    let accounts = window.accounts();
+    let Some((calendars, calendar)) = accounts
+        .iter()
         .filter(|calendars| calendars.account.user_id == user_id)
-        .flat_map(|calendars| calendars.calendars)
-        .find(|calendar| calendar.id == calendar_id)
-        .ok_or_else(|| "That calendar is gone".to_owned())?;
-    if !calendar.writable {
-        return Err(format!("“{}” is read-only", calendar.name));
-    }
+        .find_map(|calendars| calendars.calendars.iter().find(|calendar| calendar.id == calendar_id).map(|calendar| (calendars, calendar)))
+    else {
+        return Outcome::Refused("That calendar is gone".to_owned());
+    };
     let other_account = item.user_id != user_id;
-    if other_account && (item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty()) {
-        return Err("An event with attendees cannot go to another account: it would have a second organiser".to_owned());
-    }
-    if !other_account && !copy {
-        editable(item).map_err(str::to_owned)?;
-    }
-    Ok(())
+    let event = EventDragged {
+        title: title_of(item),
+        with_people: item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty(),
+        unchangeable: editable(item).err().map(str::to_owned),
+    };
+    let onto = CalendarOnto {
+        name: calendar.name.clone(),
+        other_account: other_account.then(|| crate::model::label(&calendars.account)),
+        writable: calendar.writable,
+        holds_it: !other_account && item.calendar.id == calendar_id,
+    };
+    event_onto(&event, &onto, modifier)
 }
 
 /// `item`'s event dropped on the calendar `calendar_id` of `user_id`'s account: moved there within its account (every
-/// occurrence of one that repeats), copied with `copy` or into another account (a single event, no one invited).
-pub fn onto_calendar(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, copy: bool) {
-    if item.user_id == user_id && item.calendar.id == calendar_id {
-        return;
-    }
-    if let Err(why) = onto_calendar_check(window, item, user_id, calendar_id, copy) {
-        window.toast(&why);
-        return;
-    }
+/// occurrence of one that repeats), copied with Ctrl held or into another account (a single event, no one invited);
+/// said in a toast and to a screen reader.
+pub fn onto_calendar(window: &CalendarWindow, item: &Item, user_id: &str, calendar_id: &str, modifier: Modifier) {
+    let carry = match onto_outcome(window, item, user_id, calendar_id, modifier) {
+        Outcome::Refused(why) => {
+            window.toast(&why);
+            window.announce(&why);
+            return;
+        }
+        Outcome::Do(carry, _) => carry,
+    };
     let accounts = window.accounts();
     let name = accounts
         .iter()
@@ -576,16 +596,12 @@ pub fn onto_calendar(window: &CalendarWindow, item: &Item, user_id: &str, calend
         .find(|calendar| calendar.id == calendar_id)
         .map(|calendar| calendar.name.clone())
         .unwrap_or_default();
-    let other_account = accounts.iter().find(|calendars| calendars.account.user_id == user_id).filter(|_| item.user_id != user_id);
-    if copy || other_account.is_some() {
-        let into = match other_account {
-            Some(calendars) => format!("{name} ({})", crate::model::label(&calendars.account)),
-            None => name,
-        };
-        let said = format!("Copied {} to {into}", quoted(&title_of(item)));
-        copy_into(window, item, item.occurrence.occurrence.when.clone(), user_id, calendar_id, said);
-    } else {
-        move_to_calendar(window, item, calendar_id, &name);
+    let account = accounts.iter().find(|calendars| calendars.account.user_id == user_id).filter(|_| item.user_id != user_id).map(|calendars| crate::model::label(&calendars.account));
+    let said = event_done_words(carry, &title_of(item), &name, account.as_deref());
+    window.announce(&said);
+    match carry {
+        Carry::Move => move_to_calendar(window, item, calendar_id, &name),
+        _ => copy_into(window, item, item.occurrence.occurrence.when.clone(), user_id, calendar_id, said),
     }
 }
 

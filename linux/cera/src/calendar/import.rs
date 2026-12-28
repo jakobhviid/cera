@@ -13,7 +13,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use cera_core::calendar::{CalendarInfo, IMPORT_ABOUT, ImportFile, ImportProgress};
 use cera_core::core::OpenAccount;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 
 use super::CalendarWindow;
 use crate::tasks;
@@ -197,20 +197,16 @@ fn load(file: gio::File, dialog: &adw::AlertDialog, read: Rc<dyn Fn(String, glib
 /// first), as `docs/design/drag-and-drop.md` has it. Cera's own drag (an event's `.ics` dragged out) is not taken
 /// back. Other files are refused with the reason: Proton's events carry no attachments.
 pub(super) fn take_drops(widget: &impl IsA<gtk::Widget>, key: String) {
-    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-    target.connect_accept(|_, drop| drop.drag().is_none() && drop.formats().contains_type(gdk::FileList::static_type()));
-    target.connect_drop(move |target, value, _, _| {
-        let Ok(files) = value.get::<gdk::FileList>() else { return false };
-        let ics = files.files().into_iter().find(|file| {
-            file.basename().is_some_and(|name| name.to_string_lossy().to_lowercase().ends_with(".ics"))
-        });
+    let hint = crate::drag::Hint::new(widget);
+    let taker = widget.downgrade();
+    crate::drag::take_files(widget, &hint, cera_core::drag::files_on_calendar, move |files| {
+        let ics = files.into_iter().find(|file| file.basename().is_some_and(|name| name.to_string_lossy().to_lowercase().ends_with(".ics")));
         let uri = ics.as_ref().map(|file| file.uri().to_string()).unwrap_or_default();
-        if let Some(widget) = target.widget() {
+        if let Some(widget) = taker.upgrade() {
             let _ = WidgetExt::activate_action(&widget, "win.import-file", Some(&(key.clone(), uri).to_variant()));
         }
         ics.is_some()
     });
-    widget.add_controller(target);
 }
 
 /// What a file read holds, before anything is added (DESIGN.md: "shows how many events it holds").

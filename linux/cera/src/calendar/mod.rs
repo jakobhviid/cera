@@ -10,7 +10,7 @@ pub mod answers;
 mod booking;
 mod canvas;
 mod drag;
-mod drag_out;
+pub(crate) mod drag_out;
 mod edit;
 mod export;
 mod import;

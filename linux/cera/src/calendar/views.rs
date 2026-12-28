@@ -227,6 +227,15 @@ impl Built {
             if px < f64::from(area.left) || py < 0.0 || px >= f64::from(width) || py >= f64::from(height) {
                 return None;
             }
+            // The hours scroll under the header: a point further above or below what shows than the edge scrolls for
+            // (`scroll_near_edge`) is over something else (the toolbar), not over the hours behind it.
+            if area.kind == AreaKind::Time
+                && let Some(scrolled) = &self.scrolled
+                && let Some(inside) = host.compute_point(scrolled, &graphene::Point::new(x as f32, y as f32))
+                && (f64::from(inside.y()) < -48.0 || f64::from(inside.y()) > f64::from(scrolled.height()) + 48.0)
+            {
+                return None;
+            }
             let columns = if area.kind == AreaKind::Month { 7 } else { area.period.days };
             let day = day_width(width - area.left + GUTTER, columns);
             let column = (((px - f64::from(area.left)) / day).floor() as i64).clamp(0, columns - 1);

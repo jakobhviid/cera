@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use cera_calendar::editing;
 use cera_calendar::recurrence::When as Times;
-use cera_calendar::view::{event_of, start_of};
+use cera_calendar::view::{View, event_of, start_of};
+use cera_core::drag::{Modifier, Outcome};
 use gtk::{gdk, glib, graphene};
 use jiff::civil::Date;
 
@@ -30,7 +31,7 @@ use super::{CalendarWindow, Item, drag_out, edit, style};
 pub const CALENDAR_ROW: &str = "cera-calendar:";
 
 /// How long a drag held over a place that springs waits (GNOME has no setting; DESIGN.md's fixed second).
-const SPRING: Duration = Duration::from_secs(1);
+const SPRING: Duration = crate::drag::SPRING;
 /// How near the grid's side a drag springs to the next period.
 const SIDE: f64 = 16.0;
 
@@ -52,6 +53,8 @@ enum Kind {
 enum Spring {
     Period(bool),
     Day(Date),
+    /// A view's toggle in the header: Day, Week, Month or Year.
+    View(View),
 }
 
 /// A drag going on.
@@ -71,6 +74,9 @@ pub struct Drag {
     onto: Option<Onto>,
     /// The event's `.ics`, read once it moves, for a drag out of the window.
     ics: drag_out::Ics,
+    /// The gesture, and how far it has moved, so a key pressed or let go while the pointer rests redraws the drop.
+    gesture: gtk::GestureDrag,
+    offset: (f64, f64),
 }
 
 /// A calendar row an event is held over.
@@ -79,6 +85,8 @@ struct Onto {
     calendar_id: String,
     row: gtk::Widget,
     refused: Option<String>,
+    /// What the drop would do or why not, as the row's tooltip says it.
+    words: String,
 }
 
 thread_local! {
@@ -123,7 +131,21 @@ pub fn attach(window: &CalendarWindow) {
     let escape = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
     {
         let window = window.clone();
+        escape.connect_key_released(move |_, key, _, _| {
+            if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R | gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                let window = window.clone();
+                glib::idle_add_local_once(move || redraw(&window));
+            }
+        });
+    }
+    {
+        let window = window.clone();
         escape.connect_key_pressed(move |_, key, _, _| {
+            if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R | gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                let window = window.clone();
+                glib::idle_add_local_once(move || redraw(&window));
+                return glib::Propagation::Proceed;
+            }
             if key != gdk::Key::Escape {
                 return glib::Propagation::Proceed;
             }
@@ -140,6 +162,78 @@ pub fn attach(window: &CalendarWindow) {
         });
     }
     window.window().add_controller(escape);
+    spring_for_other_windows(window);
+    take_text(window);
+}
+
+/// Text from another app dropped on the grid (`docs/design/drag-and-drop.md`, 7): read as quick entry reads it. Where it
+/// names a day or time, quick entry opens with it typed, showing what it reads as before anything is made; where it does
+/// not, a new event at the drop's time is started with the text as its title, as a double click starts one. Nothing is
+/// made until the person says so.
+fn take_text(window: &CalendarWindow) {
+    let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
+    target.connect_accept(|_, drop| {
+        drop.drag().is_none()
+            && !drop.formats().contains_type(gdk::FileList::static_type())
+            && (drop.formats().contain_mime_type("text/plain;charset=utf-8") || drop.formats().contain_mime_type("text/plain"))
+    });
+    let this = window.clone();
+    target.connect_drop(move |_, value, x, y| {
+        let window = &this;
+        let Ok(text) = value.get::<String>() else { return false };
+        let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else { return false };
+        let host: gtk::Widget = window.host().clone().upcast();
+        let hit = window.shown_view().as_ref().and_then(|view| view.hit(&host, x, y));
+        let Some(when) = hit.and_then(|hit| super::with_mail::dropped_when(hit, &window.zone_of())) else { return false };
+        match super::quick::read(window, line) {
+            Some(made) if made.reading.reads_when => super::quick::open_with(window, line),
+            _ => edit::new_event_titled(window, when, line),
+        }
+        window.announce(&format!("New event from the text: {line}"));
+        true
+    });
+    window.host().add_controller(target);
+}
+
+/// Whether a drag from another window of Cera is on that the grid can take (contacts from the Contacts window), which
+/// springs over the places the grid's own gesture springs over.
+fn held_from_elsewhere() -> bool {
+    crate::contacts::dragged().is_some()
+}
+
+/// Contacts dragged in from the Contacts window spring over ‹ ›, the view control and the mini month's days after a
+/// second, as an event dragged in the grid does (`docs/design/drag-and-drop.md`, rule 4), so a contact can be carried to
+/// another week before it is dropped.
+fn spring_for_other_windows(window: &CalendarWindow) {
+    let (previous, next) = window.arrows();
+    for (button, forward) in [(previous, false), (next, true)] {
+        let window = window.clone();
+        crate::drag::spring_at(button, |_, _| held_from_elsewhere().then_some(()), move |()| window.go_to_date(window.period().step(forward)));
+    }
+    {
+        let find = window.clone();
+        let window = window.clone();
+        let group: gtk::Widget = window.inner().toggle.clone().upcast();
+        crate::drag::spring_at(
+            &group.clone(),
+            move |x, y| {
+                let picked = group.pick(x, y, gtk::PickFlags::DEFAULT)?;
+                find.view_at(&picked).filter(|view| held_from_elsewhere() && *view != find.view())
+            },
+            move |view| window.set_view(view),
+        );
+    }
+    let sidebar = window.inner().sidebar.clone();
+    for button in sidebar.day_buttons() {
+        let window = window.clone();
+        let widget = button.clone();
+        let sidebar = sidebar.clone();
+        crate::drag::spring_at(&button, |_, _| held_from_elsewhere().then_some(()), move |()| {
+            if let Some(date) = sidebar.date_at(&widget) {
+                window.go_to_date(date);
+            }
+        });
+    }
 }
 
 /// Which edge of `widget`, an event of the hours, the point (the `host`'s) is on: its bottom, or its top where the event
@@ -195,6 +289,8 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                         spring: None,
                         onto: None,
                         ics: Default::default(),
+                        gesture: gesture.clone(),
+                        offset: (0.0, 0.0),
                     })
                 }
                 // One that cannot be changed is left to its own click, which opens its popover.
@@ -212,6 +308,8 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                 spring: None,
                 onto: None,
                 ics: Default::default(),
+                gesture: gesture.clone(),
+                offset: (0.0, 0.0),
             }),
             _ => None,
         }
@@ -238,6 +336,7 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
         if !drag.moving && dx.hypot(dy) < threshold {
             return;
         }
+        drag.offset = (dx, dy);
         if !drag.moving {
             drag.moving = true;
             if let Some(widget) = &drag.widget {
@@ -257,8 +356,7 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
             out_of_window(window, gesture, (dx, dy));
             return;
         }
-        let copy = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
-        if over_calendar(window, &host, x, y, copy) {
+        if over_calendar(window, &host, x, y, crate::drag::modifier(gesture, None)) {
             springs(window, &host, x, y);
             return;
         }
@@ -269,14 +367,25 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
         }
         view.hit(&host, x, y)
     });
-    if let Some(hit) = hit
-        && let Some(drag) = window.drag_state().borrow_mut().as_mut()
-    {
-        drag.current = Some(hit);
+    // A moved event held off the grid (over a button it springs, or the toolbar) lands nowhere: let go there it stays.
+    if let Some(drag) = window.drag_state().borrow_mut().as_mut() {
+        match hit {
+            Some(hit) => drag.current = Some(hit),
+            None if kind == Kind::Move => drag.current = None,
+            None => {}
+        }
     }
-    let copy = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
-    show_drag(window, copy);
+    show_drag(window, crate::drag::modifier(gesture, None) == Modifier::Copy);
     springs(window, &host, x, y);
+}
+
+/// A key pressed or let go while the pointer rests (Ctrl to copy, Shift to move): the drop drawn again with it, as
+/// moving the pointer would.
+fn redraw(window: &CalendarWindow) {
+    let again = window.drag_state().borrow().as_ref().filter(|drag| drag.moving && !drag.cancelled).map(|drag| (drag.gesture.clone(), drag.offset));
+    if let Some((gesture, (dx, dy))) = again {
+        update(window, &gesture, dx, dy);
+    }
 }
 
 /// The times the drag would give now, and the area they show in.
@@ -549,16 +658,19 @@ fn springs(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) {
         match target {
             Spring::Period(forward) => this.go_to_date(this.period().step(forward)),
             Spring::Day(date) => this.go_to_date(date),
+            Spring::View(view) => this.set_view(view),
         }
     });
     drag.spring = Some((target, timer));
 }
 
 fn spring_at(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) -> Option<Spring> {
-    if x < SIDE {
+    // The grid's own side, not what lies beyond it: held over the sidebar (a calendar's row) the grid stays where it is.
+    let along = y >= 0.0 && y <= f64::from(host.height());
+    if (0.0..SIDE).contains(&x) && along {
         return Some(Spring::Period(false));
     }
-    if x > f64::from(host.width()) - SIDE && y >= 0.0 && y <= f64::from(host.height()) {
+    if x > f64::from(host.width()) - SIDE && x <= f64::from(host.width()) && along {
         return Some(Spring::Period(true));
     }
     let root: gtk::Widget = window.window().clone().upcast();
@@ -571,11 +683,58 @@ fn spring_at(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) -> Opt
     if picked == *next.upcast_ref::<gtk::Widget>() || picked.is_ancestor(next) {
         return Some(Spring::Period(true));
     }
+    if let Some(view) = window.view_at(&picked) {
+        return (view != window.view()).then_some(Spring::View(view));
+    }
     window.sidebar_date_at(&picked).map(Spring::Day)
 }
 
+/// The view whose toggle in `group` `widget` is or is inside. The group draws each toggle as a button of its own among
+/// separators, in order, so the button `widget` is in, counted among the group's buttons, names the toggle under the
+/// pointer.
+fn view_of(group: &adw::ToggleGroup, widget: &gtk::Widget) -> Option<View> {
+    let group_widget: &gtk::Widget = group.upcast_ref();
+    let mut at = Some(widget.clone());
+    let button = loop {
+        let current = at?;
+        if current.parent().as_ref() == Some(group_widget) {
+            break current;
+        }
+        at = current.parent();
+    };
+    let mut buttons = Vec::new();
+    let mut child = group_widget.first_child();
+    while let Some(each) = child {
+        child = each.next_sibling();
+        if each.is::<gtk::ToggleButton>() {
+            buttons.push(each);
+        }
+    }
+    let index = buttons.iter().position(|each| *each == button)?;
+    match group.toggle(u32::try_from(index).ok()?)?.name().as_str() {
+        "day" => Some(View::Day),
+        "week" => Some(View::Week),
+        "month" => Some(View::Month),
+        "year" => Some(View::Year),
+        _ => None,
+    }
+}
+
+impl CalendarWindow {
+    /// The view whose toggle in the header `widget` is or is inside, for a drag springing there.
+    pub(super) fn view_at(&self, widget: &gtk::Widget) -> Option<View> {
+        view_of(&self.inner().toggle, widget)
+    }
+
+    /// Says `words` to a screen reader, as a toast says them on the screen.
+    pub fn announce(&self, words: &str) {
+        crate::drag::announce(self.window(), words);
+    }
+}
+
 fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) {
-    let copy = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+    let modifier = crate::drag::modifier(gesture, None);
+    let copy = modifier == Modifier::Copy;
     let planned_now = planned(window);
     let Some(mut drag) = window.drag_state().borrow_mut().take() else { return };
     if let Some((_, timer)) = drag.spring.take() {
@@ -592,7 +751,7 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
         {
             match onto.refused {
                 Some(why) => window.toast(&why),
-                None => edit::onto_calendar(window, item, &onto.user_id, &onto.calendar_id, copy),
+                None => edit::onto_calendar(window, item, &onto.user_id, &onto.calendar_id, modifier),
             }
         }
         return;
@@ -617,16 +776,21 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
         }
         (Kind::Move, Some(item)) if times != item.occurrence.occurrence.when || copy => {
             hold_ghost(window, (!copy).then(|| item.occurrence.event_id.clone()), &times);
+            // Said to a screen reader as the drop lands, as the toast says it on the screen.
+            let at = when_text(&times, &window.zone_of()).replace('\n', ", ");
+            window.announce(&format!("{} {} to {at}", title_of(&item), if copy { "copied" } else { "moved" }));
             edit::retime(window, &item, times, copy);
         }
         (Kind::Resize, Some(item)) if times != item.occurrence.occurrence.when => {
             hold_ghost(window, Some(item.occurrence.event_id.clone()), &times);
             let said = format!("Changed the end of “{}”", title_of(&item));
+            window.announce(&said);
             edit::change(window, &item, "Resize", said, false, move |fields| fields.when = times.into());
         }
         (Kind::ResizeStart, Some(item)) if times != item.occurrence.occurrence.when => {
             hold_ghost(window, Some(item.occurrence.event_id.clone()), &times);
             let said = format!("Changed the start of “{}”", title_of(&item));
+            window.announce(&said);
             edit::change(window, &item, "Resize", said, false, move |fields| fields.when = times.into());
         }
         _ => clear_ghost(window),
@@ -712,9 +876,9 @@ fn outside(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64) -> bool 
         .is_some_and(|point| !root.contains(f64::from(point.x()), f64::from(point.y())))
 }
 
-/// The event held over a calendar's row in the sidebar: the row lit (or marked refused, with why in the ghost's
-/// place), true; false where the point is over no calendar.
-fn over_calendar(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64, copy: bool) -> bool {
+/// The event held over a calendar's row in the sidebar: the row lit (or marked refused), the words of what the drop does or
+/// why not (the core's) in its tooltip and for a screen reader, true; false where the point is over no calendar.
+fn over_calendar(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64, modifier: Modifier) -> bool {
     let at = calendar_at(window, host, x, y);
     let mut state = window.drag_state().borrow_mut();
     let Some(drag) = state.as_mut() else { return false };
@@ -723,33 +887,36 @@ fn over_calendar(window: &CalendarWindow, host: &gtk::Widget, x: f64, y: f64, co
         (None, None) => true,
         _ => false,
     };
-    if !same {
-        if let Some(onto) = drag.onto.take() {
-            unlight(&onto);
-        }
-        if let (Some((row, user_id, calendar_id)), Some(item)) = (at, drag.item.as_ref()) {
-            let refused = if item.user_id == user_id && item.calendar.id == calendar_id {
-                Some("The event is in this calendar".to_owned())
-            } else {
-                edit::onto_calendar_check(window, item, &user_id, &calendar_id, copy).err()
-            };
-            row.add_css_class(if refused.is_some() { "cera-drop-refused" } else { "cera-drop-target" });
-            drag.onto = Some(Onto { user_id, calendar_id, row, refused });
-        }
+    let Some(item) = drag.item.clone() else { return false };
+    if !same && let Some(onto) = drag.onto.take() {
+        unlight(&onto);
     }
-    let Some(onto) = drag.onto.as_ref() else { return false };
-    let words = match (&onto.refused, drag.item.as_ref()) {
-        (Some(why), _) => why.clone(),
-        (None, Some(item)) if item.user_id != onto.user_id => format!("Copy “{}” to that account", title_of(item)),
-        (None, Some(item)) if copy => format!("Copy “{}” there", title_of(item)),
-        (None, Some(item)) => format!("Move “{}” there", title_of(item)),
-        (None, None) => String::new(),
+    let (row, user_id, calendar_id) = match (&drag.onto, at) {
+        (Some(onto), _) if same => (onto.row.clone(), onto.user_id.clone(), onto.calendar_id.clone()),
+        (_, Some(found)) => found,
+        _ => return false,
     };
-    let row = onto.row.clone();
+    drop(state);
+    // The modifier may change while the pointer rests on the row (Ctrl to copy, Shift refused across accounts).
+    let outcome = edit::onto_outcome(window, &item, &user_id, &calendar_id, modifier);
+    let (words, refused) = match outcome {
+        Outcome::Do(_, words) => (words, None),
+        Outcome::Refused(why) => (why.clone(), Some(why)),
+    };
+    let mut state = window.drag_state().borrow_mut();
+    let Some(drag) = state.as_mut() else { return false };
+    let changed = drag.onto.as_ref().is_none_or(|onto| onto.words != words);
+    row.remove_css_class("cera-drop-target");
+    row.remove_css_class("cera-drop-refused");
+    row.add_css_class(if refused.is_some() { "cera-drop-refused" } else { "cera-drop-target" });
+    drag.onto = Some(Onto { user_id, calendar_id, row: row.clone(), refused, words: words.clone() });
     drop(state);
     clear_ghost(window);
-    row.set_tooltip_text(Some(&words));
-    row.trigger_tooltip_query();
+    if changed {
+        row.set_tooltip_text(Some(&words));
+        row.trigger_tooltip_query();
+        window.announce(&words);
+    }
     true
 }
 
@@ -805,10 +972,56 @@ fn out_of_window(window: &CalendarWindow, gesture: &gtk::GestureDrag, offset: (f
         .xalign(0.0)
         .css_classes(["cera-event", "cera-ghost", style::class(&item.calendar.color).as_str()])
         .build();
-    let content = drag_out::EventContent::new(drag.ics, words, &title_of(&item));
+    let title = title_of(&item);
+    // Cera's own type goes with it, so a composer of Cera's takes the event as its details and its `.ics`; anything else
+    // gets the file and the text.
+    crate::drag::hold(crate::drag::What::Event(crate::drag::Event { title: title.clone(), words: words.clone(), ics: std::rc::Rc::clone(&drag.ics) }));
+    let content = crate::drag::provider(Some(drag_out::EventContent::new(drag.ics, words, &title).upcast()));
     let began = drag_out::begin(window.window(), &device, &content, offset, icon.upcast_ref());
     gesture.reset();
     if !began {
+        crate::drag::release();
         window.toast("The event could not be dragged out");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every part of the view control belongs to the toggle it is drawn in, so a drag over a label or an icon springs to
+    /// that view, and the four views are all found.
+    #[test]
+    fn a_drag_over_the_view_control_finds_its_view() {
+        crate::gtk_test::run("calendar_view_control_finds_its_view", || {
+            let group = adw::ToggleGroup::new();
+            for (name, label) in [("day", "Day"), ("week", "Week"), ("month", "Month"), ("year", "Year")] {
+                group.add(adw::Toggle::builder().name(name).label(label).build());
+            }
+            let window = gtk::Window::new();
+            window.set_child(Some(&group));
+            fn leaves(widget: &gtk::Widget, found: &mut Vec<gtk::Widget>) {
+                let mut child = widget.first_child();
+                if child.is_none() {
+                    found.push(widget.clone());
+                }
+                while let Some(each) = child {
+                    leaves(&each, found);
+                    child = each.next_sibling();
+                }
+            }
+            let mut found = Vec::new();
+            leaves(group.upcast_ref(), &mut found);
+            // The separators between the buttons are no view's.
+            found.retain(|leaf| !leaf.is::<gtk::Separator>());
+            assert_eq!(found.len(), 4);
+            let views: Vec<Option<View>> = found.iter().map(|leaf| view_of(&group, leaf)).collect();
+            assert!(views.iter().all(Option::is_some), "a part of the control found no view: {views:?}");
+            for view in [View::Day, View::Week, View::Month, View::Year] {
+                assert!(views.contains(&Some(view)), "{view:?} is under no part of the control: {views:?}");
+            }
+            let outside = gtk::Label::new(None);
+            assert_eq!(view_of(&group, outside.upcast_ref()), None);
+        });
     }
 }

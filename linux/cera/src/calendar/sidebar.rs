@@ -219,6 +219,11 @@ impl Sidebar {
         self.0.on_month.replace(Some(Rc::new(chosen)));
     }
 
+    /// The mini month's day buttons, in order, for a drag arriving from another window to spring over.
+    pub fn day_buttons(&self) -> Vec<gtk::Widget> {
+        self.0.days.iter().map(|day| day.button.clone().upcast()).collect()
+    }
+
     /// The day of the mini month whose button `widget` is or is inside, for a drag springing there.
     pub fn date_at(&self, widget: &gtk::Widget) -> Option<Date> {
         let at = self.0.days.iter().position(|day| widget == day.button.upcast_ref::<gtk::Widget>() || widget.is_ancestor(&day.button))?;
