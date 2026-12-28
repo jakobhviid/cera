@@ -440,6 +440,86 @@ mod tests {
     }
 
     #[test]
+    fn an_event_already_over_is_not_posted() {
+        let mut reminders = Reminders::default();
+        let kept = [reminder("a", 60, 0)];
+        assert!(reminders.update(&kept, at(60)).is_empty(), "its event ends at 60");
+        assert!(reminders.update(&kept, at(61)).is_empty(), "not later either");
+    }
+
+    #[test]
+    fn an_all_day_reminder_posts_and_goes_at_the_end_of_its_day() {
+        let mut reminders = Reminders::default();
+        let all_day = DueReminder {
+            alarm_id: "all-day".into(),
+            fires_at: "2027-01-12T22:45:00Z".parse().unwrap(),
+            starts_at: "2027-01-13T00:00:00Z".parse().unwrap(),
+            ends_at: "2027-01-14T00:00:00Z".parse().unwrap(),
+            all_day: true,
+            location: None,
+            ..reminder("all-day", 0, 0)
+        };
+        let kept = [all_day];
+        assert_eq!(reminder_body(&kept[0], kept[0].fires_at, &TimeZone::UTC), "Tomorrow");
+        assert_eq!(reminder_body(&kept[0], kept[0].starts_at, &TimeZone::UTC), "Today");
+        assert_eq!(posted(&reminders.update(&kept, kept[0].fires_at)), ["all-day"]);
+        assert_eq!(
+            reminders.update(&kept, kept[0].ends_at),
+            [ReminderChange::Withdraw { calendar_id: "c".into(), alarm_id: "all-day".into() }]
+        );
+    }
+
+    #[test]
+    fn a_repeating_event_posts_its_next_occurrence() {
+        let first = reminder("first", 10, 20);
+        let next = DueReminder {
+            alarm_id: "next".into(),
+            fires_at: at(20),
+            starts_at: at(30),
+            ends_at: at(90),
+            ..first.clone()
+        };
+        let kept = [first, next];
+        let mut reminders = Reminders::default();
+        assert_eq!(posted(&reminders.update(&kept, at(10))), ["first"]);
+        assert_eq!(reminders.next_change(&kept, at(10)), Some(at(20)), "the next occurrence");
+        assert_eq!(posted(&reminders.update(&kept, at(20))), ["next"]);
+        assert_eq!(
+            reminders.update(&kept, at(80)),
+            [ReminderChange::Withdraw { calendar_id: "c".into(), alarm_id: "first".into() }]
+        );
+    }
+
+    #[test]
+    fn a_reminder_crosses_a_copenhagen_dst_change() {
+        let zone = TimeZone::get("Europe/Copenhagen").unwrap();
+        let alarm = cera_calendar::alarms::Alarm {
+            id: "dst".into(),
+            calendar_id: "c".into(),
+            event_id: "e".into(),
+            fires_at: "2026-03-28T09:00:00Z".parse().unwrap(),
+            trigger: "-P1D".into(),
+        };
+        let starts_at = alarm.event_start(&zone).unwrap();
+        assert_eq!(starts_at, "2026-03-29T08:00:00Z".parse().unwrap());
+        let due = DueReminder {
+            alarm_id: alarm.id,
+            fires_at: alarm.fires_at,
+            starts_at,
+            ends_at: starts_at.checked_add(SignedDuration::from_hours(1)).unwrap(),
+            ..reminder("dst", 0, 0)
+        };
+        let kept = [due];
+        let mut reminders = Reminders::default();
+        assert_eq!(posted(&reminders.update(&kept, kept[0].fires_at)), ["dst"]);
+        assert_eq!(reminders.next_change(&kept, kept[0].fires_at), Some(kept[0].ends_at));
+        assert_eq!(
+            reminders.update(&kept, kept[0].ends_at),
+            [ReminderChange::Withdraw { calendar_id: "c".into(), alarm_id: "dst".into() }]
+        );
+    }
+
+    #[test]
     fn one_missed_by_more_than_a_minute_is_not_posted_late() {
         let mut reminders = Reminders::default();
         assert!(reminders.update(&[reminder("a", 10, 20)], at(12)).is_empty());
@@ -450,7 +530,7 @@ mod tests {
     fn a_reminder_goes_when_its_event_ends_or_its_alarm_goes() {
         let mut reminders = Reminders::default();
         let kept = [reminder("a", 10, 20), reminder("b", 10, 20)];
-        reminders.update(&kept, at(10));
+        assert_eq!(posted(&reminders.update(&kept, at(10))), ["a", "b"], "two reminders on one event");
         let withdrawn = reminders.update(&kept[..1], at(11));
         assert_eq!(withdrawn, [ReminderChange::Withdraw { calendar_id: "c".into(), alarm_id: "b".into() }], "moved or deleted elsewhere");
         assert_eq!(reminders.next_change(&kept[..1], at(11)), Some(at(80)), "its end");
@@ -513,6 +593,14 @@ mod tests {
         assert_eq!(changes, [InvitationChange::Post(waiting("new", 150))]);
         assert!(invitations.update(&[waiting("old", 50), waiting("new", 150)], 100).is_empty());
         assert_eq!(invitations.newest(&[waiting("old", 50), waiting("new", 150)]), Some(150));
+    }
+
+    #[test]
+    fn an_invitation_answered_before_the_first_look_is_not_posted() {
+        let mut invitations = Invitations::default();
+        // kept_invitations leaves an answered event out of `waiting`, as it does for cancelled, over or gone events.
+        assert!(invitations.update(&[], 100).is_empty());
+        assert!(invitations.update(&[], 100).is_empty(), "still answered");
     }
 
     #[test]

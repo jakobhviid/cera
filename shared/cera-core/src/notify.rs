@@ -549,6 +549,26 @@ mod tests {
     }
 
     #[test]
+    fn three_at_once_are_individual() {
+        let mut notifications = Notifications::default();
+        let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64).map(|id| arrival(id, 100 + id)).collect();
+        let changes = notifications.update(&arrivals, &watch());
+        assert_eq!(posted(&changes), [3, 2, 1]);
+        assert_eq!(changes.len(), SUMMARY_FROM, "no summary at the boundary");
+    }
+
+    #[test]
+    fn sent_and_read_mail_do_not_post() {
+        let arrivals = [
+            Arrival { sent: true, ..arrival(1, 100) },
+            Arrival { unread: false, ..arrival(2, 101) },
+        ];
+        let mut notifications = Notifications::default();
+        assert_eq!(notifications.update(&arrivals, &watch()), []);
+        assert_eq!(notifications.update(&arrivals, &watch()), [], "seen and passed over stays quiet");
+    }
+
+    #[test]
     fn many_at_once_make_one_summary() {
         let mut notifications = Notifications::default();
         let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
@@ -591,6 +611,31 @@ mod tests {
         arrivals[0].unread = false;
         let left: Vec<u64> = (2..=SUMMARY_FROM as u64 + 1).rev().collect();
         assert_eq!(notifications.update(&arrivals, &watch()), [Change::Summary { ids: left }]);
+    }
+
+    #[test]
+    fn an_account_with_none_posts_nothing() {
+        let choices = Choices { new_mail: NewMail::None, chosen: BTreeSet::from([42]) };
+        let places = choices.places(INBOX);
+        assert!(places.is_empty());
+        let mut notifications = Notifications::default();
+        let changes = notifications.update(&[arrival(1, 100)], &Watch { places, ..watch() });
+        assert_eq!(changes, [], "even a message in the store is outside every watched place");
+    }
+
+    #[test]
+    fn two_accounts_keep_the_same_proton_id_separate() {
+        let remote = "shared".to_owned();
+        let arrival = Arrival { remote: remote.clone(), ..arrival(1, 100) };
+        let mut first = Notifications::default();
+        let mut second = Notifications::default();
+        assert_eq!(posted(&first.update(std::slice::from_ref(&arrival), &watch())), [1]);
+        assert_eq!(posted(&second.update(std::slice::from_ref(&arrival), &watch())), [1]);
+        let first_id = mail_id("u1", &remote);
+        assert_eq!(mail_id("u1", &remote), first_id, "the ID is stable across runs");
+        assert_ne!(first_id, mail_id("u2", &remote));
+        assert_eq!(first.update(&[], &watch()), [Change::Withdraw { id: 1, remote }]);
+        assert!(second.update(&[arrival], &watch()).is_empty(), "the other account still has its own notification");
     }
 
     #[test]

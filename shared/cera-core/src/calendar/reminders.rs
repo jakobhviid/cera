@@ -232,3 +232,27 @@ async fn alarms_lack_events(tether: &mut Tether, calendar: &str, from: i64, to: 
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alarm(fires_at: &str, trigger: &str) -> Alarm {
+        Alarm {
+            id: "alarm".into(),
+            calendar_id: "calendar".into(),
+            event_id: "event".into(),
+            fires_at: fires_at.parse().unwrap(),
+            trigger: trigger.into(),
+        }
+    }
+
+    #[test]
+    fn an_all_day_occurrence_starts_at_midnight() {
+        // When Proton omits EventOccurrence, kept_reminders uses this conversion. In Copenhagen, midnight is 23:00
+        // UTC in winter, and a reminder 15 hours before it fires at 08:00 UTC.
+        let zone = TimeZone::get("Europe/Copenhagen").unwrap();
+        let all_day = alarm("2026-11-30T08:00:00Z", "-PT15H");
+        assert_eq!(all_day.event_start(&zone), Ok("2026-11-30T23:00:00Z".parse().unwrap()));
+    }
+}
