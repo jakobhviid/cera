@@ -52,7 +52,11 @@ mod tests {
     #[test]
     fn one_change_is_saved_once_typing_pauses() {
         let mut pace = SavePace::default();
-        assert_eq!(pace.changed(secs(10.0)), QUIET);
+        let changed = secs(10.0);
+        let due = changed + pace.changed(changed);
+        assert_eq!(due, changed + QUIET);
+        pace.saved(due);
+        assert!(pace.first_unsaved.is_none());
     }
 
     #[test]
@@ -89,5 +93,112 @@ mod tests {
         pace.saved(secs(1.5));
         let wait = pace.changed(secs(30.0));
         assert_eq!(wait, QUIET, "the first change of the next run, not of the one saved");
+    }
+
+    #[test]
+    fn a_pause_just_under_or_over_the_quiet_wait() {
+        let start = secs(10.0);
+        let epsilon = Duration::from_millis(1);
+
+        let mut under = SavePace::default();
+        let first_due = start + under.changed(start);
+        let next = start + QUIET - epsilon;
+        assert!(first_due > next);
+        let wait = under.changed(next);
+        assert_eq!(next + wait, next + QUIET);
+        assert!(next + wait > first_due);
+
+        let mut over = SavePace::default();
+        let first_due = start + over.changed(start);
+        let next = start + QUIET + epsilon;
+        assert!(first_due < next);
+        over.saved(first_due);
+        assert_eq!(first_due, start + QUIET);
+        assert_eq!(over.changed(next), GAP - epsilon);
+    }
+
+    #[test]
+    fn a_pause_after_a_save_waits_for_the_gap() {
+        let mut pace = SavePace::default();
+        pace.changed(Duration::ZERO);
+        pace.saved(secs(2.0));
+        let changed = secs(2.5);
+        let due = changed + pace.changed(changed);
+        assert_eq!(due, secs(7.0));
+        assert!(due >= secs(2.0) + GAP);
+        pace.saved(due);
+        assert_eq!(pace.last_save, Some(secs(7.0)));
+    }
+
+    #[test]
+    fn a_minute_of_typing_saves_about_every_fifteen_seconds() {
+        let mut pace = SavePace::default();
+        let mut now = Duration::ZERO;
+        let mut due = Some(now + pace.changed(now));
+        let mut saved_at = Vec::new();
+
+        // A due timer fires before the next key, as it does in the window.
+        for _ in 0..600 {
+            let next = now + Duration::from_millis(100);
+            if let Some(at) = due.filter(|at| *at <= next) {
+                pace.saved(at);
+                saved_at.push(at);
+            }
+            now = next;
+            due = Some(now + pace.changed(now));
+        }
+        if let Some(at) = due {
+            pace.saved(at);
+            saved_at.push(at);
+        }
+
+        // The key at 60 s follows the save at 60 s, so its pause waits out the gap.
+        assert_eq!(
+            saved_at.as_slice(),
+            &[secs(15.0), secs(30.0), secs(45.0), secs(60.0), secs(65.0)]
+        );
+        for pair in saved_at.windows(2) {
+            assert!(pair[1] - pair[0] >= GAP, "two saves {:?} apart", pair);
+        }
+    }
+
+    #[test]
+    fn many_pauses_in_a_row_each_save_once() {
+        let mut pace = SavePace::default();
+        let mut saved_at = Vec::new();
+        for index in 0..6 {
+            let changed = secs(10.0 + f64::from(index) * 10.0);
+            let due = changed + pace.changed(changed);
+            assert_eq!(due, changed + QUIET);
+            pace.saved(due);
+            saved_at.push(due);
+        }
+        assert_eq!(saved_at.len(), 6);
+        for pair in saved_at.windows(2) {
+            assert!(pair[1] - pair[0] >= GAP, "two saves {:?} apart", pair);
+        }
+    }
+
+    #[test]
+    fn typing_stopping_exactly_at_the_longest_deadline_saves_at_once() {
+        let mut pace = SavePace::default();
+        let mut now = Duration::ZERO;
+        let mut due = now + pace.changed(now);
+        while due < MOST {
+            now += Duration::from_millis(200);
+            due = now + pace.changed(now);
+        }
+        assert_eq!(due, MOST);
+        pace.saved(due);
+        assert_eq!(pace.last_save, Some(MOST));
+    }
+
+    #[test]
+    fn nothing_typed_since_the_last_save_leaves_no_pending_change() {
+        let mut pace = SavePace::default();
+        pace.changed(Duration::ZERO);
+        pace.saved(QUIET);
+        assert!(pace.first_unsaved.is_none());
+        assert_eq!(pace.last_save, Some(QUIET));
     }
 }
