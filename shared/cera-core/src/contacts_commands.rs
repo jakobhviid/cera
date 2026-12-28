@@ -105,6 +105,42 @@ pub const COMMANDS: &[Definition] = &[
         places: &[Menu, ContextMenu, Key],
     },
     Definition {
+        name: "import-contacts",
+        aliases: &["import vcard", "open vcf", "add from file", "vcf"],
+        linux: &["<Control>o"],
+        mac: Some("⌘O"),
+        title: |_| plain("Import Contacts…"),
+        places: &[Menu, Key],
+    },
+    Definition {
+        name: "export-contacts",
+        aliases: &["export vcard", "save vcf", "backup", "vcf"],
+        linux: &[],
+        mac: None,
+        title: |context| match (context.selected, context.selected_count) {
+            (Some(name), 1) => Some(format!("Export {}…", quoted(name))),
+            (_, count) if count > 1 => Some(format!("Export {count} Contacts…")),
+            _ => Some("Export All Contacts…".to_owned()),
+        },
+        places: &[Menu, ContextMenu],
+    },
+    Definition {
+        name: "share-contact",
+        aliases: &["qr", "qr code", "share card"],
+        linux: &[],
+        mac: None,
+        title: |context| context.selected.filter(|_| context.selected_count == 1).map(|name| format!("Share {} as QR Code…", quoted(name))),
+        places: &[Menu, ContextMenu],
+    },
+    Definition {
+        name: "new-contact-from-clipboard",
+        aliases: &["paste contact", "contact from text", "paste"],
+        linux: &[],
+        mac: None,
+        title: |_| plain("New Contact from Clipboard"),
+        places: &[Menu],
+    },
+    Definition {
         name: "undo",
         aliases: &["take back"],
         linux: &["<Control>z"],
@@ -241,13 +277,18 @@ mod tests {
         for absent in ["New Message to", "Show Mail with", "Copy Address", "Hide Sidebar", "Show Sidebar", "Sort by First Name", "Write Names as First Last"] {
             assert!(!none.iter().any(|title| title.starts_with(absent)), "{absent}: nothing to act on, or already so");
         }
-        for present in ["Find Contacts", "Sort by Surname", "Write Names as Last, First", "Go to Mail", "Go to Calendar", "About Cera"] {
+        for present in ["Import Contacts…", "Export All Contacts…", "New Contact from Clipboard", "Find Contacts", "Sort by Surname", "Write Names as Last, First", "Go to Mail", "Go to Calendar", "About Cera"] {
             assert!(none.contains(&present.to_owned()), "{present}");
         }
         let anna = titles(&Context { selected: Some("Anna Berg"), has_address: true, has_sidebar: true, sidebar: true, ..Context::default() });
         for present in ["New Message to “Anna Berg”", "Show Mail with “Anna Berg”", "Copy Address of “Anna Berg”", "Hide Sidebar"] {
             assert!(anna.contains(&present.to_owned()), "{present}");
         }
+        assert!(anna.contains(&"Export All Contacts…".to_owned()) && !anna.iter().any(|title| title.contains("QR")), "none counted as selected: all are exported, and no card to share");
+        let one_selected = titles(&Context { selected: Some("Anna Berg"), selected_count: 1, ..Context::default() });
+        assert!(one_selected.contains(&"Share “Anna Berg” as QR Code…".to_owned()) && one_selected.contains(&"Export “Anna Berg”…".to_owned()));
+        let several = titles(&Context { selected: Some("Anna Berg"), selected_count: 4, ..Context::default() });
+        assert!(several.contains(&"Export 4 Contacts…".to_owned()) && !several.iter().any(|title| title.contains("QR")));
         let no_address = titles(&Context { selected: Some("Anna Berg"), ..Context::default() });
         assert!(!no_address.iter().any(|title| title.contains("Anna")), "a card with no address: no mail to write or find");
         let surname = titles(&Context { order: Order::Surname, style: Style::LastFirst, ..Context::default() });

@@ -18,16 +18,24 @@ mod edit;
 mod fill;
 mod follow;
 mod groups;
+mod pasted;
+mod photo;
 mod picture;
 mod read;
+mod share;
+mod transfer;
 mod vcard;
 pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::{ContactFields, UndoStanding};
 pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use follow::{NOT_THERE, Standing, is_gone};
 pub use groups::{AddressGroups, ContactGroupRow};
+pub use pasted::parse_pasted;
+pub use photo::{Crop, MAX_ZOOM, PHOTO_MAX_BYTES, PHOTO_MAX_SOURCE, PHOTO_QUALITY, PHOTO_SIDE, photo_from_jpeg};
 pub use picture::PictureLoad;
+pub use share::share_vcards;
 pub use read::{CardProblem, CardRead, Reads};
+pub use transfer::{Exported, IMPORT_BATCH, IMPORT_GAP, ImportCard, Imported, MAX_IMPORT_FILE, Skipped, VcardFile, export_file_name, read_vcards, why_stopped};
 
 /// One contact in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]

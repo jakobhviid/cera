@@ -226,6 +226,126 @@ async fn a_contact_is_made_and_changed() {
     assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
 }
 
+/// Proton's answer to a batch of contacts made (`POST contacts/v4/contacts` with several): each card set made a contact
+/// whole, as the web app's own answer carries it, except a contact named "Refused", which Proton does not take.
+pub(crate) struct Batch;
+
+impl wiremock::Respond for Batch {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let body: Value = request.body_json().expect("JSON");
+        let responses: Vec<Value> = body["Contacts"]
+            .as_array()
+            .expect("contacts")
+            .iter()
+            .enumerate()
+            .map(|(index, contact)| {
+                let cards = contact["Cards"].clone();
+                let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
+                let text = signed["Data"].as_str().expect("text").to_owned();
+                let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
+                if name == "Refused" {
+                    return json!({ "Index": index, "Response": { "Code": 2501, "Error": "Contact is not allowed" } });
+                }
+                let id = format!("c-{}", text.lines().find_map(|line| line.strip_prefix("UID:")).unwrap_or_default().trim());
+                let emails: Vec<Value> = text
+                    .lines()
+                    .filter(|line| line.contains(".EMAIL"))
+                    .map(|line| line.rsplit(':').next().unwrap_or_default().trim().to_owned())
+                    .enumerate()
+                    .map(|(n, address)| json!({
+                        "ID": format!("{id}-e{n}"), "ContactID": id, "Email": address, "CanonicalEmail": address, "Name": name,
+                        "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": n + 1,
+                    }))
+                    .collect();
+                json!({ "Index": index, "Response": { "Code": 1000, "Contact": {
+                    "ID": id, "Name": name, "UID": "u", "Size": 1, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [],
+                    "ContactEmails": emails, "Cards": cards,
+                } } })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+    }
+}
+
+/// A `.vcf` of `count` contacts named "Person 0", "Person 1" and so on, each with an address.
+pub(crate) fn vcf_of(count: usize) -> String {
+    (0..count)
+        .map(|n| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person {n}\r\nEMAIL;TYPE=INTERNET:person{n}@example.com\r\nTEL:+45 1234 56{n:02}\r\nEND:VCARD\r\n"))
+        .collect()
+}
+
+/// A file of contacts is made ten to a request with a pause between, each kept in the store from Proton's own answer,
+/// a card Proton refuses is named and the rest go on, and what was made is read back and exported as it was written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_of_contacts_is_imported_ten_to_a_request_and_kept_from_protons_answer() {
+    use cera_core::contacts::read_vcards;
+    let fake = two_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(Batch).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut text = vcf_of(22);
+    text.push_str("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Refused\r\nEND:VCARD\r\n");
+    let file = read_vcards(text.as_bytes()).expect("a file");
+    assert_eq!(file.cards.len(), 23);
+
+    let gap = Duration::from_millis(60);
+    let before = fake.settled_count().await;
+    let started = std::time::Instant::now();
+    let mut said = Vec::new();
+    let imported = account
+        .import_contacts(&file.cards, gap, |done, total| {
+            said.push((done, total));
+            true
+        })
+        .await;
+    let took = started.elapsed();
+    assert!(imported.stopped.is_none(), "{:?}", imported.stopped);
+    assert_eq!((imported.made.len(), imported.failed.len(), imported.asked, imported.next), (22, 1, 3, 23));
+    assert_eq!(imported.failed[0].name, "Refused");
+    assert_eq!(imported.failed[0].position, 23);
+    assert!(imported.failed[0].why.contains("not allowed"), "{}", imported.failed[0].why);
+    assert_eq!(said, [(10, 23), (20, 23), (23, 23)]);
+    assert!(took >= gap * 2, "a pause between requests: {took:?}");
+    let posts = fake.requests("POST", "/contacts/v4/contacts").await;
+    let sizes: Vec<usize> = posts.iter().map(|post| post.body_json::<Value>().expect("JSON")["Contacts"].as_array().expect("contacts").len()).collect();
+    assert_eq!(sizes, [10, 10, 3]);
+    assert_eq!(fake.settled_count().await - before, 3, "the creating, and nothing else");
+
+    // Kept in the store: listed, read whole and exported with no request.
+    let rows = account.contacts().await.expect("the list");
+    assert_eq!(rows.len(), 24);
+    let person = rows.iter().find(|row| row.name == "Person 7").expect("kept");
+    assert_eq!(person.emails, ["person7@example.com"]);
+    let card = account.contact(person.id).await.expect("read back");
+    assert_eq!(card.phones, ["+45 1234 5607"]);
+    let ids: Vec<u64> = imported.made[..2].to_vec();
+    let exported = account.export_contacts(&ids).await.expect("exported");
+    assert_eq!((exported.count, exported.asked, exported.left_out.len()), (2, 0, 0));
+    assert_eq!(exported.text.matches("BEGIN:VCARD").count(), 2);
+    let again = read_vcards(exported.text.as_bytes()).expect("read back");
+    assert_eq!(again.cards.iter().map(|card| card.name.as_str()).collect::<Vec<_>>(), ["Person 0", "Person 1"]);
+    assert!(exported.text.contains("TEL:+45 1234 5600"), "{}", exported.text);
+    assert_eq!(fake.settled_count().await - before, 3, "exporting a card the store has asks nothing");
+}
+
+/// An import the person stops goes no further, and one that Proton cannot be reached for says where to go on from.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_stops_when_asked_and_says_where_it_got_to_when_it_cannot_go_on() {
+    use cera_core::contacts::read_vcards;
+    let fake = two_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(Batch).up_to_n_times(1).mount(fake.server()).await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(ResponseTemplate::new(503)).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let file = read_vcards(vcf_of(25).as_bytes()).expect("a file");
+
+    let stopped = account.import_contacts(&file.cards, Duration::from_millis(5), |_, _| false).await;
+    assert_eq!((stopped.made.len(), stopped.next, stopped.asked), (10, 10, 1));
+    assert!(stopped.stopped.is_none());
+
+    let failed = account.import_contacts(&file.cards[stopped.next..], Duration::from_millis(5), |_, _| true).await;
+    assert!(failed.made.is_empty() && failed.stopped.is_some(), "{failed:?}");
+    assert_eq!(failed.next, 0, "nothing of those was tried");
+}
+
 /// A change made on another device that the store has not had yet (the event loop's next poll would bring it)
 /// survives a change made in Cera from the older card: a field the person left as shown takes what Proton has now.
 #[tokio::test(flavor = "multi_thread")]

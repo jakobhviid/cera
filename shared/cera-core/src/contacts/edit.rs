@@ -176,7 +176,7 @@ impl OpenAccount {
 
     /// Fetches the contact Proton keeps as `remote` into the store, cards and all, so the windows show it at once
     /// rather than at Proton's next event; gives its local ID.
-    async fn kept(&self, remote: String) -> Result<u64, MailError> {
+    pub(super) async fn kept(&self, remote: String) -> Result<u64, MailError> {
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
         let synced = Contact::sync_contacts_by_ids(user.session(), vec![remote.into()], &mut tether).await.map_err(sdk)?;
@@ -195,7 +195,7 @@ impl OpenAccount {
     }
 
     /// The cards for `properties`, signed and encrypted with the user's primary key.
-    async fn sealed(&self, properties: &[Property]) -> Result<Vec<Value>, MailError> {
+    pub(super) async fn sealed(&self, properties: &[Property]) -> Result<Vec<Value>, MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let keys = self.user_keys(&pgp).await?;
         let key = keys.first().ok_or_else(|| MailError::Sdk("the account has no user key".to_owned()))?;
@@ -405,7 +405,7 @@ fn birthday_property(birthday: &Birthday) -> Property {
 }
 
 /// A random UUID (version 4), for a new contact's UID.
-fn uuid() -> String {
+pub(super) fn uuid() -> String {
     let mut bytes = generate_secure_random_bytes::<16>();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;

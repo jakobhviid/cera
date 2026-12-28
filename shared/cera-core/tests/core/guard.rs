@@ -173,6 +173,14 @@ const CONTACT_MADE: Budget = Budget { first: 2, again: 0 };
 const CONTACT_CHANGED: Budget = Budget { first: 3, again: 3 };
 /// Contacts deleted, in one account or several selected: one request however many.
 const CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
+/// A file of 25 contacts imported: ten to a request, so three, each kept in the store from Proton's own answer (no
+/// fetch of what was just made). Nothing to import asks nothing.
+const CONTACTS_IMPORTED: Budget = Budget { first: 3, again: 0 };
+/// Every contact of an account exported when the store has none of the cards: Proton's pages of fifty, as the fill
+/// asks (120 contacts, three pages); exported again, nothing. A few contacts exported: one request for each card the
+/// store lacks, and none for one it holds.
+const CONTACTS_EXPORTED_ALL: Budget = Budget { first: 3, again: 0 };
+const CONTACTS_EXPORTED_FEW: Budget = Budget { first: 3, again: 0 };
 
 /// A Proton Meet link made, as the web calendar makes one: Proton's signed modulus and the meeting, and the calendar's
 /// bootstrap the first time (whose address hosts it); another link, the modulus and the meeting again, as the web
@@ -1774,6 +1782,54 @@ async fn changing_contacts_keeps_to_its_budget() {
     within("a contact made", &CONTACT_MADE, made - before, 0);
     within("a contact changed", &CONTACT_CHANGED, changed - made, undone - changed);
     within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
+}
+
+/// A file of contacts is imported in batches of ten and what was made is kept from Proton's answer; the cards of the
+/// contacts exported are read from the store, fetched only where it lacks them, in pages when many are missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn importing_and_exporting_contacts_keeps_to_its_budget() {
+    use cera_core::contacts::read_vcards;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let fake = crate::contacts::two_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let file = read_vcards(crate::contacts::vcf_of(25).as_bytes()).expect("a file");
+
+    let before = settled_count(&fake).await;
+    let imported = account.import_contacts(&file.cards, Duration::from_millis(5), |_, _| true).await;
+    assert_eq!(imported.made.len(), 25);
+    let made = settled_count(&fake).await;
+    let nothing = account.import_contacts(&[], Duration::from_millis(5), |_, _| true).await;
+    assert!(nothing.made.is_empty());
+    let again = settled_count(&fake).await - made;
+    within("contacts imported", &CONTACTS_IMPORTED, made - before, again);
+
+    let exported = account.export_contacts(&imported.made).await.expect("exported");
+    assert_eq!(exported.count, 25);
+    assert_eq!(settled_count(&fake).await - made, 0, "what was just imported is exported from the store");
+
+    let fake = crate::contacts::many_contacts(120).await;
+    let (_core, account) = fake.sign_in().await;
+    let ids: Vec<u64> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.id).collect();
+    let before = settled_count(&fake).await;
+    let few = account.export_contacts(&ids[..3]).await.expect("a few exported");
+    assert_eq!(few.count, 3);
+    let few_asked = settled_count(&fake).await;
+    account.export_contacts(&ids[..3]).await.expect("again");
+    let few_again = settled_count(&fake).await - few_asked;
+    within("a few contacts exported", &CONTACTS_EXPORTED_FEW, few_asked - before, few_again);
+
+    let fake = crate::contacts::many_contacts(120).await;
+    let (_core, account) = fake.sign_in().await;
+    let ids: Vec<u64> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.id).collect();
+    let before = settled_count(&fake).await;
+    let all = account.export_contacts(&ids).await.expect("all exported");
+    assert_eq!(all.count, 120);
+    let all_asked = settled_count(&fake).await;
+    account.export_contacts(&ids).await.expect("again");
+    let all_again = settled_count(&fake).await - all_asked;
+    within("every contact exported", &CONTACTS_EXPORTED_ALL, all_asked - before, all_again);
 }
 
 /// Joining a group and taking the address out again are one request each. Asking to join an address already in

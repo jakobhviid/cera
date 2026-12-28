@@ -102,11 +102,10 @@ fn unescape(value: &str) -> String {
     out
 }
 
-/// The properties of one card, leaving out its BEGIN, END and VERSION.
-pub(crate) fn parse(card: &str) -> Vec<Property> {
-    // Unfold: a line beginning with a space or a tab goes on the one before it.
+/// A card's lines with the folds undone: a line beginning with a space or a tab goes on the one before it.
+fn unfolded(card: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    for line in card.split('\n') {
+    for line in card.trim_start_matches('\u{feff}').split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         match (line.strip_prefix([' ', '\t']), lines.last_mut()) {
             (Some(rest), Some(last)) => last.push_str(rest),
@@ -114,7 +113,43 @@ pub(crate) fn parse(card: &str) -> Vec<Property> {
             _ => lines.push(line.to_owned()),
         }
     }
-    lines.iter().filter_map(|line| property(line)).collect()
+    lines
+}
+
+/// The properties of one card, leaving out its BEGIN, END and VERSION.
+pub(crate) fn parse(card: &str) -> Vec<Property> {
+    unfolded(card).iter().filter_map(|line| property(line)).collect()
+}
+
+/// One card of a file that holds several: its VERSION as written, and its properties.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Raw {
+    pub version: String,
+    pub properties: Vec<Property>,
+}
+
+/// The cards of a `.vcf` file, in order. Text outside a BEGIN and END is ignored; a card that is not closed by the end
+/// of the file is kept as far as it goes.
+pub(crate) fn cards(file: &str) -> Vec<Raw> {
+    let mut found = Vec::new();
+    let mut open: Option<Raw> = None;
+    for line in unfolded(file) {
+        let upper = line.trim().to_ascii_uppercase();
+        if upper == "BEGIN:VCARD" {
+            found.extend(open.take());
+            open = Some(Raw { version: String::new(), properties: Vec::new() });
+        } else if upper == "END:VCARD" {
+            found.extend(open.take());
+        } else if let Some(card) = open.as_mut() {
+            if upper.starts_with("VERSION:") {
+                card.version = line.trim()["VERSION:".len()..].trim().to_owned();
+            } else if let Some(property) = property(&line) {
+                card.properties.push(property);
+            }
+        }
+    }
+    found.extend(open);
+    found
 }
 
 fn property(line: &str) -> Option<Property> {
@@ -215,6 +250,17 @@ mod tests {
         assert!(written.lines().all(|line| line.len() <= 75), "{written}");
         assert!(written.lines().all(|line| !line.trim_end_matches('\r').ends_with(' ')), "{written}");
         assert_eq!(parse(&written), properties);
+    }
+
+    #[test]
+    fn a_file_of_cards_is_read_card_by_card() {
+        let file = "\u{feff}junk\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada\r\nNOTE:one\r\n two\r\nEND:VCARD\r\n\r\nbegin:vcard\nversion:4.0\nFN:Bob\nEND:VCARD\nBEGIN:VCARD\nFN:Cut off";
+        let read = cards(file);
+        assert_eq!(read.len(), 3);
+        assert_eq!((read[0].version.as_str(), read[1].version.as_str(), read[2].version.as_str()), ("3.0", "4.0", ""));
+        assert_eq!(read[0].properties[1].unescaped(), "onetwo");
+        assert_eq!(read[2].properties[0].unescaped(), "Cut off");
+        assert!(cards("nothing here").is_empty());
     }
 
     #[test]
