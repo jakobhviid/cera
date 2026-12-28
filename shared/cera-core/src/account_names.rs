@@ -196,6 +196,48 @@ mod tests {
     }
 
     #[test]
+    fn names_are_trimmed_and_counted_in_characters() {
+        let mut names = AccountNames::default();
+        names.set_name("a", " \t Work \n  Private  ").unwrap();
+        assert_eq!(names.name("a"), Some("Work Private"));
+        names.set_name("a", " \t\n ").unwrap();
+        assert_eq!(names.label(&account("a", Some("jane@proton.me"))), "jane@proton.me");
+
+        let longest = "æ".repeat(LONGEST);
+        names.set_name("a", &longest).unwrap();
+        assert_eq!(names.name("a"), Some(longest.as_str()), "the limit counts characters, not bytes");
+        assert_eq!(names.set_name("a", &format!("{longest}æ")), Err(NameError::TooLong));
+        assert_eq!(names.name("a"), Some(longest.as_str()), "a refused name does not replace the kept one");
+    }
+
+    #[test]
+    fn danish_names_fold_case_and_survive_the_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let mut names = AccountNames::default();
+        names.set_name("a", "  Ærø \t Å  ").unwrap();
+        assert_eq!(names.name("a"), Some("Ærø Å"));
+        assert_eq!(names.set_name("b", "ærø å"), Err(NameError::Taken));
+        names.save(&path).unwrap();
+        let read = AccountNames::load(&path);
+        assert_eq!(read.name("a"), Some("Ærø Å"));
+        assert_eq!(read.name("b"), None);
+    }
+
+    #[test]
+    fn a_kept_name_needs_no_open_account_and_forget_removes_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let mut names = AccountNames::default();
+        names.set_name("former", "Work").unwrap();
+        names.save(&path).unwrap();
+        let mut kept = AccountNames::load(&path);
+        assert_eq!(kept.name("former"), Some("Work"), "the file is keyed by user ID, not by an open account");
+        kept.forget("former");
+        assert_eq!(kept.name("former"), None, "sign-out cleanup is explicit");
+    }
+
+    #[test]
     fn a_tint_stays_with_the_account_and_goes_with_it() {
         let mut names = AccountNames::default();
         names.set_tint("a", Some(Tint::Teal));
@@ -206,16 +248,47 @@ mod tests {
     }
 
     #[test]
+    fn every_tint_is_kept_and_an_unknown_tint_reads_as_no_names() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        for (tint, title, hex, word) in [
+            (Tint::Blue, "Blue", "#3584e4", "blue"),
+            (Tint::Teal, "Teal", "#2190a4", "teal"),
+            (Tint::Green, "Green", "#3a944a", "green"),
+            (Tint::Orange, "Orange", "#e66100", "orange"),
+            (Tint::Red, "Red", "#e01b24", "red"),
+            (Tint::Purple, "Purple", "#9141ac", "purple"),
+        ] {
+            assert_eq!(tint.title(), title);
+            assert_eq!(tint.hex(), hex);
+            let mut names = AccountNames::default();
+            names.set_name("a", "Work").unwrap();
+            names.set_tint("a", Some(tint));
+            names.save(&path).unwrap();
+            let read = AccountNames::load(&path);
+            assert_eq!(read.name("a"), Some("Work"));
+            assert_eq!(read.tint("a"), Some(tint));
+            let json = std::fs::read_to_string(&path).expect("the file");
+            assert!(json.contains(&format!("\"tint\": \"{word}\"")), "{json}");
+        }
+
+        std::fs::write(&path, br#"{"accounts":{"a":{"name":"Work","tint":"chartreuse"}}}"#).unwrap();
+        assert_eq!(AccountNames::load(&path), AccountNames::default(), "an unreadable file costs the names, never the accounts");
+    }
+
+    #[test]
     fn names_are_kept_in_a_file_and_read_back() {
-        let folder = std::env::temp_dir().join(format!("cera-names-{}", std::process::id()));
-        let path = folder.join(FILE);
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        assert_eq!(AccountNames::load(&path), AccountNames::default(), "no file yet");
         let mut names = AccountNames::default();
         names.set_name("a", "Work").unwrap();
         names.set_tint("a", Some(Tint::Orange));
         names.save(&path).unwrap();
         assert_eq!(AccountNames::load(&path), names);
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(AccountNames::load(&path), AccountNames::default(), "an empty file is no names");
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(AccountNames::load(&path), AccountNames::default());
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

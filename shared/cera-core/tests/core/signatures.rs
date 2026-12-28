@@ -57,6 +57,34 @@ async fn a_signature_is_written_as_the_web_app_writes_it_and_kept_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn signature_writes_keep_rich_html_and_empty_text_with_a_code_only_answer() {
+    let fake = FakeProton::new().await;
+    answering_with_what_was_sent(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let before = account.address_signatures().await.expect("read");
+    let signatures = [
+        cera_core::signatures::to_html("Jane\nProton"),
+        "<div>Jane <a href=\"https://proton.me\">Proton</a></div>".to_owned(),
+        "<div><img src=\"cid:1\" alt=\"Jane\"></div>".to_owned(),
+        String::new(),
+    ];
+
+    for html in &signatures {
+        account.set_address_signature(TEST_USER_ADDRESS_ID, html).await.expect("written");
+        let now = account.address_signatures().await.expect("read");
+        assert_eq!(now[0].html.as_str(), html.as_str(), "a code-only answer keeps what was sent");
+        assert_eq!(now[0].display_name, before[0].display_name);
+    }
+
+    let puts = fake.requests("PUT", &format!("/core/v4/addresses/{TEST_USER_ADDRESS_ID}")).await;
+    assert_eq!(puts.len(), signatures.len());
+    for (request, html) in puts.iter().zip(&signatures) {
+        let body: Value = request.body_json().expect("JSON");
+        assert_eq!(body, json!({ "DisplayName": before[0].display_name, "Signature": html }));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_signature_the_address_has_asks_nothing_and_an_unknown_address_is_refused_unsent() {
     let fake = FakeProton::new().await;
     answering_with_what_was_sent(&fake).await;
