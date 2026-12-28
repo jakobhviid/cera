@@ -23,7 +23,9 @@ pub struct Showing {
     /// Pictures sent inside the message.
     pub embedded_images: Option<bool>,
     /// The body in its own light colours even when the system is dark, for a body hard to read with Proton's dark
-    /// colours put on it: what Proton's apps offer as viewing a message in light mode.
+    /// colours put on it: what Proton's apps offer as viewing a message in light mode. Only a mail that paints a
+    /// background of its own is shown light: one that does not is drawn on the window's background, in its style
+    /// ([`Opened::own_background`]).
     pub light: bool,
 }
 
@@ -43,6 +45,10 @@ pub struct Opened {
     /// The message itself is suspect (Proton's phishing or spam verdict, a failed domain check, a lookalike sender):
     /// every link in it asks first.
     pub suspect: bool,
+    /// The mail paints a background of its own (`backgrounds`): it keeps it, and may be shown light. A mail that does
+    /// not (plain text, HTML without one) comes with its page transparent, drawn on the window's own background in the
+    /// window's light or dark style, and has no light or dark of its own to switch.
+    pub own_background: bool,
 }
 
 /// What a window says above a body. Times are seconds since the Unix epoch.
@@ -157,14 +163,18 @@ impl OpenAccount {
         if let Some(error) = &body.decryption_error {
             tracing::warn!(message = id, "a message body could not be decrypted: {error}");
         }
+        let own_background =
+            body.mime_type == mail_common::models::MessageMimeType::TextHtml && crate::backgrounds::paints_background(&body.body);
+        let light = showing.light && own_background;
         let options = TransformOpts {
             show_block_quote: showing.quote,
             hide_remote_images: showing.remote_content.map(|show| !show),
             hide_embedded_images: showing.embedded_images.map(|show| !show),
             // The web views follow the system's light or dark look themselves (`prefers-color-scheme`), unless the
             // person asked for this body light: then only the light colours are put in, as Proton's apps put them
-            // in for a light override on a device without that media query.
-            theme: showing.light.then_some(ThemeOpts {
+            // in for a light override on a device without that media query. A body with no background of its own
+            // always follows the window.
+            theme: light.then_some(ThemeOpts {
                 current_theme: MailTheme::DarkMode,
                 theme_override: Some(MailTheme::LightMode),
                 supports_dark_mode_via_media_query: false,
@@ -185,14 +195,16 @@ impl OpenAccount {
                 crate::links::judge(&href, Some(&text), known.iter().map(String::as_str)).map(|warning| (href, warning))
             })
             .collect();
+        let html = if own_background { output.body } else { crate::backgrounds::on_window_background(&output.body) };
         Ok(Opened {
             from: from.as_clear_text_str().to_owned(),
-            html: output.body,
+            html,
             quote_hidden: !showing.quote && output.had_blockquote,
             trackers_removed: output.utm_stripped.len(),
             notices,
             link_warnings,
             suspect,
+            own_background,
         })
     }
 }

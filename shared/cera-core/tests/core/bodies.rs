@@ -178,17 +178,33 @@ async fn a_quote_is_left_out_until_asked_for() {
     assert!(shown.html.contains("Earlier words."), "{}", shown.html);
 }
 
-/// A body asked for light has only light colours put on it; otherwise the web view's own light or dark look
-/// chooses.
+/// A body that paints its own background, asked for light, has only light colours put on it; otherwise the web
+/// view's own light or dark look chooses. It keeps its background.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_can_be_shown_light() {
-    let html = "<p style=\"color: #222\">Hard to read in the dark.</p>";
+    let html = "<div style=\"background-color: #f4f4f4\"><p style=\"color: #222\">Hard to read in the dark.</p></div>";
     let either = opening(html, Showing::default()).await;
+    assert!(either.own_background);
     assert!(either.html.contains("prefers-color-scheme: dark"), "{}", either.html);
     let light = opening(html, Showing { light: true, ..Showing::default() }).await;
     assert!(!light.html.contains("prefers-color-scheme"), "{}", light.html);
     assert!(light.html.contains("color-scheme: light"), "{}", light.html);
     assert!(light.html.contains("Hard to read in the dark."));
+    assert!(!light.html.contains("background: transparent !important"), "it keeps its own: {}", light.html);
+}
+
+/// A body with no background of its own (a reply, plain words) is drawn on the window's own background, in the
+/// window's light or dark style, even when asked for light: its page is transparent, and it follows the style.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_without_a_background_follows_the_window() {
+    let html = "<div>Hi Jane, John here. Got it.</div>";
+    for light in [false, true] {
+        let opened = opening(html, Showing { light, ..Showing::default() }).await;
+        assert!(!opened.own_background);
+        assert!(opened.html.contains("html, body { background: transparent !important; }"), "{}", opened.html);
+        assert!(opened.html.contains("prefers-color-scheme: dark"), "follows the window's style: {}", opened.html);
+        assert!(opened.html.contains("Got it."));
+    }
 }
 
 /// A remote picture comes through Proton's image proxy when the person has it on, over `https`.

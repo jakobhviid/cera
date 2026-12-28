@@ -8,7 +8,9 @@
 //!
 //! The view is as tall as its body, so a conversation stacks several in one scrolled column: Cera measures the body
 //! from outside the page (WebKit's `enable-javascript-markup` off keeps the page's own scripts from running, while
-//! the app may still ask the page's height).
+//! the app may still ask the page's height). It measures when the body has loaded and whenever the page's size changes
+//! after (a watcher in Cera's own script world tells it: pictures coming late, the width, a zoom), so the conversation
+//! scrolls as one page and a body never scrolls in a box of its own.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -60,6 +62,24 @@ thread_local! {
     /// The height each body was last measured at, by the account's user ID and the message, for this run: a body opened
     /// again is placed at that height at once, and the measure only corrects it.
     static HEIGHTS: RefCell<HashMap<(String, u64), i32>> = RefCell::new(HashMap::new());
+    /// What measures each body again, by the view's widget name: called when the page says its size changed.
+    static MEASURERS: RefCell<HashMap<String, Box<dyn Fn()>>> = RefCell::new(HashMap::new());
+}
+
+/// The message the page sends from Cera's own script world when its size changed, with the view's name.
+const RESIZED: &str = "ceraResized";
+
+/// Watches the page's size from Cera's own script world (the page's own scripts never run): whatever changes it (a
+/// picture that came, a font, the width, a zoom) tells Cera, which measures the body again, so the view is always as
+/// tall as its body and the conversation scrolls as one page, never a box inside it.
+fn observe(name: &str) -> String {
+    format!(
+        "if (!window.ceraObserving) {{ window.ceraObserving = true; \
+         const tell = () => window.webkit.messageHandlers.{RESIZED}.postMessage('{name}'); \
+         const watch = new ResizeObserver(tell); watch.observe(document.documentElement); \
+         if (document.body) watch.observe(document.body); \
+         for (const picture of document.images) if (!picture.complete) picture.addEventListener('load', tell); }}"
+    )
 }
 
 /// Gets the content filter compiling and the picture schemes registered, so the first body opened does not wait for
@@ -81,6 +101,16 @@ fn shared() -> Rc<Shared> {
             next: std::cell::Cell::new(0),
         });
         slot.replace(Some(Rc::clone(&shared)));
+        if shared.content.register_script_message_handler(RESIZED, Some("cera")) {
+            shared.content.connect_script_message_received(Some(RESIZED), |_, said| {
+                let name = said.to_str().to_string();
+                MEASURERS.with(|measurers| {
+                    if let Some(measure) = measurers.borrow().get(&name) {
+                        measure();
+                    }
+                });
+            });
+        }
         let gpu = cera_linux::webkit_gpu::decision();
         let drawn = if gpu.gpu { "on the GPU" } else { "on the CPU" };
         tracing::info!(why = %gpu.why, "message bodies are drawn {drawn}");
@@ -230,8 +260,19 @@ impl BodyView {
         shared.next.set(shared.next.get() + 1);
         view.set_widget_name(&name);
         shared.showing.borrow_mut().insert(name.clone(), (account, message));
+        {
+            let (weak, person) = (view.downgrade(), Rc::clone(&person));
+            let measure_again: Box<dyn Fn()> = Box::new(move || {
+                if let Some(view) = weak.upgrade() {
+                    measure(&view, TRIES, Rc::clone(&person));
+                }
+            });
+            MEASURERS.with(|measurers| measurers.borrow_mut().insert(name.clone(), measure_again));
+        }
+        let observing = observe(&name);
         view.connect_destroy(move |_| {
             self::shared().showing.borrow_mut().remove(&name);
+            MEASURERS.with(|measurers| measurers.borrow_mut().remove(&name));
         });
         if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
             // No script of the page's own; the app's measuring still runs (`enable-javascript-markup`).
@@ -288,26 +329,14 @@ impl BodyView {
         });
         // The body shown, to show again on the CPU if its web process crashes on the GPU.
         let html: Rc<RefCell<Option<String>>> = Rc::default();
-        // Measured when the body has loaded; a body with pictures still coming in is measured again a little later,
-        // for them. A text body is measured once.
+        // Measured when the body has loaded, and again each time the page says its size changed ([`observe`]): a
+        // picture that came late, the width, a zoom.
         let load_person = Rc::clone(&person);
-        let loaded = Rc::clone(&html);
         view.connect_load_changed(move |view, event| {
             if event == webkit6::LoadEvent::Finished {
                 view.set_zoom_level(load_person.get());
                 measure(view, TRIES, Rc::clone(&load_person));
-                if !loaded.borrow().as_deref().is_some_and(has_late_pictures) {
-                    return;
-                }
-                for delay in [300, 1500] {
-                    let view = view.downgrade();
-                    let person = Rc::clone(&load_person);
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
-                        if let Some(view) = view.upgrade() {
-                            measure(&view, TRIES, person);
-                        }
-                    });
-                }
+                view.evaluate_javascript(&observing, Some("cera"), None, gio::Cancellable::NONE, |_| {});
             }
         });
         // A web process that crashes leaves its body blank. On the GPU, the GPU is the likely cause: the rest of the run
@@ -503,6 +532,17 @@ impl BodyView {
     }
 }
 
+/// What a measure asks the page: its width, its viewport's width and its content's height. Its names live in a
+/// function of their own: a script world keeps a top-level `const` from one evaluation to the next, so the second
+/// measure of a page failed ("Can't create duplicate variable"), and a body zoomed, narrowed or grown by a late
+/// picture kept its first height and scrolled inside it.
+const MEASURE: &str = "(() => { window.scrollTo(0, 0); const e = document.documentElement, b = document.body; \
+     const r = document.createRange(); r.selectNodeContents(b); \
+     const below = (n) => { const s = getComputedStyle(n); \
+       return ['paddingBottom', 'borderBottomWidth', 'marginBottom'].reduce((t, k) => t + (parseFloat(s[k]) || 0), 0); }; \
+     const h = r.getBoundingClientRect().bottom + below(b) + below(e); \
+     return `${e.scrollWidth} ${window.innerWidth} ${h}`; })()";
+
 /// How often a measure waits for the page to take the view's new width, 60 ms apart.
 const TRIES: u8 = 20;
 
@@ -521,17 +561,19 @@ fn measure(view: &webkit6::WebView, tries: u8, person: Rc<Cell<f64>>) {
         // as the view, so a view once too tall would never shrink.
         // The page never scrolls inside the view, which is as tall as it: one squeezed narrow a moment ago (as the
         // panes fold) may have, so it goes back to its top.
-        "window.scrollTo(0, 0); const e = document.documentElement, b = document.body; \
-         const r = document.createRange(); r.selectNodeContents(b); \
-         const below = (n) => { const s = getComputedStyle(n); \
-           return ['paddingBottom', 'borderBottomWidth', 'marginBottom'].reduce((t, k) => t + (parseFloat(s[k]) || 0), 0); }; \
-         const h = r.getBoundingClientRect().bottom + below(b) + below(e); \
-         `${e.scrollWidth} ${window.innerWidth} ${h}`",
+        MEASURE,
         Some("cera"),
         None,
         gio::Cancellable::NONE,
         move |measured| {
-            let (Some(view), Ok(measured)) = (weak.upgrade(), measured) else { return };
+            let Some(view) = weak.upgrade() else { return };
+            let measured = match measured {
+                Ok(measured) => measured,
+                Err(error) => {
+                    tracing::warn!("a message body could not be measured: {error}");
+                    return;
+                }
+            };
             let Some((content, inner, height)) = sizes(&measured.to_str()) else { return };
             if person.get() != person_zoom {
                 view.set_zoom_level(person.get());
@@ -591,12 +633,6 @@ fn remember(view: &webkit6::WebView, height: i32) {
 fn remembered(view: &webkit6::WebView) -> Option<i32> {
     let key = height_key(view)?;
     HEIGHTS.with(|heights| heights.borrow().get(&key).copied())
-}
-
-/// Whether a body names pictures that load after the page does (those sent inside the message, those from the web
-/// once allowed): only then can its height change after it is measured.
-fn has_late_pictures(html: &str) -> bool {
-    html.contains("cid:") || html.contains("proton-https:") || html.contains("proton-http:")
 }
 
 /// The height to hold for a body whose web view is not made yet (`conversation.rs`, a view is made near the visible part
@@ -728,13 +764,19 @@ mod tests {
         assert_eq!(total(3.0), 1.5, "300%: the floor again");
     }
 
-    /// A text body is measured once; one with pictures still to come, again.
+    /// The measure declares nothing at the top level of the script world, so a page can be measured again and again.
     #[test]
-    fn only_a_body_with_pictures_coming_is_measured_again() {
-        assert!(!has_late_pictures("<p>Hello</p>"));
-        assert!(has_late_pictures("<img src=\"cid:abc\">"));
-        assert!(has_late_pictures("<img src=\"proton-https://example.org/a.png\">"));
-        assert!(!has_late_pictures("<a href=\"https://example.org/\">x</a>"));
+    fn the_measure_keeps_its_names_to_itself() {
+        assert!(MEASURE.starts_with("(() => {") && MEASURE.ends_with("})()"), "{MEASURE}");
+    }
+
+    /// The page's watcher tells Cera's handler, with the view's name, once per page.
+    #[test]
+    fn the_page_tells_its_size_changes_by_name() {
+        let script = observe("cera-body-7");
+        assert!(script.contains("messageHandlers.ceraResized.postMessage('cera-body-7')"), "{script}");
+        assert!(script.contains("ResizeObserver"), "{script}");
+        assert!(script.starts_with("if (!window.ceraObserving)"), "{script}");
     }
 
     /// A body not measured before starts at a guess that is never more than the window.

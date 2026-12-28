@@ -69,6 +69,33 @@ struct Flight {
 thread_local! {
     static FLIGHTS: RefCell<HashMap<u64, Flight>> = RefCell::default();
     static NEXT: Cell<u64> = const { Cell::new(1) };
+    /// The messages sent in this run, by the account's user ID and the message's local ID, the newest last: the
+    /// conversation shows each one open when it arrives in its thread, rather than folded as mail from someone else
+    /// is (DESIGN.md, "The composer", Sending).
+    static SENT_HERE: RefCell<Vec<(String, u64)>> = RefCell::default();
+}
+
+/// How many sent messages [`sent_here`] remembers: far more than are sent in the moment it is asked about.
+const SENT_REMEMBERED: usize = 64;
+
+/// Whether message `id` of account `user_id` was sent from this run.
+pub fn sent_here(user_id: &str, id: u64) -> bool {
+    SENT_HERE.with(|sent| sent.borrow().iter().any(|(user, known)| user == user_id && *known == id))
+}
+
+/// Remembers message `id` of `user_id` as sent from here, and opens it in the conversation shown, if it is there
+/// already, folded: the store may have it before the queue says it took it.
+fn sent_from_here(user_id: &str, id: u64) {
+    SENT_HERE.with(|sent| {
+        let mut sent = sent.borrow_mut();
+        sent.retain(|(user, known)| !(user == user_id && *known == id));
+        sent.push((user_id.to_owned(), id));
+        let over = sent.len().saturating_sub(SENT_REMEMBERED);
+        sent.drain(..over);
+    });
+    if let Some(mail) = crate::application::mail() {
+        mail.with_conversation(|view| view.open_sent(user_id, id));
+    }
 }
 
 fn now() -> u64 {
@@ -153,10 +180,14 @@ fn heard_of(key: u64, heard: Heard) {
     }
     match heard {
         Heard::Queued(id) => {
-            let wanted = with(key, |flight| {
+            let (wanted, user_id) = with(key, |flight| {
                 flight.id = Some(id);
-                flight.undo_wanted
-            });
+                (flight.undo_wanted, flight.outgoing.user_id.clone())
+            })
+            .unzip();
+            if let Some(user_id) = user_id {
+                sent_from_here(&user_id, id);
+            }
             if wanted == Some(true) {
                 undo(key);
             }

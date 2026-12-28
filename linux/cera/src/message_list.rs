@@ -47,6 +47,21 @@ struct Follow {
     leaving: Vec<RowKey>,
     /// Changes waited through; a follow that never comes true ends.
     waited: u8,
+    /// Selected, or (After Archiving or Deleting's Back to the List) only given the keyboard's focus, so the arrow keys
+    /// go on from where the rows were.
+    select: bool,
+}
+
+/// Whether the keyboard is the list's: it has the focus, or had it when a dialog, a menu or a toast took it for a
+/// moment (Go To, a picker, Delete Forever's question, a toast's Undo). The row the list selects after rows leave or
+/// come back takes the focus at once, or as soon as the focus comes back, so the arrow keys go on from that row and
+/// never from the top (DESIGN.md, the triage flow). Without this, a dialog closing gave the focus back to the row
+/// widget it had saved, which GTK had meanwhile given to another row, or to none.
+#[derive(Default)]
+struct Keyboard {
+    held: Cell<bool>,
+    /// The row to give the focus to once it comes back to the list.
+    waiting: RefCell<Option<RowKey>>,
 }
 
 /// A conversation shown while its list is made anew (a filter changed, the rows drawn again): selected again in the
@@ -65,6 +80,7 @@ pub struct MessageList {
     selection: gtk::MultiSelection,
     places: Rc<Vec<(Arc<OpenAccount>, u64)>>,
     follow: Rc<RefCell<Option<Follow>>>,
+    keyboard: Rc<Keyboard>,
     menus: Rc<RowMenus>,
     /// The row whose conversation the pane keeps through this list being made anew, and what to do if the list's first
     /// answer has no such row.
@@ -209,6 +225,8 @@ impl MessageList {
         let places_failed = Rc::clone(&places);
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
+        let keyboard: Rc<Keyboard> = Rc::default();
+        watch_focus(&list, &keyboard);
         let keeping: Rc<RefCell<Option<Keeping>>> = Rc::default();
         let (woken, wakes) = async_channel::unbounded::<()>();
         let slot = Rc::clone(&feed);
@@ -216,7 +234,7 @@ impl MessageList {
         let shown = widget.clone();
         let view = list.clone();
         let store_kept = store.clone();
-        let (following, opening, keeps) = (Rc::clone(&follow), places.to_vec(), Rc::clone(&keeping));
+        let (following, opening, keeps, keys_kept) = (Rc::clone(&follow), places.to_vec(), Rc::clone(&keeping), Rc::clone(&keyboard));
         let (told_after, tell_after, selection_after) = (Rc::clone(&told), Rc::clone(&tell), selection.clone());
         tasks::run(
             async move {
@@ -309,11 +327,11 @@ impl MessageList {
                                 let at = (0..store.n_items())
                                     .find(|&at| store.item(at).and_downcast::<RowObject>().is_some_and(|object| key_of(&object.row()) == keep.key));
                                 match at {
-                                    Some(at) => select_at(&view, at),
+                                    Some(at) => select_at(&view, &keys_kept, at),
                                     None => (keep.missing)(),
                                 }
                             }
-                            follow_now(&store, &view, &following);
+                            follow_now(&store, &view, &keys_kept, &following);
                             if *told_after.borrow() != selected_rows(&selection_after).iter().map(key_of).collect::<Vec<_>>() {
                                 tell_after(&selection_after);
                             }
@@ -366,7 +384,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, empty, store: store_kept, view: list, selection, places, follow, menus: menus_kept, keeping, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keyboard, menus: menus_kept, keeping, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -443,18 +461,12 @@ impl MessageList {
             return;
         }
         let keys: Vec<RowKey> = (0..self.store.n_items()).filter_map(|at| self.key_at(at)).collect();
-        let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
-        if positions.is_empty() {
-            return;
-        }
         let after = crate::settings::get().after_move;
-        if after == cera_core::preferences::AfterMove::List {
-            self.follow.replace(None);
+        let Some(follow) = follow_for(&keys, leaving, after) else { return };
+        if !follow.select {
             self.unselect();
-            return;
         }
-        let next = after.pick(keys.len(), &positions);
-        self.follow.replace(next.map(|at| Follow { next: keys[at], leaving: leaving.to_vec(), waited: 0 }));
+        self.follow.replace(Some(follow));
     }
 
     /// Whether one of `keys` is selected.
@@ -470,8 +482,8 @@ impl MessageList {
 
     /// Selects `key` once it is listed (again): a row an undo brought back.
     pub fn select_when_listed(&self, key: RowKey) {
-        self.follow.replace(Some(Follow { next: key, leaving: Vec::new(), waited: 0 }));
-        follow_now(&self.store, &self.view, &self.follow);
+        self.follow.replace(Some(Follow { next: key, leaving: Vec::new(), waited: 0, select: true }));
+        follow_now(&self.store, &self.view, &self.keyboard, &self.follow);
     }
 
     /// Selects the next (or previous) row, or the next unread one: from the last row selected going down, the first
@@ -493,7 +505,7 @@ impl MessageList {
             (0..from.unwrap_or(count)).rev().find(|&at| wanted(at))
         };
         let Some(at) = found else { return false };
-        select_at(&self.view, at);
+        select_at(&self.view, &self.keyboard, at);
         true
     }
 
@@ -768,16 +780,158 @@ fn list_has_focus(view: &gtk::ListView) -> bool {
     view.root().and_then(|root| root.focus()).is_some_and(|focused| focused.is_ancestor(view) || focused == *view)
 }
 
-/// Selects the row at `at` alone and shows it; the keyboard's focus moves to it only if it was in the list already,
-/// so keys pressed while reading keep reading.
-fn select_at(view: &gtk::ListView, at: u32) {
-    let focus = list_has_focus(view);
-    let flags = if focus { gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS } else { gtk::ListScrollFlags::SELECT };
-    view.scroll_to(at, flags, None);
+/// Selects the row at `at` alone and shows it; the keyboard's focus moves to it only if the keyboard is the list's
+/// ([`Keyboard`]), so keys pressed while reading keep reading.
+fn select_at(view: &gtk::ListView, keyboard: &Keyboard, at: u32) {
+    place_at(view, keyboard, at, true);
+}
+
+/// Shows the row at `at`, selected alone if `select`, and gives it the keyboard's focus if the keyboard is the list's:
+/// at once, or, while a dialog, menu or toast has it for a moment, when it comes back.
+fn place_at(view: &gtk::ListView, keyboard: &Keyboard, at: u32, select: bool) {
+    let focus = view.root().and_then(|root| root.focus());
+    let in_list = focus.as_ref().is_some_and(|focus| in_view(view, focus));
+    let lent = focus.as_ref().is_some_and(lent_out);
+    let select_flag = if select { gtk::ListScrollFlags::SELECT } else { gtk::ListScrollFlags::NONE };
+    if in_list || (keyboard.held.get() && !lent) {
+        // A window that is not the active one (the person acted from a viewer window) keeps the widget that had
+        // the focus: the row takes it once the window is active again.
+        let active = view.root().and_downcast::<gtk::Window>().is_some_and(|window| window.is_active());
+        keyboard.waiting.replace(if active { None } else { key_in(view, at) });
+        view.scroll_to(at, select_flag | gtk::ListScrollFlags::FOCUS, None);
+    } else {
+        view.scroll_to(at, select_flag, None);
+        if keyboard.held.get() {
+            keyboard.waiting.replace(key_in(view, at));
+        }
+    }
+}
+
+/// Whether `focus` is the list or in it.
+fn in_view(view: &gtk::ListView, focus: &gtk::Widget) -> bool {
+    focus == view.upcast_ref::<gtk::Widget>() || focus.is_ancestor(view)
+}
+
+/// Whether `focus` is in something over the window for a moment, that gives the focus back when it goes: a dialog (Go
+/// To, a picker, a question), a menu or popover, or a toast's button.
+fn lent_out(focus: &gtk::Widget) -> bool {
+    let mut at = Some(focus.clone());
+    while let Some(widget) = at {
+        if widget.is::<adw::Dialog>() || widget.is::<gtk::Popover>() || widget.css_name() == "toast" {
+            return true;
+        }
+        at = widget.parent();
+    }
+    false
+}
+
+/// The key of the row at `at` in `view`'s model.
+fn key_in(view: &gtk::ListView, at: u32) -> Option<RowKey> {
+    view.model()?.item(at).and_downcast::<RowObject>().map(|object| key_of(&object.row()))
+}
+
+/// Follows where the focus goes in the list's window while the list is shown: into the list, the keyboard is the
+/// list's, and a row waiting for it gets it; into a dialog, menu or toast, it is only lent; anywhere else in the window,
+/// it is not the list's any more; nowhere (the widget that had it is gone), a row waiting for it gets it. The window
+/// made active again gives a row waiting the focus too.
+fn watch_focus(view: &gtk::ListView, keyboard: &Rc<Keyboard>) {
+    type Watching = (gtk::Window, glib::SignalHandlerId, glib::SignalHandlerId);
+    let watching: Rc<RefCell<Option<Watching>>> = Rc::default();
+    {
+        let (keyboard, watching) = (Rc::clone(keyboard), Rc::clone(&watching));
+        view.connect_map(move |view| {
+            let Some(window) = view.root().and_downcast::<gtk::Window>() else { return };
+            keyboard.held.set(GtkWindowExt::focus(&window).is_some_and(|focus| in_view(view, &focus)));
+            let (list, held) = (view.downgrade(), Rc::clone(&keyboard));
+            let moved = window.connect_focus_widget_notify(move |window| {
+                if let Some(view) = list.upgrade() {
+                    focus_moved(&view, &held, GtkWindowExt::focus(window));
+                }
+            });
+            let (list, held) = (view.downgrade(), Rc::clone(&keyboard));
+            let active = window.connect_is_active_notify(move |window| {
+                if let Some(view) = list.upgrade()
+                    && window.is_active()
+                    && held.held.get()
+                {
+                    give_back(&view, &held);
+                }
+            });
+            if let Some((before, moved, active)) = watching.replace(Some((window, moved, active))) {
+                before.disconnect(moved);
+                before.disconnect(active);
+            }
+        });
+    }
+    view.connect_unmap(move |_| {
+        if let Some((window, moved, active)) = watching.take() {
+            window.disconnect(moved);
+            window.disconnect(active);
+        }
+    });
+}
+
+fn focus_moved(view: &gtk::ListView, keyboard: &Rc<Keyboard>, focus: Option<gtk::Widget>) {
+    match focus {
+        Some(focus) if in_view(view, &focus) => {
+            keyboard.held.set(true);
+            give_back(view, keyboard);
+        }
+        Some(focus) if lent_out(&focus) => {}
+        Some(_) => {
+            keyboard.held.set(false);
+            keyboard.waiting.replace(None);
+        }
+        None if keyboard.held.get() => give_back(view, keyboard),
+        None => {}
+    }
+}
+
+/// Gives the focus to the row waiting for it, once what moved the focus is done: a dialog that closed gives it back
+/// to the row widget it saved, which may show another row by now.
+fn give_back(view: &gtk::ListView, keyboard: &Rc<Keyboard>) {
+    if keyboard.waiting.borrow().is_none() {
+        return;
+    }
+    let (list, keyboard) = (view.downgrade(), Rc::clone(keyboard));
+    glib::idle_add_local_once(move || {
+        let Some(view) = list.upgrade() else { return };
+        let Some(key) = keyboard.waiting.take() else { return };
+        let Some(model) = view.model() else { return };
+        let at = (0..model.n_items()).find(|&at| key_in(&view, at) == Some(key));
+        let focus = view.root().and_then(|root| root.focus());
+        // The focus in the list, or on nothing, or on a row widget the list has let go of.
+        if let Some(at) = at
+            && focus.as_ref().is_none_or(|focus| in_view(&view, focus) || focus.root().is_none())
+        {
+            // The list moves the focus itself only while it holds it; otherwise it only marks the row, and the
+            // list given the focus gives it to the row marked.
+            let within = view.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+            view.scroll_to(at, gtk::ListScrollFlags::FOCUS, None);
+            if !within {
+                view.grab_focus();
+            }
+        }
+    });
+}
+
+/// What follows rows `leaving` a list of `keys`, as Preferences' After Archiving or Deleting says: the row that is
+/// selected once they have gone (Next by default, the one before at the list's end; Previous), or with Back to the
+/// List the row that only gets the keyboard's focus, nothing selected. None when none of them is listed.
+fn follow_for(keys: &[RowKey], leaving: &[RowKey], after: cera_core::preferences::AfterMove) -> Option<Follow> {
+    use cera_core::preferences::AfterMove;
+    let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
+    if positions.is_empty() {
+        return None;
+    }
+    let select = after != AfterMove::List;
+    let pick = if select { after } else { AfterMove::Next };
+    let next = pick.pick(keys.len(), &positions)?;
+    Some(Follow { next: keys[next], leaving: leaving.to_vec(), waited: 0, select })
 }
 
 /// Selects the row a [`Follow`] waits for, once its time has come.
-fn follow_now(store: &gio::ListStore, view: &gtk::ListView, follow: &RefCell<Option<Follow>>) {
+fn follow_now(store: &gio::ListStore, view: &gtk::ListView, keyboard: &Keyboard, follow: &RefCell<Option<Follow>>) {
     let mut kept = follow.borrow_mut();
     let Some(waiting) = kept.as_mut() else { return };
     let keys: Vec<RowKey> =
@@ -786,9 +940,10 @@ fn follow_now(store: &gio::ListStore, view: &gtk::ListView, follow: &RefCell<Opt
     let found = keys.iter().position(|key| *key == waiting.next);
     match (gone, found) {
         (true, Some(at)) => {
+            let select = waiting.select;
             kept.take();
             drop(kept);
-            select_at(view, at as u32);
+            place_at(view, keyboard, at as u32, select);
         }
         _ => {
             waiting.waited += 1;
@@ -1007,6 +1162,9 @@ fn day_of(time: &glib::DateTime, now: &glib::DateTime) -> Day {
         Day::Before
     }
 }
+
+#[cfg(test)]
+mod place_tests;
 
 #[cfg(test)]
 mod tests {

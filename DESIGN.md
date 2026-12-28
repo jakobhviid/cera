@@ -610,7 +610,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   shrinks to fit the pane; that fit is multiplied by the chosen text size. A fixed-width table (a newsletter's 600
   pixels) in a pane of 550 keeps fitting up to about 180%; past that the text size wins, the body never shrinking below
   half the chosen size, and it scrolls sideways. The row in the menu is made again each time the menu opens, since a
-  popover menu loses a custom child when its model is refilled.
+  popover menu loses a custom child when its model is refilled. **The body's box takes the height its text needs at
+  the chosen size** (beta feedback, 2026-12-28), measured again whenever the page's size changes (a zoom, the body
+  loaded, a picture arriving, the pane made wider or narrower, a quote unfolded), so a conversation scrolls as one
+  page and a body never scrolls inside itself.
 - **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off by default**
   (maintainer, 2026-12-27: dark bodies always on is bad for someone who lives in dark mode; a body made for a light
   page and painted dark is often hard to read). **A sun or moon on the open message** flips just that message, for as long as the conversation is
@@ -619,7 +622,11 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   the message's head, and is also in the message's "…" menu, in the conversation's menu and in Go To as **Light or Dark
   Message** (Ctrl+Alt+L, ⌥⌘L; Go To lists it only in the dark style). The setting is the starting point of every message;
   switched on, messages start dark and the button offers light. Nothing is asked of Proton: the body is read again from
-  the store.
+  the store. **A body that sets no background of its own** (plain text, and HTML whose page and text sit on no
+  colour: most replies) is drawn on the window's own background in both styles, its text in the window's colours,
+  never in a box of another shade (beta feedback, 2026-12-28); it has no sun or moon, and Light or Dark Message says
+  "This message has no background of its own: it follows the window". Only a body that paints its page, or puts most
+  of its text on a colour (a newsletter), keeps its background and the switch. The quoted part does not count.
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
@@ -854,7 +861,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Sending, built on GNOME (2026-12-27):** Send (Ctrl+Return, taken before the text view's own new line) closes the
   window at once; the message goes through the action queue (`linux/cera/src/sending.rs`). The Mail window shows
   "Sending…" with Undo for as long as Proton holds the message (its undo-send delay, which Proton's answer to the send
-  gives), and Ctrl+Z does the same while the toast shows; then "Sent". Undo before the message has left (offline, or
+  gives), and Ctrl+Z does the same while the toast shows; then "Sent". The message is in its conversation at once,
+  open with its text, from the moment Send is pressed and through the delay, as in Proton's web app, whether it was
+  written in the conversation or in a composer window (beta feedback, 2026-12-28); it is shown from the store, with
+  nothing asked of Proton but the send. Undo before the message has left (offline, or
   still queued) cancels it in the queue, with nothing asked of Proton; while Proton holds it, Proton gives it back;
   after the delay, "Too late to undo: the message was delivered". Undo opens the message in a composer window as it
   was. Offline the toast says "Offline: the message is sent when Cera is back online", and the message goes, then
@@ -2387,7 +2397,14 @@ Ctrl+Z and the toast's Undo as any triage:
 **The triage flow:**
 - After Archive, Move, Trash or Spam the next message is selected (Reading's "After Archiving or Deleting": Next
   Message, Previous Message, or Back to the List, which selects nothing and on a narrow window shows the list; Next by
-  default, the one before when none is after), so a run of messages is handled without leaving the keys.
+  default, the one before when none is after), so a run of messages is handled without leaving the keys. **The place
+  is kept, and the keyboard with it** (beta feedback, 2026-12-28): from the keys, Go To, a picker (Move to…, Label
+  As…), a hover button, a drag onto a folder, a viewer or composer window and Undo alike, for one row or several,
+  at the top, middle or end of the list, the row selected after is the one with the keyboard's focus, so ↓ goes on
+  from it and never from the top. A dialog, menu or toast that had the focus a moment gives it back to that row, not
+  to the row it took it from; another window acting gives it to that row once the Mail window is active again. Back
+  to the List gives the row after the focus without selecting it. The focus stays where it is when the person had put
+  it elsewhere in the window (the conversation, the search field).
 - ↑ and ↓ move in the list, Shift extends the selection, ⌘A or Ctrl+A selects all; Return opens, Escape goes back.
 - Every triage action is undone with ⌘Z or Ctrl+Z (on GNOME also by the toast's Undo).
 - **Undo is bounded and honest** (review-mail-robustness.md, R12). A change is taken back by Ctrl+Z for ten minutes

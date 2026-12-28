@@ -52,6 +52,9 @@ struct Entry {
     /// When it expires, once read (the store, no request): such a message is not dragged out.
     expires: Option<u64>,
     showing: Option<Showing>,
+    /// The mail paints a background of its own, so it has a light or dark to switch; one that does not is drawn on
+    /// the window's background in its style (`cera_core::backgrounds`).
+    own_background: bool,
     reload: Option<Rc<dyn Fn(Showing)>>,
     slot: Option<Slot>,
     /// Told when the body is shown again, for the switch's look.
@@ -72,11 +75,13 @@ impl Tools {
     }
 
     /// A message's body is shown (again) as `showing`, and `reload` shows it as another; `slot` holds its web view.
-    pub fn shown(&self, id: u64, showing: Showing, reload: Rc<dyn Fn(Showing)>, slot: &Slot) {
+    /// `own_background` says whether the mail paints a background of its own, the only kind the switch is for.
+    pub fn shown(&self, id: u64, showing: Showing, own_background: bool, reload: Rc<dyn Fn(Showing)>, slot: &Slot) {
         let watchers = {
             let mut entries = self.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&id) else { return };
             entry.showing = Some(showing);
+            entry.own_background = own_background;
             entry.reload = Some(reload);
             entry.slot = Some(Rc::clone(slot));
             entry.watchers.clone()
@@ -98,9 +103,10 @@ impl Tools {
         }
     }
 
-    /// Whether message `id` is shown light now (None before its body is).
+    /// Whether message `id` is shown light now: None before its body is, and for a mail with no background of its own,
+    /// which follows the window and has nothing to switch.
     fn light(&self, id: u64) -> Option<bool> {
-        self.entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.light)
+        self.entries.borrow().get(&id).filter(|entry| entry.own_background).and_then(|entry| entry.showing).map(|showing| showing.light)
     }
 
     /// Runs `tool` on message `id`.
@@ -119,10 +125,12 @@ impl Tools {
                 }
             }
             Tool::LightOrDark => {
-                if adw::StyleManager::default().is_dark() {
-                    self.flip(id);
-                } else {
+                if !adw::StyleManager::default().is_dark() {
                     self.window.toast("Messages have a light background in the light style");
+                } else if self.light(id).is_none() {
+                    self.window.toast("This message has no background of its own: it follows the window");
+                } else {
+                    self.flip(id);
                 }
             }
         }
@@ -156,7 +164,7 @@ impl Tools {
     /// style, once the body is shown.
     pub fn head_buttons(&self, row: &MessageRow) -> Vec<gtk::Widget> {
         let id = row.id;
-        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, reload: None, slot: None, watchers: Vec::new() });
+        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, own_background: false, reload: None, slot: None, watchers: Vec::new() });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
             tasks::run(async move { account.message_expires(id).await.ok().flatten() }, move |expires| {
@@ -179,7 +187,12 @@ impl Tools {
         let weak = switch.downgrade();
         let look: Rc<dyn Fn()> = Rc::new(move || {
             let (Some(entries), Some(switch)) = (entries.upgrade(), weak.upgrade()) else { return };
-            let light = entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.light);
+            let light = entries
+                .borrow()
+                .get(&id)
+                .filter(|entry| entry.own_background)
+                .and_then(|entry| entry.showing)
+                .map(|showing| showing.light);
             switch.set_visible(light.is_some() && adw::StyleManager::default().is_dark());
             // The icon is what a press changes it to: the moon while it is light, the sun while it is dark.
             let (icon, words) = if light.unwrap_or(true) {

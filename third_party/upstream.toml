@@ -54,6 +54,19 @@ paths = [
     "project/mail/rust/shared/action-queue",
     "project/mail/rust/mail/mail-search",
     "project/mail/rust/mail/mail-historic-ephemeral-load",
+    "project/mail/rust/mail/mail-html-transformer",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/backgrounds.rs"
+source = "sdk"
+how = "follows"
+# The background the transformer paints every body with (colors.css, the theme's light and dark sheets), which a body
+# with no background of its own is drawn over transparent; and the quote detector it leaves out of the reading.
+paths = [
+    "project/mail/rust/mail/mail-html-transformer/src/transforms/styles/colors.css",
+    "project/mail/rust/mail/mail-html-transformer/src/transforms/styles/light_and_dark.css",
+    "project/mail/rust/mail/mail-html-transformer/src/message_detector.rs",
 ]
 
 [[uses]]

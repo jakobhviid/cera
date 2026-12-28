@@ -395,6 +395,20 @@ impl ConversationView {
         say_gone(&self.pane);
     }
 
+    /// Message `id` of account `user_id` was just sent from this run: its card, folded when it arrived before the send
+    /// was heard of, opens with its body (read from the store; nothing is asked of Proton).
+    pub fn open_sent(&self, user_id: &str, id: u64) {
+        let pane = self.pane.borrow();
+        if pane.account.user_id != user_id {
+            return;
+        }
+        let unfold = pane.cards.iter().find(|card| card.row.id == id && !card.row.draft).map(|card| Rc::clone(&card.unfold));
+        drop(pane);
+        if let Some(unfold) = unfold {
+            unfold();
+        }
+    }
+
     /// Applies a new text size to every body already made, without opening the conversation again.
     pub fn set_message_zoom(&self, percentage: i32) {
         for (_, body) in self.bodies.borrow().iter() {
@@ -450,9 +464,10 @@ fn follow(pane: &Rc<RefCell<Pane>>, rings: async_channel::Receiver<()>, id: u64,
     });
 }
 
-/// Changes the pane to what the store has: messages that arrived are added at the newest end, folded, a message
-/// gone from the conversation loses its card, and a changed flag changes its mark. Nothing else is touched, so an
-/// open body, an inline reply being typed, the focus and the scroll stay as they are.
+/// Changes the pane to what the store has: messages that arrived are added at the newest end, folded (open, when the
+/// person just sent it from here), a message gone from the conversation loses its card, and a changed flag changes
+/// its mark. Nothing else is touched, so an open body, an inline reply being typed, the focus and the scroll stay as
+/// they are.
 fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
     let rows = match stored {
         Stored::Gone => return say_gone(pane),
@@ -479,7 +494,13 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
     let (reading, name, bodies, showing) = (pane.reading(), pane.account_name.clone(), Rc::clone(&pane.bodies), pane.showing);
     let removed = update.removed.clone();
     let Pane { column, viewport, cards, newest_first, messages, .. } = &mut *pane;
-    change(column, viewport, cards, *newest_first, update, |row| card(&reading, row, false, name.clone(), showing));
+    // A message that arrived is folded, unless it is one the person just sent from here: that opens with its body,
+    // read from the store, as the send's own answer left it (DESIGN.md, "The composer", Sending).
+    let user_id = reading.account.user_id.clone();
+    change(column, viewport, cards, *newest_first, update, |row| {
+        let open = crate::sending::sent_here(&user_id, row.id);
+        card(&reading, row, open, name.clone(), showing)
+    });
     bodies.borrow_mut().retain(|(body, _)| !removed.contains(body));
     let mut ids: Vec<u64> = cards.iter().filter(|card| !card.row.draft).map(|card| card.row.id).collect();
     if !*newest_first {
@@ -1019,7 +1040,7 @@ fn fill(
     reload: impl Fn(Showing) + Clone + 'static,
     edit: impl Fn() + Clone + 'static,
 ) {
-    reading.tools.shown(id, showing, Rc::new(reload.clone()), slot);
+    reading.tools.shown(id, showing, opened.own_background, Rc::new(reload.clone()), slot);
     // A message that offers Unsubscribe makes the command, its menu entry and Go To's row appear, whatever notices
     // are shown; once unsubscribed they go.
     reading.window.offer_unsubscribe(id, opened.notices.iter().any(|notice| matches!(notice, Notice::Unsubscribe { already: false })));

@@ -43,6 +43,8 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 sqlite-watcher = { workspace = true }
 kuchikiki = { workspace = true }
+# Where a mail's quote is (`backgrounds`): the SDK's own detector, so the quote Cera leaves out is the one it folds.
+mail-html-transformer = { workspace = true }
 chrono = { workspace = true }
 secrecy = { workspace = true }
 serde_json = { workspace = true }

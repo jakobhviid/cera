@@ -5439,3 +5439,47 @@ async fn an_event_copied_to_another_account_asks_only_what_making_one_asks() {
     within("an event copied to another account", &EVENT_COPIED_ACROSS, first, again);
     assert_eq!(settled_count(&jane).await - before_here, 0, "the original's account was asked nothing by the copy");
 }
+
+/// A message sent, shown in its conversation at once (DESIGN.md, "The composer", Sending): the store has it as a
+/// message, no longer a draft, as soon as the send is queued, and its body opens from what the composer wrote. As
+/// Proton's web app keeps the send's own answer, nothing is asked beyond the send itself.
+const SENT_SHOWN: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_shows_in_its_conversation_with_nothing_more_asked() {
+    use crate::mail::{OUTSIDE, mock_draft, mock_sent, no_keys};
+    use cera_core::threads::Stored;
+    let fake = FakeProton::new().await;
+    let draft = mock_draft(&fake, OUTSIDE, no_keys()).await;
+    mock_sent(&fake, &draft, 0).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    let fields = DraftFields {
+        to: vec![OUTSIDE.to_owned()],
+        subject: "Hello".to_owned(),
+        body: Document::from_text("Sent from the test."),
+        ..Default::default()
+    };
+    let mut sending = open.send_now(&fields).await.expect("queued");
+    let id = sending.id();
+    // While it goes: a message of its conversation, not a draft.
+    let Stored::Messages(going) = account.stored_thread(id, false).await.expect("its thread") else { panic!("gone") };
+    assert!(going.iter().any(|row| row.id == id && !row.draft), "on its way, a message: {going:?}");
+    let started = tokio::time::Instant::now();
+    let sent = loop {
+        if let Some(outcome) = sending.outcome(Duration::from_secs(1)).await {
+            break outcome.expect("sent");
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "no outcome in a minute");
+    };
+
+    let before = settled_count(&fake).await;
+    let Stored::Messages(shown) = account.stored_thread(sent.id, false).await.expect("its thread") else { panic!("gone") };
+    assert!(shown.iter().any(|row| row.id == sent.id && !row.draft), "sent, a message: {shown:?}");
+    let opened = account.open(sent.id, Showing::default()).await.expect("its body");
+    assert!(opened.html.contains("Sent from the test."), "{}", opened.html);
+    let first = settled_count(&fake).await - before;
+    account.open(sent.id, Showing::default()).await.expect("its body again");
+    let again = settled_count(&fake).await - before - first;
+    within("a message sent, shown in its conversation", &SENT_SHOWN, first, again);
+}

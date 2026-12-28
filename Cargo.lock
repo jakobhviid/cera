@@ -681,6 +681,7 @@ dependencies = [
  "mail-crypto-inbox",
  "mail-event-service",
  "mail-historic-ephemeral-load",
+ "mail-html-transformer",
  "mail-ical",
  "mail-issue-reporter-service",
  "mail-log-service",
