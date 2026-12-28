@@ -1,7 +1,8 @@
-//! The app icon's looks (DESIGN.md, "The icon"): eight designs, each by day and by night, and the seal's wax, red or
-//! violet, so thirty-two looks, all offered under App Icon. What the choice is and what each look is called is the
-//! core's; the drawings are `linux/packaging/icons/draw.py`'s and each platform shows them its way (GNOME through the
-//! launcher entry's `Icon`, the Mac as the Dock's icon while Cera runs).
+//! The app icon's looks (DESIGN.md, "The icon"): nine designs, each by day and by night, and the seal's wax, red or
+//! violet, so thirty-six looks, all offered under App Icon, each drawn for the three launchers, Mail, Calendar and
+//! Contacts ([`Launcher`]), which follow the one look chosen (maintainer, 2026-12-28). What the choice is and what
+//! each look is called is the core's; the drawings are `linux/packaging/icons/draw.py`'s and each platform shows them
+//! its way (GNOME through the launcher entries' `Icon`, the Mac as the Dock's icon while Cera runs).
 //!
 //! A person chooses a look for the light style and one for the dark ([`AppIcon`]: a design, by day or by night), and
 //! one wax for both ([`Wax`]). A build run from the checkout (the Dev build) shows the same designs in a wax of its own,
@@ -15,7 +16,7 @@ use crate::commands::Platform;
 pub const RELEASE_ICON: &str = "dev.hviid.Cera";
 pub const DEV_ICON: &str = "dev.hviid.Cera.Dev";
 
-/// One of the eight drawings.
+/// One of the nine drawings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Design {
     /// A shut Roman wax tablet, the object alone: GNOME's default.
@@ -28,10 +29,13 @@ pub enum Design {
     SquareEnvelope,
     EnvelopeOnTile,
     BlueEnvelope,
+    /// The Mac's way on Linux: the tablet's board as Apple's rounded square on Apple's grid, with its depth and a
+    /// raised, glassy seal (maintainer, 2026-12-28).
+    RoundedTablet,
 }
 
 impl Design {
-    pub const ALL: [Design; 8] = [
+    pub const ALL: [Design; 9] = [
         Design::Tablet,
         Design::SquareTablet,
         Design::TabletOnTile,
@@ -40,6 +44,7 @@ impl Design {
         Design::SquareEnvelope,
         Design::EnvelopeOnTile,
         Design::BlueEnvelope,
+        Design::RoundedTablet,
     ];
 
     /// Its name in files and in the settings.
@@ -53,6 +58,7 @@ impl Design {
             Design::SquareEnvelope => "envelope-square",
             Design::EnvelopeOnTile => "envelope-tile",
             Design::BlueEnvelope => "envelope-blue",
+            Design::RoundedTablet => "tablet-rounded",
         }
     }
 
@@ -67,6 +73,7 @@ impl Design {
             Design::SquareEnvelope => "Square Envelope",
             Design::EnvelopeOnTile => "Envelope on a Tile",
             Design::BlueEnvelope => "Blue Envelope",
+            Design::RoundedTablet => "Rounded Tablet",
         }
     }
 
@@ -95,6 +102,29 @@ impl Wax {
     }
 }
 
+/// The launchers a look is drawn for (DESIGN.md, "Calendar and Contacts have launchers of their own"): Mail, the app's
+/// own, and Calendar's and Contacts', each with an icon of its own in every look, and all three set at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Launcher {
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+impl Launcher {
+    pub const ALL: [Launcher; 3] = [Launcher::Mail, Launcher::Calendar, Launcher::Contacts];
+
+    /// What follows the app's name in the launcher's ID and in its icons' names: `.Calendar` in
+    /// `dev.hviid.Cera.Calendar`, nothing for Mail's.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Launcher::Mail => "",
+            Launcher::Calendar => ".Calendar",
+            Launcher::Contacts => ".Contacts",
+        }
+    }
+}
+
 /// A look for one style: a design, by day or by night. Written as its design's key with `-night` for the night drawing
 /// (`tablet-square-night`), which is how the settings keep it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -105,7 +135,7 @@ pub struct AppIcon {
 }
 
 impl AppIcon {
-    /// Every choice, each design by day and then by night: sixteen.
+    /// Every choice, each design by day and then by night: eighteen.
     pub fn all() -> impl Iterator<Item = AppIcon> {
         Design::ALL.into_iter().flat_map(|design| [false, true].map(|night| AppIcon { design, night }))
     }
@@ -127,8 +157,7 @@ impl AppIcon {
 
     /// What each platform shows until the person chooses (DESIGN.md, "The icon"): Tablet on GNOME and Square Tablet on
     /// the Mac. The Mac's follows the appearance, by day in the light style and by night in the dark; GNOME's is by day
-    /// in both, since the Calendar and Contacts launchers have no night drawings and the three icons are one set
-    /// (maintainer, 2026-12-28). The night looks stay offered under App Icon.
+    /// in both (maintainer, 2026-12-28). The night looks are offered under App Icon.
     pub fn default_for(platform: Platform, dark: bool) -> AppIcon {
         match platform {
             Platform::Linux => AppIcon { design: Design::Tablet, night: false },
@@ -136,21 +165,27 @@ impl AppIcon {
         }
     }
 
-    /// The look's name in an icon theme: the app's ID for Tablet by day in red (the icon every install puts in the
-    /// theme), the design's key and `-night` and `-violet` after it for the others. The Dev build's own wax stands for
-    /// every wax (`dev.hviid.Cera.Dev-tablet-night`), so a Dev build's look is never a release's.
+    /// Mail's look's name in an icon theme ([`icon_name_for`](Self::icon_name_for) Mail).
     pub fn icon_name(self, wax: Wax, dev: bool) -> String {
-        let base = if dev { DEV_ICON } else { RELEASE_ICON };
+        self.icon_name_for(Launcher::Mail, wax, dev)
+    }
+
+    /// The look's name in an icon theme for a launcher: the launcher's ID for Tablet by day in red (the icon every
+    /// install puts in the theme: `dev.hviid.Cera`, `dev.hviid.Cera.Calendar`), the design's key and `-night` and
+    /// `-violet` after it for the others (`dev.hviid.Cera.Contacts-envelope-night-violet`). The Dev build's own wax
+    /// stands for every wax (`dev.hviid.Cera.Dev.Calendar-tablet-night`), so a Dev build's look is never a release's.
+    pub fn icon_name_for(self, launcher: Launcher, wax: Wax, dev: bool) -> String {
+        let base = format!("{}{}", if dev { DEV_ICON } else { RELEASE_ICON }, launcher.suffix());
         let violet = !dev && wax == Wax::Violet;
         if self.design == Design::Tablet && !self.night && !violet {
-            return base.to_owned();
+            return base;
         }
         format!("{base}-{}{}", self.key(), if violet { "-violet" } else { "" })
     }
 
-    /// Whether the icon theme of an install has this look under [`icon_name`](Self::icon_name): only the default look
-    /// of the release does. Every other name is a drawing the program carries, so a desktop outside Cera's process
-    /// can be given its path instead.
+    /// Whether the icon theme of an install has this look under [`icon_name_for`](Self::icon_name_for): only the
+    /// release's default look does, for each launcher. Every other name is a drawing the program carries, so a desktop
+    /// outside Cera's process can be given its path instead.
     pub fn in_the_theme(self, wax: Wax, dev: bool) -> bool {
         !dev && self.icon_name(wax, dev) == RELEASE_ICON
     }
@@ -176,13 +211,36 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn sixteen_choices_and_thirty_two_looks_with_names_of_their_own() {
-        assert_eq!(AppIcon::all().count(), 16);
+    fn eighteen_choices_and_thirty_six_looks_with_names_of_their_own() {
+        assert_eq!(AppIcon::all().count(), 18);
         let names: HashSet<String> = AppIcon::all().flat_map(|icon| Wax::ALL.map(|wax| icon.icon_name(wax, false))).collect();
-        assert_eq!(names.len(), 32, "every look, one name");
+        assert_eq!(names.len(), 36, "every look, one name");
         let dev: HashSet<String> = AppIcon::all().flat_map(|icon| Wax::ALL.map(|wax| icon.icon_name(wax, true))).collect();
-        assert_eq!(dev.len(), 16, "the Dev build's wax stands for every wax: sixteen names");
+        assert_eq!(dev.len(), 18, "the Dev build's wax stands for every wax: eighteen names");
         assert!(names.is_disjoint(&dev));
+    }
+
+    #[test]
+    fn each_look_has_three_names_one_for_each_launcher() {
+        let mut every = HashSet::new();
+        for icon in AppIcon::all() {
+            for wax in Wax::ALL {
+                for dev in [false, true] {
+                    let names = Launcher::ALL.map(|launcher| icon.icon_name_for(launcher, wax, dev));
+                    assert_eq!(names[0], icon.icon_name(wax, dev), "Mail's is the app's");
+                    assert_eq!(names[1], names[0].replacen(".Cera", ".Cera.Calendar", 1).replacen(".Calendar.Dev", ".Dev.Calendar", 1));
+                    assert_eq!(names[2], names[0].replacen(".Cera", ".Cera.Contacts", 1).replacen(".Contacts.Dev", ".Dev.Contacts", 1));
+                    every.extend(names);
+                }
+            }
+        }
+        assert_eq!(every.len(), 3 * (36 + 18), "every launcher's every look, one name");
+        let rounded = AppIcon::parse("tablet-rounded-night").unwrap();
+        assert_eq!(rounded.icon_name_for(Launcher::Calendar, Wax::Violet, false), "dev.hviid.Cera.Calendar-tablet-rounded-night-violet");
+        assert_eq!(rounded.icon_name_for(Launcher::Contacts, Wax::Red, true), "dev.hviid.Cera.Dev.Contacts-tablet-rounded-night");
+        let tablet = AppIcon::parse("tablet").unwrap();
+        assert_eq!(tablet.icon_name_for(Launcher::Calendar, Wax::Red, false), "dev.hviid.Cera.Calendar", "the launcher's own ID");
+        assert_eq!(tablet.icon_name_for(Launcher::Contacts, Wax::Red, true), "dev.hviid.Cera.Dev.Contacts");
     }
 
     #[test]
@@ -235,7 +293,7 @@ mod tests {
     #[test]
     fn titles_differ_and_say_day_or_night() {
         let titles: HashSet<String> = AppIcon::all().map(AppIcon::title).collect();
-        assert_eq!(titles.len(), 16);
+        assert_eq!(titles.len(), 18);
         assert_eq!(AppIcon { design: Design::BlueEnvelope, night: true }.title(), "Blue Envelope by Night");
     }
 }

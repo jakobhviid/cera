@@ -1,7 +1,8 @@
 //! Preferences, Appearance (DESIGN.md, "The icon", "Settings and Preferences"): App Icon, one look of Cera's icon for the
 //! desktop's light style and one for its dark style, each a design by day or by night, and the seal's wax. A look is
-//! shown beside its name, and the choice is kept at once (`crate::settings`), which names it in the launcher entry and
-//! turns the window's, About's and the sign-in page's icon (`crate::icons`). The page is left out of a Flatpak, which
+//! shown beside its name, and the one chosen drawn for Mail, Calendar and Contacts before the row; the choice is kept
+//! at once (`crate::settings`), which names it in the three launcher entries and turns the windows', About's and the
+//! sign-in page's icon (`crate::icons`). The page is left out of a Flatpak, which
 //! cannot change the entry it exports (`cera_core::settings_rows::Page::shown_on_linux`).
 //!
 //! The looks, their names and what is chosen by default are the core's (`cera_core::app_icon`); the drawings are
@@ -11,7 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::app_icon::{AppIcon, Wax};
+use cera_core::app_icon::{AppIcon, Launcher, Wax};
 use cera_core::commands::Platform;
 use cera_core::settings_rows::{APP_ICON, SettingId};
 
@@ -24,8 +25,9 @@ pub fn page() -> adw::PreferencesPage {
     let group = adw::PreferencesGroup::builder()
         .title(APP_ICON)
         .description(
-            "The launcher, the window and About show it, and it follows the desktop's light or dark style. \
-             GNOME shows a new icon in the dash and the overview when Cera starts again; KDE Plasma at once.",
+            "Mail's, Calendar's and Contacts' launchers and windows and About show it, and it follows the desktop's \
+             light or dark style. GNOME shows a new icon in the dash and the overview when Cera starts again; KDE \
+             Plasma at once.",
         )
         .build();
     let wax = Rc::new(Cell::new(settings::get().seal_wax));
@@ -39,11 +41,12 @@ pub fn page() -> adw::PreferencesPage {
     page
 }
 
-/// One style's row: its choice, and the look chosen drawn large before it.
+/// One style's row: its choice, and the look chosen drawn before it for each launcher, Mail's, Calendar's and
+/// Contacts', which App Icon sets at once.
 #[derive(Clone)]
 struct Look {
     row: adw::ComboRow,
-    preview: gtk::Image,
+    preview: [gtk::Image; 3],
     dark: bool,
 }
 
@@ -53,10 +56,17 @@ impl Look {
         self.row.selected_item().and_downcast::<gtk::StringObject>().and_then(|item| AppIcon::parse(&item.string()))
     }
 
-    /// Draws everything again in `wax`: the large look and each look in the list.
+    /// Draws the look chosen before the row, for each launcher.
+    fn preview(&self, icon: AppIcon, wax: Wax) {
+        for (image, launcher) in self.preview.iter().zip(Launcher::ALL) {
+            image.set_icon_name(Some(&icon.icon_name_for(launcher, wax, cera_linux::app_icon::DEV)));
+        }
+    }
+
+    /// Draws everything again in `wax`: the look chosen before the row and each look in the list.
     fn drawn_in(&self, wax: Wax) {
         if let Some(icon) = self.chosen() {
-            self.preview.set_icon_name(Some(&icon.icon_name(wax, cera_linux::app_icon::DEV)));
+            self.preview(icon, wax);
         }
         self.row.set_factory(Some(&factory(wax, false)));
         self.row.set_list_factory(Some(&factory(wax, true)));
@@ -69,15 +79,19 @@ fn look_row(id: SettingId, dark: bool, wax: &Rc<Cell<Wax>>) -> Look {
     let current = settings::get().app_icon(Platform::Linux, dark);
     let selected = AppIcon::all().position(|icon| icon == current).unwrap_or(0) as u32;
     let row = searchable(adw::ComboRow::builder().model(&model).selected(selected).build(), id);
-    let preview = gtk::Image::builder().pixel_size(48).build();
-    row.add_prefix(&preview);
+    let preview = Launcher::ALL.map(|_| gtk::Image::builder().pixel_size(40).build());
+    let previews = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    for image in &preview {
+        previews.append(image);
+    }
+    row.add_prefix(&previews);
     let look = Look { row, preview, dark };
     look.drawn_in(wax.get());
     look.row.connect_selected_notify({
         let (look, wax) = (look.clone(), Rc::clone(wax));
         move |_| {
             let Some(choice) = look.chosen() else { return };
-            look.preview.set_icon_name(Some(&choice.icon_name(wax.get(), cera_linux::app_icon::DEV)));
+            look.preview(choice, wax.get());
             let dark = look.dark;
             settings::change(|kept| if dark { kept.app_icon_dark = Some(choice) } else { kept.app_icon_light = Some(choice) });
         }
@@ -157,15 +171,16 @@ mod tests {
         found
     }
 
-    /// Each style offers all sixteen looks, and the wax offers red and violet; each row is the one Go To names.
+    /// Each style offers all eighteen looks, Rounded Tablet's among them, and the wax offers red and violet; each row
+    /// is the one Go To names; the look chosen is drawn for the three launchers.
     #[test]
-    fn app_icon_offers_sixteen_looks_to_each_style_and_two_waxes() {
-        crate::gtk_test::run("app_icon_offers_sixteen_looks_to_each_style_and_two_waxes", || {
+    fn app_icon_offers_eighteen_looks_to_each_style_and_two_waxes() {
+        crate::gtk_test::run("app_icon_offers_eighteen_looks_to_each_style_and_two_waxes", || {
             let page = page();
             let combos = rows(&page);
             let names: Vec<String> = combos.iter().map(|row| row.widget_name().to_string()).collect();
             assert_eq!(names, ["app-icon-light", "app-icon-dark", "seal-wax"], "in the order of the window");
-            for (row, choices) in combos.iter().zip([16, 16, 2]) {
+            for (row, choices) in combos.iter().zip([18, 18, 2]) {
                 let row = row.downcast_ref::<adw::ComboRow>().expect("a combo");
                 assert_eq!(row.model().map(|model| model.n_items()), Some(choices), "{}", row.widget_name());
                 assert!(!row.title().is_empty(), "{} has its title from the catalog", row.widget_name());

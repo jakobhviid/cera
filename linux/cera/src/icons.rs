@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
+use cera_core::app_icon::Launcher;
 use cera_core::preferences::Preferences;
 
 /// Each icon's name and drawing (`linux/cera/icons/`).
@@ -101,6 +102,20 @@ fn style_changed() {
 /// The icon of the style now, by its name in the icon theme, for a window, an About dialog or a page.
 pub fn name() -> String {
     cera_linux::app_icon::icon_name(&crate::settings::get(), dark())
+}
+
+/// A launcher's icon of the style now, by its name in the icon theme: the same look as [`name`], drawn for Calendar or
+/// Contacts.
+pub fn name_for(launcher: Launcher) -> String {
+    cera_linux::app_icon::icon_name_for(&crate::settings::get(), launcher, dark())
+}
+
+/// Shows `launcher`'s look as `window`'s icon (Calendar's and Contacts' windows, each its launcher's app for the desktop:
+/// `crate::dock`), and keeps it turned with the style and the choice while the window lives.
+pub fn show_in_window(window: &gtk::Window, launcher: Launcher) {
+    window.set_icon_name(Some(&name_for(launcher)));
+    let window = window.downgrade();
+    follow(move |_| window.upgrade().inspect(|window| window.set_icon_name(Some(&name_for(launcher)))).is_some());
 }
 
 

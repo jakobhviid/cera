@@ -1,9 +1,10 @@
 //! The app icon chosen in Preferences, Appearance (DESIGN.md, "The icon"; ARCHITECTURE.md, "Linux"), one look for the
-//! desktop's light style and one for its dark style, named in the launcher entry GNOME Shell and KDE Plasma show the
-//! app by: the dash, the overview, the app grid and the window switcher all draw the entry's `Icon`, and know the
+//! desktop's light style and one for its dark style, named in the launcher entries GNOME Shell and KDE Plasma show the
+//! app by, Mail's and Calendar's and Contacts' (each window is its launcher's app: `cera::dock`), all three following
+//! the one look: the dash, the overview, the app grid and the window switcher all draw an entry's `Icon`, and know the
 //! window by its app ID. A desktop entry has one `Icon` and none per style, so the look of the style now is named, and
-//! named again when the style turns. The release's own look (Tablet by day, red) is named by the app's icon name,
-//! which every install puts in the icon theme; any other is the path of a copy of its drawing in the app's data folder,
+//! named again when the style turns. The release's own look (Tablet by day, red) is named by each launcher's icon
+//! name, which every install puts in the icon theme; any other is the path of a copy of its drawing in the app's data folder,
 //! made from the one the program carries, since the Shell reads the entry outside Cera and Cera's own icon folder is
 //! not in its theme. Nothing in a Flatpak, which exports its entry and cannot change it. Adapted from Vox Nubis's
 //! `vox_linux::app_icon` (the same author's).
@@ -12,7 +13,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cera_core::app_icon::{AppIcon, Wax};
+use cera_core::app_icon::{AppIcon, Launcher, Wax};
 use cera_core::commands::Platform;
 use cera_core::preferences::Preferences;
 
@@ -21,69 +22,51 @@ use crate::APP_ID;
 /// Whether this is the Dev build, a build run from the checkout: its looks are drawn in a wax of its own.
 pub const DEV: bool = cfg!(debug_assertions);
 
+/// The drawings of every look for each launcher: `drawings!(launchers [bases] looks [suffixes])` gives each base with
+/// each suffix, its name and its drawing (`linux/packaging/icons/<base><suffix>.svg`).
 macro_rules! drawings {
-    ($($name:literal,)*) => {
-        &[$(($name, include_str!(concat!("../../packaging/icons/", $name, ".svg")))),*]
+    (@each [$($done:tt)*] [] [$($look:literal)*]) => { &[$($done)*] };
+    (@each [$($done:tt)*] [$base:literal $($bases:literal)*] [$($look:literal)*]) => {
+        drawings!(@each [$($done)* $((concat!($base, $look), include_str!(concat!("../../packaging/icons/", $base, $look, ".svg"))),)*]
+            [$($bases)*] [$($look)*])
     };
+    (launchers [$($base:literal)*] looks [$($look:literal)*]) => { drawings!(@each [] [$($base)*] [$($look)*]) };
 }
 
-/// Every look's drawing, by its icon name (`AppIcon::icon_name`), carried in the program: the release's thirty-two and
-/// the Dev build's sixteen. The window finds them in the icon theme (`write_drawings`), the launcher entry by the path
-/// of a copy.
-pub const DRAWINGS: &[(&str, &str)] = drawings![
-    "dev.hviid.Cera",
-    "dev.hviid.Cera-envelope",
-    "dev.hviid.Cera-envelope-blue",
-    "dev.hviid.Cera-envelope-blue-night",
-    "dev.hviid.Cera-envelope-blue-night-violet",
-    "dev.hviid.Cera-envelope-blue-violet",
-    "dev.hviid.Cera-envelope-night",
-    "dev.hviid.Cera-envelope-night-violet",
-    "dev.hviid.Cera-envelope-square",
-    "dev.hviid.Cera-envelope-square-night",
-    "dev.hviid.Cera-envelope-square-night-violet",
-    "dev.hviid.Cera-envelope-square-violet",
-    "dev.hviid.Cera-envelope-tile",
-    "dev.hviid.Cera-envelope-tile-night",
-    "dev.hviid.Cera-envelope-tile-night-violet",
-    "dev.hviid.Cera-envelope-tile-violet",
-    "dev.hviid.Cera-envelope-violet",
-    "dev.hviid.Cera-tablet-boxwood",
-    "dev.hviid.Cera-tablet-boxwood-night",
-    "dev.hviid.Cera-tablet-boxwood-night-violet",
-    "dev.hviid.Cera-tablet-boxwood-violet",
-    "dev.hviid.Cera-tablet-night",
-    "dev.hviid.Cera-tablet-night-violet",
-    "dev.hviid.Cera-tablet-square",
-    "dev.hviid.Cera-tablet-square-night",
-    "dev.hviid.Cera-tablet-square-night-violet",
-    "dev.hviid.Cera-tablet-square-violet",
-    "dev.hviid.Cera-tablet-tile",
-    "dev.hviid.Cera-tablet-tile-night",
-    "dev.hviid.Cera-tablet-tile-night-violet",
-    "dev.hviid.Cera-tablet-tile-violet",
-    "dev.hviid.Cera-tablet-violet",
-    "dev.hviid.Cera.Dev",
-    "dev.hviid.Cera.Dev-envelope",
-    "dev.hviid.Cera.Dev-envelope-blue",
-    "dev.hviid.Cera.Dev-envelope-blue-night",
-    "dev.hviid.Cera.Dev-envelope-night",
-    "dev.hviid.Cera.Dev-envelope-square",
-    "dev.hviid.Cera.Dev-envelope-square-night",
-    "dev.hviid.Cera.Dev-envelope-tile",
-    "dev.hviid.Cera.Dev-envelope-tile-night",
-    "dev.hviid.Cera.Dev-tablet-boxwood",
-    "dev.hviid.Cera.Dev-tablet-boxwood-night",
-    "dev.hviid.Cera.Dev-tablet-night",
-    "dev.hviid.Cera.Dev-tablet-square",
-    "dev.hviid.Cera.Dev-tablet-square-night",
-    "dev.hviid.Cera.Dev-tablet-tile",
-    "dev.hviid.Cera.Dev-tablet-tile-night",
-];
+/// Every look's drawing for each launcher, Mail's, Calendar's and Contacts', by its icon name
+/// (`AppIcon::icon_name_for`), carried in the program: the release's thirty-six each. The window finds them in the icon
+/// theme (`write_drawings`), the launcher entries by the path of a copy.
+pub const RELEASE_DRAWINGS: &[(&str, &str)] = drawings!(
+    launchers ["dev.hviid.Cera" "dev.hviid.Cera.Calendar" "dev.hviid.Cera.Contacts"]
+    looks [
+        "" "-tablet-violet" "-tablet-night" "-tablet-night-violet" "-tablet-square" "-tablet-square-violet"
+        "-tablet-square-night" "-tablet-square-night-violet" "-tablet-tile" "-tablet-tile-violet" "-tablet-tile-night"
+        "-tablet-tile-night-violet" "-tablet-boxwood" "-tablet-boxwood-violet" "-tablet-boxwood-night"
+        "-tablet-boxwood-night-violet" "-envelope" "-envelope-violet" "-envelope-night" "-envelope-night-violet"
+        "-envelope-square" "-envelope-square-violet" "-envelope-square-night" "-envelope-square-night-violet"
+        "-envelope-tile" "-envelope-tile-violet" "-envelope-tile-night" "-envelope-tile-night-violet" "-envelope-blue"
+        "-envelope-blue-violet" "-envelope-blue-night" "-envelope-blue-night-violet" "-tablet-rounded"
+        "-tablet-rounded-violet" "-tablet-rounded-night" "-tablet-rounded-night-violet"
+    ]
+);
+
+/// The Dev build's eighteen each, in its own wax.
+pub const DEV_DRAWINGS: &[(&str, &str)] = drawings!(
+    launchers ["dev.hviid.Cera.Dev" "dev.hviid.Cera.Dev.Calendar" "dev.hviid.Cera.Dev.Contacts"]
+    looks [
+        "" "-tablet-night" "-tablet-square" "-tablet-square-night" "-tablet-tile" "-tablet-tile-night"
+        "-tablet-boxwood" "-tablet-boxwood-night" "-envelope" "-envelope-night" "-envelope-square"
+        "-envelope-square-night" "-envelope-tile" "-envelope-tile-night" "-envelope-blue" "-envelope-blue-night"
+        "-tablet-rounded" "-tablet-rounded-night"
+    ]
+);
+
+/// This build's drawings: the Dev build's, or the release's.
+pub const DRAWINGS: &[(&str, &str)] = if DEV { DEV_DRAWINGS } else { RELEASE_DRAWINGS };
 
 /// The drawing of the icon named `name`.
 pub fn drawing(name: &str) -> Option<&'static str> {
-    DRAWINGS.iter().find(|(known, _)| *known == name).map(|(_, svg)| *svg)
+    RELEASE_DRAWINGS.iter().chain(DEV_DRAWINGS).find(|(known, _)| *known == name).map(|(_, svg)| *svg)
 }
 
 /// Whether the desktop's style is dark, as the window last heard it: [`apply`] names that style's look.
@@ -113,10 +96,16 @@ pub fn chosen(preferences: &Preferences, dark: bool) -> (AppIcon, Wax) {
     }
 }
 
-/// The icon theme's name of the look chosen for a style, in this build.
+/// The icon theme's name of Mail's look chosen for a style, in this build.
 pub fn icon_name(preferences: &Preferences, dark: bool) -> String {
+    icon_name_for(preferences, Launcher::Mail, dark)
+}
+
+/// The icon theme's name of a launcher's look chosen for a style, in this build: Calendar's and Contacts' windows show
+/// their launcher's.
+pub fn icon_name_for(preferences: &Preferences, launcher: Launcher, dark: bool) -> String {
     let (icon, wax) = chosen(preferences, dark);
-    icon.icon_name(wax, DEV)
+    icon.icon_name_for(launcher, wax, DEV)
 }
 
 /// The first line of an entry Cera writes in the user's folder over a system package's own, in `$XDG_DATA_DIRS`:
@@ -130,20 +119,12 @@ const WRITTEN: &str = "# Written by Cera over the installed entry, for the app i
 pub fn write_drawings(folder: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     for (name, svg) in DRAWINGS {
-        // Not the Dev build's in a release, nor the release's in the Dev build, whose names are the same stem.
-        if is_dev_name(name) != DEV {
-            continue;
-        }
         let path = folder.join(format!("{name}.svg"));
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*svg) {
             std::fs::write(&path, svg)?;
         }
     }
     Ok(folder.to_path_buf())
-}
-
-fn is_dev_name(name: &str) -> bool {
-    name.starts_with(crate::ICON_DEV)
 }
 
 /// The user's folder of launcher entries, then the system's (`$XDG_DATA_DIRS`), the first holding the entry winning.
@@ -155,34 +136,50 @@ fn application_folders() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Names the look chosen for the desktop's style ([`dark_style`]) in the app's launcher entry, with a copy of the
-/// drawings of both styles' looks kept where they are not the install's own. Nothing in a Flatpak. Off the window's
-/// thread: it reads and writes files.
+/// Names the look chosen for the desktop's style ([`dark_style`]) in the launcher entries, Mail's (the app's own),
+/// Calendar's and Contacts', all three at once, with a copy of the drawings of both styles' looks kept where they are
+/// not the install's own. Nothing in a Flatpak. Off the window's thread: it reads and writes files.
 pub fn apply(preferences: &Preferences) {
     if !offered() {
         return;
     }
     let Some(paths) = crate::paths::paths() else { return };
     // One at a time, each with the choice and the style as they are once it runs: a choice changed, or the style
-    // turned, while another writes the same files leaves the entry as the last says.
+    // turned, while another writes the same files leaves the entries as the last says.
     static APPLYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _applying = APPLYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let chosen = [chosen(preferences, false), chosen(preferences, true)];
-    let [light, dark] = icons_for(&paths.data.join("icons"), chosen);
-    let (look, icon) = if dark_style() { (chosen[1], dark) } else { (chosen[0], light) };
-    let Some(icon) = icon else { return };
-    if let Err(error) = name_icon(&application_folders(), APP_ID, &icon) {
-        eprintln!("cera: could not give the launcher entry the app icon {}: {error}", look.0.key());
+    let style = usize::from(dark_style());
+    let icons = icons_for(&paths.data.join("icons"), chosen).map(|[light, dark]| [light, dark][style].clone());
+    for (launcher, error) in name_launchers(&application_folders(), APP_ID, icons) {
+        eprintln!("cera: could not give the {launcher:?} launcher entry the app icon {}: {error}", chosen[style].0.key());
     }
 }
 
-/// What the entry's `Icon` says for each of `chosen`, the light style's and the dark style's: the app's ID for the
-/// release's own look, which every install puts in the icon theme; for any other, the path of a copy of its drawing in
-/// `copies`, as an install's own folder may be one version's (Homebrew's Caskroom) and the Shell does not search Cera's
-/// icon folder. The copies of both stay, so a change of style needs only the `Icon` line; any other copy goes. None for
-/// a look the program lacks a drawing of, which leaves the entry as it is.
-fn icons_for(copies: &Path, chosen: [(AppIcon, Wax); 2]) -> [Option<String>; 2] {
-    let wanted: Vec<String> = chosen.iter().map(|(icon, wax)| icon.icon_name(*wax, DEV)).collect();
+/// Names each launcher's icon of `icons` (Mail's, Calendar's, Contacts') in its entry, `<app_id>.desktop`,
+/// `<app_id>.Calendar.desktop` and `<app_id>.Contacts.desktop`; a launcher with none is left as it is. The errors,
+/// each with its launcher.
+fn name_launchers(folders: &[PathBuf], app_id: &str, icons: [Option<String>; 3]) -> Vec<(Launcher, std::io::Error)> {
+    Launcher::ALL
+        .into_iter()
+        .zip(icons)
+        .filter_map(|(launcher, icon)| {
+            let icon = icon?;
+            name_icon(folders, &format!("{app_id}{}", launcher.suffix()), &icon).err().map(|error| (launcher, error))
+        })
+        .collect()
+}
+
+/// What each launcher's entry's `Icon` says for each of `chosen`, the light style's and the dark style's: the
+/// launcher's ID for the release's own look, which every install puts in the icon theme; for any other, the path of a
+/// copy of its drawing in `copies`, as an install's own folder may be one version's (Homebrew's Caskroom) and the Shell
+/// does not search Cera's icon folder. The copies of both stay, so a change of style needs only the `Icon` lines; any
+/// other copy goes. None for a look the program lacks a drawing of, which leaves the entry as it is.
+fn icons_for(copies: &Path, chosen: [(AppIcon, Wax); 2]) -> [[Option<String>; 2]; 3] {
+    let wanted: Vec<String> = Launcher::ALL
+        .into_iter()
+        .flat_map(|launcher| chosen.map(|(icon, wax)| icon.icon_name_for(launcher, wax, DEV)))
+        .collect();
     if let Ok(entries) = std::fs::read_dir(copies) {
         for entry in entries.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
@@ -194,25 +191,29 @@ fn icons_for(copies: &Path, chosen: [(AppIcon, Wax); 2]) -> [Option<String>; 2] 
             }
         }
     }
-    chosen.map(|(icon, wax)| {
-        if icon.in_the_theme(wax, DEV) {
-            return Some(APP_ID.to_owned());
-        }
-        let name = icon.icon_name(wax, DEV);
-        let Some(svg) = drawing(&name) else {
-            eprintln!("cera: this build has no drawing of the app icon {name}");
-            return None;
-        };
-        let copy = copies.join(format!("{name}.svg"));
-        // Private, as the app's other folders are.
-        use std::os::unix::fs::DirBuilderExt;
-        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(copies);
-        if let Err(error) = made.and_then(|()| replace_if_changed(&copy, svg.as_bytes()).map(drop)) {
-            eprintln!("cera: could not keep the app icon in {}: {error}", copies.display());
-            return None;
-        }
-        copy.to_str().map(str::to_owned)
-    })
+    Launcher::ALL.map(|launcher| chosen.map(|(icon, wax)| copy_of(copies, icon, launcher, wax)))
+}
+
+/// What a launcher's entry names for a look: its name where the install's icon theme has it, or the path of a copy of
+/// its drawing in `copies`, made where it differs.
+fn copy_of(copies: &Path, icon: AppIcon, launcher: Launcher, wax: Wax) -> Option<String> {
+    let name = icon.icon_name_for(launcher, wax, DEV);
+    if icon.in_the_theme(wax, DEV) {
+        return Some(name);
+    }
+    let Some(svg) = drawing(&name) else {
+        eprintln!("cera: this build has no drawing of the app icon {name}");
+        return None;
+    };
+    let copy = copies.join(format!("{name}.svg"));
+    // Private, as the app's other folders are.
+    use std::os::unix::fs::DirBuilderExt;
+    let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(copies);
+    if let Err(error) = made.and_then(|()| replace_if_changed(&copy, svg.as_bytes()).map(drop)) {
+        eprintln!("cera: could not keep the app icon in {}: {error}", copies.display());
+        return None;
+    }
+    copy.to_str().map(str::to_owned)
 }
 
 /// Names `icon` in the launcher entry `<id>.desktop`, in the first of `folders` (the user's own) or after it. The
@@ -372,26 +373,55 @@ mod tests {
     fn a_look_is_named_by_its_copy_and_the_default_by_the_apps_name() {
         let root = tempfile::tempdir().unwrap();
         let copies = root.path().join("icons");
-        let [violet, night] = icons_for(&copies, [(look("tablet"), Wax::Violet), (look("envelope-blue-night"), Wax::Red)]);
+        let [[violet, night], [calendar, _], _] = icons_for(&copies, [(look("tablet"), Wax::Violet), (look("envelope-blue-night"), Wax::Red)]);
         let violet = PathBuf::from(violet.expect("the program carries every drawing"));
         let night = PathBuf::from(night.expect("the program carries every drawing"));
-        let (violet_name, night_name) = if DEV {
-            ("dev.hviid.Cera.Dev.svg", "dev.hviid.Cera.Dev-envelope-blue-night.svg")
+        let calendar = PathBuf::from(calendar.expect("the program carries every drawing"));
+        let (violet_name, night_name, calendar_name) = if DEV {
+            ("dev.hviid.Cera.Dev.svg", "dev.hviid.Cera.Dev-envelope-blue-night.svg", "dev.hviid.Cera.Dev.Calendar.svg")
         } else {
-            ("dev.hviid.Cera-tablet-violet.svg", "dev.hviid.Cera-envelope-blue-night.svg")
+            ("dev.hviid.Cera-tablet-violet.svg", "dev.hviid.Cera-envelope-blue-night.svg", "dev.hviid.Cera.Calendar-tablet-violet.svg")
         };
         assert_eq!(violet, copies.join(violet_name));
         assert_eq!(night, copies.join(night_name));
+        assert_eq!(calendar, copies.join(calendar_name), "Calendar's launcher follows the same look");
         assert!(std::fs::read_to_string(&violet).unwrap().contains("<svg"));
-        let [default, day] = icons_for(&copies, [(look("tablet"), Wax::Red), (look("tablet-night"), Wax::Red)]);
+        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 6, "both styles' looks for each of the three launchers");
+        let [[default, day], [calendar_default, _], [contacts_default, _]] =
+            icons_for(&copies, [(look("tablet"), Wax::Red), (look("tablet-night"), Wax::Red)]);
         if DEV {
             assert_eq!(default.map(PathBuf::from), Some(copies.join("dev.hviid.Cera.Dev.svg")), "the Dev build's icon is in no theme");
         } else {
             assert_eq!(default.as_deref(), Some(ID), "the release's own look is in every install's icon theme");
+            assert_eq!(calendar_default.as_deref(), Some("dev.hviid.Cera.Calendar"), "and each launcher's own");
+            assert_eq!(contacts_default.as_deref(), Some("dev.hviid.Cera.Contacts"));
         }
         assert!(day.is_some());
         assert!(!violet.exists() || DEV, "only the copies of the looks chosen stay");
         assert!(!night.exists(), "only the copies of the looks chosen stay");
+    }
+
+    #[test]
+    fn a_choice_writes_the_three_launchers_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let folders = folders(root.path());
+        for suffix in ["", ".Calendar", ".Contacts"] {
+            write(&folders[1].join(format!("{ID}{suffix}.desktop")), &ENTRY.replace("Icon=dev.hviid.Cera\n", &format!("Icon={ID}{suffix}\n")));
+        }
+        let icons = ["", ".Calendar", ".Contacts"].map(|suffix| Some(format!("/icons/{ID}{suffix}-tablet-rounded-violet.svg")));
+        assert!(name_launchers(&folders, ID, icons).is_empty());
+        for suffix in ["", ".Calendar", ".Contacts"] {
+            let written = std::fs::read_to_string(folders[0].join(format!("{ID}{suffix}.desktop"))).unwrap();
+            assert!(written.starts_with(WRITTEN), "{suffix}");
+            assert!(written.contains(&format!("\nIcon=/icons/{ID}{suffix}-tablet-rounded-violet.svg\n")), "{suffix}: {written}");
+        }
+        let defaults = ["", ".Calendar", ".Contacts"].map(|suffix| Some(format!("{ID}{suffix}")));
+        assert!(name_launchers(&folders, ID, defaults).is_empty());
+        assert_eq!(std::fs::read_dir(&folders[0]).unwrap().count(), 0, "the release's own look: the packages' entries show");
+        let one = [None, Some("/icons/calendar.svg".to_owned()), None];
+        assert!(name_launchers(&folders, ID, one).is_empty());
+        let left: Vec<_> = std::fs::read_dir(&folders[0]).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(left, ["dev.hviid.Cera.Calendar.desktop"], "a launcher with no icon is left as it is");
     }
 
     #[test]
@@ -400,34 +430,28 @@ mod tests {
         for icon in AppIcon::all() {
             for wax in Wax::ALL {
                 for dev in [false, true] {
-                    let name = icon.icon_name(wax, dev);
-                    assert!(drawing(&name).is_some_and(|svg| svg.contains("<svg")), "{name} is not carried");
-                    names.insert(name);
+                    for launcher in Launcher::ALL {
+                        let name = icon.icon_name_for(launcher, wax, dev);
+                        assert!(drawing(&name).is_some_and(|svg| svg.contains("<svg")), "{name} is not carried");
+                        names.insert(name);
+                    }
                 }
             }
         }
-        assert_eq!(names.len(), 48, "thirty-two looks of the release and sixteen of the Dev build");
-        assert_eq!(DRAWINGS.len(), 48, "and nothing else");
+        assert_eq!(names.len(), 3 * (36 + 18), "thirty-six looks of the release and eighteen of the Dev build, for each launcher");
+        assert_eq!(RELEASE_DRAWINGS.len() + DEV_DRAWINGS.len(), names.len(), "and nothing else");
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/icons");
         let drawn = std::fs::read_dir(folder).unwrap().flatten().filter(|file| {
             let name = file.file_name().to_string_lossy().into_owned();
             name.starts_with("dev.hviid.Cera") && name.ends_with(".svg") && !name.contains("symbolic") && !name.contains("-tray")
-                // The Calendar and Contacts launchers' icons are fixed, not looks of the App Icon choice.
-                && !name.starts_with("dev.hviid.Cera.Calendar") && !name.starts_with("dev.hviid.Cera.Contacts")
-                // Rounded Tablet is drawn for the maintainer's approval and not yet offered (draw.py, PROPOSED).
-                && !name.contains("-tablet-rounded")
         });
-        assert_eq!(drawn.count(), 48, "every drawing draw.py makes is carried");
+        assert_eq!(drawn.count(), names.len(), "every drawing draw.py makes is carried");
     }
 
     #[test]
     fn the_dev_builds_names_never_stand_for_the_releases() {
-        for icon in AppIcon::all() {
-            for wax in Wax::ALL {
-                assert!(is_dev_name(&icon.icon_name(wax, true)));
-                assert!(!is_dev_name(&icon.icon_name(wax, false)));
-            }
-        }
+        assert!(DEV_DRAWINGS.iter().all(|(name, _)| name.starts_with(crate::ICON_DEV)));
+        assert!(RELEASE_DRAWINGS.iter().all(|(name, _)| !name.starts_with(crate::ICON_DEV)));
     }
 
     #[test]
@@ -435,7 +459,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = write_drawings(&root.path().join("icons")).unwrap();
         let count = std::fs::read_dir(&folder).unwrap().count();
-        assert_eq!(count, if DEV { 16 } else { 32 }, "this build's looks alone");
+        assert_eq!(count, if DEV { 3 * 18 } else { 3 * 36 }, "this build's looks alone, for each launcher");
         let first = folder.join(format!("{}.svg", AppIcon::default_for(Platform::Linux, false).icon_name(Wax::Red, DEV)));
         std::fs::write(&first, "changed").unwrap();
         write_drawings(&folder).unwrap();
