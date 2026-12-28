@@ -1516,6 +1516,29 @@ async fn the_trays_reading_asks_nothing() {
     assert_eq!(after, 0, "the tray's reading asked Proton for {after} requests");
 }
 
+/// A window's notices (offline, Proton waiting, version refused: `cera_core::states`) are read from what the core
+/// knows, and an error told to the account only changes what is said next: neither asks Proton for anything, however
+/// often a window looks (its banner looks every two seconds), and the mail list's "asking" state is the view's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_windows_notices_ask_nothing() {
+    use cera_core::states::Notice;
+    let fake = FakeProton::new().await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    for _ in 0..300 {
+        assert_eq!(account.notice(), None, "online and quiet: nothing to say");
+    }
+    assert!(account.note(&MailError::Proton(Problem::SlowDown)), "a notice says it, so no toast");
+    assert!(matches!(account.notice(), Some(Notice::ProtonWaiting { until: Some(_) })), "Proton asked Cera to wait");
+    account.note(&MailError::Proton(Problem::Refused { code: 5003, message: "Old version".to_owned() }));
+    assert_eq!(account.notice(), Some(Notice::VersionRefused), "the most pressing is said");
+    for _ in 0..300 {
+        let _ = account.notice();
+    }
+    let asked = settled_count(&fake).await - before;
+    within("the notices", &Budget { first: 0, again: 0 }, asked, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn preferences_read_keeps_to_its_budget() {
     let fake = FakeProton::new().await;

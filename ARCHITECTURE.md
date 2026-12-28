@@ -1286,6 +1286,19 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   store at once, sent to Proton, replaced by Proton's answer, or undone with a reason if it fails. Writes come only
   from the person's actions, never from watching state (Vox Nubis's review, B1).
 - **The bridge is a feed of these views** for Swift, not a function per question.
+- **What a window says about itself is the core's too** (`cera_core::states`): `Notice` (offline, Cera stopped, Proton
+  waiting, Proton not answering, version refused, auto-reply on) with its words for each window, its rank among
+  notices and whether it offers Update; `Standing`, kept in each `OpenAccount` (an account is a key: its notices are
+  its own), which holds what Proton last answered of the account (`OpenAccount::note` is told each error a window
+  meets, and says whether a notice says it, so the window does not toast it too), and the SDK's network monitor for
+  offline; `most_pressing` for a window over several accounts; and `ListState` (loading, rows, empty, held) so that a
+  list held out of reach is never "empty". Nothing in it asks Proton: `OpenAccount::notice` reads the monitor and the
+  record, and a feed's `Taken::asking` is the view's own flag that a page is on its way, for the "Updating…" indicator
+  (caching.md, step 4). Tested: `states` unit tests, and `guard::a_windows_notices_ask_nothing` (a window looking
+  300 times and being told of errors asks Proton nothing). The GNOME drawing is `linux/cera/src/states.rs`: one banner
+  (`NoticeBanner`), one status page (`page`, `held_page`, `waiting`), and one indicator (`Updating`) that Mail,
+  Calendar and Contacts all use. Flatpak: none (no new file, port or permission; Update opens a link through the
+  OpenURI portal).
 
 ## Notifications and running in the background
 

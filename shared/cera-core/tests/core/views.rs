@@ -240,6 +240,35 @@ async fn a_feed_hands_a_window_its_changes() {
     pending.done(WAIT).await.expect("Proton has it");
 }
 
+/// A feed says that a page is being asked of Proton until it comes, for a window's "Updating…" (caching step 4): on
+/// at the first take, off once the rows are in, and never from anything but the view's own ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_says_a_page_is_asked_until_it_comes() {
+    use cera_core::views::feed::Feed;
+    let fake = inbox_with(vec![inbox_message("m-1", "One", 1_700_000_100, true)]).await;
+    let (_core, account) = fake.sign_in().await;
+    let merged = MergedView::new(vec![inbox_view(&account).await]);
+    let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let feed = Feed::new(merged, move || {
+        let _ = woken.send(());
+    });
+    let (mut asked, mut rows, mut last) = (false, 0, true);
+    tokio::time::timeout(WAIT, async {
+        while rows < 1 || last {
+            wakes.recv().await.expect("woken");
+            let taken = feed.take();
+            asked |= taken.asking;
+            rows = taken.count;
+            last = taken.asking;
+            feed.more();
+        }
+    })
+    .await
+    .expect("the rows in time");
+    assert!(asked, "the first page was asked of Proton, and said so");
+    assert!(!last, "and it is not asking once the rows are in");
+}
+
 /// An account in Proton's conversation mode lists conversations: a row each, with its senders by name, each once, and
 /// its count and unread in the place.
 #[tokio::test(flavor = "multi_thread")]

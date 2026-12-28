@@ -58,6 +58,7 @@ pub mod settings;
 pub mod settings_rows;
 pub mod shortcuts;
 pub mod snoozing;
+pub mod states;
 pub mod sign_in;
 pub mod signatures;
 mod stores;

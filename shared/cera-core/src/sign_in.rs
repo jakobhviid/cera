@@ -73,7 +73,7 @@ pub enum SignInError {
 
 /// Proton's codes for a client it will not serve: an app version it does not know (5002) or no longer supports
 /// (5003), a product it does not know (2064). The window asks the person to update Cera.
-const CLIENT_REFUSED: [u32; 3] = [5002, 5003, 2064];
+pub(crate) const CLIENT_REFUSED: [u32; 3] = [5002, 5003, 2064];
 
 impl SignInError {
     /// What a failed step of the SDK's login flow means for the person (`third_party/patches/0006` passes the fork's

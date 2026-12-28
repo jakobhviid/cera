@@ -38,6 +38,9 @@ pub struct Taken {
     /// A list that asks Proton for no more, and why: offline, or the request guard's stop. One banner says it, and the
     /// feed asks again once it is over.
     pub held: Option<Held>,
+    /// A page is asked of Proton and has not come: a window that shows rows meanwhile says "Updating…" if it takes
+    /// long (caching step 4). Reading it asks nothing.
+    pub asking: bool,
     /// The accounts the list stopped waiting for at the first paint's deadline that have brought nothing yet: the
     /// window says it is still loading their mail.
     pub late: Vec<usize>,
@@ -52,6 +55,7 @@ struct Shared {
     complete: bool,
     partial: Option<(u64, u64)>,
     held: Option<Held>,
+    asking: bool,
     late: Vec<usize>,
     /// The rows as last taken, by key and fingerprint.
     taken: Vec<((usize, u64), u64)>,
@@ -78,6 +82,7 @@ impl Feed {
             complete: false,
             partial: None,
             held: None,
+            asking: false,
             late: Vec::new(),
             taken: Vec::new(),
             woken: false,
@@ -106,6 +111,7 @@ impl Feed {
             failed: std::mem::take(&mut shared.failed),
             partial: shared.partial,
             held: shared.held,
+            asking: shared.asking,
             late: shared.late.clone(),
         }
     }
@@ -175,6 +181,7 @@ fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Optio
     let complete = view.complete();
     let partial = view.partial();
     let held = view.held();
+    let asking = view.asking();
     let late = view.late();
     let wakes = {
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -182,12 +189,14 @@ fn publish(view: &MergedView, shared: &Mutex<Shared>, wake: &Wake, failed: Optio
             || complete != shared.complete
             || partial != shared.partial
             || held != shared.held
+            || asking != shared.asking
             || late != shared.late
             || failed.is_some();
         shared.latest = latest;
         shared.complete = complete;
         shared.partial = partial;
         shared.held = held;
+        shared.asking = asking;
         shared.late = late;
         shared.failed.extend(failed);
         let wakes = moved && !shared.woken;

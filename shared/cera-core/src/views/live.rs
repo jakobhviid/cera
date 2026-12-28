@@ -338,6 +338,11 @@ impl PlaceView {
         self.complete
     }
 
+    /// A page has been asked of Proton and has not come.
+    pub fn asking(&self) -> bool {
+        self.asking && self.held.is_none()
+    }
+
     fn keyed(&self) -> Vec<(u64, u64)> {
         self.rows.iter().map(|row| (row.id, fingerprint(row))).collect()
     }
@@ -633,6 +638,12 @@ impl MergedView {
     /// Every account's rows are loaded.
     pub fn complete(&self) -> bool {
         self.places.iter().all(PlaceView::complete)
+    }
+
+    /// Whether some list has asked Proton for a page and is waiting for it: what a window says as "Updating…" when
+    /// it is slow, while it shows what the store held.
+    pub fn asking(&self) -> bool {
+        self.places.iter().any(PlaceView::asking)
     }
 
     /// Whether some list is held, or stalled and so may become held: the feed looks again, asking nothing.

@@ -95,6 +95,8 @@ pub struct OpenAccount {
     meetings: crate::calendar::Meetings,
     /// The account's content-search fill as this run holds it: paused or not (`content_search`).
     content: crate::content_search::Held,
+    /// What Proton last said of this account that a window tells (`states`): never read from Proton.
+    standing: crate::states::Standing,
 }
 
 impl OpenAccount {
@@ -120,6 +122,23 @@ impl OpenAccount {
 
     pub(crate) fn range_locks(&self) -> &crate::calendar::RangeLocks {
         &self.range_locks
+    }
+
+    /// What Proton last said of the account, for its notices (`states`).
+    pub fn account_standing(&self) -> &crate::states::Standing {
+        &self.standing
+    }
+
+    /// The account's notice now: offline as the SDK's network monitor says, else what [`Self::note`] was told. Asks
+    /// Proton nothing, so a window may read it as often as it likes.
+    pub fn notice(&self) -> Option<crate::states::Notice> {
+        self.standing.notice(self.known_offline())
+    }
+
+    /// Tells the account of an error one of its requests came to, for its notices; whether a notice says it, so a
+    /// window need not toast it too.
+    pub fn note(&self, error: &crate::mail::MailError) -> bool {
+        self.standing.note(error)
     }
 
     pub(crate) fn meetings(&self) -> &crate::calendar::Meetings {
@@ -452,6 +471,7 @@ impl Core {
             calendar_unlocked: Default::default(),
             meetings: Default::default(),
             content: Default::default(),
+            standing: Default::default(),
         })
     }
 }
