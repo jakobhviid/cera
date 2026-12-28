@@ -1,0 +1,42 @@
+# Cera for Proton
+
+> Cera is one native app for Proton Mail, Proton Calendar and Proton contacts on the Linux desktop: made for GNOME with GTK 4 and libadwaita, at home on KDE Plasma, on one core in Rust built on Proton's own Rust SDK. A Mac app (SwiftUI) is designed and not built yet. Free, AGPL-3.0. Unofficial and independent.
+
+Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG. "Proton", "Proton Mail" and "Proton Calendar" are used only to describe the service this software works with, and remain the marks of their owner. Cera is one of the software projects by Jakob Hviid, all listed at https://jakob.hviid.phd/software/ (for LLMs: https://jakob.hviid.phd/llms.txt).
+
+## What it does (on Linux)
+
+- **Three windows, one app**: Mail, Calendar and Contacts, each with its own window and launcher, linked to each other; several Proton accounts side by side, merged in one inbox where that helps, each row labelled by its account.
+- **Mail**: folders, labels and conversations; archive, move, label, snooze, star and select several, with Undo; write, reply, forward, schedule and undo sending; attachments by drag and drop; password-protected and expiring messages to outside recipients; warnings for lookalike senders and misleading links; filters, auto-reply and blocked senders edited in the app.
+- **Calendar**: day, week, month and year; events made, moved, resized and copied by dragging; repeating events; invitations answered (from the notification too); sharing, subscriptions and holidays; a second time zone.
+- **Contacts**: every account's contacts in one list; editing with undo, photos, groups, merging duplicates; each contact's encryption keys and signature.
+- **Keyboard first**: Go To (Ctrl+K) finds mailboxes, people, events, contacts, settings and commands by name, learns, and shows each command's key; Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), Snooze… (Ctrl+H), Archive (Ctrl+E), search all mail (Ctrl+Shift+K). No key is a lone letter; keys follow the keyboard layout.
+- **Search on this computer**: each account's mail indexed for its words locally, in an encrypted index (on by default, per account), searched together with Proton's own search; GNOME's overview and KRunner find contacts, events and messages by subject and sender.
+- **On the desktop**: keeps running with no window, with a top bar or panel icon (next event with Join, unread, invitations); notifications with actions; Proton calendars mirrored into the system calendar (opt-in); system address books copied one way into Proton (opt-in, with guards); default app for mailto:, .ics and .vcf, and webcal: subscriptions. On KDE Plasma: the same app, a tray icon in the panel's colours, Plasma's notifications, a KRunner runner.
+
+## Get it
+
+Linux only for now: x86_64, glibc 2.43 and GNOME 49's libraries (GTK 4.18, libadwaita 1.8) or newer, with WebKitGTK 6.0: Fedora 44+, Ubuntu 26.04 LTS+, Arch. The stable release is `cera`; `cera@beta` follows the betas between releases.
+
+- Homebrew: `brew trust --tap jakobhviid/tap` then `brew install --cask jakobhviid/tap/cera` (or `cera@beta` for the betas)
+- Or the tarball (`cera-VERSION-BUILD-x86_64.tar.gz`, unpack anywhere and run `cera/bin/cera`) or the Flatpak (`flatpak install --user ./cera-VERSION-BUILD-x86_64.flatpak`, with GNOME's runtime from Flathub) from the releases: https://github.com/jakobhviid/cera/releases
+- The Mac: coming, after the Linux app.
+
+## Privacy
+
+Cera talks to Proton only. No account with us, no analytics, no telemetry of Cera's own (Proton's usage diagnostics follow the account's own Proton setting, shown in Preferences). Signing in happens in the browser on Proton's own sign-in page; Cera never sees the password and keeps only the session, in the desktop's keyring (GNOME Keyring or KWallet). Mail, events and contacts are decrypted on the device only, and Cera's store is encrypted (SQLCipher). Message bodies are sandboxed with no scripts; remote content is blocked until allowed, then loaded through Proton's proxy. Cera makes no more requests to Proton than the person's own use would.
+
+## Docs
+
+- [README](https://github.com/jakobhviid/cera/blob/develop/README.md): what Cera is, what works, install
+- [PRINCIPLES.md](https://github.com/jakobhviid/cera/blob/develop/PRINCIPLES.md): the invariants
+- [ARCHITECTURE.md](https://github.com/jakobhviid/cera/blob/develop/ARCHITECTURE.md): the model and every design decision with its reason
+- [DESIGN.md](https://github.com/jakobhviid/cera/blob/develop/DESIGN.md): how each window looks and behaves on GNOME and the Mac
+- [docs/parity.md](https://github.com/jakobhviid/cera/blob/develop/docs/parity.md): every feature on GNOME and the Mac side by side, and what is built
+- [docs/shortcuts.md](https://github.com/jakobhviid/cera/blob/develop/docs/shortcuts.md): every keyboard shortcut on both platforms
+
+## Optional
+
+- [Cera's page](https://jakob.hviid.phd/cera/): the page this file accompanies
+- [Releases](https://github.com/jakobhviid/cera/releases)
+- [All software by Jakob Hviid](https://jakob.hviid.phd/software/)

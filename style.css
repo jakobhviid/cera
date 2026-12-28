@@ -1,0 +1,420 @@
+/* Cera's page (DESIGN.md, "The website"). Cera is Latin for wax, and its icon is a letter sealed with it: a Roman wax
+   tablet in honey wood with a linen cord and a red seal. So the page is a writing desk. Every card is a tablet, its
+   face ivory paper and its two boards' wooden edge showing below it; every picture sits in a tablet's honey-wood frame,
+   where the wax would be; the one dark band, the keyboard, is the tablet's black wax, written in; the seal marks each
+   section, and sealing-wax red is the accent. By night the wood is walnut and the paper slate, as the icon's night
+   drawings have them. Light and dark follow the system until the bar's switch chooses; nothing is loaded from
+   elsewhere, and the fonts are the system's. Never Proton's purple or shapes (DESIGN.md, "The icon"). */
+
+:root {
+  /* The icon's parts (linux/packaging/icons/draw.py): the envelope's ivory paper, the tablet's honey wood, its black
+     wax, the address's ink, and the seal's red wax. */
+  --desk: #f3ecdf;
+  --desk-deep: #ebe0cc;
+  --paper-top: #fefcf8;
+  --paper-bottom: #f9f2e6;
+  --wood-light: #e8c58f;
+  --wood: #c8935a;
+  --wood-dark: #93602f;
+  --grain: rgb(138 90 43 / 0.16);
+  --black-wax: #2b211b;
+  --black-wax-deep: #1f1813;
+  --seal: #b8322a;
+  --seal-light: #e25d4e;
+  --seal-dark: #7f1b15;
+
+  /* Their roles on the page. Every text colour keeps 4.5:1 on each ground it stands on. */
+  --text: #2b1f17;
+  --text-soft: #4f3d30;
+  --muted: #6b5644;
+  --eyebrow: #85522a;
+  --link: #9b2820;
+  --line: rgb(74 53 35 / 0.16);
+  --edge: rgb(74 53 35 / 0.22);
+  --shadow: rgb(59 36 18 / 0.20);
+  --on-wax: #f4e8d4;
+  --on-wax-soft: #d9c6a8;
+  --on-wax-accent: #e8c58f;
+  --kbd: #fffaf1;
+  --kbd-edge: rgb(74 53 35 / 0.30);
+  --button-text: #ffffff;
+  --stable: #4d7c3a;
+  --beta: #b86b12;
+  --soon: #9a8b7a;
+  /* Go To as GNOME draws it in the light style (the app's own look, not the page's). */
+  --gnome-popover: #fafafb;
+  --gnome-field: #ebebed;
+  --gnome-lit: #e3e3e6;
+  --gnome-text: #2e2e32;
+  --gnome-dim: #5c5c61;
+  --gnome-accent: #3584e4;
+
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "URW Palladio L", P052, "Book Antiqua", "Source Serif 4", "Noto Serif", Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Adwaita Sans", Cantarell, Inter, "Segoe UI", "Noto Sans", Ubuntu, sans-serif;
+  --mono: ui-monospace, "Adwaita Mono", "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, monospace;
+  color-scheme: light;
+}
+
+/* By night: walnut, slate paper, and the seal's lighter wax for what must be read. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --desk: #16110d;
+    --desk-deep: #1e1712;
+    --paper-top: #2a211b;
+    --paper-bottom: #231b16;
+    --wood-light: #80603f;
+    --wood: #5a3e27;
+    --wood-dark: #382617;
+    --grain: rgb(20 12 6 / 0.2);
+    --black-wax: #0f0b08;
+    --black-wax-deep: #090605;
+    --text: #f3e9da;
+    --text-soft: #ddcdb7;
+    --muted: #bda98f;
+    --eyebrow: #e2b77a;
+    --link: #f39283;
+    --line: rgb(255 236 210 / 0.10);
+    --edge: rgb(255 236 210 / 0.14);
+    --shadow: rgb(0 0 0 / 0.5);
+    --kbd: #3a2e25;
+    --kbd-edge: rgb(255 236 210 / 0.22);
+    --stable: #8cc276;
+    --beta: #f0a84a;
+    --soon: #8c7d6d;
+    --gnome-popover: #36363a;
+    --gnome-field: #2a2a2e;
+    --gnome-lit: #47474c;
+    --gnome-text: #f2f2f4;
+    --gnome-dim: #b5b5ba;
+    --gnome-accent: #78aeed;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --desk: #16110d;
+  --desk-deep: #1e1712;
+  --paper-top: #2a211b;
+  --paper-bottom: #231b16;
+  --wood-light: #80603f;
+  --wood: #5a3e27;
+  --wood-dark: #382617;
+  --grain: rgb(20 12 6 / 0.2);
+  --black-wax: #0f0b08;
+  --black-wax-deep: #090605;
+  --text: #f3e9da;
+  --text-soft: #ddcdb7;
+  --muted: #bda98f;
+  --eyebrow: #e2b77a;
+  --link: #f39283;
+  --line: rgb(255 236 210 / 0.10);
+  --edge: rgb(255 236 210 / 0.14);
+  --shadow: rgb(0 0 0 / 0.5);
+  --kbd: #3a2e25;
+  --kbd-edge: rgb(255 236 210 / 0.22);
+  --stable: #8cc276;
+  --beta: #f0a84a;
+  --soon: #8c7d6d;
+  --gnome-popover: #36363a;
+  --gnome-field: #2a2a2e;
+  --gnome-lit: #47474c;
+  --gnome-text: #f2f2f4;
+  --gnome-dim: #b5b5ba;
+  --gnome-accent: #78aeed;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+body {
+  margin: 0;
+  font: 17px/1.55 var(--sans);
+  color: var(--text);
+  background: var(--desk);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--link); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--seal-light); outline-offset: 2px; border-radius: 4px; }
+code { font: 0.88em var(--mono); }
+img { max-width: 100%; height: auto; }
+
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.005em; color: var(--text); }
+h1 { font-size: clamp(2.3rem, 4.6vw, 3.55rem); line-height: 1.07; margin: 0.3rem 0 1.1rem; }
+h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); line-height: 1.12; margin: 0.25rem 0 0.8rem; }
+h3 { font-size: 1.32rem; line-height: 1.2; margin: 0 0 0.55rem; }
+
+.wrap { max-width: 1160px; margin-inline: auto; padding-inline: 28px; }
+
+.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; background: var(--paper-top); z-index: 10; }
+.skip:focus { left: 8px; }
+
+/* The eyebrow over each heading: the seal, then the section's name in small capitals. */
+.eyebrow {
+  display: flex; align-items: center; gap: 0.55rem; margin: 0;
+  font-size: 0.8rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--eyebrow);
+}
+.eyebrow .seal { flex: none; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
+
+/* The bar. */
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 18px; }
+.brand { display: flex; align-items: baseline; gap: 0.5rem; text-decoration: none; color: var(--text); }
+.brand picture, .brand img { align-self: center; }
+.brand .name { font: 600 1.6rem/1 var(--serif); }
+.brand .for { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.links { display: flex; align-items: center; gap: 1.3rem; font-size: 0.95rem; }
+.links a:not(.pill) { color: var(--text-soft); text-decoration: none; }
+.links a:not(.pill):hover { color: var(--text); text-decoration: underline; }
+.appearance {
+  width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--edge); background: transparent;
+  color: var(--text); font-size: 1.05rem; cursor: pointer;
+}
+.appearance:hover { background: var(--paper-top); }
+
+/* Buttons are pressed in sealing wax. */
+.button, .pill {
+  display: inline-block; text-decoration: none; font-weight: 650; color: var(--button-text);
+  background: linear-gradient(180deg, #c63e34, #a52c24);
+  border: 1px solid var(--seal-dark); border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 2px 6px rgb(127 27 21 / 0.28);
+}
+.button { padding: 0.72rem 1.35rem; }
+.pill { padding: 0.42rem 0.95rem; font-size: 0.9rem; }
+.button:hover, .pill:hover { background: linear-gradient(180deg, #cf4a3f, #ad3027); text-decoration: none; }
+.button.quiet {
+  color: var(--text); background: transparent; border: 1px solid var(--edge); box-shadow: none;
+}
+.button.quiet:hover { background: var(--paper-top); }
+
+/* The hero: the words, and the three launchers on the desk under a lamp. */
+.hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; padding-block: 36px 52px; }
+.lead { font-size: 1.16rem; color: var(--text-soft); max-width: 36em; margin: 0 0 1.6rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 1.3rem; }
+.version { font-size: 0.92rem; color: var(--muted); margin: 0; max-width: 40em; }
+.hero-art { margin: 0; text-align: center; }
+.launchers {
+  position: relative; width: min(100%, 420px); aspect-ratio: 1 / 0.92; margin: 0 auto;
+  background: radial-gradient(closest-side, rgb(232 197 143 / 0.55), rgb(232 197 143 / 0) 100%);
+}
+.launchers .main { position: absolute; left: 50%; top: 2%; width: 62%; transform: translateX(-50%); }
+.launchers .main img { width: 100%; filter: drop-shadow(0 18px 22px var(--shadow)); }
+.launchers .side { position: absolute; width: 31%; bottom: 0; filter: drop-shadow(0 10px 14px var(--shadow)); }
+.launchers .calendar { left: 4%; transform: rotate(-6deg); }
+.launchers .contacts { right: 4%; transform: rotate(5deg); }
+.hero-art figcaption {
+  font: italic 1.02rem/1.45 var(--serif); color: var(--muted); max-width: 25em; margin: 1.2rem auto 0;
+}
+
+/* The notice: a line of the letter's small print, between rules. */
+.notice p {
+  margin: 0; padding: 14px 0; border-block: 1px solid var(--line);
+  font-size: 0.9rem; color: var(--text-soft);
+}
+
+section { padding-block: 72px; scroll-margin-top: 12px; }
+.heading { max-width: 46em; margin-bottom: 36px; }
+.intro { font-size: 1.08rem; color: var(--text-soft); margin: 0; }
+.small { font-size: 0.92rem; }
+.aside-line { font-size: 0.95rem; color: var(--muted); margin-top: 28px; }
+
+/* A tablet: ivory paper, its boards' wooden edge below it. */
+.tablet {
+  position: relative;
+  background: linear-gradient(180deg, var(--paper-top), var(--paper-bottom));
+  border-radius: 12px;
+  padding: 26px 28px;
+  margin-bottom: 9px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    0 0 0 1px var(--edge),
+    0 4px 0 var(--wood),
+    0 4px 0 1px var(--edge),
+    0 8px 0 var(--wood-dark),
+    0 22px 34px -14px var(--shadow);
+}
+
+/* A picture in a tablet's honey-wood frame, where the wax would be. */
+.frame {
+  padding: 11px;
+  border-radius: 12px;
+  background:
+    repeating-linear-gradient(176deg, var(--grain) 0 1px, transparent 1px 7px),
+    linear-gradient(180deg, var(--wood-light), var(--wood));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -2px 0 var(--wood-dark), 0 10px 22px -10px var(--shadow);
+}
+.frame img { display: block; }
+.frame img, .frame .placeholder { border-radius: 5px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25); }
+.frame img { width: 100%; }
+.placeholder {
+  display: flex; flex-direction: column; justify-content: center; gap: 0.4rem; aspect-ratio: 16 / 10;
+  padding: 1.2rem; text-align: center; font-size: 0.85rem; color: var(--muted);
+  background: repeating-linear-gradient(135deg, var(--paper-top) 0 12px, var(--paper-bottom) 12px 24px);
+  border: 2px dashed var(--edge);
+}
+.placeholder b { color: var(--text); font-size: 0.95rem; }
+
+/* The three windows. */
+.window-card { display: grid; gap: 26px; align-content: start; }
+.window-card.wide { grid-template-columns: 1.45fr 1fr; align-items: center; margin-bottom: 40px; }
+.window-card h3 { display: flex; align-items: center; gap: 0.7rem; font-size: 1.6rem; }
+.window-card h3 img { flex: none; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+
+/* A list ticked with drops of wax. */
+.ticks { list-style: none; margin: 0; padding: 0; }
+.ticks li { position: relative; padding-left: 1.45rem; margin: 0.42rem 0; color: var(--text-soft); }
+.ticks li::before {
+  content: ""; position: absolute; left: 0.1rem; top: 0.52em; width: 0.62rem; height: 0.62rem; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--seal-light), var(--seal) 55%, var(--seal-dark));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.25);
+}
+.ticks strong { color: var(--text); }
+
+/* The keyboard: the tablet's black wax, written in. */
+.wax {
+  color: var(--on-wax);
+  background:
+    radial-gradient(1200px 400px at 20% 0%, rgb(255 255 255 / 0.05), transparent 70%),
+    linear-gradient(180deg, var(--black-wax), var(--black-wax-deep));
+  border-block: 8px solid var(--wood);
+  box-shadow: inset 0 8px 0 -4px var(--wood-dark), inset 0 -8px 0 -4px var(--wood-dark);
+}
+.wax h2 { color: var(--on-wax); }
+.wax .eyebrow { color: var(--on-wax-accent); }
+.wax p { color: var(--on-wax-soft); }
+.wax-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center; }
+kbd {
+  display: inline-block; min-width: 1.6em; padding: 0.05em 0.42em; text-align: center;
+  font: 600 0.82em/1.5 var(--mono); color: var(--text);
+  background: var(--kbd); border: 1px solid var(--kbd-edge); border-bottom-width: 2px; border-radius: 6px;
+}
+.wax kbd { color: var(--on-wax); background: rgb(255 240 220 / 0.08); border-color: rgb(255 240 220 / 0.28); }
+.keys { list-style: none; padding: 0; margin: 1.4rem 0; display: grid; gap: 0.55rem; }
+.keys li { display: grid; grid-template-columns: 11.5rem 1fr; gap: 0.8rem; align-items: baseline; color: var(--on-wax); }
+.keys li span { white-space: nowrap; }
+
+/* Go To, typeset as GNOME draws it, with the rows the window showed for "arch". */
+.goto {
+  font-family: var(--sans); color: var(--gnome-text); background: var(--gnome-popover);
+  border-radius: 14px; padding: 10px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2), 0 24px 48px rgb(0 0 0 / 0.45);
+  font-size: 0.95rem;
+}
+.goto-field {
+  display: flex; align-items: center; gap: 0.55rem; padding: 0.55rem 0.75rem; border-radius: 9px;
+  background: var(--gnome-field); box-shadow: 0 0 0 2px var(--gnome-accent);
+}
+.goto-field .glass {
+  width: 0.85rem; height: 0.85rem; border: 2px solid var(--gnome-dim); border-radius: 50%; position: relative;
+}
+.goto-field .glass::after {
+  content: ""; position: absolute; width: 2px; height: 0.4rem; background: var(--gnome-dim);
+  right: -0.32rem; bottom: -0.38rem; transform: rotate(-45deg);
+}
+.goto-field .caret { width: 1.5px; height: 1.1em; background: var(--gnome-text); margin-left: -0.45rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .goto-field .caret { animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+}
+.goto ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.goto li {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  padding: 0.62rem 0.75rem; border-radius: 8px;
+}
+.goto li.lit { background: var(--gnome-lit); }
+.goto .what small { display: block; font-size: 0.78rem; color: var(--gnome-dim); }
+.goto .kind { font-size: 0.8rem; color: var(--gnome-dim); white-space: nowrap; }
+.goto .kind kbd { margin-left: 0.4rem; font-weight: 500; color: var(--gnome-dim); background: none; border: 0; padding: 0; }
+
+/* Search. */
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.feature p { margin: 0; color: var(--text-soft); }
+.search-shot { margin-top: 40px; }
+
+/* On the desktop: the desk itself, a shade deeper. */
+.desk { background: var(--desk-deep); border-block: 1px solid var(--line); }
+.desk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 52px; align-items: start; }
+.desk-pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.desk-pictures .frame { max-width: 360px; }
+.snapshot { margin: 0; }
+.snapshot figcaption { font-size: 0.85rem; color: var(--text); margin-top: 10px; text-align: center; }
+.frame figcaption { color: #3b2412; font-weight: 600; }
+:root[data-theme="dark"] .frame figcaption { color: var(--on-wax); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .frame figcaption { color: var(--on-wax); } }
+.desk-pictures .clock { margin-top: 48px; }
+.desk-list li { margin: 0 0 1rem; }
+
+/* Privacy. */
+.privacy { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 44px; }
+.privacy > div { border-top: 2px solid var(--seal); padding-top: 16px; }
+.privacy p { margin: 0; color: var(--text-soft); }
+
+/* Getting it. */
+.gets { display: grid; grid-template-columns: 1.6fr 1fr; gap: 32px; align-items: start; margin-bottom: 36px; }
+.get h3 { display: flex; align-items: center; gap: 0.75rem; font-size: 1.55rem; }
+.get h3 small { display: block; font: 0.85rem var(--sans); color: var(--muted); margin-top: 0.2rem; }
+.channel + .channel { margin-top: 22px; padding-top: 20px; border-top: 1px dashed var(--edge); }
+.when { font-weight: 650; margin: 0 0 0.5rem; }
+.dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; margin-right: 0.45rem; vertical-align: 0.02em; }
+.dot.stable { background: var(--stable); }
+.dot.beta { background: var(--beta); }
+.dot.soon { background: var(--soon); }
+.channel p { color: var(--text-soft); }
+pre.command {
+  position: relative; margin: 0.6rem 0 1rem; padding: 14px 16px; padding-right: 84px; overflow-x: auto;
+  color: var(--on-wax); background: var(--black-wax); border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgb(255 240 220 / 0.08);
+}
+pre.command code { font-size: 0.86rem; line-height: 1.6; white-space: pre; }
+pre.command button {
+  position: absolute; top: 9px; right: 9px; padding: 0.25rem 0.7rem; font: 600 0.78rem var(--sans);
+  color: var(--on-wax); background: rgb(255 240 220 / 0.1); border: 1px solid rgb(255 240 220 / 0.25);
+  border-radius: 999px; cursor: pointer;
+}
+pre.command button:hover { background: rgb(255 240 220 / 0.18); }
+details { margin-top: 0.4rem; }
+summary { cursor: pointer; font-weight: 600; color: var(--link); }
+.requirements dl { display: grid; grid-template-columns: 10rem 1fr; gap: 0.7rem 1.4rem; margin: 0.8rem 0 0; }
+.requirements dt { font-weight: 700; }
+.requirements dd { margin: 0; color: var(--text-soft); }
+
+/* The footer: the black wax again, with the seal. */
+footer { color: var(--on-wax-soft); background: var(--black-wax); padding-block: 52px; font-size: 0.92rem; }
+footer a { color: var(--on-wax); }
+footer strong { color: var(--on-wax); }
+.footer-grid { display: grid; grid-template-columns: 10rem 1fr; gap: 36px; }
+.footer-brand { text-align: center; }
+.footer-brand .name { font: 600 1.7rem/1 var(--serif); color: var(--on-wax); margin: 0.6rem 0 0; }
+.footer-text p { margin: 0 0 0.8rem; max-width: 52em; }
+
+/* Narrower: one column. */
+@media (max-width: 920px) {
+  .hero, .wax-grid, .desk-grid, .window-card.wide, .pair, .gets, .footer-grid { grid-template-columns: 1fr; }
+  .hero { gap: 28px; padding-top: 16px; }
+  .hero-art { order: -1; }
+  .launchers { width: min(80%, 320px); }
+  .desk-pictures { max-width: 640px; }
+  .features { grid-template-columns: 1fr; }
+  .privacy { grid-template-columns: 1fr; }
+  .links a:not(.pill) { display: none; }
+  .footer-brand { text-align: left; display: flex; align-items: center; gap: 0.8rem; }
+  .footer-brand .name { margin: 0; }
+  section { padding-block: 56px; }
+}
+@media (max-width: 520px) {
+  body { font-size: 16px; }
+  .wrap { padding-inline: 16px; }
+  .tablet { padding: 20px 18px; }
+  .brand .for { display: none; }
+  .keys li { grid-template-columns: 1fr; gap: 0.15rem; }
+  .requirements dl { grid-template-columns: 1fr; gap: 0.2rem; }
+  .requirements dd { margin-bottom: 0.6rem; }
+  .desk-pictures .clock { margin-top: 0; }
+  pre.command { padding-right: 16px; padding-top: 44px; }
+}
+
+/* A window's card whose picture is still to come keeps its words across the card. */
+.window-card:has(> .about:only-child) { grid-template-columns: 1fr; }
+
+/* A grid's children may be narrower than their widest line (a command), which then scrolls in its own block. */
+.hero > *, .pair > *, .gets > *, .wax-grid > *, .desk-grid > *, .window-card > *, .features > * { min-width: 0; }

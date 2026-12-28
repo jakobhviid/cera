@@ -1,0 +1,363 @@
+<!doctype html>
+<!-- Cera's page, filled in for the releases there are by site/build.py, which replaces each name in double braces and
+     makes each shot in them (a name and its description) a picture from site/screenshots/, with its dark version where
+     there is one; a picture not taken yet leaves its place out. Its look (DESIGN.md, "The website"): a letter sealed
+     with wax on a writing desk. Every card is a wax tablet, ivory paper with its boards' wooden edge below it; every
+     picture sits in a tablet's honey-wood frame; the one dark band is the tablet's black wax, written in; the seal is
+     the mark. The app icon is the brand. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>
+    // The appearance chosen with the bar's switch, before anything is drawn (DESIGN.md, "The website").
+    try { const chosen = localStorage.getItem("appearance"); if (chosen) document.documentElement.dataset.theme = chosen; } catch {}
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cera for Proton: Proton Mail, Calendar and Contacts in one native app for GNOME</title>
+  <meta name="description" content="Cera is one native app for Proton Mail, Calendar and Contacts on the Linux desktop: made for GNOME with GTK 4 and libadwaita, at home on KDE Plasma, keyboard first, with mail searched on your own computer. Free and AGPL licensed. Unofficial and independent.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3ecdf" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16110d" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Cera for Proton">
+  <meta property="og:description" content="Proton Mail, Calendar and Contacts in one native app for GNOME. Unofficial and independent.">
+  <meta property="og:image" content="https://jakob.hviid.phd/cera/social-preview.png">
+  <meta property="og:url" content="https://jakob.hviid.phd/cera/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="seal.svg" type="image/svg+xml">
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="For LLMs">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <nav class="bar wrap" aria-label="Cera">
+    <a class="brand" href="#top">
+      <picture><source srcset="icon-night.svg" media="(prefers-color-scheme: dark)"><img src="icon.svg" alt="" width="36" height="36"></picture>
+      <span class="name">Cera</span><span class="for">for Proton</span>
+    </a>
+    <span class="links">
+      <a href="#windows">Mail, Calendar, Contacts</a>
+      <a href="#keyboard">Keyboard</a>
+      <a href="#privacy">Privacy</a>
+      <button class="appearance" type="button" aria-label="Switch between light and dark"></button>
+      <a class="pill" href="#get">Get Cera</a>
+    </span>
+  </nav>
+
+  <header class="hero wrap" id="top">
+    <div class="hero-text">
+      <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Proton Mail, Calendar and Contacts</p>
+      <h1>Your Proton mail, calendar and contacts, in one app made for your desktop.</h1>
+      <p class="lead">Cera brings Proton Mail, Proton Calendar and your Proton contacts together in one native app for
+        GNOME, made with GTK 4 and libadwaita, and at home on KDE Plasma too. Every account in one inbox, everything
+        from the keyboard, your mail searched on your own computer, and your password never in Cera’s hands.</p>
+      <p class="actions">
+        <a class="button" href="#get">Get Cera for Linux</a>
+        <a class="button quiet" href="#windows">See what it does</a>
+      </p>
+      <p class="version">Free and open source. Beta 1.0.0 (build 202612282001), released 28 December 2026: <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0-build.202612282001">what is new</a>. For Linux now; the Mac app is
+        coming.</p>
+    </div>
+    <figure class="hero-art" aria-label="Cera's three launchers: Mail, Calendar and Contacts">
+      <div class="launchers">
+        <picture class="main"><source srcset="icon-night.svg" media="(prefers-color-scheme: dark)"><img src="icon.svg" alt="" width="260" height="260"></picture>
+        <img class="side calendar" src="icon-calendar.svg" alt="" width="132" height="132">
+        <img class="side contacts" src="icon-contacts.svg" alt="" width="132" height="132">
+      </div>
+      <figcaption><em>Cera</em> is Latin for wax: the wax tablet the Romans wrote their letters and their days on, and
+        the wax that seals a letter.</figcaption>
+    </figure>
+  </header>
+
+  <aside class="notice wrap" aria-label="Not affiliated with Proton">
+    <p><strong>Unofficial.</strong> Cera is an independent, unofficial project. It is not affiliated with, endorsed by,
+      or sponsored by Proton AG. “Proton”, “Proton Mail” and “Proton Calendar” are used only to describe the service
+      this software works with, and remain the marks of their owner.</p>
+  </aside>
+
+  <main id="main">
+    <section id="windows" class="wrap" aria-labelledby="windows-title">
+      <header class="heading">
+        <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Three windows, one app</p>
+        <h2 id="windows-title">Mail, Calendar and Contacts, each at home</h2>
+        <p class="intro">Each has a window and a launcher of its own, and they know each other: an invitation in Mail
+          opens in Calendar, a contact’s card starts a message or an event, and a switch in each sidebar moves between the
+          three.
+          Several Proton accounts sit side by side, merged where that helps, each row labelled by its account.</p>
+      </header>
+
+      <div class="tablet window-card wide" id="mail">
+        <div class="about">
+          <h3><picture><source srcset="icon-night.svg" media="(prefers-color-scheme: dark)"><img src="icon.svg" alt="" width="44" height="44"></picture>Mail</h3>
+          <ul class="ticks">
+            <li>Folders, labels and conversations from every account, in one inbox or one at a time.</li>
+            <li>Archive, move, label, snooze and star a message, or a dozen at once, and undo it.</li>
+            <li>Write, reply and forward; schedule a message or take it back; attach by dragging a file in.</li>
+            <li>Protect a message to someone outside Proton with a password, or let it expire.</li>
+            <li>Warned about lookalike senders and misleading links; remote pictures only when you allow them.</li>
+            <li>Filters, the auto-reply and blocked senders, edited in the app.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="pair">
+        <div class="tablet window-card" id="calendar">
+          <div class="shot frame"><picture><img src="screenshots/linux-calendar.webp" alt="Cera&#x27;s Calendar window on GNOME by month, with a weekly event on Fridays and two calendars&#x27; events on the 25th" width="980" height="768" loading="lazy" decoding="async"></picture></div>
+          <div class="about">
+            <h3><img src="icon-calendar.svg" alt="" width="44" height="44">Calendar</h3>
+            <ul class="ticks">
+              <li>Day, week, month and year, with week numbers and a second time zone if you like.</li>
+              <li>Make, move, resize and copy events by dragging; repeating events, this one or all.</li>
+              <li>Answer invitations, from the notification too, and join the meeting from the reminder.</li>
+              <li>Share calendars, subscribe to one by its address, and add holidays.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="tablet window-card" id="contacts">
+          <div class="about">
+            <h3><img src="icon-contacts.svg" alt="" width="44" height="44">Contacts</h3>
+            <ul class="ticks">
+              <li>Every account’s contacts in one list, sorted by first name or surname.</li>
+              <li>Edit a card with undo, add photos, join and leave groups, merge duplicates.</li>
+              <li>Each card’s encryption keys, pinned and checked, and its signature shown.</li>
+              <li>Start a message or an event with someone from their card.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="keyboard" class="wax" aria-labelledby="keyboard-title">
+      <div class="wrap wax-grid">
+        <div class="wax-text">
+          <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Keyboard first</p>
+          <h2 id="keyboard-title">Go anywhere, do anything, without the mouse</h2>
+          <p>Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and type: Go To finds a mailbox, a person, an event, a contact, a
+            setting or a command by name, learns what you choose most, and shows each command’s key on its row, so
+            the next time you need neither.</p>
+          <ul class="keys">
+            <li><span><kbd>Ctrl</kbd>+<kbd>E</kbd></span>Archive</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></span>Move to…: a folder, found as you type</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>B</kbd></span>Label As…</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>H</kbd></span>Snooze… (“friday 9”)</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>R</kbd></span>Reply</li>
+            <li><span><kbd>Alt</kbd>+<kbd>↓</kbd></span>The next message, from anywhere</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd></span>Search all mail, from any window</li>
+            <li><span><kbd>Ctrl</kbd>+<kbd>Z</kbd></span>Undo, sending included</li>
+          </ul>
+          <p class="small">No key is a lone letter, so typing in the wrong place never archives a message, and the keys
+            follow your keyboard’s layout.</p>
+        </div>
+        <div class="goto" role="img" aria-label="Go To over the Mail window: “arch” typed, Archive first, then the commands to search">
+          <div class="goto-field"><span class="glass" aria-hidden="true"></span>arch<span class="caret" aria-hidden="true"></span></div>
+          <ol>
+            <li class="lit"><span class="what">Archive<small>All Accounts</small></span><span class="kind">Mailbox</span></li>
+            <li><span class="what">Search Messages</span><span class="kind">Command <kbd>Shift+Ctrl+K</kbd></span></li>
+            <li><span class="what">Go to the Search Field</span><span class="kind">Command <kbd>Ctrl+Alt+F</kbd></span></li>
+            <li><span class="what">Search Mail for “arch”</span><span class="kind">Search</span></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="search" class="wrap" aria-labelledby="search-title">
+      <header class="heading">
+        <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Search</p>
+        <h2 id="search-title">Find what a message says, on your own computer</h2>
+        <p class="intro">Proton’s servers cannot read what your messages say, so their search finds subjects, senders
+          and recipients only. Cera searches the words too, where your mail is opened: on your computer.</p>
+      </header>
+      <div class="features">
+        <div class="tablet feature">
+          <h3>Mail indexed here</h3>
+          <p>Each account’s mail is indexed for its words on this computer, in an encrypted index. On by default, and
+            off per account in Preferences.</p>
+        </div>
+        <div class="tablet feature">
+          <h3>One search, both places</h3>
+          <p>Results from this computer and from Proton in one list, each message once with where it was found;
+            sender, attachments, dates and mailbox as tokens.</p>
+        </div>
+        <div class="tablet feature">
+          <h3>From the desktop’s search</h3>
+          <p>GNOME’s overview and KDE’s KRunner find your contacts, events and messages by subject and sender, never
+            by their words.</p>
+        </div>
+      </div>
+      </section>
+
+    <section id="desktop" class="desk" aria-labelledby="desktop-title">
+      <div class="wrap">
+        <header class="heading">
+          <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">On your desktop</p>
+          <h2 id="desktop-title">Part of the desktop, with or without a window</h2>
+          <p class="intro">Cera keeps running when its last window closes, so mail and reminders arrive anyway, and
+            it hands what it knows to the rest of the desktop.</p>
+        </header>
+        <div class="desk-grid">
+          <div class="desk-pictures">
+            <figure class="frame snapshot tray"><picture><img src="screenshots/linux-tray.webp" alt="Cera&#x27;s menu in GNOME&#x27;s top bar: the next event with Join Meeting, the unread count, New Message, New Event, New Contact, the three windows, Preferences and Quit" width="328" height="482" loading="lazy" decoding="async"></picture>
+              <figcaption>The top bar’s menu</figcaption></figure>
+            <figure class="frame snapshot clock"><picture><img src="screenshots/linux-system-calendar.webp" alt="GNOME&#x27;s clock in the top bar showing today&#x27;s event from a Proton calendar, mirrored by Cera" width="292" height="502" loading="lazy" decoding="async"></picture>
+              <figcaption>A Proton event in GNOME’s clock</figcaption></figure>
+          </div>
+          <ul class="ticks desk-list">
+            <li><strong>In the top bar:</strong> the next event with Join, today, invitations and unread mail, and the
+              icon says when an account must sign in again or you are offline. On GNOME with an AppIndicator
+              extension.</li>
+            <li><strong>Notifications that act:</strong> archive or reply to new mail, accept an invitation, snooze a
+              reminder; each withdrawn once it is dealt with elsewhere, and its words hidden on the lock screen.</li>
+            <li><strong>Your calendar in the clock:</strong> choose Proton calendars to mirror into the system’s, so
+              GNOME’s clock and other apps show their events. Off until you choose, and it tells you the copies are
+              decrypted.</li>
+            <li><strong>Your address books into Proton:</strong> keep a GNOME address book (your online accounts’ too)
+              copied into one Proton account, one way, with guards: an empty book never empties Proton, and every
+              deletion is backed up first.</li>
+            <li><strong>The default mail app:</strong> <code>mailto:</code> links, <code>.ics</code> invitations and
+              <code>.vcf</code> cards open in Cera, and a <code>webcal:</code> link subscribes.</li>
+            <li><strong>On KDE Plasma:</strong> the same app, with its tray icon in the panel’s colours, Plasma’s own
+              notifications with their buttons, and a KRunner runner.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="wrap" aria-labelledby="privacy-title">
+      <header class="heading">
+        <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Privacy</p>
+        <h2 id="privacy-title">Sealed as Proton sealed it</h2>
+        <p class="intro">Cera talks to Proton and to nobody else. There is no account with us, no analytics and no
+          advertising, and your mail is opened only on your computer.</p>
+      </header>
+      <div class="privacy">
+        <div>
+          <h3>Your password never reaches Cera</h3>
+          <p>You sign in in your browser, on Proton’s own sign-in page, with its two-factor step, and Cera receives a
+            session, kept in the desktop’s keyring (GNOME Keyring or KWallet). The password is never stored.</p>
+        </div>
+        <div>
+          <h3>Opened only here</h3>
+          <p>Mail, events and contacts are decrypted on your computer and nowhere else, with Proton’s own Rust SDK,
+            and what Cera keeps is in an encrypted store.</p>
+        </div>
+        <div>
+          <h3>A message cannot reach out</h3>
+          <p>Each message is shown in a sandbox with no scripts, and its remote pictures are blocked until you allow
+            them, then fetched through Proton’s proxy. A link with a reason to doubt it asks first.</p>
+        </div>
+        <div>
+          <h3>Gentle with Proton</h3>
+          <p>Cera asks Proton for no more than your own use would. Proton’s own usage diagnostics follow the setting
+            in your account, shown in Preferences; Cera adds no telemetry of its own.</p>
+        </div>
+      </div>
+      <p class="aside-line">This page sets no cookies, loads nothing from elsewhere, and counts no one.</p>
+    </section>
+
+    <section id="get" class="wrap" aria-labelledby="get-title">
+      <header class="heading">
+        <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Get Cera</p>
+        <h2 id="get-title">Free, for Linux now</h2>
+        <p class="intro">You need a Proton account, free or paid; what needs a paid plan says so in the app.</p>
+      </header>
+      <div class="gets">
+        <article class="tablet get" id="get-linux">
+          <h3><span>Linux<small>x86_64, made for GNOME, runs on KDE Plasma</small></span></h3>
+          <div class="channel beta"><p class="when"><span class="dot beta" aria-hidden="true"></span>Beta 1.0.0 (build 202612282001), 28 December 2026 · <a href="https://github.com/jakobhviid/cera/releases/tag/v1.0.0-build.202612282001">notes and files</a></p><p>With <a href="https://brew.sh">Homebrew</a>, which keeps it up to date:</p><pre class="command"><code>brew trust --tap jakobhviid/tap
+brew install --cask jakobhviid/tap/cera@beta</code></pre><p>Or <a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0-build.202612282001/cera-1.0.0-202612282001-x86_64.flatpak">the Flatpak</a>, with GNOME’s runtime from Flathub; GNOME’s search shows Cera once it is turned on in Settings, Search:</p><pre class="command"><code>flatpak install --user ./cera-1.0.0-202612282001-x86_64.flatpak</code></pre><details><summary>Or the tarball</summary><p><a href="https://github.com/jakobhviid/cera/releases/download/v1.0.0-build.202612282001/cera-1.0.0-202612282001-x86_64.tar.gz">The tarball</a> unpacks anywhere, here into <code>~/.local/opt</code>, with the app grid’s entries for Mail, Calendar and Contacts and their icons, which its notifications need:</p><pre class="command"><code>mkdir -p ~/.local/opt ~/.local/share/applications
+tar -xzf cera-*-x86_64.tar.gz -C ~/.local/opt
+cp -r ~/.local/opt/cera/share/icons ~/.local/share/
+for entry in ~/.local/opt/cera/share/applications/*.desktop; do
+  sed &quot;s|^Exec=cera|Exec=$HOME/.local/opt/cera/bin/cera|&quot; &quot;$entry&quot; \
+    &gt; ~/.local/share/applications/&quot;$(basename &quot;$entry&quot;)&quot;
+done</code></pre></details></div><div class="channel stable"><p class="when"><span class="dot soon" aria-hidden="true"></span>Stable</p><p>No stable release yet: Cera is in early betas, for trying out. The first stable release comes when they are ready for daily use.</p></div>
+        </article>
+        <article class="tablet get" id="get-mac">
+          <h3><span>Mac<small>made with SwiftUI</small></span></h3>
+          <div class="channel stable"><p class="when"><span class="dot soon" aria-hidden="true"></span>Coming</p>
+            <p>Cera for the Mac is designed and comes after the Linux app, on the same core in Rust, with the same
+              windows in the Mac’s own way.</p></div>
+        </article>
+      </div>
+      <div class="tablet requirements">
+        <h3>What Cera needs on Linux</h3>
+        <dl>
+          <dt>New enough</dt>
+          <dd>glibc 2.43 and GNOME 49’s libraries (GTK 4.18, libadwaita 1.8) or newer, with WebKitGTK 6.0: Fedora 44
+            and newer, Ubuntu 26.04 LTS and newer, Arch and other rolling distributions.</dd>
+          <dt>WebKitGTK</dt>
+          <dd>Shows the messages. Install it from your distribution if it is missing (<code>webkitgtk6.0</code> on
+            Fedora, <code>libwebkitgtk-6.0-4</code> on Ubuntu and Debian); Cera says so when it starts.</dd>
+          <dt>Older systems</dt>
+          <dd>The Flatpak brings its libraries with it, from GNOME’s runtime on Flathub.</dd>
+          <dt>The top bar</dt>
+          <dd>On GNOME, Cera’s icon needs the AppIndicator extension; KDE Plasma shows it as it is.</dd>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <img src="seal.svg" alt="" width="56" height="56">
+        <p class="name">Cera</p>
+      </div>
+      <div class="footer-text">
+        <p><strong>Unofficial.</strong> Cera is an independent, unofficial project, not affiliated with, endorsed by,
+          or sponsored by Proton AG. Its icon is its own; Proton’s logos are Proton’s.</p>
+        <p><strong>Credits.</strong> Cera is built on Proton’s own Rust SDK and follows Proton’s web clients, both
+          open source; what it takes from them is credited in
+          <a href="https://github.com/jakobhviid/cera/blob/develop/THIRD-PARTY-NOTICES.md">THIRD-PARTY-NOTICES.md</a>. It is made the way
+          <a href="https://jakob.hviid.phd/verso/">Verso</a> and <a href="https://jakob.hviid.phd/vox-nubis/">Vox
+          Nubis</a> are.</p>
+        <p><strong>AI disclosure.</strong> Cera is developed with the help of AI coding agents, directed and reviewed
+          by the maintainer.</p>
+        <p><strong>AGPL-3.0.</strong> The same licence as Proton’s SDK and web clients, and Proton AG may take
+          anything from Cera into its own apps, under any terms. By <a href="https://jakob.hviid.phd/">Jakob
+          Hviid</a>, whose other software is at <a href="https://jakob.hviid.phd/software/">jakob.hviid.phd/software</a>.
+          <a href="https://github.com/jakobhviid/cera">Source</a> · <a href="https://github.com/jakobhviid/cera/releases">Releases</a> · For LLMs:
+          <a href="llms.txt">llms.txt</a>.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // The bar's switch between light and dark, kept for the next visit. Pictures with a dark version follow it: their
+    // dark source is chosen always, never, or as the system says.
+    const root = document.documentElement;
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const darkSources = [...document.querySelectorAll('source[media="(prefers-color-scheme: dark)"]')];
+    const switcher = document.querySelector("button.appearance");
+    const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : system.matches;
+    const show = () => {
+      for (const source of darkSources) source.media = root.dataset.theme ? (root.dataset.theme === "dark" ? "all" : "not all") : "(prefers-color-scheme: dark)";
+      switcher.textContent = isDark() ? "\u2600\ufe0e" : "\u263e\ufe0e";
+      switcher.title = isDark() ? "Light" : "Dark";
+    };
+    switcher.addEventListener("click", () => {
+      root.dataset.theme = isDark() ? "light" : "dark";
+      try { localStorage.setItem("appearance", root.dataset.theme); } catch {}
+      show();
+    });
+    system.addEventListener("change", show);
+    show();
+    // A copy button on every command.
+    for (const block of document.querySelectorAll("pre.command")) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Copy";
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(block.querySelector("code").textContent.trim());
+          button.textContent = "Copied";
+        } catch {
+          button.textContent = "Select and copy";
+        }
+        setTimeout(() => { button.textContent = "Copy"; }, 1600);
+      });
+      block.prepend(button);
+    }
+  </script>
+</body>
+</html>
