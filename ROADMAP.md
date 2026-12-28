@@ -560,6 +560,17 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 | 5D | **The system's calendar** | Events mirrored into the system calendar (EDS on GNOME, Akonadi on Plasma, opt-in, per calendar, says it copies decrypted events out) | new `linux/cera-linux/src/eds.rs`, `preferences/system.rs`, core `calendar.rs` | none | yes (GNOME's top bar); Plasma later | Opus (concurrency, the guards of ARCHITECTURE.md "The system's calendars and contacts") |
 | 5E | **Contacts into Proton from the system's** | Syncing contacts and calendars with the system's own (contacts one way first, from the system's as the truth) with the guards (an empty source never empties Proton, large deletions ask and back up first) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs` | none | yes | Opus |
 
+**Later, beside 5D and 5E:**
+
+- **A local CalDAV and CardDAV server** (the maintainer, 2026-12-28; later, beside 5D and 5E): off until turned on,
+  per account, listening on the loopback interface only (127.0.0.1 and ::1, never another), so programs that cannot
+  speak to Proton use its calendars and contacts through Cera, as Proton Bridge does for mail (Bridge has no CalDAV
+  or CardDAV). A generated password per account, shown once in Preferences and kept in the keyring, since any local
+  process could otherwise read the decrypted data. Reads from Cera's store alone (a client polling costs Proton
+  nothing, as the desktop search); writes through the same paced and guarded paths as the app's own edits, with
+  request budgets. Needs the store whole (calendars filled whole, every card kept). Flatpak: serving on loopback works
+  in the sandbox. Its own package, Opus, with a security review.
+
 ### Order in one line
 
 1A, 1B, 1C, 1D, 1E, 1F first (wave 1); then 2A to 2E; then 3A to 3E (3A before 3B and 3C merge); then 4A to 4E; then 5A to 5E.
@@ -1109,6 +1120,7 @@ Each passes alone and has failed in a gate while other agents built on the machi
 - `sign_in::the_window_wait_ends_at_nine_minutes_not_one_second_before`.
 - `guard::a_bodys_inline_pictures_are_fetched_once`: 4 where 3 are expected.
 - `meet::a_meet_link_is_made_in_two_requests_and_opens_with_its_password`.
+- `guard::an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_asks`: 9 where 8 are expected.
 - The core library tests' process crashing at exit after every test passed (a background thread closing a store).
 
 ## To decide with the maintainer
