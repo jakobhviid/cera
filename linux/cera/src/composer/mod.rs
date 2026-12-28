@@ -257,6 +257,30 @@ impl Composer {
         );
     }
 
+    /// A new message written from a `mailto:` link opened from outside Cera (`cera_core::outside::mailto`), from `account`'s
+    /// default address: the people, the subject and the text the link names, in the window for the person to read, change
+    /// and send or throw away. Nothing is sent, and nothing goes to Proton before the person saves or sends it (but the
+    /// keys of its addresses are looked up, as typing them would).
+    pub fn new_message_from_link(mail: &MailWindow, account: usize, link: cera_core::outside::Mailto) {
+        let Some(this) = Self::build(mail, false) else { return };
+        let Some((_, open)) = this.accounts.get(account).cloned() else { return };
+        this.set_state("Opening…", false);
+        let weak = Rc::downgrade(&this);
+        tasks::run(
+            async move {
+                let draft = open.new_draft_from_link(&link).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((open, draft))
+            },
+            move |made| {
+                let Some(this) = weak.upgrade() else { return };
+                match made {
+                    Ok((open, draft)) => this.take(Held { account, open, draft: Arc::new(draft), began_here: true }, true),
+                    Err(problem) => this.cannot_open(&problem),
+                }
+            },
+        );
+    }
+
     /// A reply to the message `message` of `account` (its place among the Mail window's open accounts), to its
     /// sender, to everyone or forwarded, inline at the top of the conversation `key`, which the Mail window keeps and
     /// shows (`MailWindow::keep_reply`). Its fields start folded to one line, a forward's open at To.

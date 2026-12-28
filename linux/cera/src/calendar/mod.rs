@@ -1779,6 +1779,22 @@ impl CalendarWindow {
         }
     }
 
+    /// Import… with `file`, an `.ics` opened from outside Cera (Files, the dock): the same as one dropped on the grid, so
+    /// the calendar is asked, the file read and its count said before anything is added.
+    pub fn import_opened(&self, file: &gio::File) {
+        let _ = WidgetExt::activate_action(&self.inner().window, "win.import-file", Some(&(String::new(), file.uri().to_string()).to_variant()));
+    }
+
+    /// Subscribe to Calendar… with `address` filled in, a `webcal:` link opened from outside Cera (already the `https:`
+    /// address): the dialog asks first, and Proton is asked nothing until the person presses Subscribe.
+    pub fn subscribe_opened(&self, address: &str) {
+        if self.accounts().is_empty() {
+            self.toast("Sign in to subscribe to this calendar");
+            return;
+        }
+        manage::subscribe(self, Some(address));
+    }
+
     /// Opens the Invitations list, if any wait (the tray's Invitations item).
     pub fn show_invitations(&self) {
         self.inner().sidebar.open_invitations();

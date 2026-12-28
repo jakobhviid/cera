@@ -438,6 +438,30 @@ impl OpenAccount {
         Ok(OpenDraft::new(self.context(), draft, false))
     }
 
+    /// A new draft written from a `mailto:` link (`cera_core::outside::mailto`): its people, its subject and its text, from the
+    /// account's default address, with that address's signature below the text. Like [`OpenAccount::new_draft`] it
+    /// asks Proton nothing and is not saved: it goes to Proton only when the person saves or sends it, and one
+    /// closed with nothing the link or the person wrote is thrown away. The sender, attachments and every other
+    /// header of the link are never read.
+    pub async fn new_draft_from_link(&self, link: &crate::outside::Mailto) -> Result<OpenDraft, MailError> {
+        let draft = self.new_draft().await?;
+        for (field, list) in [(Field::To, &link.to), (Field::Cc, &link.cc), (Field::Bcc, &link.bcc)] {
+            let wanted: Vec<Wanted> = list.iter().filter_map(|text| recipients::address(text)).map(Wanted::Person).collect();
+            if !wanted.is_empty() {
+                draft.set_recipients(field, &wanted).await?;
+            }
+        }
+        draft.set_subject(&link.subject).await?;
+        let text = link.body.trim_end_matches('\n');
+        if !text.is_empty() {
+            let start = draft.fields().await?;
+            let document = Document::from_text(&format!("{text}\n\n")).with_signature_of(&start.body);
+            let body = written(&draft.draft, &document).await?;
+            draft.draft.set_body(body).await.map_err(sdk)?;
+        }
+        Ok(draft)
+    }
+
     /// A new draft from `email`, one of [`OpenAccount::sending_addresses`], saying `fields` with this address's signature in
     /// place of the one it had: a draft moved here from another account's address, as the composer's From does.
     /// Written as plain text when `plain`, as the draft it comes from was, whatever this account's setting begins a

@@ -160,12 +160,13 @@ fn in_mail_now(then: impl FnOnce(&MailWindow) + 'static) {
 }
 
 /// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name.
-const OPTIONS: [(&str, &str); 5] = [
+const OPTIONS: [(&str, &str); 6] = [
     ("mail", "Open the Mail window"),
     ("calendar", "Open the Calendar window"),
     ("contacts", "Open the Contacts window"),
     ("new-message", "Write a new message"),
     ("new-event", "Make a new event"),
+    ("new-contact", "Make a new contact"),
 ];
 
 /// Ended by a signal (the session's end, `kill`, Ctrl+C), Cera quits as from its menu, so its shutdown runs. GLib's
@@ -221,6 +222,13 @@ pub fn run() -> glib::ExitCode {
                 gio::prelude::ActionGroupExt::activate_action(app, name, None);
                 asked = true;
             }
+        }
+        // What the desktop hands Cera to open (`Exec=cera %U`): a `mailto:` or `webcal:` link, an `.ics` or a `.vcf`.
+        let arguments: Vec<String> = line.arguments().iter().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+        let launch = cera_core::outside::launch(arguments.iter().map(String::as_str));
+        if !launch.is_none() {
+            open_from_outside(app, &held, line, launch);
+            asked = true;
         }
         if !asked {
             app.activate();
@@ -304,6 +312,60 @@ pub fn run() -> glib::ExitCode {
         }
     });
     app.run()
+}
+
+/// Opens what a launch handed Cera (`cera_core::outside::launch`), each in the window it belongs to once the window shows
+/// what the core has: a `mailto:` link as a composer, a `webcal:` link as Subscribe to Calendar…, an `.ics` as Import…,
+/// `.vcf` files as Contacts' import. None of it does anything by itself: the composer is the person's to send or
+/// throw away, and Subscribe and the two imports ask first, so nothing reaches Proton before they say yes. A launch
+/// with no account to open them in says so, and what was refused is said in the front window.
+fn open_from_outside(app: &adw::Application, held: &Rc<Held>, line: &gio::ApplicationCommandLine, launch: cera_core::outside::Launch) {
+    if let Some(link) = launch.message {
+        present_mail(app, held);
+        when_open(held, Opens::Mail, false, move |held| {
+            let mail = held.mail.borrow().clone();
+            if let Some(mail) = mail {
+                mail.new_message_from_link(link);
+            }
+        });
+    }
+    if let Some(address) = launch.subscribe {
+        present_calendar(app, held);
+        when_open(held, Opens::Calendar, false, move |held| {
+            let calendar = held.calendar.borrow().clone();
+            if let Some(calendar) = calendar {
+                calendar.subscribe_opened(&address);
+            }
+        });
+    }
+    if let Some(argument) = launch.calendar {
+        let file = line.create_file_for_arg(&argument);
+        present_calendar(app, held);
+        when_open(held, Opens::Calendar, false, move |held| {
+            let calendar = held.calendar.borrow().clone();
+            if let Some(calendar) = calendar {
+                calendar.import_opened(&file);
+            }
+        });
+    }
+    if !launch.contacts.is_empty() {
+        let files: Vec<gio::File> = launch.contacts.iter().map(|argument| line.create_file_for_arg(argument)).collect();
+        present_contacts(app, held);
+        when_open(held, Opens::Contacts, false, move |held| {
+            let contacts = held.contacts.borrow().clone();
+            if let Some(contacts) = contacts {
+                contacts.import_files(files);
+            }
+        });
+    }
+    if !launch.notes.is_empty() {
+        present_mail(app, held);
+        when_open(held, Opens::Mail, false, move |_| {
+            for note in &launch.notes {
+                toast_in_front(note);
+            }
+        });
+    }
 }
 
 /// The actions the tray's menu asks for, which the desktop's own entries can use too: a window made and raised, then what

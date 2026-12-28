@@ -187,6 +187,38 @@ async fn a_draft_moved_to_another_address_takes_its_signature() {
     first.discard().await.expect("discarded").done(WAIT).await.expect("done");
 }
 
+/// A `mailto:` link's message: its people, subject and text in the draft, the text above the signature, and nothing
+/// asked of Proton before the person saves; one with only a link's recipient is still nothing written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_from_a_mailto_link_says_what_the_link_says() {
+    let mut params = message_body_test_params();
+    params.addresses[0].signature = "Jane at Example".to_owned();
+    let fake = FakeProton::with(params).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let link = cera_core::outside::mailto("mailto:anna@example.com?cc=bo@example.com&bcc=cy@example.com&subject=Lunch&body=Hello%0D%0A%0D%0AAre%20you%20free%3F").expect("a link");
+    let draft = account.new_draft_from_link(&link).await.expect("a draft");
+    let fields = draft.fields().await.expect("its fields");
+    assert_eq!((fields.to.as_slice(), fields.cc.as_slice(), fields.bcc.as_slice()), (&["anna@example.com".to_owned()][..], &["bo@example.com".to_owned()][..], &["cy@example.com".to_owned()][..]));
+    assert_eq!(fields.subject, "Lunch");
+    assert_eq!(fields.body.to_text(), "Hello\n\nAre you free?\n\nJane at Example", "the text, then the signature");
+    assert!(!fields.is_blank());
+    assert!(!draft.at_proton());
+    draft.discard().await.expect("discarded").done(WAIT).await.expect("done");
+    assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty(), "nothing is saved before the person saves");
+
+    // A link with an address and nothing else: a draft that is still nothing written once the address is counted out.
+    let link = cera_core::outside::mailto("mailto:anna@example.com").expect("a link");
+    let draft = account.new_draft_from_link(&link).await.expect("a draft");
+    let fields = draft.fields().await.expect("its fields");
+    assert_eq!(fields.to, ["anna@example.com"]);
+    assert!(fields.body.is_blank() && fields.subject.is_empty());
+    let empty = account.new_draft_from_link(&cera_core::outside::mailto("mailto:").expect("a link")).await.expect("a draft");
+    assert!(empty.fields().await.expect("its fields").is_blank(), "a bare mailto: is New Message");
+    draft.discard().await.expect("discarded").done(WAIT).await.expect("done");
+    empty.discard().await.expect("discarded").done(WAIT).await.expect("done");
+}
+
 /// The body Proton got in the draft's last save, and its format.
 async fn last_saved(fake: &FakeProton, draft: &ApiMessage) -> (String, serde_json::Value) {
     let mut sent = fake.requests("POST", "/mail/v4/messages").await;

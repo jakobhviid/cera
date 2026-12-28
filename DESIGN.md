@@ -1299,7 +1299,8 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   calendar row the person may write to opens it for that calendar, the count first; dropped on the grid, for the
   first such calendar, Import to: offering the others (the drop point is ignored: events keep their times); another
   file is refused, "Only an .ics file can be imported: Proton's events carry no attachments". Cera's own drag out
-  (an event's `.ics`) is not taken back. Not yet: an `.ics` opened from Files (Cera as the default app for it).
+  (an event's `.ics`) is not taken back. An `.ics` opened from Files or dropped on Cera's icon (the default app for
+  it) opens Import… the same way as one dropped on the grid (built on GNOME, 2026-12-28; "The desktop's integration").
 - **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
   (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
   account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's
@@ -1575,8 +1576,8 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    sidebar toggle. **Built on GNOME (2026-12-27)** (`linux/cera/src/window_switcher.rs`); the Mac's, a segmented
    control of three symbols in the sidebar column's toolbar, comes with the Mac windows. It reads nothing from
    Proton. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
-   Calendar, Contacts, New Message and New Event (`cera --calendar`, `--contacts`, `--new-message`, `--new-event`;
-   plain Cera opens Mail), and the desktop file's generic name, "Mail, Calendar and Contacts", and categories
+   New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
+   `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the desktop file's generic name, "Mail, Calendar and Contacts", and categories
    (Network, Email, Calendar, ContactManagement) say it is more than a mail app.
 
 **What an event made from a message keeps:** a plain line in its notes naming the message, visible on Proton's web
@@ -1614,7 +1615,8 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
     General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again raises the window last used; where no
     tray shows the icon, the first close that leaves Cera running posts "Cera is still running" once, ever, with
-    Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions are not built yet.
+    Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions are built (2026-12-28): New Message, New Event, New
+    Contact, Mail, Calendar and Contacts, in that order.
   - **Open at Login** (built 2026-12-27): offered once, after the first sign-in, in a dialog that says why ("New mail
     and reminders reach this computer only while Cera is open", the one thing a person needs to decide it) with Open at
     Login and Not Now, either answer spending the offer for good; and a switch in Preferences, General, Background, the
@@ -1738,7 +1740,19 @@ buttons. A click opens the right window at the message, event or account.
   of its own, so a search never starts Cera). Checked on the GNOME VM with both lab accounts (2026-12-28).
 - **Default apps:** Cera can be the handler for `mailto:` (a composer), `webcal:` (Subscribe to Calendar…), `.ics`
   (import or the invitation) and `.vcf` (import). **On GNOME and KDE Plasma** through the desktop file, chosen in
-  the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's.
+  the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's. Cera does not offer to
+  become the default, nor set itself: the desktop's choice is the only one. **Built on GNOME (2026-12-28):** the
+  desktop file declares the types, and a link or file handed to Cera, or a file dropped on its icon in the dash or
+  the overview, is read strictly and acts on nothing by itself. A `mailto:` link opens a new message in a window,
+  from the account New Message uses, filled with its To, Cc and Bcc, subject and text (a `+` stays a plus, the text
+  sits above the signature; the sender, attachments and other headers of a link are never taken), for the person to
+  send or throw away; an address in it that is none is left out and said once. A `webcal:` or `webcals:` link opens
+  Subscribe to Calendar… with its address filled in as `https:`; Proton fetches nothing until Subscribe is pressed, and
+  a link with a user name or password is refused. An `.ics` opens Import… as a dropped one does, and `.vcf` files open
+  Contacts' Import with its count and account; neither adds anything before Import. A link or file Cera does not open,
+  or cannot read, is said in a notice and opens nothing; several of one kind open the first (the `.vcf` files together).
+  With no account signed in, each says to sign in. A `mailto:` link clicked in a message is read the same way and opens
+  Cera's own composer, whatever the desktop's default mail app is. **Not yet:** the Mac.
 - **Events in the system calendar** (opt-in, off by default): Settings, Calendar, "Show Events in the System
   Calendar", per account and then per calendar, mirrors those events one way into the system's calendar store, so
   the desktop's own clock and widgets show them. Turning it on says plainly, before it starts: "This copies your

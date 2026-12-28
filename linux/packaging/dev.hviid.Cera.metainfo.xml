@@ -17,6 +17,14 @@
   <url type="homepage">https://github.com/jakobhviid/cera</url>
   <url type="bugtracker">https://github.com/jakobhviid/cera/issues</url>
   <launchable type="desktop-id">dev.hviid.Cera.desktop</launchable>
+  <provides>
+    <mediatype>x-scheme-handler/mailto</mediatype>
+    <mediatype>x-scheme-handler/webcal</mediatype>
+    <mediatype>x-scheme-handler/webcals</mediatype>
+    <mediatype>text/calendar</mediatype>
+    <mediatype>text/vcard</mediatype>
+    <mediatype>text/x-vcard</mediatype>
+  </provides>
   <content_rating type="oars-1.1"/>
   <releases/>
 </component>

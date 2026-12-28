@@ -1589,6 +1589,24 @@ impl MailWindow {
         }
     }
 
+    /// A new message from a `mailto:` link opened from outside Cera, from the account New Message uses; the link's
+    /// addresses left out (not addresses) are said once.
+    pub fn new_message_from_link(&self, link: cera_core::outside::Mailto) {
+        if self.opened.borrow().is_empty() {
+            self.toast("Sign in to write this message");
+            return;
+        }
+        let account = self.selected.borrow().as_ref().and_then(|selected| match selected.places.as_slice() {
+            [(account, _)] => Some(*account),
+            _ => None,
+        });
+        if link.left_out > 0 {
+            let words = if link.left_out == 1 { "An address in the link is not an address and was left out".to_owned() } else { format!("{} addresses in the link are not addresses and were left out", link.left_out) };
+            self.toast(&words);
+        }
+        Composer::new_message_from_link(self, account.unwrap_or(0), link);
+    }
+
     fn new_message_to_all(&self, to: &[String]) {
         if self.opened.borrow().is_empty() {
             return;

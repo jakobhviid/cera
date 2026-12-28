@@ -1539,6 +1539,50 @@ async fn a_windows_notices_ask_nothing() {
     within("the notices", &Budget { first: 0, again: 0 }, asked, 0);
 }
 
+/// A composer opened from a `mailto:` link (package 3D) asks Proton for nothing of its own: the draft is made in the store,
+/// filled from the link and read back as the composer reads it, and Proton hears of the message only when the person
+/// saves or sends it. The one thing asked is what typing the same addresses into the composer asks: the SDK looks each
+/// recipient up twice as it is added (ARCHITECTURE.md, "Using the SDK"), so three addresses are six requests, and a
+/// link with no address, or only text, none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_composer_opened_from_a_mailto_link_asks_for_nothing_but_its_addresses_keys() {
+    use mail_core_api::services::proton::GetKeysAllResponse;
+    use mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user;
+    let fake = FakeProton::new().await;
+    for email in ["a@example.com", "b@example.com", "c@example.com"] {
+        let mut outside: GetKeysAllResponse = testdata_address_keys_other_user();
+        outside.address_keys.keys.clear();
+        outside.address_keys.signed_key_list = None;
+        outside.proton_mx = false;
+        fake.proton.mock_get_keys_all(email, outside).await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let draft_for = |uri: &'static str| {
+        let account = &account;
+        async move {
+            let link = cera_core::outside::mailto(uri).expect("a link");
+            let draft = account.new_draft_from_link(&link).await.expect("a draft");
+            let _ = (draft.fields().await.expect("fields"), draft.sender().await.expect("sender"));
+            for field in cera_core::recipients::Field::ALL {
+                let _ = draft.tokens(field).await.expect("tokens");
+            }
+            draft
+        }
+    };
+    // No address: nothing, however much text.
+    let text = draft_for("mailto:?subject=Hi&body=Line%20one%0ALine%20two").await;
+    let none = settled_count(&fake).await - before;
+    text.discard().await.expect("discarded").done(Duration::from_secs(10)).await.expect("done");
+    within("a composer from a mailto: link with no address", &Budget { first: 0, again: 0 }, none, 0);
+    // Three addresses in To and Cc: the two lookups each that typing them asks.
+    let before = settled_count(&fake).await;
+    let people = draft_for("mailto:a@example.com,b@example.com?cc=c@example.com&subject=Hi&body=Text").await;
+    let asked = settled_count(&fake).await - before;
+    people.discard().await.expect("discarded").done(Duration::from_secs(10)).await.expect("done");
+    within("a composer from a mailto: link with three addresses", &Budget { first: 6, again: 0 }, asked, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn preferences_read_keeps_to_its_budget() {
     let fake = FakeProton::new().await;

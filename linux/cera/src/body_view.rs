@@ -642,6 +642,17 @@ fn fitting_zoom_with_person(zoom: f64, content: f64, inner: f64, person: f64) ->
 /// core's warning for it, an address that hides where it goes, or a suspect message; or, where Preferences' Ask
 /// Before Opening Links says Always, every web link.
 fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
+    // A `mailto:` link is Cera's own composer (DESIGN.md, "Links"), whatever the desktop's default mail app is: read as a
+    // link from outside is, so its subject and text come too, and a link that is not one is said and not opened.
+    if uri.trim().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+        && let Some(mail) = crate::application::mail()
+    {
+        match cera_core::outside::mailto(uri) {
+            Ok(link) => mail.new_message_from_link(link),
+            Err(refused) => mail.toast(refused.words()),
+        }
+        return;
+    }
     let found = links
         .warnings
         .get(&cera_core::links::normal(uri))

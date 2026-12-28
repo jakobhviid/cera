@@ -35,11 +35,12 @@ cask "{token}" do
              target: "#{{Dir.home}}/.local/share/icons/hicolor/symbolic/apps/dev.hviid.Cera-symbolic.svg"
 
     # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade. The launcher's
-    # actions (`Exec=cera --calendar`) take it too, each keeping its option.
+    # actions (`Exec=cera --calendar`) take it too, each keeping its option, and the entry's own keeps its `%U` (the
+    # links and files the desktop opens with Cera).
     preflight_steps do
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
-                /^Exec=cera$/,
-                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera"
+                /^Exec=cera %U$/,
+                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera %U"
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
                 /^Exec=cera --/,
                 "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"

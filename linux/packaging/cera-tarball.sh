@@ -4,7 +4,7 @@
 #
 #   bin/cera                 the launcher (cera-launcher.sh), which says why on a system too old for the window
 #   libexec/cera             the window
-#   share/applications/      the desktop entry, `Exec=cera` and its actions' `Exec=cera --calendar`, which the cask writes its own path into
+#   share/applications/      the desktop entry, `Exec=cera %U` (the links and files the desktop opens with it) and its actions' `Exec=cera --calendar`, which the cask writes its own path into
 #   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
 #   share/gnome-shell/       the search provider's file, for GNOME Shell's overview
 #   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
@@ -42,9 +42,9 @@ install -m 0755 linux/packaging/cera-launcher.sh "$stage/bin/cera"
 install -m 0755 "$programs/cera" "$stage/libexec/cera"
 strip "$stage/libexec/cera"
 install -D -m 0644 linux/packaging/dev.hviid.Cera.desktop "$stage/share/applications/dev.hviid.Cera.desktop"
-grep -qx 'Exec=cera' "$stage/share/applications/dev.hviid.Cera.desktop"
-# Every action's line begins `Exec=cera --`, which the cask rewrites; one that does not would stay a bare name.
-! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.desktop" | grep -qvE '^Exec=cera( --[a-z-]+)?$'
+grep -qx 'Exec=cera %U' "$stage/share/applications/dev.hviid.Cera.desktop"
+# The entry's line is `Exec=cera %U` and every action's begins `Exec=cera --`, which the cask rewrites; one that does not would stay a bare name.
+! grep '^Exec=' "$stage/share/applications/dev.hviid.Cera.desktop" | grep -qvE '^Exec=cera( %U| --[a-z-]+)$'
 install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/metainfo/dev.hviid.Cera.metainfo.xml"
 # GNOME Shell's search provider (DESIGN.md, "The desktop's integration"): the Shell reads it from the system's data
 # folders only, so it answers where the prefix's share/ is among them (XDG_DATA_DIRS).

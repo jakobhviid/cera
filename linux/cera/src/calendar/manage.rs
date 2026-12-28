@@ -239,9 +239,8 @@ pub fn subscribe(window: &CalendarWindow, url: Option<&str>) {
     {
         let (window, frame_, chosen, address_row) = (window.clone(), Rc::clone(&frame), Rc::clone(&chosen), address.clone());
         frame.action.connect_clicked(move |_| {
-            // `webcal:` is how a calendar's address is often given; Proton fetches it over https.
-            let typed = address_row.text().trim().to_owned();
-            let url = typed.strip_prefix("webcal://").map_or(typed.clone(), |rest| format!("https://{rest}"));
+            // `webcal:` and `webcals:` are how a calendar's address is often given; Proton fetches it over https.
+            let url = cera_core::outside::typed_calendar_address(address_row.text().as_str());
             if url.is_empty() {
                 frame_.refused("Subscribe", "Enter the calendar's address");
                 address_row.grab_focus();

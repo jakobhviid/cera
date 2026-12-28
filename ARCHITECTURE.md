@@ -1399,18 +1399,48 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
 - GTK 4 and libadwaita, GNOME's HIG. `adw::Application`, single instance; the windows are `adw::ApplicationWindow`s
   the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the window switcher in each
   sidebar's header, the `.desktop` file's actions, the tray and the search provider call. The `.desktop` file's actions
-  are command-line options of the one program (`cera --calendar`, `--contacts`, `--new-message`, `--new-event`, each
-  the action of that name): the application has `HANDLES_COMMAND_LINE`, so a second `cera --calendar` is forwarded to
-  the running one, with the launch's activation token, and ends; a cold start does it itself. `DBusActivatable` stays
-  false (no D-Bus service file to install in a tarball). An action that opens a window and then acts in it, the
+  are command-line options of the one program (`cera --mail`, `--calendar`, `--contacts`, `--new-message`, `--new-event`,
+  `--new-contact`, each the action of that name): the application has `HANDLES_COMMAND_LINE`, so a second
+  `cera --calendar` is forwarded to the running one, with the launch's activation token, and ends; a cold start does
+  it itself. `DBusActivatable` stays false (no D-Bus service file to install in a tarball); the `Exec` lines do it all. An action that opens a window and then acts in it, the
   tray's items and these options alike, goes through one function, `application::when_open`: at once when the window
   has shown what the core has, else when it says so (`application::ready`, called as its accounts are open and its
   calendars or contacts listed, so no timer polls), and dropped when it shows no account and the action needs one
   or when the window closes first. Asked for
   first, Calendar opens Mail's window too, which opens the core, as Contacts does. The Homebrew cask rewrites every
-  `Exec=` line to the prefix's path, an action's keeping its option (`ci/cask.py`). **Flatpak impact:** none: Flatpak
-  rewrites each `Exec` of the file, actions included, to `flatpak run` with the option, and the one instance is the
-  app's own bus name.
+  `Exec=` line to the prefix's path, an action's keeping its option and the entry's its `%U` (`ci/cask.py`; the
+  tarball's script checks both shapes). **Flatpak impact:** none: Flatpak rewrites each `Exec` of the file, actions
+  included, to `flatpak run` with the option or the `%U`, and the one instance is the app's own bus name; the file's
+  `MimeType=` is exported with it, so the sandbox needs no permission for being the default app, and the links and files
+  it is handed come as paths in the portal's document folder or `file:` URIs it can read, which Import… and Contacts'
+  import already read through GIO. `DBusActivatable=true` would need the exported D-Bus service file and gives
+  nothing here.
+- **Opening from outside** (built on GNOME, 2026-12-28; the shape is shared, `cera_core::outside`). The desktop file
+  says `Exec=cera %U` and `MimeType=` `x-scheme-handler/mailto`, `webcal`, `webcals`, `text/calendar`, `text/vcard`
+  and `text/x-vcard`, and the AppStream file `provides` the same: so Cera is among the choices of the desktop's
+  Default Apps, which is the whole of "offering to be the default" (Cera never sets itself, nor asks). Whatever
+  arrives (a link or a path or `file:` URI as an argument of the command line, from a click in a browser, Files, a drop
+  on the dash icon, `gio open`) is **untrusted** and is read once, strictly, in the core's `outside::launch`, with no
+  GTK: a `mailto:` link as RFC 6068 has it (the addresses in the path and the `to`, `cc` and `bcc` fields, the first
+  `subject` and `body`; `+` stays a plus; a `%` that is no escape, or bytes that are not UTF-8, refuse the whole
+  link; a line end in the subject is a space; control characters in the body go; the sender, `attach`, `in-reply-to`
+  and every other header are never read, so a link cannot choose a sender, attach a file or make a reply; what is no
+  address is left out and counted), a `webcal:` or `webcals:` link as the `https:` address (a port stays, a fragment
+  goes; a user name or password, no host, a space or a backslash, or over 2048 characters is refused), a file by its
+  name's end (`.ics`, `.vcf`). At most one composer, one Subscribe and one Import… per launch (a page that hands Cera fifty
+  links opens one), every `.vcf` together; anything else is said in a notice and opens nothing. **Nothing acts by itself:**
+  `mailto:` opens a composer filled in, in a window, for the person to send or throw away
+  (`OpenAccount::new_draft_from_link`: a draft in the store, from the account's default address, the text above the
+  signature, not saved; one with only a link's address is nothing written, so it goes when closed, as any); `webcal:`
+  opens Subscribe to Calendar… with the address filled in, and Proton is asked nothing until Subscribe is pressed (the
+  link never asks it to fetch anything); an `.ics` opens Import… as if dropped on the grid, the file read and its count
+  said, nothing added before Import; `.vcf` files open Contacts' import with its count and account. They go through
+  `when_open`, so with no account signed in each says "Sign in…" (or the import's own notice) and does nothing. **The
+  request budget** (`tests/core/guard.rs`): a composer from a link with no address asks Proton nothing, however much
+  text; each address in it costs the two key lookups the SDK makes for a recipient added (the same typing it would
+  cost, "Using the SDK"), and nothing is saved or sent. The other three read nothing from Proton. Files dropped on
+  the app's icon are launched by the desktop with the same `%U`, so they are the same path. A `mailto:` clicked in a
+  message is read by the same function and opens Cera's composer in the window, never the desktop's default mail app.
 - Mail bodies in WebKitGTK 6 (`webkit6`), sandboxed, JavaScript off, network refused, Cera's own scheme for inline
   pictures. Remote pictures, once allowed, are fetched by the core through Proton's proxy (the SDK's image loader)
   and served through the same scheme, so the web view itself never reaches the network.

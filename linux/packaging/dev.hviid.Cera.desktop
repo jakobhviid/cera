@@ -3,22 +3,15 @@ Type=Application
 Name=Cera
 GenericName=Mail, Calendar and Contacts
 Comment=Proton Mail, Calendar and Contacts (unofficial)
-Exec=cera
+Exec=cera %U
 Icon=dev.hviid.Cera
 Terminal=false
 StartupNotify=true
 DBusActivatable=false
 Categories=Network;Email;Calendar;ContactManagement;
 Keywords=mail;email;proton;protonmail;calendar;events;agenda;contacts;address book;
-Actions=calendar;contacts;new-message;new-event;
-
-[Desktop Action calendar]
-Name=Calendar
-Exec=cera --calendar
-
-[Desktop Action contacts]
-Name=Contacts
-Exec=cera --contacts
+MimeType=x-scheme-handler/mailto;x-scheme-handler/webcal;x-scheme-handler/webcals;text/calendar;text/vcard;text/x-vcard;
+Actions=new-message;new-event;new-contact;mail;calendar;contacts;
 
 [Desktop Action new-message]
 Name=New Message
@@ -27,3 +20,19 @@ Exec=cera --new-message
 [Desktop Action new-event]
 Name=New Event
 Exec=cera --new-event
+
+[Desktop Action new-contact]
+Name=New Contact
+Exec=cera --new-contact
+
+[Desktop Action mail]
+Name=Mail
+Exec=cera --mail
+
+[Desktop Action calendar]
+Name=Calendar
+Exec=cera --calendar
+
+[Desktop Action contacts]
+Name=Contacts
+Exec=cera --contacts
