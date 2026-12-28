@@ -13,6 +13,8 @@ writes:
     dev.hviid.Cera-<look>.svg          the other thirty-one looks: a design's name, with -night for its night drawing
                                        and -violet for its violet seal (tablet-night, tablet-violet,
                                        tablet-night-violet, tablet-square, ...)
+    dev.hviid.Cera.Dev.svg, dev.hviid.Cera.Dev-<design>[-night].svg   the Dev build's sixteen: the same drawings with
+                                       a blue seal, which marks a build run from the checkout
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
     dev.hviid.Cera-tray.svg, dev.hviid.Cera-tray-{unread,sign-in,offline}.svg   the same in colour, for Preferences,
@@ -48,7 +50,12 @@ NOTE = ("Cera's icon: a letter closed with wax (DESIGN.md, \"The icon\"). Drawn 
 WAXES = {
     "red": ("#e25d4e", "#b8322a", "#7f1b15", "#5a100c", "#f39283", "#2a0806"),
     "violet": ("#9a82ff", "#6d4aff", "#3b2596", "#22145c", "#c9bdff", "#140a33"),
+    # The Dev build's wax (a build run from the checkout, `dev.hviid.Cera.Dev`): a third wax, blue, so that it is never
+    # taken for the release beside it and nothing is added to the drawing. Not offered under App Icon: the Dev build
+    # shows it whichever look is chosen.
+    "dev": ("#5fb4f2", "#1e88d4", "#0f548f", "#0a3560", "#b4defa", "#041a30"),
 }
+OFFERED_WAXES = ("red", "violet")
 
 
 def blob_points(cx, cy, r, n=64):
@@ -247,7 +254,8 @@ WOOD = {
 
 
 # Boxwood Tablet's cord in its seal's colour: the cord's top and bottom, its twist.
-RED_CORDS = {"red": (("#c64b3c", "#8f2a20"), "#5e1610"), "violet": (("#8a72ff", "#4b34b5"), "#2a1a70")}
+RED_CORDS = {"red": (("#c64b3c", "#8f2a20"), "#5e1610"), "violet": (("#8a72ff", "#4b34b5"), "#2a1a70"),
+             "dev": (("#4fa6e8", "#1b6fb0"), "#0c3a63")}
 
 
 def handwriting(x0, x1, base, size, seed):
@@ -390,7 +398,9 @@ WAX_DEFAULT = "red"  # the maintainer's choice, 2026-12-26; violet the alternati
 
 # Every look: each design by day and by night, its seal red or violet. Its name is the design's, with -night for the
 # night drawing and -violet for the violet seal.
-LOOKS = [(design, night, wax) for wax in WAXES for design in DESIGNS for night in (False, True)]
+LOOKS = [(design, night, wax) for wax in OFFERED_WAXES for design in DESIGNS for night in (False, True)]
+# The Dev build's: the same sixteen drawings by day and by night, in its own wax.
+DEV_LOOKS = [(design, night, "dev") for design in DESIGNS for night in (False, True)]
 
 
 def look_name(design, night, wax):
@@ -398,6 +408,10 @@ def look_name(design, night, wax):
 
 
 def file_name(design, night, wax):
+    """The file of a look; the Dev build's (`dev.hviid.Cera.Dev`) are named for it, its wax being its own."""
+    look = design + ("-night" if night else "")
+    if wax == "dev":
+        return "dev.hviid.Cera.Dev.svg" if look == LINUX_DEFAULT else f"dev.hviid.Cera.Dev-{look}.svg"
     look = look_name(design, night, wax)
     return "dev.hviid.Cera.svg" if look == LINUX_DEFAULT else f"dev.hviid.Cera-{look}.svg"
 
@@ -543,7 +557,7 @@ def main():
         return
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else here
     out.mkdir(parents=True, exist_ok=True)
-    for design, night, wax in LOOKS:
+    for design, night, wax in LOOKS + DEV_LOOKS:
         (out / file_name(design, night, wax)).write_text(DESIGNS[design][1](night, wax))
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
     for badge in BADGES:
@@ -551,7 +565,7 @@ def main():
     (out / "dev.hviid.Cera-tray.svg").write_text(tray_colour_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-tray-{badge}.svg").write_text(tray_colour_icon(badge))
-    print(f"wrote {len(LOOKS)} looks and the symbolic icon, with its {len(BADGES)} tray states in one colour and in colour, into {out}")
+    print(f"wrote {len(LOOKS)} looks, {len(DEV_LOOKS)} in the Dev build's wax, and the symbolic icon, with its {len(BADGES)} tray states in one colour and in colour, into {out}")
 
 
 if __name__ == "__main__":
