@@ -6,8 +6,8 @@
     <filter id="p-ps" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="0.60" stdDeviation="0.60" flood-color="#000000" flood-opacity="0.5"/></filter>
   </defs>
   <rect x="18.00" y="13.00" width="92.00" height="66.00" rx="4.12" fill="url(#p-page)" filter="url(#p-ps)"/>
-  <path d="M 18.00 17.12 a 4.12 4.12 0 0 1 4.12 -4.12 h 83.75 a 4.12 4.12 0 0 1 4.12 4.12 v 10.31 h -92.00 z" fill="#6d4aff"/>
-  <g stroke="#3b2596" stroke-width="1.24" fill="#d8ccb0"><circle cx="38.91" cy="13.00" r="3.71"/><circle cx="89.09" cy="13.00" r="3.71"/></g>
+  <path d="M 18.00 17.12 a 4.12 4.12 0 0 1 4.12 -4.12 h 83.75 a 4.12 4.12 0 0 1 4.12 4.12 v 10.31 h -92.00 z" fill="#b8322a"/>
+  <g stroke="#7f1b15" stroke-width="1.24" fill="#d8ccb0"><circle cx="38.91" cy="13.00" r="3.71"/><circle cx="89.09" cy="13.00" r="3.71"/></g>
   <g fill="#ffffff" fill-opacity="0.24"><rect x="24.27" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="38.91" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="53.55" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="68.18" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="82.82" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="97.45" y="33.62" width="9.41" height="7.22" rx="1.55"/><rect x="24.27" y="46.00" width="9.41" height="7.22" rx="1.55"/><rect x="38.91" y="46.00" width="9.41" height="7.22" rx="1.55"/><rect x="53.55" y="46.00" width="9.41" height="7.22" rx="1.55"/><rect x="68.18" y="46.00" width="9.41" height="7.22" rx="1.55"/><rect x="97.45" y="46.00" width="9.41" height="7.22" rx="1.55"/><rect x="24.27" y="58.38" width="9.41" height="7.22" rx="1.55"/><rect x="38.91" y="58.38" width="9.41" height="7.22" rx="1.55"/><rect x="53.55" y="58.38" width="9.41" height="7.22" rx="1.55"/><rect x="24.27" y="70.75" width="9.41" height="4.12" rx="1.55"/><rect x="38.91" y="70.75" width="9.41" height="4.12" rx="1.55"/></g>
   <defs>
     <linearGradient id="e-body" gradientUnits="userSpaceOnUse" x1="0" y1="46" x2="0" y2="120">

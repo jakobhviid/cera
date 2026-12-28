@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draws Cera's icons (DESIGN.md, "The icon"): a letter closed with wax, Cera being Latin for wax. Eight designs, four
 of a sealed Roman tablet and four of a sealed envelope, each by day and by night and with its seal in red wax or in
-violet, all offered under App Icon in Settings, and a ninth proposed (Rounded Tablet, the Mac's way on Linux); each
-drawn for Mail, Calendar and Contacts, the three launchers; and the one-colour icon for the top bar, the menu bar and
+violet, and a ninth, Rounded Tablet, the Mac's way on Linux; all offered under App Icon in Settings, each drawn for
+Mail, Calendar and Contacts, the three launchers, which follow the one look chosen; and the one-colour icon for the top bar, the menu bar and
 notifications. On the family's pattern (Vox Nubis's draw.py, Verso's app-icon.py): SVG written as text on the 128
 grid, no fonts, the symbolic icon one path.
 
@@ -18,7 +18,7 @@ writes:
     dev.hviid.Cera.Calendar.svg, dev.hviid.Cera.Calendar-<look>.svg, and .Contacts the same: Calendar's and
                                        Contacts' launchers in every look, a page of days or a person's card on the
                                        tablet's board or rising out of the envelope
-    dev.hviid.Cera.Dev.svg, dev.hviid.Cera.Dev-<design>[-night].svg   the Dev build's: Mail's drawings with a blue
+    dev.hviid.Cera.Dev[.Calendar|.Contacts][-<design>[-night]].svg   the Dev build's: the same drawings with a blue
                                        seal, which marks a build run from the checkout
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
@@ -389,10 +389,11 @@ def page_filter(uid, paper, lift):
 
 
 def page_of_days(x, y, w, h, paper, wax, uid, seal_r=None, glass=False, lift=0.6):
-    """Cera Calendar's page, w by h on the 88 by 64 it was drawn on: a band at its head in the seal's wax, two
-    binding rings, and a month's days, the last weeks' under the seal at its lower right. No day's number (Calendar's
-    and Proton's pages carry one), nothing like Proton's page."""
-    p, (_, base, dark, *_) = PAGE[paper], WAXES[wax]
+    """Cera Calendar's page, w by h on the 88 by 64 it was drawn on: a band at its head in red wax in every look, the
+    violet ones too (only the seal, and Boxwood's cord, follow the wax: a violet calendar page is close to Proton's;
+    maintainer, 2026-12-28), two binding rings, and a month's days, the last weeks' under the seal at its lower right.
+    No day's number (Calendar's and Proton's pages carry one), nothing like Proton's page."""
+    p, (_, base, dark, *_) = PAGE[paper], WAXES["red"]
     sx, sy = w / 88, h / 64
     s, rx, band = min(sx, sy), 4 * min(sx, sy), 14 * sy
     days = [(column, row, 4 if row == 3 else 7) for row, columns in enumerate(((0, 1, 2, 3, 4, 5), (0, 1, 2, 3, 5), (0, 1, 2), (0, 1)))
@@ -611,10 +612,8 @@ DESIGNS = {
     "envelope-square": ("Square Envelope", envelope_square),   # A2
     "envelope-tile": ("Envelope on a Tile", envelope_tile),    # A1
     "envelope-blue": ("Blue Envelope", envelope_blue),         # A4
-    # Proposed (2026-12-28), for the maintainer's approval, not yet offered under App Icon: the Mac's way on Linux.
-    "tablet-rounded": ("Rounded Tablet", tablet_rounded),
+    "tablet-rounded": ("Rounded Tablet", tablet_rounded),      # the Mac's way on Linux (maintainer, 2026-12-28)
 }
-PROPOSED = ("tablet-rounded",)
 LINUX_DEFAULT = "tablet"  # the maintainer's choice, 2026-12-26
 MAC_DEFAULT = "tablet-square"  # the maintainer's choice, 2026-12-26
 WAX_DEFAULT = "red"  # the maintainer's choice, 2026-12-26; violet the alternative
@@ -626,8 +625,8 @@ APPS = {"mail": "dev.hviid.Cera", "calendar": "dev.hviid.Cera.Calendar", "contac
 # Every look: each design by day and by night, its seal red or violet, for each launcher. Its name is the design's,
 # with -night for the night drawing and -violet for the violet seal.
 LOOKS = [(design, night, wax, what) for what in APPS for wax in OFFERED_WAXES for design in DESIGNS for night in (False, True)]
-# The Dev build's: Mail's drawings by day and by night, in its own wax.
-DEV_LOOKS = [(design, night, "dev", "mail") for design in DESIGNS for night in (False, True)]
+# The Dev build's: the same drawings by day and by night, for each launcher, in its own wax.
+DEV_LOOKS = [(design, night, "dev", what) for what in APPS for design in DESIGNS for night in (False, True)]
 
 
 def look_name(design, night, wax):
@@ -636,10 +635,11 @@ def look_name(design, night, wax):
 
 def file_name(design, night, wax, what="mail"):
     """The file of a look, named from its launcher's icon (`dev.hviid.Cera.Calendar-envelope-night.svg`); the Dev
-    build's (`dev.hviid.Cera.Dev`) are named for it, its wax being its own."""
+    build's (`dev.hviid.Cera.Dev`, `dev.hviid.Cera.Dev.Calendar`) are named for it, its wax being its own."""
     look = design + ("-night" if night else "")
     if wax == "dev":
-        return "dev.hviid.Cera.Dev.svg" if look == LINUX_DEFAULT else f"dev.hviid.Cera.Dev-{look}.svg"
+        app = APPS[what].replace("dev.hviid.Cera", "dev.hviid.Cera.Dev", 1)
+        return f"{app}.svg" if look == LINUX_DEFAULT else f"{app}-{look}.svg"
     look, app = look_name(design, night, wax), APPS[what]
     return f"{app}.svg" if look == LINUX_DEFAULT else f"{app}-{look}.svg"
 
@@ -749,8 +749,7 @@ def sheet(target: Path, svgs: Path, apps=tuple(APPS)):
         for row, (night, wax, what) in enumerate(rows):
             source = svgs / file_name(design, night, wax, what)
             left, top = 10 + column * cell_width, 10 + row * cell_height
-            default = (" (Linux)" if design == LINUX_DEFAULT else " (Mac)" if design == MAC_DEFAULT
-                       else " (proposed)" if design in PROPOSED else "")
+            default = " (Linux)" if design == LINUX_DEFAULT else " (Mac)" if design == MAC_DEFAULT else ""
             draw.text((left + 4, top + 6), f"{what.title()}: {title}{default}, {'night' if night else 'day'}, {wax}",
                       fill=(0x20, 0x20, 0x20), font=font)
             pictures = [render(source, large), render(source, 48), render(source, 16)]
