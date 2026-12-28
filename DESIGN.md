@@ -103,7 +103,9 @@ or in violet wax, so thirty-two looks, all offered under App Icon. The drawings 
 - **A look's name** is its design's, with `-night` for its night drawing and `-violet` for its violet seal
   (`tablet-square-night-violet`). By night, for the dark style, the wood is walnut and the paper slate; on a tile, the
   tile goes charcoal and what stands on it stays, as Vox Nubis's tile does.
-- **Defaults:** on GNOME, Tablet by day in the light style and by night in the dark; `dev.hviid.Cera.svg`, Tablet by
+- **Defaults:** on GNOME, Tablet by day in both styles, the light and the dark (maintainer, 2026-12-28: the Calendar and
+  Contacts launchers' icons have no night drawings, so the three icons stay one set in the dark style; the night looks
+  stay offered under App Icon, and a look a person chose is kept); `dev.hviid.Cera.svg`, Tablet by
   day, is the app icon in the icon theme. On the Mac, Square Tablet, its day and night drawings the light and dark
   appearances of the app icon. The seal red on both.
 - **On the Mac** every look stands in Apple's rounded square on Apple's grid (the square 824 wide on a 1024 canvas):
@@ -112,7 +114,8 @@ or in violet wax, so thirty-two looks, all offered under App Icon. The drawings 
   Composer document with the seal as a glass layer.
 - **App Icon:** in Preferences, Appearance on GNOME, and Settings, General on the Mac (Mail has no Appearance tab):
   a design for the light style and one for the dark, each by day or by night, and the seal's wax, Red or Violet,
-  defaulting to the platform's design by day and by night, in red. On GNOME it names the launcher's icon, so the
+  defaulting to the platform's design, in red: on GNOME by day in both styles (maintainer, 2026-12-28), on the Mac
+  by day in the light appearance and by night in the dark. On GNOME it names the launcher's icon, so the
   dash, the overview and the app grid show it, and the window, About and the sign-in page show it too; the Flatpak
   hides it, with the Appearance page, and shows the defaults, since a sandbox cannot change its exported entry
   (ARCHITECTURE.md, "Linux"). On the Mac it is the icon in the Dock and the app switcher while Cera runs.

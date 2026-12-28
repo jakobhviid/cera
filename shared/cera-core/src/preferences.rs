@@ -633,11 +633,15 @@ mod tests {
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "tablet");
-        assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "tablet-night");
+        assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "tablet", "a default-holder gets the day look in the dark style");
         assert_eq!(defaults.app_icon(Platform::Mac, true).key(), "tablet-square-night");
         let read = Preferences::from_json(br#"{"appIconLight": "envelope-blue", "appIconDark": "sand", "sealWax": "green", "launchWindow": "contacts"}"#);
         assert_eq!(read.app_icon(Platform::Linux, false).key(), "envelope-blue");
-        assert_eq!(read.app_icon(Platform::Linux, true).key(), "tablet-night", "an icon that is not one is the default");
+        assert_eq!(read.app_icon(Platform::Linux, true).key(), "tablet", "an icon that is not one is the default");
+        // A night look chosen before GNOME's default became the day look is kept: only a setting with no choice changed.
+        let kept = Preferences::from_json(br#"{"appIconDark": "tablet-night"}"#);
+        assert_eq!(kept.app_icon(Platform::Linux, true).key(), "tablet-night");
+        assert_eq!(kept.app_icon(Platform::Linux, false).key(), "tablet");
         assert_eq!(read.seal_wax, Wax::Red);
         assert_eq!(read.launch_window, LaunchWindow::Contacts);
         assert_eq!(read.app_icon_light.map(AppIcon::key).as_deref(), Some("envelope-blue"));

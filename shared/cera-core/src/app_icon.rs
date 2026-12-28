@@ -126,13 +126,14 @@ impl AppIcon {
     }
 
     /// What each platform shows until the person chooses (DESIGN.md, "The icon"): Tablet on GNOME and Square Tablet on
-    /// the Mac, by day in the light style and by night in the dark.
+    /// the Mac. The Mac's follows the appearance, by day in the light style and by night in the dark; GNOME's is by day
+    /// in both, since the Calendar and Contacts launchers have no night drawings and the three icons are one set
+    /// (maintainer, 2026-12-28). The night looks stay offered under App Icon.
     pub fn default_for(platform: Platform, dark: bool) -> AppIcon {
-        let design = match platform {
-            Platform::Linux => Design::Tablet,
-            Platform::Mac => Design::SquareTablet,
-        };
-        AppIcon { design, night: dark }
+        match platform {
+            Platform::Linux => AppIcon { design: Design::Tablet, night: false },
+            Platform::Mac => AppIcon { design: Design::SquareTablet, night: dark },
+        }
     }
 
     /// The look's name in an icon theme: the app's ID for Tablet by day in red (the icon every install puts in the
@@ -225,7 +226,7 @@ mod tests {
     #[test]
     fn the_defaults_are_designs() {
         assert_eq!(AppIcon::default_for(Platform::Linux, false).key(), "tablet");
-        assert_eq!(AppIcon::default_for(Platform::Linux, true).key(), "tablet-night");
+        assert_eq!(AppIcon::default_for(Platform::Linux, true).key(), "tablet", "GNOME's is by day in the dark style too");
         assert_eq!(AppIcon::default_for(Platform::Mac, false).key(), "tablet-square");
         assert_eq!(AppIcon::default_for(Platform::Mac, true).key(), "tablet-square-night");
         assert_eq!(Wax::default(), Wax::Red, "red unless chosen (DESIGN.md)");
