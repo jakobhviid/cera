@@ -576,9 +576,12 @@ impl ContactsWindow {
         // The card.
         let card_header = inner.buttons.header.clone();
         card_header.set_show_title(false);
+        // A person's actions in the one list's order and titles (`cera_core::one_list::person_actions`), Show Contact
+        // left out since the card is shown; then what is done with the card itself.
         let card_menu = gio::Menu::new();
-        card_menu.append(Some("New Message"), Some("win.new-message-to"));
         card_menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+        card_menu.append(Some("New Message"), Some("win.new-message-to"));
+        card_menu.append(Some("Edit Contact"), Some("win.edit-contact"));
         card_menu.append(Some("New Event With…"), Some("win.new-event-with"));
         card_menu.append(Some("Copy Address"), Some("win.copy-address"));
         let sharing = gio::Menu::new();
@@ -586,7 +589,6 @@ impl ContactsWindow {
         sharing.append(Some("Export…"), Some("win.export-contacts"));
         card_menu.append_section(None, &sharing);
         let change = gio::Menu::new();
-        change.append(Some("Edit"), Some("win.edit-contact"));
         change.append(Some("Delete…"), Some("win.delete-contacts"));
         card_menu.append_section(None, &change);
         inner.buttons.menu.set_menu_model(Some(&card_menu));
@@ -1988,13 +1990,17 @@ impl ContactsWindow {
         }
         let menu = gio::Menu::new();
         if inner.chosen.borrow().len() == 1 {
-            if !entry.emails.is_empty() {
-                menu.append(Some("New Message"), Some("win.new-message-to"));
+            // A person's actions in the one list's order and titles, as the card's menu has them.
+            let addressed = !entry.emails.is_empty();
+            if addressed {
                 menu.append(Some("Show Mail"), Some("win.show-mail-with"));
+                menu.append(Some("New Message"), Some("win.new-message-to"));
+            }
+            menu.append(Some("Edit Contact"), Some("win.edit-contact"));
+            if addressed {
                 menu.append(Some("New Event With…"), Some("win.new-event-with"));
                 menu.append(Some("Copy Address"), Some("win.copy-address"));
             }
-            menu.append(Some("Edit"), Some("win.edit-contact"));
             menu.append(Some("Share as QR Code…"), Some("win.share-contact"));
         }
         let grouping = gio::Menu::new();

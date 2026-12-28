@@ -276,17 +276,6 @@ pub fn add_actions(window: &MailWindow) {
 /// The window's tool actions, by name.
 pub const ACTIONS: [&str; 5] = ["show-headers", "show-original", "save-as-file", "print", "light-or-dark"];
 
-/// The menu section of the tools, for the conversation's "…" menu.
-pub fn menu_section() -> gio::Menu {
-    let section = gio::Menu::new();
-    section.append(Some("Show Headers"), Some("win.show-headers"));
-    section.append(Some("Show Original"), Some("win.show-original"));
-    section.append(Some("Save as File…"), Some("win.save-as-file"));
-    section.append(Some("Print…"), Some("win.print"));
-    section.append(Some("Light or Dark Message"), Some("win.light-or-dark"));
-    section
-}
-
 /// The most of a message's text the dialog shows.
 const MOST_SHOWN: usize = 1024 * 1024;
 

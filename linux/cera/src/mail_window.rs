@@ -1411,79 +1411,54 @@ impl MailWindow {
         self.show_zoom_percentage();
     }
 
-    /// Fills the conversation's menu or a row's context menu from the same sections.
+    /// Fills the conversation's menu or a row's context menu from the message's one list (`cera_core::one_list::
+    /// MESSAGE_ACTIONS`): its groups as sections, in its order, with Go To's titles; a verb with an opposite as one entry
+    /// saying the way it goes. What reads the message shown (its tools), the steps through the list and the zoom are
+    /// the conversation's menu's alone.
     fn fill_triage_menu(&self, menu: &gio::Menu, rows: &[FeedRow], row_context: bool) {
         menu.remove_all();
         let [read, star, spam] = triage::menu_words(rows, self.kind());
-        // Open in New Window first (DESIGN.md, "The list"), where the viewer's own menu has no use for it.
-        if !self.is_viewer() {
-            let own = gio::Menu::new();
-            own.append(Some("Open in New Window"), Some("win.open-in-window"));
-            menu.append_section(None, &own);
-        }
-        let answer = gio::Menu::new();
-        answer.append(Some("Reply"), Some("win.reply"));
-        answer.append(Some("Reply All"), Some("win.reply-all"));
-        answer.append(Some("Forward"), Some("win.forward"));
-        answer.append(Some("Forward as Attachment"), Some("win.forward-as-attachment"));
-        menu.append_section(None, &answer);
-        if row_context {
-            let moves = gio::Menu::new();
-            moves.append(Some("Archive"), Some("win.archive"));
-            moves.append(Some("Move to Trash"), Some("win.trash"));
-            menu.append_section(None, &moves);
-        }
-        let marks = gio::Menu::new();
-        marks.append(Some(read), Some("win.read"));
-        marks.append(Some(star), Some("win.star"));
-        marks.append(Some(spam), Some("win.spam"));
-        menu.append_section(None, &marks);
-        let pick = gio::Menu::new();
-        pick.append(Some("Move to…"), Some("win.move-to"));
-        pick.append(Some("Label As…"), Some("win.label-as"));
-        menu.append_section(None, &pick);
-        // Snooze, and what is done about the sender, where the core's table says each applies.
         let context = self.command_context(rows);
         let applies = |name: &str| commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
-        let sections: [&[(&str, &str)]; 3] = [
-            &[("snooze", "Snooze…"), ("unsnooze", "Unsnooze")],
-            &[("block-sender", "Block Sender…"), ("report-phishing", "Report Phishing…"), ("unsubscribe", "Unsubscribe")],
-            &[("new-event-from-message", "New Event from Message…")],
-        ];
-        for entries in sections {
+        for group in cera_core::one_list::MESSAGE_ACTIONS {
             let section = gio::Menu::new();
-            for (name, title) in entries {
-                if applies(name) {
-                    section.append(Some(title), Some(&format!("win.{name}")));
+            for name in *group {
+                let (title, action): (&str, &str) = match *name {
+                    // Open in New Window: the viewer's own menu has no use for it.
+                    "open-in-window" if self.is_viewer() => continue,
+                    "mark-read" => (read, "read"),
+                    "star" => (star, "star"),
+                    "spam" => (spam, "spam"),
+                    "mark-unread" | "unstar" | "not-spam" => continue,
+                    // Where the core's table says each applies.
+                    "snooze" | "unsnooze" | "block-sender" | "report-phishing" | "unsubscribe" | "new-event-from-message" if !applies(name) => continue,
+                    "delete-forever" if !triage::deletes_forever(self.kind()) => continue,
+                    "show-headers" | "show-original" | "save-as-file" | "print" | "light-or-dark" if row_context => continue,
+                    other => (commands::definition(other).map_or(other, |definition| definition.title), other),
+                };
+                section.append(Some(title), Some(&format!("win.{action}")));
+            }
+            if group.contains(&"delete-forever") && !row_context {
+                // The steps go through a list, which a viewer has none of; then the zoom, before Delete Forever….
+                if !self.is_viewer() {
+                    let steps = gio::Menu::new();
+                    steps.append(Some("Next Unread Message"), Some("win.next-unread"));
+                    steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
+                    menu.append_section(None, &steps);
                 }
+                let zoom = gio::Menu::new();
+                let item = gio::MenuItem::new(None, None);
+                item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
+                zoom.append_item(&item);
+                menu.append_section(None, &zoom);
             }
             if section.n_items() > 0 {
                 menu.append_section(None, &section);
             }
         }
-        if !row_context {
-            // The steps go through a list, which a viewer has none of.
-            if !self.is_viewer() {
-                let steps = gio::Menu::new();
-                steps.append(Some("Next Unread Message"), Some("win.next-unread"));
-                steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
-                menu.append_section(None, &steps);
-            }
-            menu.append_section(None, &crate::message_tools::menu_section());
-            let zoom = gio::Menu::new();
-            let item = gio::MenuItem::new(None, None);
-            item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
-            zoom.append_item(&item);
-            menu.append_section(None, &zoom);
-        }
-        if triage::deletes_forever(self.kind()) {
-            let delete = gio::Menu::new();
-            delete.append(Some("Delete Forever…"), Some("win.delete-forever"));
-            menu.append_section(None, &delete);
-        }
     }
 
-    /// The row context menu, with Archive and Move to Trash added to the conversation's sections.
+    /// The row context menu: the conversation's sections, without what reads the message shown.
     pub fn row_menu(&self, rows: &[FeedRow]) -> gio::Menu {
         let menu = gio::Menu::new();
         self.fill_triage_menu(&menu, rows, true);

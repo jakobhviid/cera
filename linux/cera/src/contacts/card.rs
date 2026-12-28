@@ -225,9 +225,10 @@ impl Card {
         block("actions", String::new(), &|| {
             let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(8).align(0.5).justify_last_line(false).build();
             for (action, label, icon, suggested) in [
-                ("win.new-message-to", "New Message", "mail-message-new-symbolic", true),
+                // A person's actions in the one list's order and titles (`cera_core::one_list::person_actions`).
                 ("win.show-mail-with", "Show Mail", "mail-unread-symbolic", false),
-                ("win.new-event-with", "New Event", "x-office-calendar-symbolic", false),
+                ("win.new-message-to", "New Message", "mail-message-new-symbolic", true),
+                ("win.new-event-with", "New Event With…", "x-office-calendar-symbolic", false),
                 ("win.copy-address", "Copy Address", "edit-copy-symbolic", false),
             ] {
                 let content = adw::ButtonContent::builder().icon_name(icon).label(label).build();

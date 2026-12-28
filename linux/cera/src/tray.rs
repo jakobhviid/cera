@@ -310,6 +310,17 @@ fn run(command: Command) {
     if let Some(token) = token.filter(|_| !matches!(command, Command::Quit | Command::Join(_))) {
         focus_next_with(&token);
     }
+    // An event's row is its Open (the one list's first action on an event, `cera_core::one_list::event_actions`): the
+    // Calendar window at the event, its popover open, as its notification and Mail's Next row open it.
+    let event = match command {
+        Command::Event(at) => LAST.with(|last| last.borrow().events.get(at).cloned()),
+        _ => None,
+    };
+    if let Some(event) = event {
+        let target = (event.account, event.calendar_id, event.event_id, event.start.timestamp().as_second(), event.all_day).to_variant();
+        app.activate_action("notification-event", Some(&target));
+        return;
+    }
     let (name, target): (&str, Option<glib::Variant>) = match command {
         Command::Mail => ("mail", None),
         Command::Calendar | Command::Tomorrow | Command::Event(_) => ("calendar", None),
