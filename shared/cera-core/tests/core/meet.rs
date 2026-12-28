@@ -150,7 +150,10 @@ async fn a_meet_link_is_made_in_two_requests_and_opens_with_its_password() {
     let meeting = &meetings.made()[0];
     let key = session_key(meeting, &password).expect("the key opens with the link's password");
     assert_eq!(opened_name(&key, body["Name"].as_str().expect("a name")), "Lab review");
-    assert!(session_key(meeting, "AAAAAAAAAAAA").is_none(), "the key opens with the password only");
+    // Another password does not give the key. It may give something: OpenPGP's password-sealed key packet has no check
+    // of its own beyond a valid cipher byte, so about one wrong password in a few hundred "opens" it to a different, useless
+    // key; it is never the meeting's.
+    assert_ne!(session_key(meeting, "AAAAAAAAAAAA"), Some(key.clone()), "the key opens with the password only");
 
     let pgp = new_pgp_provider();
     let user = &message_body_test_user_info().keys.0[0];
