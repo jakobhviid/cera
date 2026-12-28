@@ -2578,6 +2578,9 @@ async fn a_bodys_inline_pictures_are_fetched_once() {
     let (core, account) = fake.sign_in().await;
     let inbox = account.inbox(10, WAIT).await.expect("the inbox");
     let id = inbox[0].id;
+    // The listing's own prefetch of the body comes first, as when a person opens a message they have seen listed: its
+    // request is waited for, not for the requests to go quiet, which a loaded machine shows before the first is made.
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
     account.open(id, Showing::default()).await.expect("opened");
     pictures_shown(&account, id).await;
     let opened = settled_count(&fake).await;
@@ -4184,6 +4187,9 @@ async fn an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_
     let fake = a_message_to_make_an_event_of().await;
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    // The listing's own prefetch of the body comes first, as when a person opens a message they have seen listed: its
+    // request is waited for, not for the requests to go quiet, which a loaded machine shows before the first is made.
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
 
     let before = settled_count(&fake).await;
     let made = account.event_from_message(id, &zone).await.expect("read");
@@ -4217,6 +4223,7 @@ async fn an_event_from_a_message_asks_nothing_until_made_and_then_what_a_create_
     let by_hand_fake = a_message_to_make_an_event_of().await;
     let (_by_hand_core, by_hand) = by_hand_fake.sign_in().await;
     by_hand.inbox(10, WAIT).await.expect("the inbox");
+    by_hand_fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
     let before = settled_count(&by_hand_fake).await;
     by_hand.make(CALENDAR, &typed).await.expect("made by hand");
     let typed_in = settled_count(&by_hand_fake).await - before;

@@ -158,7 +158,7 @@ async fn a_message_says_when_it_expires() {
 }
 
 /// A fetch of one message's body, the request the SDK's prefetch makes after a list.
-fn body_fetched(request: &wiremock::Request) -> bool {
+pub(crate) fn body_fetched(request: &wiremock::Request) -> bool {
     request.method.as_str() == "GET" && request.url.path().rsplit_once("/mail/v4/messages/").is_some_and(|(_, id)| !id.is_empty() && id != "count")
 }
 
