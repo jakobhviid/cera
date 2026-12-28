@@ -1149,3 +1149,155 @@ async fn a_refresh_renumbers_the_contacts_and_each_is_found_by_protons_id() {
     assert_eq!(account.contact_standing(now[0].id, "c-alice").await, Standing::Same);
     assert_eq!(account.contact_standing(bob, "c-bob").await, Standing::Gone);
 }
+
+/// An account with three contacts that are one person (two named Anna Berg, an Annie who shares Anna's address) and
+/// Bob, each card served whole (clear cards, as another client may keep them) by `GET contacts/v4/contacts/{id}`.
+pub(crate) async fn duplicate_contacts() -> FakeProton {
+    let mut params = message_body_test_params();
+    let people = [
+        ("c-anna1", "Anna Berg", "anna@example.com", "TEL:+45 1111\r\n"),
+        ("c-anna2", "Anna Berg", "anna@work.example", "TEL:+45 2222\r\nBDAY:19900101\r\n"),
+        ("c-annie", "Annie", "ANNA@example.com", "NOTE:Met at the lab\r\n"),
+        ("c-bob", "Bob", "bob@example.com", ""),
+    ];
+    let contact = |id: &str, name: &str| {
+        json!({ "ID": id, "Name": name, "UID": id.trim_start_matches("c-"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] })
+    };
+    let email = |id: &str, address: &str, name: &str| {
+        json!({
+            "ID": format!("e-{id}"), "ContactID": id, "Email": address, "CanonicalEmail": address.to_lowercase(), "Name": name,
+            "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
+        })
+    };
+    params.contacts = serde_json::from_value(Value::Array(people.iter().map(|(id, name, ..)| contact(id, name)).collect())).expect("contacts");
+    params.emails =
+        serde_json::from_value(Value::Array(people.iter().map(|(id, name, address, _)| email(id, address, name)).collect())).expect("emails");
+    let fake = FakeProton::with(params).await;
+    for (id, name, address, more) in people {
+        let text = format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name}\r\nUID:{}\r\nITEM1.EMAIL;PREF=1:{address}\r\n{more}END:VCARD\r\n",
+            id.trim_start_matches("c-")
+        );
+        let mut full = contact(id, name);
+        full["Cards"] = json!([{ "Type": 0, "Data": text, "Signature": null }]);
+        full["ContactEmails"] = json!([email(id, address, name)]);
+        Mock::given(method("GET"))
+            .and(path(format!("/api/contacts/v4/contacts/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": full })))
+            .mount(fake.server())
+            .await;
+    }
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(Batch).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1001,
+            "Responses": [{ "ID": "c-anna2", "Response": { "Code": 1000 } }, { "ID": "c-annie", "Response": { "Code": 1000 } }],
+        })))
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// Three contacts that are one person are found as one set, never with another account's, and merged into the first:
+/// its card sent in place of it (`Overwrite`, its UID) with what the others add, the others deleted in one request, and
+/// the store holding the merged contact from Proton's answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn three_duplicates_are_found_and_merged_into_the_first() {
+    let fake = duplicate_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let contacts = account.contacts().await.expect("the contacts");
+    let id = |name: &str, address: &str| {
+        contacts.iter().find(|row| row.name == name && row.emails.iter().any(|email| email == address)).expect("the contact").id
+    };
+    let (first, second, annie) = (id("Anna Berg", "anna@example.com"), id("Anna Berg", "anna@work.example"), id("Annie", "ANNA@example.com"));
+    let sets = account.duplicate_contacts().await.expect("the duplicates");
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    let mut found = sets[0].clone();
+    found.sort_unstable();
+    let mut expected = vec![first, second, annie];
+    expected.sort_unstable();
+    assert_eq!(found, expected, "Bob is no one's duplicate");
+
+    let set = vec![first, second, annie];
+    let merged = account.merge_contacts(&[set]).await.expect("merged");
+    assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+    assert_eq!((merged.kept.as_slice(), merged.removed), (&[first][..], 2));
+    for pending in merged.deleting {
+        pending.done(WAIT).await.expect("Proton has the deletion");
+    }
+
+    let sent = &fake.requests("POST", "/contacts/v4/contacts").await[0];
+    let body: Value = sent.body_json().expect("JSON");
+    assert_eq!((body["Overwrite"].clone(), body["Labels"].clone()), (json!(1), json!(0)));
+    let signed = body["Contacts"][0]["Cards"].as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("signed")["Data"]
+        .as_str()
+        .expect("text")
+        .to_owned();
+    assert!(signed.contains("FN:Anna Berg\r\n") && signed.contains("UID:anna1\r\n"), "the first's name and UID: {signed}");
+    assert!(signed.contains("ITEM1.EMAIL;PREF=1:anna@example.com") && signed.contains("ITEM2.EMAIL;PREF=2:anna@work.example"), "{signed}");
+    assert!(!signed.to_lowercase().contains("email;pref=3"), "Annie's address is Anna's, whatever its case: {signed}");
+    let deleted = &fake.requests("PUT", "/contacts/v4/contacts/delete").await[0];
+    let mut ids: Vec<String> =
+        serde_json::from_value(deleted.body_json::<Value>().expect("JSON")["IDs"].clone()).expect("IDs");
+    ids.sort();
+    assert_eq!(ids, ["c-anna2", "c-annie"]);
+
+    let left: Vec<(String, Vec<String>)> = account.contacts().await.expect("the list").into_iter().map(|row| (row.name, row.emails)).collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    let card = account.contact(first).await.expect("the merged card");
+    assert_eq!(card.emails, ["anna@example.com", "anna@work.example"]);
+    assert_eq!(card.phones.len(), 2, "{:?}", card.phones);
+    assert_eq!(card.notes, ["Met at the lab"]);
+    assert!(card.birthday.is_some());
+}
+
+/// A key pinned for an address is written in its group of the signed card, as the web app writes one, read back with
+/// its fingerprint and with encryption and signing on; removed, it goes with the encryption it gave. A card made by
+/// Cera is signed, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_pinned_for_an_address_and_removed() {
+    use cera_core::contacts::{ContactFields, EncryptionChange, Scheme};
+    use mail_crypto_inbox::proton_crypto::crypto::{AccessKeyInfo as _, DataEncoding, KeyGenerator as _, KeyGeneratorSync as _, PGPProviderSync as _};
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&ada).await.expect("made");
+    let read = account.contact_encryption(id).await.expect("read").expect("whole");
+    assert!(read.signed, "a card Cera made is signed");
+    assert!(read.addresses[0].keys.is_empty() && !read.addresses[0].proton);
+
+    let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+    let key = pgp.new_key_generator().with_user_id("Ada", "ada@example.com").generate().expect("a key");
+    let public = pgp.private_key_to_public_key(&key).expect("its public key");
+    let armored = pgp.public_key_export(&public, DataEncoding::Armor).expect("exported").as_ref().to_vec();
+    let fingerprint = public.key_fingerprint().to_string().to_ascii_uppercase();
+
+    assert!(account.change_encryption(id, "ada@example.com", &EncryptionChange::PinKey(b"junk".to_vec())).await.is_err());
+    account.change_encryption(id, "ada@example.com", &EncryptionChange::PinKey(armored.clone())).await.expect("pinned");
+    let sent = kept.0.lock().expect("kept").clone();
+    let signed = sent.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("signed")["Data"].as_str().expect("text").to_owned();
+    assert!(signed.contains("ITEM1.KEY;PREF=1:data:application/pgp-keys;base64,"), "{signed}");
+    assert!(signed.contains("ITEM1.X-PM-ENCRYPT:true") && signed.contains("ITEM1.X-PM-SIGN:true"), "{signed}");
+    let read = account.contact_encryption(id).await.expect("read").expect("whole");
+    let address = &read.addresses[0];
+    assert_eq!(address.keys.len(), 1);
+    assert_eq!(address.keys[0].fingerprint.replace(' ', ""), fingerprint);
+    assert!(address.keys[0].can_encrypt);
+    assert_eq!((address.encrypt, address.sign), (Some(true), Some(true)));
+    assert_eq!(address.summary(), "Encrypted with a key you trust");
+    assert!(account.change_encryption(id, "ada@example.com", &EncryptionChange::PinKey(armored)).await.is_err(), "pinned already");
+
+    account.change_encryption(id, "ada@example.com", &EncryptionChange::Scheme(Scheme::Inline)).await.expect("inline");
+    let read = account.contact_encryption(id).await.expect("read").expect("whole");
+    assert_eq!(read.addresses[0].scheme, Some(Scheme::Inline));
+    let fingerprint = read.addresses[0].keys[0].fingerprint.clone();
+    account.change_encryption(id, "ada@example.com", &EncryptionChange::RemoveKey(fingerprint)).await.expect("removed");
+    let read = account.contact_encryption(id).await.expect("read").expect("whole");
+    assert!(read.addresses[0].keys.is_empty() && read.addresses[0].encrypt.is_none());
+    assert_eq!(account.contact(id).await.expect("the card").emails, ["ada@example.com"], "the rest of the card stays");
+}

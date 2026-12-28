@@ -164,6 +164,45 @@ impl OpenAccount {
             .map_err(sdk)
     }
 
+    /// Puts every address of the contacts `contacts` in the group `group` (Add to Group for several, or a drop on a
+    /// group), as the web app's group menu does for a selection: one request, with only the addresses not in it yet;
+    /// none when every address is in it already. Gives how many addresses joined.
+    pub async fn add_contacts_to_group(&self, contacts: &[u64], group: &str) -> Result<usize, MailError> {
+        self.needs_the_line()?;
+        let mut changed: Vec<ContactEmail> = Vec::new();
+        for &contact in contacts {
+            changed.extend(
+                self.contact_emails(contact)
+                    .await?
+                    .into_iter()
+                    .filter(|email| !email.label_ids.iter().any(|label| label.to_string() == group)),
+            );
+        }
+        let ids: Vec<String> = changed.iter().filter_map(|email| email.remote_id.as_ref().map(ToString::to_string)).collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let body = json!({ "LabelID": group, "ContactEmailIDs": ids });
+        let request = HttpReq::new(Method::PUT, "/contacts/v4/contacts/emails/label").body_json(body).map_err(sdk)?;
+        let response = request.send_with(self.context().session()).await.map_err(sdk)?;
+        answered(response.ok().map_err(sdk)?.into_body_json().map_err(sdk)?)?;
+        let label = mail_contacts_api::ContactGroupId::from(group.to_owned());
+        for email in &mut changed {
+            email.label_ids.push(label.clone());
+        }
+        let mut tether = self.context().user_stash().connection();
+        tether
+            .write_tx(async |tx| -> Result<(), StashError> {
+                for email in &mut changed {
+                    email.save(tx).await?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(sdk)?;
+        Ok(ids.len())
+    }
+
     async fn contact_emails(&self, contact: u64) -> Result<Vec<ContactEmail>, MailError> {
         let tether = self.context().user_stash().connection();
         ContactEmail::find("WHERE local_contact_id = ? ORDER BY display_order", params![contact], &tether)

@@ -155,6 +155,20 @@ const CARD_OPENED: Budget = Budget { first: 1, again: 0 };
 const CONTACTS_SYNCED: Budget = Budget { first: 6, again: 0 };
 /// Joining a group, taking the address out again, and asking to join an address already in it: one, one, none.
 const GROUP_JOINED: Budget = Budget { first: 1, again: 1 };
+/// Several contacts put in a group at once (Add to Group… for a selection, or a drop on a group): the web app's one
+/// request with every address not in it yet; again, with all of them in it, nothing.
+const GROUP_JOINED_BY_SEVERAL: Budget = Budget { first: 1, again: 0 };
+/// Three duplicates merged when the store lacks their cards: each card fetched once, the merged card sent in place of
+/// the first, the other two deleted in one request: the web app's own five (`ContactMergingContent.tsx`: a
+/// `GET contacts/{id}` for each, one `POST contacts` with `Overwrite`, one `PUT contacts/delete`).
+const THREE_MERGED: Budget = Budget { first: 5, again: 0 };
+/// The same with the cards on this computer (the background fill has them): the sending and the deleting alone.
+const THREE_MERGED_FROM_THE_STORE: Budget = Budget { first: 2, again: 0 };
+/// An address's encryption read for the card: the store's cards, nothing asked. Changed (a key pinned, a preference
+/// set), as any change of the card: Proton's fresh copy, the cards put, the contact kept; the web app's Save of an
+/// address's settings puts the card too, after asking Proton for the address's keys as its window opens.
+const ENCRYPTION_READ: Budget = Budget { first: 0, again: 0 };
+const ENCRYPTION_CHANGED: Budget = Budget { first: 3, again: 3 };
 /// A group made, renamed and deleted: one request each, and none when read again.
 const GROUP_CHANGED: Budget = Budget { first: 3, again: 0 };
 /// A contact changed elsewhere: the SDK fetches that contact once, and the window's read after the ring asks nothing.
@@ -2022,6 +2036,88 @@ async fn joining_a_group_keeps_to_its_budget() {
     let already = settled_count(&fake).await;
     within("joining a group", &GROUP_JOINED, joined - before, left - joined);
     assert_eq!(already - left, 0, "an existing membership asked Proton");
+}
+
+/// Several contacts put in a group are one request with every address not in it yet; put in again, nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn several_contacts_joining_a_group_keep_to_its_budget() {
+    let fake = crate::contacts::grouped_contacts().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/emails/label"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": [{ "ID": "e-alice", "Response": { "Code": 1000 } }] })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let everyone: Vec<u64> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.id).collect();
+
+    let before = settled_count(&fake).await;
+    let joined = account.add_contacts_to_group(&everyone, "g-friends").await.expect("joined");
+    let first = settled_count(&fake).await;
+    let again = account.add_contacts_to_group(&everyone, "g-friends").await.expect("already in it");
+    let second = settled_count(&fake).await;
+    assert_eq!((joined, again), (1, 0), "Bob was in it already");
+    let asked = &fake.requests("PUT", "/contacts/v4/contacts/emails/label").await[0];
+    assert_eq!(asked.body_json::<Value>().expect("JSON"), json!({ "LabelID": "g-friends", "ContactEmailIDs": ["e-alice"] }));
+    within("several contacts joining a group", &GROUP_JOINED_BY_SEVERAL, first - before, second - first);
+}
+
+/// An address's encryption is read from the store and changed as any change of the card is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_addresss_encryption_keeps_to_its_budget() {
+    use cera_core::contacts::{ContactFields, EncryptionChange};
+    let fake = crate::contacts::two_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&ada).await.expect("made");
+
+    let before = settled_count(&fake).await;
+    account.contact_encryption(id).await.expect("read").expect("whole");
+    let read = settled_count(&fake).await;
+    account.contact_encryption(id).await.expect("read again");
+    let read_again = settled_count(&fake).await - read;
+    within("an address's encryption read", &ENCRYPTION_READ, read - before, read_again);
+    account.change_encryption(id, "ada@example.com", &EncryptionChange::Sign(true)).await.expect("signed");
+    let changed = settled_count(&fake).await;
+    account.change_encryption(id, "ada@example.com", &EncryptionChange::Sign(false)).await.expect("not signed");
+    let again = settled_count(&fake).await - changed;
+    within("an address's encryption changed", &ENCRYPTION_CHANGED, changed - read - read_again, again);
+}
+
+/// A merge of three duplicates asks what Proton's web app asks for it, and less when the cards are on this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_of_three_keeps_to_its_budget() {
+    async fn three(account: &cera_core::core::OpenAccount) {
+        let sets = account.duplicate_contacts().await.expect("the duplicates");
+        assert_eq!(sets.first().map(Vec::len), Some(3));
+        let merged = account.merge_contacts(&sets).await.expect("merged");
+        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+        for pending in merged.deleting {
+            pending.done(WAIT).await.expect("Proton has the deletion");
+        }
+    }
+    let fake = crate::contacts::duplicate_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    three(&account).await;
+    let merged = settled_count(&fake).await;
+    assert!(account.duplicate_contacts().await.expect("none left").is_empty());
+    let again = settled_count(&fake).await - merged;
+    within("three duplicates merged", &THREE_MERGED, merged - before, again);
+
+    let fake = crate::contacts::duplicate_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    for row in account.contacts().await.expect("the contacts") {
+        account.contact(row.id).await.expect("the card, kept");
+    }
+    let before = settled_count(&fake).await;
+    three(&account).await;
+    let merged = settled_count(&fake).await - before;
+    within("three duplicates merged from the store", &THREE_MERGED_FROM_THE_STORE, merged, 0);
 }
 
 /// A group made, renamed and deleted asks one request for each change. Reading the groups again asks nothing.

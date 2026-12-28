@@ -211,6 +211,7 @@ fn upgraded(mut property: Property, version: &str) -> Property {
 }
 
 /// What a contact's cards give, joined: the properties of each card, less Proton's own settings.
+#[cfg(test)]
 fn joined(blobs: &[Vec<u8>]) -> Vec<Property> {
     let mut properties = Vec::new();
     for blob in blobs {
@@ -302,14 +303,23 @@ impl OpenAccount {
     }
 
     /// A contact's name as the store has it, for a line that names it.
-    async fn stored_name(&self, id: u64) -> String {
+    pub(super) async fn stored_name(&self, id: u64) -> String {
         let tether = self.context().user_stash().connection();
         let contact = Contact::load(LocalContactId::from(id), &tether).await.ok().flatten();
         contact.map(|contact| contact.name).unwrap_or_default()
     }
 
-    /// The properties of the contact `id`'s cards in the store, all of them read and verified, else why not.
+    /// The properties of the contact `id`'s cards in the store, all of them read and verified, else why not; Proton's
+    /// own settings and `PRODID` left out, as an export leaves them.
     async fn whole_properties(&self, id: u64) -> Result<Vec<Property>, String> {
+        let mut properties = self.card_properties(id).await?;
+        properties.retain(|property| !property.name.starts_with("X-PM-") && property.name != "PRODID");
+        Ok(properties)
+    }
+
+    /// Every property of the contact `id`'s cards in the store, Proton's own settings with them, all of them read and
+    /// verified, else why not.
+    pub(super) async fn card_properties(&self, id: u64) -> Result<Vec<Property>, String> {
         let tether = self.context().user_stash().connection();
         let mut contact = Contact::load(LocalContactId::from(id), &tether)
             .await
@@ -328,7 +338,11 @@ impl OpenAccount {
                 Err(error) => return Err(format!("a card did not decrypt or verify: {error}")),
             }
         }
-        Ok(joined(&blobs))
+        let mut properties = Vec::new();
+        for blob in &blobs {
+            properties.extend(vcard::parse(&String::from_utf8_lossy(blob)));
+        }
+        Ok(properties)
     }
 
     /// Makes the contacts of `cards` in Proton, `IMPORT_BATCH` to a request and `gap` between two requests, keeping each
@@ -394,7 +408,7 @@ impl OpenAccount {
 
     /// Keeps contacts Proton has just made in the store, from its answer: no request. An answer that is not a whole
     /// contact is fetched instead, one request each (the way a single contact made is kept).
-    async fn keep_made(&self, made: Vec<Value>, imported: &mut Imported) -> Result<Vec<u64>, MailError> {
+    pub(super) async fn keep_made(&self, made: Vec<Value>, imported: &mut Imported) -> Result<Vec<u64>, MailError> {
         let user = self.context().user_context();
         let mut tether = user.mail_stash().connection();
         let mut whole: Vec<Contact> = Vec::new();
