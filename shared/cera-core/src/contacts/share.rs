@@ -102,4 +102,13 @@ mod tests {
         let card = ContactCard { name: "Bob".to_owned(), emails: vec!["bob@example.com".to_owned()], ..ContactCard::default() };
         assert_eq!(share_vcards(&card).len(), 1);
     }
+
+    #[test]
+    fn every_shared_card_is_a_complete_vcard_3() {
+        for level in share_vcards(&ada()) {
+            assert!(level.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\n"), "{level}");
+            assert!(level.ends_with("\r\nEND:VCARD"), "{level}");
+            assert!(!level.contains("VERSION:4.0"), "{level}");
+        }
+    }
 }

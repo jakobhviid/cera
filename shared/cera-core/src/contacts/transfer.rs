@@ -539,4 +539,35 @@ mod tests {
         assert_eq!(export_file_name(&[], day), "Contacts-2026-12-28.vcf");
         assert_eq!(export_file_name(&[" .. "], day), "Contacts-2026-12-28.vcf");
     }
+
+    #[test]
+    fn lf_cards_and_folded_lines_are_read() {
+        let file = read(
+            "BEGIN:VCARD\nVERSION:4.0\nFN:Ada \n Lovelace\nEMAIL:ada@example.com\nEND:VCARD\n",
+        );
+        assert_eq!(file.cards.len(), 1);
+        assert_eq!(file.cards[0].name, "Ada Lovelace");
+        assert_eq!(file.cards[0].emails, ["ada@example.com"]);
+        assert!(file.skipped.is_empty(), "{:?}", file.skipped);
+    }
+
+    #[test]
+    fn a_bom_and_junk_between_cards_are_ignored() {
+        let file = read(
+            "\u{feff}junk\nBEGIN:VCARD\nVERSION:3.0\nFN:Ada\nEND:VCARD\njunk\nBEGIN:VCARD\nVERSION:4.0\nFN:Bob\nEND:VCARD\n",
+        );
+        assert_eq!(file.cards.iter().map(|card| card.name.as_str()).collect::<Vec<_>>(), ["Ada", "Bob"]);
+        assert!(file.skipped.is_empty(), "{:?}", file.skipped);
+    }
+
+    #[test]
+    fn an_empty_file_is_refused() {
+        assert_eq!(read_vcards(b""), Err("there are no contacts in this file".to_owned()));
+    }
+
+    #[test]
+    fn an_export_name_replaces_forbidden_characters_with_spaces() {
+        let day = jiff::civil::date(2026, 12, 28);
+        assert_eq!(export_file_name(&["a/b:c\\d\n"], day), "a b c d-2026-12-28.vcf");
+    }
 }

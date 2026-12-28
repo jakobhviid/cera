@@ -105,6 +105,14 @@ pub fn parse_pasted(text: &str) -> ContactFields {
             *line = None;
         }
     }
+    // A signature's lines after the name are the title, then the organisation ("Anna Berg", "Senior Engineer", "Acme"):
+    // when the two lines right after the name are both words, the second is the organisation and the title a note.
+    let words = |line: &Option<String>| line.as_deref().is_some_and(|text| !text.chars().any(|c| c.is_ascii_digit()));
+    if fields.organizations.is_empty() && plain.len() > 2 && words(&plain[1]) && words(&plain[2]) {
+        let title = plain[1].take();
+        fields.organizations.extend(plain[2].take());
+        fields.notes.extend(title);
+    }
     for line in plain.into_iter().skip(1).flatten() {
         if fields.organizations.is_empty() && !line.chars().any(|c| c.is_ascii_digit()) {
             fields.organizations.push(line);
@@ -371,5 +379,24 @@ mod tests {
         // The sign-off is a guess too wide to make: the first line is the name, and the person edits it.
         assert_eq!(fields.phones, ["+1 (555) 123-4567"]);
         assert_eq!(fields.emails, ["john@smith.example"]);
+    }
+
+    #[test]
+    fn a_signature_block_is_read_with_its_contact_details() {
+        let fields = parse_pasted(
+            "Anna Berg\nSenior Engineer\nAcme\n+45 12 34 56 78\nanna@example.com\nhttps://example.com",
+        );
+        assert_eq!(fields.name, "Anna Berg");
+        assert_eq!(fields.phones, ["+45 12 34 56 78"]);
+        assert_eq!(fields.emails, ["anna@example.com"]);
+        assert_eq!(fields.organizations, ["Acme"]);
+        assert_eq!(fields.notes, ["Senior Engineer", "https://example.com"]);
+    }
+
+    #[test]
+    fn danish_letters_in_a_name_are_kept() {
+        let fields = parse_pasted("Ægir Ølsen å@example.com");
+        assert_eq!(fields.name, "Ægir Ølsen");
+        assert_eq!(fields.emails, ["å@example.com"]);
     }
 }
