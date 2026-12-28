@@ -34,6 +34,12 @@ impl Follower {
                     // Offline, or Proton refusing: the calendar waits its turn, and the others theirs.
                     tracing::info!(%error, "a calendar's changes could not be asked for");
                 }
+                // A calendar filled whole has each event a change named brought in, so a search finds it.
+                for calendar in &calendars {
+                    if let Err(error) = account.bring_in_changed_whole(calendar, super::BRING_IN_GAP, &|| false).await {
+                        tracing::info!(%error, "a changed calendar event could not be brought in");
+                    }
+                }
                 let wait = plan.wait(&calendars, Instant::now());
                 tokio::select! {
                     () = tokio::time::sleep(wait) => {}

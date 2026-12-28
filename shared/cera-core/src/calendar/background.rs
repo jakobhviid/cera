@@ -166,7 +166,7 @@ impl Drop for Background {
 impl OpenAccount {
     /// Fetches, one at a time with `gap` between, the events of `calendar_id` the change log named and the store has
     /// only by their times, when they start inside what it holds of the calendar and are not over, up to the invitations'
-    /// half year ahead: what the window's read would fetch as it opened, so a reminder and an invitation are whole in
+    /// half year ahead (every one of a calendar filled whole, `calendar::whole`): what the window's read would fetch as it opened, so a reminder and an invitation are whole in
     /// the store for the notifications to read. At most [`BRING_IN_AT_MOST`]; stops when `held_back` says so, or the
     /// account is known offline, keeping what it fetched.
     pub async fn bring_in_changed(&self, calendar_id: &str, gap: Duration, held_back: &(dyn Fn() -> bool + Send + Sync)) -> Result<usize, MailError> {
@@ -174,10 +174,14 @@ impl OpenAccount {
         let ahead = now.checked_add(SignedDuration::from_hours(24 * INVITATIONS_AHEAD_DAYS)).map_err(sdk)?;
         let mut tether = self.context().user_stash().connection();
         let covered = store::covered(&mut tether, calendar_id).await?;
-        let waiting: Vec<String> = store::by_times_only(&mut tether, calendar_id, now.as_second(), ahead.as_second())
+        // A calendar filled whole holds every event, so each one a change names is brought in, whenever it falls
+        // (what the web calendar's search does for each changed event); another's only those about to matter.
+        let whole = store::whole_state(&mut tether, calendar_id).await?.is_some_and(|state| state.whole);
+        let (from, to) = if whole { (0, i64::MAX) } else { (now.as_second(), ahead.as_second()) };
+        let waiting: Vec<String> = store::by_times_only(&mut tether, calendar_id, from, to)
             .await?
             .into_iter()
-            .filter(|(_, start)| covered.iter().any(|(from, to)| from <= start && start < to))
+            .filter(|(_, start)| whole || covered.iter().any(|(from, to)| from <= start && start < to))
             .map(|(id, _)| id)
             .take(BRING_IN_AT_MOST)
             .collect();

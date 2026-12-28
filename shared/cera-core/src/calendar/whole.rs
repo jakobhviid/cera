@@ -204,6 +204,17 @@ impl OpenAccount {
         Ok(Some(asked))
     }
 
+    /// Brings in the events of `calendar_id` a change log named, when the calendar is whole (the web calendar's search
+    /// fetches each changed event too): for a window's follower, which leaves the others to the window's own reads.
+    /// Asks nothing when none is waiting ([`Self::bring_in_changed`]).
+    pub async fn bring_in_changed_whole(&self, calendar_id: &str, gap: Duration, held_back: &(dyn Fn() -> bool + Send + Sync)) -> Result<usize, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        if store::whole_state(&mut tether, calendar_id).await?.is_some_and(|state| state.whole) {
+            return self.bring_in_changed(calendar_id, gap, held_back).await;
+        }
+        Ok(0)
+    }
+
     /// The IDs of every event Proton lists for the calendar, a thousand a request, as the web calendar's search lists
     /// them.
     async fn list_event_ids(&self, calendar_id: &str) -> Result<Vec<String>, MailError> {

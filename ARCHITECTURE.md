@@ -1150,10 +1150,12 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   the first failure): the listing is asked again, a thousand events a request, and only what is missing fetched.
   Repeating events and their exceptions are kept as the year keeps them: a series is one event, fetched with its
   exceptions, which the range listing and the ID listing both give. A calendar shown later runs its own fill when the
-  window says so (`calendar::fill`), the whole ones asking nothing. Held back as the year is. Tested, with the web
-  calendar's count for the same events (`tests/core/guard.rs`, `CALENDAR_WHOLE`, `WEB_SEARCH_900`). Not done: an event
-  the change log brings is kept by its times and fetched by the follower or the poll, so a search finds it once that has
-  happened. Flatpak impact: none.
+  window says so (`calendar::fill`), the whole ones asking nothing. Held back as the year is. An event the change log
+  names is kept by its times, and for a whole calendar fetched whole at once, whenever it falls (one request an
+  event, as the web calendar's search fetches each changed event; at most 20 a round, 2 s apart): by the window's
+  follower while a Calendar window exists, by the background poll (`bring_in_changed`) while it does not, so a search
+  finds it. Tested, with the web calendar's count for the same events (`tests/core/guard.rs`, `CALENDAR_WHOLE`,
+  `WEB_SEARCH_900`). Flatpak impact: none.
 - **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
   bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
   forgotten when an event does not open with them; an event once decrypted is kept while Proton's form of it is the

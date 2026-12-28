@@ -1157,6 +1157,12 @@ Each passes alone and has failed in a gate while other agents built on the machi
   Move to… a searchable picker on ⇧⌘M and Ctrl+Shift+M, and triage by keyboard a first aim. Then the rest: Writing
   Tools in the Mac composer, Spotlight opt-in, Smart Mailboxes not planned (allowed by the rules, far down the maintainer's list), an
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
+- **Calendars filled whole, what is left** (built 2026-12-28; ARCHITECTURE.md, "Filled whole"): checked on the GNOME VM
+  with the lab accounts only at their small size (the IDs listed once a calendar and nothing asked on a restart; an
+  event made elsewhere seven months back found by the search after the follower brought it in; the foot's note), so
+  the paced walk over years of events and the "n of N" note are seen only against the fake Proton (`CALENDAR_WHOLE`);
+  to see on a large calendar at the beta. The Mac's note and fill (M3; `Filled::says` is the core's). A calendar
+  shown while a fill runs waits for that pass to end, since one calendar is filled at a time.
 - A selection spanning accounts in Move to… and Label As… (the maintainer, 2026-12-28; DESIGN.md, "Go To and the
   keyboard"): a name any selected account has is offered, made first where an account lacks it, the row saying "new
   in Work". To build with 4A (today only names every account has are offered).
