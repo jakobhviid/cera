@@ -485,7 +485,7 @@ pub struct MessagePerson {
 }
 
 /// Each address of `lists` once (as [`canonical`] compares them), in the order given, with the name it was first given.
-fn people_of<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> Vec<MessagePerson> {
+pub(crate) fn people_of<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> Vec<MessagePerson> {
     let mut found: Vec<MessagePerson> = Vec::new();
     for recipient in lists.into_iter().flat_map(|list| &list.value) {
         let address = recipient.address.as_clear_text_str().trim().to_owned();

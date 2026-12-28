@@ -646,6 +646,22 @@ impl OpenAccount {
         Ok(Loaded { occurrences: found, span, filled })
     }
 
+    /// The occurrences from `from` to `to` in each of `calendars` as the store holds them, read as [`Self::period`]
+    /// reads them but with **no request to Proton** (an event the store keeps only by its times is left out), sorted
+    /// by start: what an AI agent's `list_events` answers (`crate::mcp::read`), which never fetches.
+    pub async fn held_period(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<Vec<EventOccurrence>, MailError> {
+        let mut found = Vec::new();
+        for calendar in calendars {
+            // A calendar nothing was fetched of yet holds no event, and reading it would unlock its keys, which may ask.
+            if store::covered(&mut self.context().user_stash().connection(), &calendar.id).await?.is_empty() {
+                continue;
+            }
+            found.extend(self.occurrences_as(&calendar.id, Some(&calendar.email), from, to, false).await?);
+        }
+        found.sort_by_key(|found| found.occurrence.moment);
+        Ok(found)
+    }
+
     /// The invitations waiting for the person's answer in their own calendars among `calendars`, from `from` to
     /// `to` (as [`Self::period`] reads them, from the store): each event once, at its first occurrence not over by
     /// `from`, soonest first, none cancelled. What the Invitations row lists, from every calendar shown or not.

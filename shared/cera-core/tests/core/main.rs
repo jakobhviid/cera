@@ -22,6 +22,7 @@ mod forwarding;
 mod guard;
 mod mail;
 mod managing;
+mod mcp;
 mod meet;
 mod pickers;
 mod recipients;

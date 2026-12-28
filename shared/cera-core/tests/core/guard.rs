@@ -5671,3 +5671,174 @@ async fn contacts_from_the_system_announced_keep_to_the_web_apps_count() {
     within("contacts synced from the system, announced by Proton's events", &SYSTEM_CONTACTS_ANNOUNCED, first, again);
     assert_eq!(account.contacts().await.expect("the list").iter().filter(|row| row.name.starts_with("Test Person")).count(), 3, "each kept once");
 }
+
+/// An AI agent's tools on what Cera holds (`cera_core::mcp::read`; ROADMAP.md, "Cera for AI agents": an agent never
+/// makes Cera noisier): the accounts, the places, a place's messages, a search, a message whose text is held, the
+/// contacts, the calendars and their events, each read from the store alone: nothing, however often.
+const AGENT_READ_HELD: Budget = Budget { first: 0, again: 0 };
+/// A message an agent reads whose text the store has not got: the body alone, one request, as the SDK's prefetch asks
+/// for it (no files, no pictures), once; read again, it is held. One click from the agents' budget, the first time only.
+const AGENT_READ_NOT_HELD: Budget = Budget { first: 1, again: 0 };
+/// What an agent asks once the agents' budget for the account is spent: nothing, and a refusal saying when to try again.
+const AGENT_HELD_BACK: Budget = Budget { first: 0, again: 0 };
+
+/// The agent's view of `account`: it sees it alone.
+fn agent_sees(account: cera_core::core::OpenAccount) -> Vec<cera_core::mcp::accounts::Seen> {
+    vec![cera_core::mcp::accounts::Seen { label: "Jane".into(), address: None, open: std::sync::Arc::new(account) }]
+}
+
+/// A Read tool's answer to an agent, as its data, or its words when refused.
+async fn agent_calls(
+    name: &str,
+    arguments: Value,
+    seen: &[cera_core::mcp::accounts::Seen],
+    gate: &std::sync::Mutex<cera_core::agents::Gate>,
+) -> Result<Value, String> {
+    let tool = cera_core::mcp::tool(name).expect("a tool");
+    match cera_core::mcp::read::answer(tool, &arguments, seen, gate).await {
+        cera_core::mcp::Answer::Data { value, untrusted } => {
+            assert!(untrusted, "{name}: the person's data is marked as other people's words");
+            Ok(value)
+        }
+        cera_core::mcp::Answer::Failed(words) => Err(words),
+        cera_core::mcp::Answer::Picture(..) => panic!("{name} gave a picture"),
+    }
+}
+
+/// An inbox of three messages and two contacts, listed as the Mail window lists them; no body is to be had, so the
+/// store holds the messages and not their text, and no contact's card.
+async fn agents_account() -> (FakeProton, cera_core::core::Core, Vec<cera_core::mcp::accounts::Seen>) {
+    // In All Mail too, as every message is at Proton: a search looks there.
+    let messages: Vec<_> = (0..3)
+        .map(|n| {
+            let mut message = inbox_message(&format!("ag-{n}"), &format!("Quarterly note {n}"), 1_700_000_000 - n * 60, n == 0);
+            message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+            message
+        })
+        .collect();
+    let mut params = Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 3, unread: 1 }],
+        ..message_body_test_params()
+    };
+    let contact = |id: &str, name: &str| json!({ "ID": id, "Name": name, "UID": format!("proton-web-{id}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] });
+    let email = |id: &str, contact: &str, address: &str, name: &str| {
+        json!({ "ID": id, "ContactID": contact, "Email": address, "CanonicalEmail": address, "Name": name, "Type": [],
+            "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1 })
+    };
+    params.contacts = serde_json::from_value(json!([contact("c-bob", "Bob Builder"), contact("c-alice", "Alice Liddell")])).expect("contacts");
+    params.emails = serde_json::from_value(json!([
+        email("e-bob", "c-bob", "bob@example.com", "Bob Builder"),
+        email("e-alice", "c-alice", "alice@example.com", "Alice Liddell"),
+    ]))
+    .expect("emails");
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(messages).await;
+    let (core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 3).await;
+    drop(view);
+    (fake, core, agent_sees(account))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_reading_of_what_cera_holds_asks_proton_nothing() {
+    let (fake, _core, seen) = agents_account().await;
+    let gate = std::sync::Mutex::new(cera_core::agents::Gate::default());
+    let before = settled_count(&fake).await;
+    let read_all = async || {
+        let accounts = agent_calls("list_accounts", json!({}), &seen, &gate).await.expect("the accounts");
+        assert_eq!(accounts["accounts"][0]["label"], "Jane");
+        let places = agent_calls("list_places", json!({}), &seen, &gate).await.expect("the places");
+        assert!(places["system"].as_array().expect("system places").iter().any(|place| place["kind"] == "inbox"));
+        let listed = agent_calls("list_messages", json!({ "place": "inbox" }), &seen, &gate).await.expect("the inbox");
+        let subjects: Vec<&str> = listed["messages"].as_array().expect("messages").iter().filter_map(|message| message["subject"].as_str()).collect();
+        assert_eq!(subjects, ["Quarterly note 0", "Quarterly note 1", "Quarterly note 2"]);
+        let found = agent_calls("search_messages", json!({ "words": "quarterly no" }), &seen, &gate).await.expect("found");
+        assert_eq!(found["messages"].as_array().expect("messages").len(), 3);
+        let contacts = agent_calls("list_contacts", json!({ "words": "ali" }), &seen, &gate).await.expect("the contacts");
+        assert_eq!(contacts["contacts"][0]["name"], "Alice Liddell");
+        agent_calls("list_calendars", json!({}), &seen, &gate).await.expect("the calendars");
+        agent_calls("list_events", json!({ "days": 62 }), &seen, &gate).await.expect("the events");
+        // A message whose text the listing's prefetch kept is read from the store.
+        for message in listed["messages"].as_array().expect("messages").iter().filter(|message| message["textHeld"] == true) {
+            let read = agent_calls("read_message", json!({ "id": message["id"] }), &seen, &gate).await.expect("read");
+            assert_eq!(read["askedProton"], false);
+        }
+    };
+    read_all().await;
+    let first = settled_count(&fake).await - before;
+    read_all().await;
+    let again = settled_count(&fake).await - before - first;
+    within("an agent's reading of what Cera holds", &AGENT_READ_HELD, first, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_events_are_read_from_the_store() {
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    the_windows_first_look(&account, &jiff::tz::TimeZone::system()).await;
+    let (seen, gate) = (agent_sees(account), std::sync::Mutex::new(cera_core::agents::Gate::default()));
+    let before = settled_count(&fake).await;
+    let calendars = agent_calls("list_calendars", json!({}), &seen, &gate).await.expect("the calendars");
+    assert_eq!(calendars["calendars"].as_array().expect("calendars").len(), 2);
+    agent_calls("list_events", json!({}), &seen, &gate).await.expect("the week");
+    let first = settled_count(&fake).await - before;
+    agent_calls("list_events", json!({ "days": 62 }), &seen, &gate).await.expect("two months");
+    agent_calls("list_events", json!({ "from": "2020-01-01", "days": 62 }), &seen, &gate).await.expect("long ago");
+    let again = settled_count(&fake).await - before - first;
+    within("an agent's events", &AGENT_READ_HELD, first, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_read_of_text_not_held_costs_one_click_and_one_request() {
+    let message = crate::bodies::message_with("<p>Hello there.</p><p>The plan is attached.</p>");
+    // Listed with no body to be had, so the store holds the message and not its text.
+    let fake = inbox_with(vec![message.metadata.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 1).await;
+    drop(view);
+    let seen = agent_sees(account);
+    let gate = std::sync::Mutex::new(cera_core::agents::Gate::new(cera_core::agents::Budget { burst: 1, per_minute: 1, per_day: 100 }));
+    let listed = agent_calls("list_messages", json!({}), &seen, &gate).await.expect("the inbox");
+    let id = listed["messages"][0]["id"].clone();
+    assert_eq!(listed["messages"][0]["textHeld"], false, "the test reads a message whose text is not held");
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    let before = settled_count(&fake).await;
+    let read = agent_calls("read_message", json!({ "id": id }), &seen, &gate).await.expect("read");
+    assert_eq!(read["text"], "Hello there.\nThe plan is attached.");
+    assert_eq!(read["askedProton"], true);
+    let first = settled_count(&fake).await - before;
+    // Held now: read again it costs nothing, though the budget's one click is spent.
+    let again = agent_calls("read_message", json!({ "id": id }), &seen, &gate).await.expect("read again");
+    assert_eq!(again["askedProton"], false);
+    let again = settled_count(&fake).await - before - first;
+    within("an agent's read of a message's text not held", &AGENT_READ_NOT_HELD, first, again);
+    let listed = agent_calls("list_messages", json!({}), &seen, &gate).await.expect("the inbox again");
+    assert_eq!(listed["messages"][0]["textHeld"], true);
+    // Unread stays unread: reading is not the person reading.
+    assert_eq!(listed["messages"][0]["unread"], json!(message.metadata.unread));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_held_back_by_its_budget_asks_proton_nothing() {
+    let (fake, _core, seen) = agents_account().await;
+    let user_id = seen[0].user_id().to_owned();
+    let gate = std::sync::Mutex::new(cera_core::agents::Gate::new(cera_core::agents::Budget { burst: 1, per_minute: 1, per_day: 100 }));
+    // The account's one click spent already, by an earlier call.
+    gate.lock().expect("the gate").spend(&user_id, 1, std::time::Instant::now()).expect("the click");
+    let listed = agent_calls("list_messages", json!({}), &seen, &gate).await.expect("the inbox");
+    assert_eq!(listed["messages"][0]["textHeld"], false);
+    let before = settled_count(&fake).await;
+    let refused = agent_calls("read_message", json!({ "id": listed["messages"][0]["id"] }), &seen, &gate).await.expect_err("held back");
+    assert!(refused.contains("Try again in"), "{refused}");
+    let contacts = agent_calls("list_contacts", json!({}), &seen, &gate).await.expect("the contacts");
+    let refused = agent_calls("read_contact", json!({ "id": contacts["contacts"][0]["id"] }), &seen, &gate).await.expect_err("held back");
+    assert!(refused.contains("Try again in"), "{refused}");
+    let first = settled_count(&fake).await - before;
+    let refused = agent_calls("read_message", json!({ "id": listed["messages"][0]["id"] }), &seen, &gate).await.expect_err("still held back");
+    assert!(refused.contains("Try again in"), "{refused}");
+    let again = settled_count(&fake).await - before - first;
+    within("an agent held back by its budget", &AGENT_HELD_BACK, first, again);
+}
