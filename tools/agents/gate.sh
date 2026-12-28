@@ -50,5 +50,7 @@ cargo clippy --workspace -- -D warnings
 # fourteen threads with builds beside them run out of both (EAGAIN, SQLCipher mlock errno 12).
 RUST_TEST_THREADS=6 cargo test --workspace 2>&1 | tee "/tmp/cera-gate-'"$NAME"'.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0
 D=$((100 + $$ % 400)); gtk4-broadwayd :$D >/dev/null 2>&1 & B=$!; sleep 1
-GDK_BACKEND=broadway BROADWAY_DISPLAY=:$D cargo test -q -p cera --bin cera -- --test-threads=1 2>&1 | grep -a -E "^test result|FAILED|panicked" ; G=${PIPESTATUS[0]}; kill $B 2>/dev/null || true; test $G -eq 0
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:$D cargo test -q -p cera --bin cera -- --test-threads=1 2>&1 | tee "/tmp/cera-gate-'"$NAME"'-gtk.log" | grep -a -E "^test result|FAILED|panicked" ; G=${PIPESTATUS[0]}; kill $B 2>/dev/null || true
+# A failure that names no test (a crash, a build error, a display that never came up) shows its last lines here.
+if [ $G -ne 0 ]; then echo "GTK TESTS FAILED (exit $G), the end of /tmp/cera-gate-'"$NAME"'-gtk.log:"; tail -n 25 "/tmp/cera-gate-'"$NAME"'-gtk.log"; fi; test $G -eq 0
 echo GATE-GREEN'
