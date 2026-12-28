@@ -237,6 +237,20 @@ const SYSTEM_CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
 /// name as made, as the web app's loop does for up to six (ARCHITECTURE.md, "Using the SDK"): three contacts synced,
 /// three requests; polled again with nothing new, nothing.
 const SYSTEM_CONTACTS_ANNOUNCED: Budget = Budget { first: 3, again: 0 };
+/// What Proton's next poll costs for a file of contacts imported, at the web app's count for the same poll: up to six
+/// entries in the event, the SDK fetches each (the web app's contacts store asks `getContact` for each, and one `getContactEmail` for
+/// each address besides); past six, the SDK loads the list once, its pages and its addresses' pages, a thousand to a
+/// page, so one of each for 20 or 120 (`third_party/patches/0023`), as the web app loads its contacts and their
+/// addresses again (`updateCollectionAsyncV6`, `n = 6`, pages of `CONTACTS_LIMIT` and `CONTACT_EMAILS_LIMIT`). Polled
+/// again with nothing new, nothing.
+const FEW_CONTACTS_ANNOUNCED: Budget = Budget { first: 6, again: 0 };
+const MANY_CONTACTS_ANNOUNCED: Budget = Budget { first: 2, again: 0 };
+/// The web app counts every entry of the event against its six, deletes included, and so does the SDK, so an event of
+/// more than six entries never costs more than the web app's two: three made and four deleted, the list once (two);
+/// one made and six deleted, the one fetched (one, fewer than the list's two); seven deleted, nothing to fetch (none).
+const MIXED_CONTACTS_ANNOUNCED: Budget = Budget { first: 2, again: 0 };
+const ONE_AMONG_DELETIONS_ANNOUNCED: Budget = Budget { first: 1, again: 0 };
+const DELETIONS_ANNOUNCED: Budget = Budget { first: 0, again: 0 };
 
 /// A Proton Meet link made, as the web calendar makes one: Proton's signed modulus and the meeting, and the calendar's
 /// bootstrap the first time (whose address hosts it); another link, the modulus and the meeting again, as the web
@@ -5561,6 +5575,80 @@ async fn contacts_from_the_system_keep_to_their_budget() {
     let deleted = settled_count(&fake).await;
     assert_eq!(sync(&account, &cards).await.unchanged, 117);
     within("contacts deleted from the system", &SYSTEM_CONTACTS_DELETED, deleted - before, settled_count(&fake).await - deleted);
+}
+
+/// A file of contacts imported, as Proton's next poll names them: six cost one request each, 20 and 120 the list loaded
+/// once (its page and its addresses' page), as the web app's loop; each is kept once with its address and the card it
+/// was made with, unchanged at Proton, so reading it asks nothing; a poll with nothing new asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_contacts_announced_load_the_list_once_as_the_web_app_does() {
+    use cera_core::contacts::read_vcards;
+    for (count, budget) in [(6, &FEW_CONTACTS_ANNOUNCED), (20, &MANY_CONTACTS_ANNOUNCED), (120, &MANY_CONTACTS_ANNOUNCED)] {
+        let fake = crate::contacts::two_contacts().await;
+        Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
+        let (_core, account) = fake.sign_in().await;
+        let file = read_vcards(crate::contacts::vcf_of(count).as_bytes()).expect("a file");
+        let imported = account.import_contacts(&file.cards, Duration::from_millis(1), |_, _| true).await;
+        assert_eq!(imported.made.len(), count, "{:?}", imported.stopped);
+        let asked = |requests: Vec<wiremock::Request>| {
+            requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().starts_with("/api/contacts/v4/contacts")).count()
+        };
+        let announced = crate::contacts::announce_made(fake.server()).await;
+        assert_eq!(announced.len(), count, "Proton announces each contact made, and only those");
+        let before = asked(fake.server().received_requests().await.expect("recorded"));
+        account.catch_up(WAIT).await.expect("polled");
+        let first = asked(fake.server().received_requests().await.expect("recorded")) - before;
+        account.catch_up(WAIT).await.expect("polled again");
+        let again = asked(fake.server().received_requests().await.expect("recorded")) - before - first;
+        within(&format!("{count} contacts imported, announced by Proton's events"), budget, first, again);
+
+        let rows = account.contacts().await.expect("the list");
+        assert_eq!(rows.iter().filter(|row| row.name.starts_with("Person ")).count(), count, "each kept once");
+        let person = rows.iter().find(|row| row.name == "Person 3").expect("kept");
+        assert_eq!(person.emails, ["person3@example.com"]);
+        let before = settled_count(&fake).await;
+        let card = account.contact(person.id).await.expect("read back");
+        assert_eq!(card.phones, ["+45 1234 5603"]);
+        assert_eq!(settled_count(&fake).await - before, 0, "its card kept, unchanged at Proton");
+    }
+}
+
+/// An event of more than six entries, some of them deletions, as Proton's next poll may name them after an import and a
+/// deletion elsewhere: never more than the web app's count, which reloads its list for any event past six entries.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_made_and_deleted_announced_cost_no_more_than_the_web_apps() {
+    use cera_core::contacts::read_vcards;
+    let cases: [(usize, &[&str], &Budget); 3] = [
+        (3, &["c-bob", "c-alice", "c-gone-1", "c-gone-2"], &MIXED_CONTACTS_ANNOUNCED),
+        (1, &["c-bob", "c-alice", "c-gone-1", "c-gone-2", "c-gone-3", "c-gone-4"], &ONE_AMONG_DELETIONS_ANNOUNCED),
+        (0, &["c-bob", "c-alice", "c-gone-1", "c-gone-2", "c-gone-3", "c-gone-4", "c-gone-5"], &DELETIONS_ANNOUNCED),
+    ];
+    for (count, deleted, budget) in cases {
+        let fake = crate::contacts::two_contacts().await;
+        Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
+        let (_core, account) = fake.sign_in().await;
+        if count > 0 {
+            let file = read_vcards(crate::contacts::vcf_of(count).as_bytes()).expect("a file");
+            let imported = account.import_contacts(&file.cards, Duration::from_millis(1), |_, _| true).await;
+            assert_eq!(imported.made.len(), count, "{:?}", imported.stopped);
+        }
+        let asked = |requests: Vec<wiremock::Request>| {
+            requests.iter().filter(|request| request.method.as_str() == "GET" && request.url.path().starts_with("/api/contacts/v4/contacts")).count()
+        };
+        let announced = crate::contacts::announce_made_and_deleted(fake.server(), deleted).await;
+        assert_eq!(announced.len(), count, "Proton announces each contact made, and only those");
+        let before = asked(fake.server().received_requests().await.expect("recorded"));
+        account.catch_up(WAIT).await.expect("polled");
+        let first = asked(fake.server().received_requests().await.expect("recorded")) - before;
+        account.catch_up(WAIT).await.expect("polled again");
+        let again = asked(fake.server().received_requests().await.expect("recorded")) - before - first;
+        let name = format!("{count} contacts made and {} deleted, announced by Proton's events", deleted.len());
+        within(&name, budget, first, again);
+
+        let rows = account.contacts().await.expect("the list");
+        assert_eq!(rows.iter().filter(|row| row.name.starts_with("Person ")).count(), count, "each made kept once");
+        assert!(!rows.iter().any(|row| row.name == "Bob Builder" || row.name == "alice Liddell"), "the deleted gone: {rows:?}");
+    }
 }
 
 /// Contacts synced from the system, as Proton's next poll names them: the SDK fetches each, as the web app does for a few,

@@ -11,7 +11,7 @@ use mail_core_api::service::ApiServiceError;
 use mail_core_api::services::proton::{Action, ContactId, ContactRootEventV6};
 use mail_core_api::session::Session;
 use mail_stash::stash::StashError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use tracing::{debug, error};
 
@@ -61,6 +61,15 @@ impl EventSubscriberError for ContactEventSubscriberError {
     }
 }
 
+/// Past this many entries in one event's contacts (deletes included), the list is loaded once
+/// (its pages, with the contacts' addresses) instead of each contact fetched, as Proton's web app
+/// does (`updateCollectionAsyncV6`, `n = 6`). Cera, patch 0023.
+const MAX_EVENT_ENTRIES_FETCHED_EACH: usize = 6;
+
+/// The fewest requests the list's load costs (its first page and its addresses' first page): as
+/// many contacts to fetch or fewer are fetched each, never costing more than the load.
+const MIN_LIST_LOAD_REQUESTS: usize = 2;
+
 #[derive(Default)]
 pub struct ContactEventCache {
     contacts: HashMap<ContactId, Contact>,
@@ -83,7 +92,7 @@ impl ContactEventCache {
                 }
             }
 
-            self.fetch_contacts(&mut tasks, session, contact_ids);
+            self.fetch_contacts(&mut tasks, session, events.len(), contact_ids);
         }
 
         if let Some(events) = &event.labels {
@@ -119,29 +128,42 @@ impl ContactEventCache {
         &self,
         tasks: &mut FuturesUnordered<FutureTask>,
         session: &Session,
+        entries: usize,
         ids: impl IntoIterator<Item = ContactId>,
     ) {
-        tasks.extend(
-            ids.into_iter()
-                .filter(|id| !self.contacts.contains_key(id))
-                .map(|id| -> FutureTask {
-                    let session = session.clone();
-                    Box::pin(async move {
-                        match session.get_contact(id.clone()).await {
-                            Ok(r) => Ok(FetchData::Contact(id, r.contact.into())),
-                            Err(ApiServiceError::UnprocessableEntity(_, Some(api_error)))
-                                if api_error.code == General::NotExists as u32 =>
-                            {
-                                Ok(FetchData::ContactDoesNotExist(id))
-                            }
-                            Err(e) => {
-                                error!("Failed to fetch {id:?}: {e}");
-                                Err(e)
-                            }
-                        }
-                    })
-                }),
-        );
+        let mut seen = HashSet::new();
+        let ids = ids
+            .into_iter()
+            .filter(|id| !self.contacts.contains_key(id) && seen.insert(id.clone()))
+            .collect::<Vec<_>>();
+        if entries > MAX_EVENT_ENTRIES_FETCHED_EACH && ids.len() > MIN_LIST_LOAD_REQUESTS {
+            debug!("{} contacts named, loading the list once", ids.len());
+            let session = session.clone();
+            tasks.push(Box::pin(async move {
+                Contact::fetch_listed(&session, &ids)
+                    .await
+                    .map(FetchData::Listed)
+                    .inspect_err(|e| error!("Failed to load the contacts' list: {e}"))
+            }));
+            return;
+        }
+        tasks.extend(ids.into_iter().map(|id| -> FutureTask {
+            let session = session.clone();
+            Box::pin(async move {
+                match session.get_contact(id.clone()).await {
+                    Ok(r) => Ok(FetchData::Contact(id, r.contact.into())),
+                    Err(ApiServiceError::UnprocessableEntity(_, Some(api_error)))
+                        if api_error.code == General::NotExists as u32 =>
+                    {
+                        Ok(FetchData::ContactDoesNotExist(id))
+                    }
+                    Err(e) => {
+                        error!("Failed to fetch {id:?}: {e}");
+                        Err(e)
+                    }
+                }
+            })
+        }));
     }
 
     pub fn get_contact_mut(&mut self, id: &ContactId) -> Option<&mut Contact> {
@@ -188,6 +210,8 @@ type FutureTask = BoxFuture<'static, Result<FetchData, ApiServiceError>>;
 enum FetchData {
     Contact(ContactId, Contact),
     ContactDoesNotExist(ContactId),
+    /// The named contacts as the list has them, with their addresses and without their cards.
+    Listed(Vec<Contact>),
     ContactGroups(Vec<ContactGroup>),
 }
 
@@ -199,6 +223,13 @@ impl FetchData {
             }
             FetchData::ContactDoesNotExist(id) => {
                 tracing::warn!("{id:?} no longer exists on server");
+            }
+            FetchData::Listed(contacts) => {
+                for contact in contacts {
+                    if let Some(id) = contact.remote_id.clone() {
+                        cache.contacts.insert(id, contact);
+                    }
+                }
             }
             FetchData::ContactGroups(contact_groups) => {
                 for contact_group in contact_groups {

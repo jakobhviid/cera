@@ -318,6 +318,60 @@ impl Contact {
         })
     }
 
+    /// The contacts with the given IDs as the list has them, with their emails and without their
+    /// cards: the list and the emails loaded once, paged as [`Contact::sync_without_contact_groups`]
+    /// loads them, as Proton's web app reloads its list when an event names more than a few contacts.
+    /// A contact the list lacks is left out, as one Proton no longer has.
+    pub async fn fetch_listed(
+        api: &Session,
+        ids: &[ContactId],
+    ) -> Result<Vec<Contact>, ApiServiceError> {
+        let contacts = PaginateContacts::fetch_all(api);
+        let emails = PaginateEmails::fetch_all(api);
+        let (contacts, emails) = tokio::try_join!(contacts, emails)?;
+        let named: std::collections::HashSet<&ContactId> = ids.iter().collect();
+        let mut listed: HashMap<ContactId, Contact> = contacts
+            .into_iter()
+            .filter(|contact| named.contains(&contact.id))
+            .map(|contact| (contact.id.clone(), Contact::from(contact)))
+            .collect();
+        for email in emails {
+            if let Some(contact) = listed.get_mut(&email.contact_id) {
+                contact.contact_emails.push(email.into());
+            }
+        }
+        if listed.len() < ids.len() {
+            tracing::warn!(
+                "{} of {} contacts named no longer exist on server",
+                ids.len() - listed.len(),
+                ids.len()
+            );
+        }
+        Ok(listed.into_values().collect())
+    }
+
+    /// Keeps the stored cards of a contact that comes without them (from the list) when Proton's
+    /// copy is unchanged since they were stored (the same `ModifyTime`), as after Cera made or
+    /// changed it. A changed contact is saved without them, and fetched whole when next asked
+    /// ([`Contact::sync_with_card`]).
+    async fn keep_unchanged_cards(&mut self, tether: &Tether<UserDb>) -> Result<(), StashError> {
+        let Some(remote_id) = self.remote_id.clone() else {
+            return Ok(());
+        };
+        let Some(stored) = Contact::find_by_remote_id(remote_id, tether).await? else {
+            return Ok(());
+        };
+        if stored.modify_time == self.modify_time {
+            self.cards = ContactCard::find(
+                "WHERE local_contact_id = ?",
+                params![stored.local_id],
+                tether,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Updates the full contact with the given ID including its emails and
     /// cards.
     /// Doesn't make an API request if the cards have already been synced.
@@ -549,6 +603,9 @@ impl Contact {
                 })?,
             Action::Create | Action::Update => {
                 if let Some(contact) = contact {
+                    if contact.cards.is_empty() {
+                        contact.keep_unchanged_cards(tx).await?;
+                    }
                     contact.save(tx).await.map_err(|e| {
                         error!("Failed to create or update contact: {e:?}");
                         e

@@ -290,9 +290,16 @@ fn made_whole(contact: &Value) -> Option<Value> {
 /// What Proton does after contacts are made (`POST contacts/v4/contacts`, answered by `Batch`): its next poll of the
 /// contacts' events lists each as made (`Action` 1, the ID alone), and the SDK's event source then asks for each by
 /// `GET contacts/v4/contacts/{id}`, as Proton's web app does for a contact event (`packages/mail/store/contacts/index.ts`),
-/// whoever made the contact and though the answer to the `POST` already carried it. The fake serves the events and the
-/// contacts, and the test polls (`catch_up`). Returns the IDs announced.
+/// whoever made the contact and though the answer to the `POST` already carried it; past six, the SDK loads Proton's
+/// list once instead, as the web app does (`third_party/patches/0023`). The fake serves the events, the contacts, and
+/// the list and its addresses holding the contacts made (the account's others left out: only the named are read from
+/// it; behind a list a test mounts itself), and the test polls (`catch_up`). Returns the IDs announced.
 pub(crate) async fn announce_made(server: &MockServer) -> Vec<String> {
+    announce_made_and_deleted(server, &[]).await
+}
+
+/// [`announce_made`], the poll's event naming the contacts `deleted` too (`Action` 0), after those made.
+pub(crate) async fn announce_made_and_deleted(server: &MockServer, deleted: &[&str]) -> Vec<String> {
     use crate::common::{mock_event, quiet_event};
     let mut made: Vec<(String, Value)> = Vec::new();
     for request in server.received_requests().await.expect("recorded") {
@@ -313,7 +320,34 @@ pub(crate) async fn announce_made(server: &MockServer) -> Vec<String> {
             .mount(server)
             .await;
     }
-    let actions: Vec<Value> = made.iter().map(|(id, _)| json!({ "ID": id, "Action": 1 })).collect();
+    let listed: Vec<Value> = made
+        .iter()
+        .map(|(_, contact)| {
+            let mut basic = contact.clone();
+            let basic_fields = basic.as_object_mut().expect("a contact");
+            basic_fields.remove("Cards");
+            basic_fields.remove("ContactEmails");
+            basic
+        })
+        .collect();
+    let emails: Vec<Value> = made.iter().flat_map(|(_, contact)| contact["ContactEmails"].as_array().expect("addresses").clone()).collect();
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Total": listed.len(), "Contacts": listed })))
+        .with_priority(2)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts/emails"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Total": emails.len(), "ContactEmails": emails })))
+        .with_priority(2)
+        .mount(server)
+        .await;
+    let actions: Vec<Value> = made
+        .iter()
+        .map(|(id, _)| json!({ "ID": id, "Action": 1 }))
+        .chain(deleted.iter().map(|id| json!({ "ID": id, "Action": 0 })))
+        .collect();
     let event = json!({ "Code": 1000, "EventID": "1", "More": false, "Refresh": false, "Contacts": actions });
     mock_event(server, "contacts", "0", event).await;
     for product in ["core", "contacts", "mail"] {
@@ -327,6 +361,53 @@ pub(crate) fn vcf_of(count: usize) -> String {
     (0..count)
         .map(|n| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person {n}\r\nEMAIL;TYPE=INTERNET:person{n}@example.com\r\nTEL:+45 1234 56{n:02}\r\nEND:VCARD\r\n"))
         .collect()
+}
+
+/// Past six contacts named by one poll the SDK reads them from Proton's list (`third_party/patches/0023`), which has no
+/// cards: a contact Proton's copy has not changed keeps the card the store holds, and one changed since (another
+/// `ModifyTime`) is saved as the list has it, without its old card, so its card is fetched when it is read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_changed_at_proton_among_many_named_is_kept_without_its_old_card() {
+    let fake = two_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(Batch).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let file = cera_core::contacts::read_vcards(vcf_of(8).as_bytes()).expect("a file");
+    let imported = account.import_contacts(&file.cards, Duration::from_millis(1), |_, _| true).await;
+    assert_eq!(imported.made.len(), 8, "{:?}", imported.stopped);
+    let announced = announce_made(fake.server()).await;
+    // Proton's list, where Person 0 was renamed since it was made.
+    let listed: Vec<Value> = fake.requests("POST", "/contacts/v4/contacts").await.iter()
+        .flat_map(|request| batch_answer(&request.body_json().expect("JSON"))["Responses"].as_array().expect("answers").clone())
+        .map(|answer| {
+            let mut contact = answer["Response"]["Contact"].clone();
+            let fields = contact.as_object_mut().expect("a contact");
+            fields.remove("ContactEmails");
+            if fields["Name"] == "Person 0" {
+                fields.insert("Name".to_owned(), json!("Person Zero"));
+                fields.insert("ModifyTime".to_owned(), json!(2));
+            }
+            contact
+        })
+        .collect();
+    assert_eq!(listed.len(), announced.len());
+    Mock::given(method("GET"))
+        .and(path("/api/contacts/v4/contacts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Total": listed.len(), "Contacts": listed })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    account.catch_up(WAIT).await.expect("caught up");
+
+    let rows = account.contacts().await.expect("the list");
+    let renamed = rows.iter().find(|row| row.name == "Person Zero").expect("renamed as the list has it");
+    assert_eq!(renamed.emails, ["person0@example.com"], "its address from the list's addresses");
+    let unchanged = rows.iter().find(|row| row.name == "Person 1").expect("kept");
+    let before = fake.settled_count().await;
+    account.contact(unchanged.id).await.expect("read back");
+    assert_eq!(fake.settled_count().await - before, 0, "an unchanged contact keeps its card");
+    let card = account.contact(renamed.id).await.expect("read back");
+    assert_eq!(card.phones, ["+45 1234 5600"]);
+    assert_eq!(fake.settled_count().await - before, 1, "a changed contact's card fetched as it is read");
 }
 
 /// A file of contacts is made ten to a request with a pause between, each kept in the store from Proton's own answer,

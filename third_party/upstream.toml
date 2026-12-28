@@ -945,12 +945,18 @@ source = "webclients"
 how = "matches"
 # A search's list keeps to the web app's own count: two pages a load, the second asked whenever the first is full,
 # Proton's Total not consulted (the budget `SEARCH_LISTED`); a folder made in Move to… and moved into is the web app's
-# two requests, the create (its answer kept) and the move (the budget `MOVED_MAKING_A_FOLDER`).
+# two requests, the create (its answer kept) and the move (the budget `MOVED_MAKING_A_FOLDER`); a contacts' event of
+# more than six entries (deletes included) loads the list and its addresses once, a thousand to a page, and one of six
+# or fewer fetches each (patch 0023, the budgets `FEW_CONTACTS_ANNOUNCED`, `MANY_CONTACTS_ANNOUNCED` and the mixed ones).
 paths = [
     "applications/mail/src/app/store/elements/helpers/elementQuery.ts",
     "packages/mail-settings/labels/modals/EditLabelModal.tsx",
     "packages/mail/store/labels/actions.ts",
     "applications/mail/src/app/components/dropdown/MoveDropdown.tsx",
+    "packages/shared/lib/eventManager/updateCollectionAsyncV6.ts",
+    "packages/mail/store/contacts/index.ts",
+    "packages/account/contactEmails/index.ts",
+    "packages/shared/lib/constants.ts",
 ]
 
 [[uses]]
