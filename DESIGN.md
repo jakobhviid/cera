@@ -2246,13 +2246,15 @@ and for the search field's suggestions, on both platforms. AGENTS.md makes them 
 follows" (the same author's app on the same engine), so Cera's text and Vox's stay one; a person's and an event's
 actions (rule 3's lists) and the search field (rule 11) are Cera's own applications of them.
 
-**One list for a thing, everywhere** (the maintainer, 2026-12-28, after the first beta: muscle memory breaks when a
-person's or a message's actions differ between windows). A person, a message, an event and a contact each have one
-list of actions, the same in Mail, Calendar, Contacts and the tray, reached the same way (Go To with the thing in
-view, its popover, its context menu): what the thing in front of the person makes possible changes the options
-offered (an open email offers what an email allows, an event what an event allows), and what belongs to the context
-comes first, ahead of what is unrelated but still offered. Never a different list, a different order or a different
-key for the same action in another window.
+**One list, everywhere** (the maintainer, 2026-12-28, after the first beta: muscle memory breaks when the actions
+differ between windows). Go To is one list, the same in Mail, Calendar, Contacts and the tray, not a list per window or
+per kind of thing. What is in view (an open email, an event, a contact, a person) changes which of its actions are
+offered and puts them first, ahead of what is unrelated but still offered. Things lead to each other where the task
+needs it, through Go To's own levels: a message to its sender's actions, an event to its organiser, its attendees or
+the message it came from, a contact to their mail and events ("Person ›" opens that person's actions in place;
+Escape goes back). Every surface (Go To, popovers, context menus, hover actions, the tray) is built from that one
+list, so an action has one title, one key and one place in the order wherever it is offered. Not built yet: today's
+lists differ by window (ROADMAP.md).
 
 **What it is for.** Getting to a place, or doing something done often, in a few keystrokes, faster than the mouse
 (Vox Nubis's `docs/palette.md`): fast because what it returns is predictable, not because it holds everything. It is
