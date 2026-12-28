@@ -46,6 +46,26 @@ async fn fork_pending(server: &MockServer, times: u64) {
         .await;
 }
 
+/// [`fork_pending`], counting the questions as Proton gets them, for a test on Tokio's paused clock. Such a test must not
+/// await the fake's own state (`received_requests`) between its steps: with nothing else ready, the runtime then jumps
+/// the clock to the next timer, minutes ahead on a loaded machine, before the test's own advance, and the wait under
+/// test sees that time pass. A count read without awaiting leaves the clock to the test.
+async fn fork_pending_counted(server: &MockServer, times: u64) -> Arc<std::sync::atomic::AtomicUsize> {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = Arc::clone(&asked);
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/auth/v4/sessions/forks/{}$", common::SELECTOR)))
+        .respond_with(move |_: &wiremock::Request| {
+            counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Fork not ready" }))
+        })
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    asked
+}
+
 /// Whether Cera ended a session at Proton (`DELETE /auth/v4`), as signing out does.
 async fn session_ended_at_proton(server: &MockServer) -> bool {
     !sessions_ended_at_proton(server).await.is_empty()
@@ -240,16 +260,16 @@ async fn the_window_wait_ends_at_nine_minutes_not_one_second_before() {
     let folder = tempfile::tempdir().unwrap();
     let core = open_core(&server, &folder).await;
     let sign_in = core.begin_sign_in().await.unwrap();
-    fork_pending(&server, 1_000).await;
+    let asked = fork_pending_counted(&server, 1_000).await;
     let waiting = tokio::spawn(async move { sign_in.wait(Duration::from_secs(1), SIGN_IN_ENDS).await });
 
-    for _ in 0..100 {
-        if fork_questions(&server).await == 1 {
-            break;
-        }
+    let questions = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    // Real time bounds the waits on the machine; the test clock stays where the test puts it.
+    let real = std::time::Instant::now();
+    while questions() == 0 && real.elapsed() < Duration::from_secs(30) {
         io_turn().await;
     }
-    assert_eq!(fork_questions(&server).await, 1, "the first question has started");
+    assert_eq!(questions(), 1, "the first question has started");
     for _ in 0..10 {
         io_turn().await;
     }
@@ -257,10 +277,8 @@ async fn the_window_wait_ends_at_nine_minutes_not_one_second_before() {
     tokio::time::advance(SIGN_IN_ENDS - Duration::from_secs(1)).await;
     assert!(!waiting.is_finished(), "one second before the end is still waiting");
     tokio::time::advance(Duration::from_secs(1)).await;
-    for _ in 0..500 {
-        if waiting.is_finished() {
-            break;
-        }
+    let real = std::time::Instant::now();
+    while !waiting.is_finished() && real.elapsed() < Duration::from_secs(30) {
         io_turn().await;
     }
     assert!(waiting.is_finished(), "the wait ends at nine minutes");
