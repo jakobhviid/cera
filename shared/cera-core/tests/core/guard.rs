@@ -2938,6 +2938,7 @@ async fn pages_asked(fake: &FakeProton) -> usize {
 async fn a_list_held_offline_asks_nothing_and_asks_once_when_back() {
     use cera_core::views::live::Held;
     let messages: Vec<_> = (0..30).map(|n| inbox_message(&format!("m{n:02}"), &format!("Message {n}"), 1_700_000_000 - n * 60, false)).collect();
+    let first_page: Vec<_> = messages.iter().take(10).map(|message| message.id.to_string()).collect();
     let fake = inbox_with(messages.clone()).await;
     // Proton gives ten at a time (the fixture above gives all thirty at once, so the store would have them already).
     Mock::given(method("GET"))
@@ -3025,6 +3026,17 @@ async fn a_list_held_offline_asks_nothing_and_asks_once_when_back() {
     .await
     .expect("the next page came");
     assert!(view.held().is_none(), "no longer held");
+    // The first page's body prefetches can be retries of work queued before the line was cut. Let those requests
+    // arrive while the line is open, so they cannot land inside the final measurement window.
+    for id in first_page {
+        let path = format!("/api/mail/v4/messages/{id}");
+        let what = format!("the first page's body prefetch {path}");
+        let predicate_path = path.clone();
+        fake.waits_for(&what, move |request| {
+            request.method.as_str() == "GET" && request.url.path() == predicate_path
+        })
+        .await;
+    }
     let _ = settled_count(&fake).await;
     // The page: the SDK's own try again of the one it was waiting for, its read-ahead of the next, and the one ask
     // (three at most, measured); then looking and asking again, as often as a window does, asks nothing more.

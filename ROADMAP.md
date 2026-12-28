@@ -1105,7 +1105,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
 
 - `files::the_headers_and_the_original_are_read_from_the_body`: an attachment request counted where none is expected.
 - `public_key::a_from_change_keeps_the_drafts_choice`.
-- `guard::a_list_held_offline_asks_nothing_and_asks_once_when_back`: 42 requests counted where 33 are allowed.
 - `sign_in::the_window_wait_ends_at_nine_minutes_not_one_second_before`.
 - `guard::a_bodys_inline_pictures_are_fetched_once`: 4 where 3 are expected.
 - `meet::a_meet_link_is_made_in_two_requests_and_opens_with_its_password`.
