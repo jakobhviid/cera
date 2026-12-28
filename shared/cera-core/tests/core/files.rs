@@ -147,10 +147,19 @@ async fn a_message_says_when_it_expires() {
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
     assert_eq!(account.message_expires(id).await.expect("read"), Some(1_900_000_000));
+    // The listing's prefetch of the body is a request the fake expects: the fake is checked when it is dropped, so the
+    // test waits for it rather than ending first.
+    fake.waits_for("the body's prefetch", body_fetched).await;
     let fake = inbox_with_files(None).await;
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
     assert_eq!(account.message_expires(id).await.expect("read"), None);
+    fake.waits_for("the body's prefetch", body_fetched).await;
+}
+
+/// A fetch of one message's body, the request the SDK's prefetch makes after a list.
+fn body_fetched(request: &wiremock::Request) -> bool {
+    request.method.as_str() == "GET" && request.url.path().rsplit_once("/mail/v4/messages/").is_some_and(|(_, id)| !id.is_empty() && id != "count")
 }
 
 /// Show Headers and Show Original read the body the SDK holds: the headers (made from the record when the message has

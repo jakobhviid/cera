@@ -3250,6 +3250,9 @@ async fn a_file_is_fetched_once_when_the_person_asks() {
     let fake = crate::files::inbox_with_files(None).await;
     let (core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    // The listing's own prefetch of the body comes first, as when a person opens a message they have seen listed. A body
+    // read before it is read from Proton by the opening, and the SDK then fetches the body's inline pictures too.
+    settled_count(&fake).await;
     account.open(id, Showing::default()).await.expect("opened");
     let files = account.message_files(id).await.expect("the files");
     let opened = settled_count(&fake).await;

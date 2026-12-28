@@ -283,6 +283,22 @@ impl FakeProton {
             .collect()
     }
 
+    /// Waits until the fake has had a request `is` holds for: the SDK's background work (the action queue's
+    /// `prefetch_message` after a list) has made it. A request the fake expects (`.expect(1)`) is checked when the fake
+    /// is dropped, so a short test waits for the request itself, not for the requests to go quiet, which a loaded
+    /// machine can show before the first one is made.
+    pub async fn waits_for(&self, what: &str, is: impl Fn(&wiremock::Request) -> bool) {
+        let started = tokio::time::Instant::now();
+        loop {
+            let requests = self.server().received_requests().await.expect("requests are recorded");
+            if requests.iter().any(&is) {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "the SDK never made {what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// How many requests the fake has had, once the SDK's own background work (its action queue's
     /// `prefetch_message` after a list) has settled: a count to compare with after a step that must ask nothing.
     pub async fn settled_count(&self) -> usize {
