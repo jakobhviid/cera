@@ -101,9 +101,16 @@ cmd_build() {
 
   if [ "$gate" = 1 ]; then
     step "gate"
-    in_toolbox "cd '$worktree' && export CARGO_TARGET_DIR='$cache/gate' &&
+    # Under the machine's one gate lock (tools/agents/gate.sh), with six test threads at most: the toolbox allows 2048
+    # tasks a process, and the core tests at fourteen threads beside other builds run out of them (EAGAIN).
+    local lock=${CERA_GATE_LOCK:-$HOME/scratch/cera-away/gate.lock}
+    mkdir -p "$(dirname "$lock")"
+    exec 8>"$lock"
+    flock 8
+    in_toolbox "cd '$worktree' && export CARGO_TARGET_DIR='$cache/gate' RUST_TEST_THREADS=6 &&
       cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace -- -D warnings &&
-      cargo test --workspace" > "$out/logs/gate.log" 2>&1 || die "the gate failed: $out/logs/gate.log"
+      cargo test --workspace" > "$out/logs/gate.log" 2>&1 || { flock -u 8; die "the gate failed: $out/logs/gate.log"; }
+    flock -u 8
     grep -E '^test result' "$out/logs/gate.log" | awk '{p+=$4; f+=$6} END {print p " tests passed, " f " failed"}'
   fi
 
