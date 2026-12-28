@@ -84,7 +84,7 @@ it off once it is checked.
 - **The first beta's findings** (the maintainer, 2026-12-28, on 0.1.0 build 202612271735), each fixed or decided since:
   the selection staying in place after a move, delete or archive (no jump to the top); the message's text zoom
   growing its box, not only the text inside it; a reply sent showing in its conversation at once, a pop-out's too;
-  a reply's background the window's own; Go To giving a person, a message and an event one list everywhere; the tray
+  a reply's background the window's own; Go To one list in every window (built on GNOME, 2026-12-28); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
 - **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
   and revoked.

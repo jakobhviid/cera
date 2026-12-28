@@ -587,10 +587,11 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   Delete Forever…, Reply, the answers, and Undo (Ctrl+Z, and the toast's Undo): every change is in the store at once
   and sent by the queue, costs the requests the same act costs in the Mail window, and is taken back by the viewer's
   own Ctrl+Z, honest by the same rules ("The triage flow"; the viewer's Undo is its own, not the Mail window's).
-  **Go To** (Ctrl+K) in a viewer is scoped to its message: what is done to it first (the commands that apply, as the
-  Mail window's rows say them, with the keys), and typing finds "Move to Receipts", "Label As Travel" and the rest; it
-  lists no places, people, events or settings, which are the Mail window's Go To (rule 3 is for every list on the
-  engine that shows these, and a viewer's shows none of them). **Search's keys** (Ctrl+Shift+K, Ctrl+Alt+F) hand over to
+  **Go To** (Ctrl+K) in a viewer is the one list ("What Go To is for, and its rules", "One list, everywhere", 2026-12-28)
+  with its message in view: what is done to it first (its actions in the message's one order, with the keys, and its
+  sender, whose actions open in place), typing finding "Move to Receipts", "Label As Travel" and the rest, then the
+  places, people, events, the app's commands and the settings as every window has them (a place goes there in the Mail
+  window); what needs a list (the filter, the steps) is not offered. **Search's keys** (Ctrl+Shift+K, Ctrl+Alt+F) hand over to
   the Mail window: it is raised with its search field focused and what Go To had typed in it (rule 11), and a search
   from Go To's last row is run there. The filter and the steps between messages (Alt+Down, Alt+Up) are off in a viewer.
   **A viewer says where its message went:** moved by the person or another device, it stays (the message still exists,
@@ -1749,9 +1750,10 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    Message**, **New Event With…**, **Show in Contacts** or **Add to Contacts…**, **Search Mail From…**, Copy Address,
    Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
    opening its window there. The person pane is the same at full height. The actions are the core's `person_actions`
-   (`cera_core::goto`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
+   (`cera_core::one_list`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
    are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts…), New
-   Event With…, Copy Address; the design's other rows are added to that list first, then here.
+   Event With…, Events (Upcoming, as a list: it opens Go To at the events with them), Copy Address; the design's
+   other rows are added to that list first, then here.
    **Built on GNOME (2026-12-27):** the sender's name and address in a message's head are one flat button, and each
    recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
    message. The popover has the name, the address, the account the message came to, and the core's rows; Enter or
@@ -1802,7 +1804,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
    account unless a group or a card of another is shown); the account the message came to and the key wait for the
    person popover.
 5. **A contact shows its context:** Recent Mail and Upcoming Events on the card; New Message and New Event.
-   **New Event With… (built on GNOME, 2026-12-28)** is the card's New Event button, a row in the card's menu and
+   **New Event With… (built on GNOME, 2026-12-28)** is the card's New Event With… button, a row in the card's menu and
    the list's right click, a row in the contact's Go To list, and a row of the core's `person_actions`, so of every
    person popover and person list in Go To. It opens the full form, unsaved, at the next whole hour, with the person
    invited (a contact's first address) in the default calendar of the account the person was found in (the message's
@@ -2360,14 +2362,35 @@ follows" (the same author's app on the same engine), so Cera's text and Vox's st
 actions (rule 3's lists) and the search field (rule 11) are Cera's own applications of them.
 
 **One list, everywhere** (the maintainer, 2026-12-28, after the first beta: muscle memory breaks when the actions
-differ between windows). Go To is one list, the same in Mail, Calendar, Contacts and the tray, not a list per window or
-per kind of thing. What is in view (an open email, an event, a contact, a person) changes which of its actions are
-offered and puts them first, ahead of what is unrelated but still offered. Things lead to each other where the task
-needs it, through Go To's own levels: a message to its sender's actions, an event to its organiser, its attendees or
-the message it came from, a contact to their mail and events ("Person ›" opens that person's actions in place;
-Escape goes back). Every surface (Go To, popovers, context menus, hover actions, the tray) is built from that one
-list, so an action has one title, one key and one place in the order wherever it is offered. Not built yet: today's
-lists differ by window (ROADMAP.md).
+differ between windows: "it should be one list across all of them, and one can lead to the other if the task
+requires it"). Built on GNOME (2026-12-28; `cera_core::one_list`, `linux/cera/src/one_list.rs`): Go To is one list,
+the same in the Mail window, a viewer, the Calendar and the Contacts window. Every window offers the same things in
+the same order: the places ("Go to Inbox", the Mail window's), everyone known (every contact of every open account,
+one row per address, then the senders of the mail on this computer who are none), the events found, the calendars,
+the window's own commands, the app's commands (New Message, New Event, New Contact, Go to Mail, Go to Calendar, Go to
+Contacts, Preferences…, the same titles and order everywhere) and the settings; the search row last. A thing's
+actions are one list wherever it is met: a person's (rule 3) the same from Mail, Calendar, Contacts, a message's
+sender, an event's attendee and the person popover; an event's the same from every window and the tray; a message's
+in one order (Open in New Window; Reply, Reply All, Forward, Forward as Attachment; Mark as Read or Unread, Star;
+Snooze; Move to…, Label As…; Archive, Move to Trash, Move to Spam; New Event from Message…; Block Sender…, Report
+Phishing…, Unsubscribe; the message tools; Delete Forever…), which Go To, the conversation's menu and a row's context
+menu follow, as the hover buttons' order does. **What is in view comes first**: the open or selected message's actions
+and its sender, the selected event's actions and the people on it, the selected contact's actions (all but Show
+Contact, which is shown); before anything is typed its five used most lately (else its first five) head the list,
+then what is used most lately of everything; typed, its rows come first within their match's tier, never above a
+better match or above what was learned for the text. A row about the thing in view keeps the title it has in the
+thing's own list, its second line naming the thing ("Duplicate", "Lunch"), and a window's command that does the same
+(`Duplicate “Lunch”`, `Edit “Anna”`) gives way to it, its key going with it. **Things lead to each other through Go
+To's levels**: a message's sender, an event's organiser and attendees (five at most; Email Attendees… writes to all)
+are person rows ("›") whose Enter opens the person's actions in place; a person's Events ("›", where events with them
+were found) lists those events, each opening its own actions; an event's Show Message opens the message it came from;
+a contact's Show Mail their mail. Escape goes back. A surface that cannot hold a level shows the same actions in the
+same order and titles: the person popover's Events opens Go To at that list, the person's actions behind it; the
+contact card's buttons and menus and the list's right click have the person's order (Show Mail, New Message, Edit
+Contact, New Event With…, Copy Address); the tray's event row is the event's Open. **A key shows only where it does
+exactly the row**: the windows' keys differ (Ctrl+N is New Message in Mail and New Event in Calendar, Ctrl+D stars
+mail and duplicates an event), so an action's key shows in the window whose key it is, on the thing in view there
+(Ctrl+D on the selected event's Duplicate, Ctrl+L on the selected contact's Edit Contact).
 
 **What it is for.** Getting to a place, or doing something done often, in a few keystrokes, faster than the mouse
 (Vox Nubis's `docs/palette.md`): fast because what it returns is predictable, not because it holds everything. It is
@@ -2391,14 +2414,15 @@ what Enter will do, without remembering anything done earlier in the list?**
    found opens. **An object with no such act opens its actions:** a person and an event, from every window. Its list
    shows at the top which one it is (name and address, or title and time, so the right one of three Peters is
    picked), then its actions, each with its key, the most used first; typing filters them, so "pet", Enter, "wr",
-   Enter writes to Peter. A person's actions: Show Mail, New Message, Show Contact, Edit Contact, New Event With…,
-   Copy Address (the window's own act first before anything is learned: Show Mail in Mail, Show Contact in
-   Contacts). Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
+   Enter writes to Peter. A person's actions, the same list in every window ("One list, everywhere"): Show Mail, New
+   Message, Show Contact and Edit Contact (or Add to Contacts… for one who is not a contact), New Event With…, Events
+   ("›", the events found with them), Copy Address; a card without an address has Show Contact and Edit Contact. Vox Nubis puts at most two call rows under its best-matching person or conversation, because its
    matches are few; a mail account's contacts run to thousands, so Cera keeps no verb rows on people and opens their
    actions instead (maintainer, 2026-12-27). An event's: Open, Join Meeting (when it has a link), Accept, Maybe, Decline (when invited), Show Invitation in
    Mail, Show Message (when made from one), Email Attendees… (when someone else is on it), Duplicate (built on GNOME,
    2026-12-28, Duplicate where the calendar can take a copy); one row per event, its next occurrence (or its last, all past) with its time and
-   calendar, and Open shows it in the Calendar window with its popover. At most about seven each; a new one is added here first.
+   calendar, and Open shows it in the Calendar window with its popover; then the people on it, its organiser and
+   attendees, each a person row opening their actions. At most about seven each; a new one is added here first.
 4. **Verbs on the selection are rows.** With mail selected, typing a folder's name gives "Move to Receipts" above
    "Go to Receipts", and a label's "Label As Travel"; with an event selected in Calendar, "Accept", "Move to Work";
    with a message selected, "New Event from Message". Commands that need a selection do not show without one.

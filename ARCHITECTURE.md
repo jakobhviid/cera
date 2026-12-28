@@ -631,13 +631,25 @@ opened, a week never fetched) pretends to work.
   each with how many it changes), the label rows and the change one makes in each account (`label_rows`,
   `label_change`: one label added or taken off, one change and one Undo), the move rows with the keys of Archive,
   Move to Trash and Move to Spam, "Go to <place>", the creation row's condition (`creation`: only without an exact
-  match), a person's actions (`person_actions`) and the last row (`search_row`); the command rows come from the table
+  match) and the last row (`search_row`); the command rows come from the table
   (`commands::rows`), only those that would do something, the toggle key (Ctrl+D, Ctrl+U) only on the row it does
   (`toggled`, which the key's own action follows too). The windows rank and draw them, so GNOME and the Mac cannot
   disagree on a row. GNOME draws every list with one component (`RowList` in `linux/cera/src/goto.rs`): Go To and
   the pickers in one dialog, where a picker is Go To narrowed to one verb and a "›" row puts its list in the same
   place, and the search field's suggestions in a popover under the field. Flatpak impact: none (Copy Address uses the
   toolkit's clipboard, which a sandbox allows).
+- **Go To is one list in every window** (`cera_core::one_list`; DESIGN.md, "One list, everywhere", the maintainer,
+  2026-12-28): the core holds each thing's one list of actions (`person_actions`, `event_actions`, `MESSAGE_ACTIONS`
+  with `message_actions`), the app's commands (`APP_COMMANDS`), and `list`, which puts a window's parts together in
+  one order (the thing in view, places, the selection's verbs, people, events, calendars, the window's commands, the
+  app's, the settings), a window's command giving way to the thing in view's action that does the same, its key going
+  with it (`keyed`: a key only in the window whose key it is). `context_first` moves the thing in view's rows ahead
+  within their match's tier, so it is first slightly and never above a better match. A person row is one per address
+  (`person:` and the address, so what is learned carries between windows), a card without one `contact:` and its key.
+  The windows gather their parts (GNOME: `linux/cera/src/one_list.rs`, everyone known read from the store as Go To
+  opens, never from Proton; the events the Calendar read) and the popovers, menus and buttons take their rows and
+  order from the same functions. Why: one list for the hand to learn; a list per window broke muscle memory. Flatpak
+  impact: none.
 - **Settings are Go To's rows too** (`cera_core::settings_rows::goto_rows`): each setting the platform's window shows,
   kind Setting, `set:<id>`, its page and group on the second line, its keywords as aliases; Enter opens the window at
   the row (`preferences::show_row` on GNOME), which never changes the setting. Flatpak impact: none.
