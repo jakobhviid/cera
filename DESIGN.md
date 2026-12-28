@@ -2172,7 +2172,10 @@ buttons. A click opens the right window at the message, event or account.
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book,
   calendars into Proton from the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
-  sent to Proton as the person's own action. Not designed further yet.
+  sent to Proton as the person's own action. Calendars into Proton from the system's follow Contacts from the system,
+  with the rules for recurring events of `docs/design/system-calendars.md` (a series is the unit of a conflict, a
+  change in Proton to any of its occurrences is asked, an occurrence deleted becomes Proton's `EXDATE`, anything taken
+  away is backed up first, "this and following" shown as Proton splits a series); not built yet.
 
 ## Settings and Preferences
 
