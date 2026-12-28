@@ -138,6 +138,11 @@ impl Canvas {
         self.queue_resize();
     }
 
+    /// The height it asks for now.
+    pub fn requested_height(&self) -> i32 {
+        self.imp().height.get()
+    }
+
     /// Called, after the allocation, when its size has changed.
     pub fn on_resized(&self, resized: impl Fn(i32, i32) + 'static) {
         self.imp().resized.replace(Some(std::rc::Rc::new(resized)));

@@ -218,7 +218,9 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified; GNOME built (2026-12-28) |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; the Import idea. On GNOME the main menu's Import… and Go To's, into the first calendar the person may write to, asked in its dialog | GNOME verified; GNOME's built (2026-12-28) |
 | Show or hide the selected calendar; only it | Space; Ctrl+click | Space; ⌥⌘-click | Calendar.app | Mac verified; GNOME on the VM (2026-12-27) |
-| Zoom the hours; text size | Ctrl+plus, Ctrl+minus | ⌘+, ⌘− (text size) | GNOME Calendar's Zoom; Calendar.app's Make Text Bigger; the hours keep one height for now | Mac verified; GNOME not built |
+| Zoom In (fewer hours) | Ctrl+plus, Ctrl+equal | none yet | GNOME Calendar's Zoom. Day and Week only. Calendar.app's ⌘+ is Make Text Bigger, so the Mac's way is open. On a Danish keyboard Ctrl+plus alone (section 7) | GNOME verified (VM, 2026-12-28) |
+| Zoom Out (more hours) | Ctrl+minus | none yet | as above; Ctrl with the scroll wheel and a touchpad pinch do the same | GNOME verified (VM, 2026-12-28) |
+| Reset Zoom (12 hours) | Ctrl+0 | none yet | the HIG's zoom reset, as Mail's Actual Size | GNOME verified (VM, 2026-12-28) |
 | Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app. On GNOME it takes the focus to the field always shown under the header; Return on the first find or a click on any shows it in the grid, the arrow down reaches the list, Escape empties the field and gives the grid back | GNOME built (2026-12-27; field always shown, VM 2026-12-28) |
 
 ### Contacts
@@ -355,7 +357,9 @@ Plasma's sources, and Apple's pages; links at the end.
     on ⌘[ ⌘] (Mail's indentation). Now Mail's ⌘' ⌥⌘' and GNOME's Ctrl+' Ctrl+Alt+', the brackets kept as well.
 11. **Cc and Bcc:** the Mac's ⌥⌘C removed (Copy Style; Mail shows Cc always); GNOME Ctrl+Shift+C, Ctrl+Shift+B →
     Ctrl+Alt+C, Ctrl+Alt+B, the Mac's ⌥⌘B with Ctrl.
-12. **Calendar zoom:** DESIGN.md's "⌘+, ⌘− ✓ zoom hours" is Calendar.app's Make Text Bigger; the row says so.
+12. **Calendar zoom:** DESIGN.md's "⌘+, ⌘− ✓ zoom hours" is Calendar.app's Make Text Bigger; the rows say so. On GNOME
+    Ctrl+plus, Ctrl+minus and Ctrl+0 zoom the hours of Day and Week (GNOME Calendar's Zoom; built 2026-12-28, the
+    Danish map takes Ctrl+plus alone); the Mac has no key for them yet.
 13. **Calendar:** Get Info on GNOME Alt+Return (HIG); Duplicate on GNOME Ctrl+D; Delete keys; New Calendar…
     ⇧⌘N, Ctrl+Shift+N; Subscribe Ctrl+Alt+S on GNOME; Import ⌘O, Ctrl+O; GNOME Calendar's Alt+Down for Today left out.
 14. **Calendar's sidebar ⌃⌘S** loses its ✓: Apple's Calendar page does not list it (Mail's and Contacts' do).
@@ -424,7 +428,7 @@ This reads the same in a Flatpak (the keymap comes over Wayland), so no Preferen
 |---|---|---|---|
 | Quote More | Ctrl+', Ctrl+[ | Ctrl+', Ctrl+> | `[` is AltGr+8; Danish's own pair is `<` and `>` beside Z, and `>` is the quote's own mark; `'` has a key of its own by Return, as on a US keyboard |
 | Quote Less | Ctrl+Alt+', Ctrl+] | Ctrl+Alt+', Ctrl+< | `]` is AltGr+9 |
-| Zoom In | Ctrl+plus, Ctrl+equal | Ctrl+plus | `+` has a key of its own (right of 0); `=` is Shift+0, which reads as nothing like Zoom In |
+| Zoom In (Mail's message text, Calendar's hours) | Ctrl+plus, Ctrl+equal | Ctrl+plus | `+` has a key of its own (right of 0); `=` is Shift+0, which reads as nothing like Zoom In |
 
 The rest are reached on a Danish keyboard as they are: Ctrl+' (the key by Return), Ctrl+plus and Ctrl+minus (keys of
 their own), Ctrl+comma, Ctrl+0 to 9, Ctrl+Shift+7 and 8 (known by the key that types the digit), and Ctrl+? as

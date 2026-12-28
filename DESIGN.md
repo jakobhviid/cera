@@ -1124,7 +1124,23 @@ dragging mail in.
   hour of the period's first day, so summer time is its first day's), with both zones' cities over the two columns;
   it shows where any open account has Show a Secondary Time Zone on (the first account's zone, by ID). Day and Week
   open scrolled to the day's start (an hour before now, when later, on a period holding today) and keep their hours
-  from one period to the next, as GNOME Calendar does. **Drawn once, in place (2026-12-27):** a view drawn again (a
+  from one period to the next, as GNOME Calendar does. **Zoom of the hours** (maintainer, 2026-12-28, on a 1440p
+  screen where the whole day was squeezed into the window and a daily stand-up was a thin strip with its name cut):
+  Day and Week show a number of hours at once, one of 24 (the whole day), 20, 16, **12 (the first choice)**, 10, 8, 6, 5
+  and 4, and the grid is as tall as the day needs for that, so it scrolls when it holds less than the day. Ctrl+plus or
+  Ctrl+equal (Danish: Ctrl+plus) shows fewer hours, Ctrl+minus more, Ctrl+0 returns to 12; Ctrl with the scroll wheel
+  and a pinch on a touchpad do the same; the main menu has a "− 12 hours +" row in Day and Week, made again each time
+  the menu opens as Mail's text size row is (minus and plus are the two commands, the hours between them reset), and
+  Go To has the three commands, each saying the hours it gives ("Zoom In to 10 Hours", "Zoom Out to the Whole Day",
+  "Reset Zoom to 12 Hours") and each left out where it would do nothing. **The hour under the pointer stays under it**
+  for the wheel and the pinch; the keys and the menu keep the view's centre. The choice is kept on this computer
+  (Cera's settings, as the message text size is), applies at once to every Calendar window, and asks nothing of Proton.
+  **The day always ends at the grid's foot**: with 24 hours shown the day fills the view exactly, at any window height,
+  with no blank band below 24:00 (an hour is never drawn shorter than 20 pixels, so a window too small for the day
+  scrolls instead), and when the window is made taller or shorter the hour at the top stays at the top. **Short events
+  keep their title:** an event is never drawn shorter than 20 pixels, so a 15 or 30 minute event shows its title on one
+  line at any zoom; below 36 pixels it shows the title alone, taller the title and its time. Not built on the Mac
+  (Calendar.app's ⌘+ and ⌘− stay its text size there; ROADMAP). **Drawn once, in place (2026-12-27):** a view drawn again (a
   poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
   the events in it, never painting another place first; a step draws the new period at once from the events the window
   holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the

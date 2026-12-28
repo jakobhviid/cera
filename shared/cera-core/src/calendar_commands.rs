@@ -37,6 +37,9 @@ pub struct Context<'a> {
     pub joinable: Option<&'a str>,
     /// Some account's plan has room for a booking page (`crate::booking::MayMake::Yes`).
     pub may_make_booking_page: bool,
+    /// How many hours of the day the time grid shows, where the view has one (Day and Week); the zoom commands apply
+    /// only then (`crate::calendar_zoom`).
+    pub hours: Option<i32>,
 }
 
 
@@ -93,6 +96,9 @@ impl Definition {
             "view-year" => "Year View",
             "sidebar" => "Show or Hide Sidebar",
             "join-meeting" => "Join Meeting",
+            "zoom-in" => "Zoom In (Fewer Hours)",
+            "zoom-out" => "Zoom Out (More Hours)",
+            "zoom-reset" => "Reset Zoom",
             "next-view" => "Next View",
             "previous-view" => "Previous View",
             _ => return (self.title)(&Context::default()),
@@ -351,6 +357,39 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| (!context.narrow && context.view != View::Year).then(|| "Year View".to_owned()),
     },
     Definition {
+        name: "zoom-in",
+        aliases: &["fewer hours", "bigger", "larger", "closer", "hour height", "zoom hours"],
+        linux: &["<Control>plus", "<Control>equal"],
+        mac: None,
+        title: |context| {
+            let now = context.hours?;
+            let next = crate::calendar_zoom::zoom_in(now);
+            (next != now).then(|| format!("Zoom In to {}", crate::calendar_zoom::hours_words(next)))
+        },
+    },
+    Definition {
+        name: "zoom-out",
+        aliases: &["more hours", "smaller", "whole day", "further", "hour height", "zoom hours"],
+        linux: &["<Control>minus"],
+        mac: None,
+        title: |context| {
+            let now = context.hours?;
+            let next = crate::calendar_zoom::zoom_out(now);
+            (next != now).then(|| format!("Zoom Out to {}", crate::calendar_zoom::hours_words(next)))
+        },
+    },
+    Definition {
+        name: "zoom-reset",
+        aliases: &["actual size", "default zoom", "normal size", "hour height", "zoom hours"],
+        linux: &["<Control>0"],
+        mac: None,
+        title: |context| {
+            let now = context.hours?;
+            let default = crate::calendar_zoom::DEFAULT_HOURS;
+            (now != default).then(|| format!("Reset Zoom to {}", crate::calendar_zoom::hours_words(default)))
+        },
+    },
+    Definition {
         name: "next-view",
         aliases: &["other view", "switch view"],
         linux: &["<Control>Page_Down"],
@@ -499,6 +538,28 @@ mod tests {
         assert!(shown.contains(&"Next View: Month".to_owned()) && shown.contains(&"Previous View: Day".to_owned()));
         assert!(narrow.contains(&"Next View: Agenda".to_owned()), "narrow, Week's place is Agenda's");
         assert!(shown.contains(&"Import…".to_owned()));
+    }
+
+    #[test]
+    fn the_zoom_rows_say_the_hours_they_give_and_only_where_a_time_grid_is() {
+        let week = Context { view: View::Week, hours: Some(12), ..Context::default() };
+        let shown = titles(&week);
+        for present in ["Zoom In to 10 Hours", "Zoom Out to 16 Hours"] {
+            assert!(shown.contains(&present.to_owned()), "{present}");
+        }
+        assert!(!shown.iter().any(|title| title.starts_with("Reset Zoom")), "the default is shown already");
+        let eight = titles(&Context { hours: Some(8), ..week });
+        assert!(eight.contains(&"Reset Zoom to 12 Hours".to_owned()));
+        let whole = titles(&Context { hours: Some(24), ..week });
+        assert!(!whole.iter().any(|title| title.starts_with("Zoom Out")), "nothing further out");
+        let wide = titles(&Context { hours: Some(20), ..week });
+        assert!(wide.contains(&"Zoom Out to the Whole Day".to_owned()));
+        let closest = titles(&Context { hours: Some(4), ..week });
+        assert!(!closest.iter().any(|title| title.starts_with("Zoom In")), "nothing closer");
+        let month = titles(&Context { view: View::Month, hours: None, ..week });
+        assert!(!month.iter().any(|title| title.contains("Zoom")), "Month has no hours");
+        let keys: Vec<_> = ["zoom-in", "zoom-out", "zoom-reset"].iter().map(|name| definition(name).expect("a zoom command").linux).collect();
+        assert_eq!(keys, [&["<Control>plus", "<Control>equal"][..], &["<Control>minus"][..], &["<Control>0"][..]]);
     }
 
     #[test]

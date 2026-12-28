@@ -1155,6 +1155,12 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   decision, 2026-12-27): then they are Proton's `Display`, each show and hide written as the web calendar's check
   writes it (`set_calendar_shown`, `PUT calendar/v1/{id}/members/{member}`), only a calendar Proton shows otherwise
   asked (`shown::proton_changes`).
+  **The hours' zoom** (DESIGN.md, "Zoom of the hours") is the core's: `cera_core::calendar_zoom` holds the steps (24 to
+  4 hours in view, 12 first), the grid's height for a viewport and a number of hours, the scroll that keeps the hour
+  under the pointer where it is, and an event's least height (`Preferences::calendar_hours`, kept in `settings.json`
+  like the message text size). The app draws each hour as a 24th of the grid's allocated height, so the day always
+  ends at the grid's foot; a zoom or a resized window only sets the grid's height (`views::fit`) and asks Proton
+  nothing. Flatpak: no impact (a field in the settings file, no portal).
   `calendar::Follower`, one per account, is the window's timer: the calendars shown asked at the mail loop's pace
   while the window is on screen, the rest every five minutes; each poll that brings a change rings the store's watch,
   and the window reads its period again from the store. The account keeps when each change log was last asked (a

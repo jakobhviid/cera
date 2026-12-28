@@ -369,6 +369,10 @@ mod tests {
         assert_eq!(accelerators(&danish, "quote-less"), ["<Control><Alt>apostrophe", "<Control>less"]);
         let mail = for_window_in(Window::Mail, Layout::Danish);
         assert_eq!(accelerators(&mail, "zoom-in"), ["<Control>plus"]);
+        let calendar = for_window_in(Window::Calendar, Layout::Danish);
+        assert_eq!(accelerators(&calendar, "zoom-in"), ["<Control>plus"]);
+        let standard = for_window_in(Window::Calendar, Layout::Standard);
+        assert_eq!(accelerators(&standard, "zoom-in"), ["<Control>plus", "<Control>equal"]);
     }
 
     /// Every key of every window, for each layout: none a single letter (DESIGN.md, "Keyboard shortcuts"), and on a

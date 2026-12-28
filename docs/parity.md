@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 158 | 0 |
+| Built | 159 | 0 |
 | Partly | 43 | 0 |
-| Designed | 18 | 189 |
+| Designed | 18 | 190 |
 | Not built | 4 | 27 |
 | N/A | 9 | 16 |
 
-Of the 232 rows, 177 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 59 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 233 rows, 178 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 60 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -216,6 +216,7 @@ Of the 232 rows, 177 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Search events (title, place and notes) as a list by day | Built | Designed | on purpose: a field always shown under the header on GNOME (Ctrl+F takes the focus to it), finds in the grid's place, Escape emptying it and giving the grid back; Calendar.app's toolbar field on the Mac. Both search what the computer holds, which is every event of every shown calendar once it is filled whole in the background (the note says how far the fill has come meanwhile), as Proton cannot search events on its server. Not yet: the Mac (M3) |
 | Secondary time zone as a second ruler | Built | Designed | not yet: the Mac (M3). On GNOME a column of hours before the main one with both zones' cities, from Proton's Show a Secondary Time Zone and Secondary Time Zone (each account's own; the first account's shows) |
 | Working hours tinted, where Proton has them | Built | Designed | on purpose: Proton keeps no working hours, so GNOME tints the hours outside Preferences' Day Starts and Day Ends (Cera's own, 08:00 to 18:00 at first) and opens scrolled to the start; not yet: the Mac (M3) |
+| Zoom of the hours: how many hours Day and Week show (24 down to 4, 12 at first), the day always ending at the grid's foot, a short event's title always readable | Built | Designed | on purpose: Ctrl+plus, Ctrl+minus and Ctrl+0, Ctrl with the wheel, a touchpad pinch and a "− 12 hours +" row in the main menu on GNOME; Calendar.app's ⌘+ and ⌘− are its text size, so the Mac chooses its own way. Not yet: the Mac (M3). On GNOME the hour under the pointer (the view's centre for the keys) stays where it is, the choice is kept on this computer and shown in every Calendar window at once, no request to Proton; checked on the VM (2026-12-28): the keys, Ctrl with the wheel, the menu row and Go To's three rows, the day ending at the foot at 12 and 24 hours; the touchpad pinch is built but unchecked (the VM's injected touch never reaches the window) |
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
 | Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline, declined ones hidden, or faded and struck through with Preferences' Show Declined Events (Cera's own, off); the Mac (M3) |
 | Events waiting offline or refused, marked | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME an event waiting offline has a clock and says so; one whose change made offline Proton refused once back is put back as Proton keeps it, said once in a toast in Proton's words, and marked with an exclamation and the reason (the popover's line with Dismiss) until dismissed or changed again; one made offline and refused is only told, as there is no event left |

@@ -20,8 +20,9 @@ use jiff::tz::TimeZone;
 use super::canvas::Canvas;
 use super::{CalendarWindow, Item, style};
 
-/// An hour's height in the time grid.
-const HOUR: i32 = 48;
+/// How tall the viewport of the hours was when last laid out, which a grid made anew sizes itself by until its own
+/// viewport has a size, and the point (pixels from the viewport's top) a zoom keeps where it is, when one was given.
+const FIRST_VIEWPORT: f64 = 600.0;
 /// The hours' column.
 const GUTTER: i32 = 60;
 /// A bar's height in the all-day row and the month.
@@ -36,6 +37,10 @@ const WEEK_COLUMN: i32 = 28;
 pub const EDGE: f64 = 6.0;
 
 thread_local! {
+    /// The hours' viewport as last laid out (`fit`).
+    static VIEWPORT: Cell<f64> = const { Cell::new(FIRST_VIEWPORT) };
+    /// Where in the viewport the zoom now asked for keeps its hour, set by the wheel and the pinch (`zoom_around`).
+    static ZOOM_ANCHOR: Cell<Option<f64>> = const { Cell::new(None) };
     /// The month's rows for events, as its last size gave room for.
     static MONTH_ROWS: Cell<usize> = const { Cell::new(3) };
 }
@@ -241,7 +246,7 @@ impl Built {
             let column = (((px - f64::from(area.left)) / day).floor() as i64).clamp(0, columns - 1);
             match area.kind {
                 AreaKind::Time => {
-                    let minutes = ((py / f64::from(HOUR)) * 60.0) as i64;
+                    let minutes = (py / f64::from(height.max(1)) * MINUTES_PER_DAY as f64) as i64;
                     Some(Hit::Time(start_of(area.period.day(column)) + minutes.clamp(0, MINUTES_PER_DAY - 1)))
                 }
                 AreaKind::AllDay => Some(Hit::Day(AreaKind::AllDay, area.period.day(column))),
@@ -271,8 +276,9 @@ impl Built {
             AreaKind::Time => {
                 let top = start - start_of(area.period.day(index));
                 let bottom = (end.min(start_of(area.period.day(index)) + MINUTES_PER_DAY) - start_of(area.period.day(index))).max(top + 15);
-                let y = top as f64 / 60.0 * f64::from(HOUR);
-                (f64::from(area.left) + index as f64 * day, y, day, (bottom - top) as f64 / 60.0 * f64::from(HOUR))
+                let hour = f64::from(height) / 24.0;
+                let y = top as f64 / 60.0 * hour;
+                (f64::from(area.left) + index as f64 * day, y, day, (bottom - top) as f64 / 60.0 * hour)
             }
             AreaKind::AllDay => {
                 let last = (day_of(end) - first).clamp(index, area.period.days - 1);
@@ -305,17 +311,27 @@ impl Built {
         self.areas.iter().any(|area| *area.canvas.upcast_ref::<gtk::Widget>() == *picked)
     }
 
+    /// Gives the hours' grid its new height for the zoom, the hour `anchor` pixels down the viewport (the viewport's
+    /// centre with none) kept where it is.
+    pub fn zoom(&self, anchor: Option<f64>) {
+        let (Some(scrolled), Parts::Days(parts)) = (&self.scrolled, &self.parts) else { return };
+        let centre = f64::from(scrolled.height()) / 2.0;
+        fit(scrolled, &parts.grid, hours_in_view(), Some(anchor.unwrap_or(centre)));
+    }
+
     /// Brings the minutes `start` to `end` of their day into sight in the hours, where they are out of it.
     pub fn reveal(&self, start: Minutes, end: Minutes) {
         let Some(scrolled) = &self.scrolled else { return };
+        let Some(grid) = self.areas.iter().find(|area| area.kind == AreaKind::Time) else { return };
+        let hour = f64::from(grid.canvas.height()) / 24.0;
         let day = start_of(cera_calendar::editing::civil(start).date());
-        let (top, bottom) = ((start - day) as f64 / 60.0 * f64::from(HOUR), (end.min(day + MINUTES_PER_DAY) - day) as f64 / 60.0 * f64::from(HOUR));
+        let (top, bottom) = ((start - day) as f64 / 60.0 * hour, (end.min(day + MINUTES_PER_DAY) - day) as f64 / 60.0 * hour);
         let adjustment = scrolled.vadjustment();
         let (value, page) = (adjustment.value(), adjustment.page_size());
         if top < value {
-            adjustment.set_value((top - f64::from(HOUR) / 2.0).max(0.0));
+            adjustment.set_value((top - hour / 2.0).max(0.0));
         } else if bottom > value + page {
-            adjustment.set_value((bottom - page + f64::from(HOUR) / 2.0).min(adjustment.upper() - page));
+            adjustment.set_value((bottom - page + hour / 2.0).min(adjustment.upper() - page));
         }
     }
 
@@ -325,7 +341,7 @@ impl Built {
         let Some(top) = scrolled.compute_point(host, &graphene::Point::new(0.0, 0.0)) else { return };
         let (top, bottom) = (f64::from(top.y()), f64::from(top.y()) + f64::from(scrolled.height()));
         let adjustment = scrolled.vadjustment();
-        let step = f64::from(HOUR) / 4.0;
+        let step = 12.0;
         if y < top + 24.0 && y >= top - 48.0 {
             adjustment.set_value((adjustment.value() - step).max(0.0));
         } else if y > bottom - 24.0 && y <= bottom + 48.0 {
@@ -549,8 +565,111 @@ fn year_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
 /// adjustment is given the hours' range now, and the viewport's layout only narrows it to the page. Set on a tick or
 /// on the adjustment's `changed`, the value comes after the child is placed (the viewport holds the adjustment's
 /// signals until then), and the first frame is painted at midnight.
-fn scroll_from_the_first_frame(adjustment: &gtk::Adjustment, value: f64) {
-    adjustment.configure(value, 0.0, f64::from(24 * HOUR), adjustment.step_increment(), adjustment.page_increment(), 0.0);
+fn scroll_from_the_first_frame(adjustment: &gtk::Adjustment, value: f64, height: i32) {
+    adjustment.configure(value, 0.0, f64::from(height), adjustment.step_increment(), adjustment.page_increment(), 0.0);
+}
+
+/// The hours in view now, as the settings keep them.
+fn hours_in_view() -> i32 {
+    crate::settings::get().calendar_hours
+}
+
+/// Sizes the hours' grid so `hours_in_view` hours fill the viewport (the whole day's 24 never leave a blank band under
+/// 24:00, and a window too small for the day scrolls), and keeps the scroll on the same hour: the one `anchor` pixels
+/// down the viewport, or the one at its top. Called when the viewport's size or the zoom changes; a grid made anew is
+/// hidden until its viewport has a size, so it is never painted at the guess it was made with.
+fn fit(scrolled: &gtk::ScrolledWindow, grid: &Canvas, hours: i32, anchor: Option<f64>) {
+    let adjustment = scrolled.vadjustment();
+    let page = adjustment.page_size();
+    if page <= 0.0 {
+        return;
+    }
+    VIEWPORT.with(|viewport| viewport.set(page));
+    let new = f64::from(cera_core::calendar_zoom::grid_height(page, hours));
+    let old = f64::from(grid.requested_height());
+    if (new - old).abs() >= 1.0 {
+        grid.set_height(new as i32);
+        let value = match anchor {
+            Some(anchor) => cera_core::calendar_zoom::anchored_scroll(old, new, adjustment.value(), anchor.clamp(0.0, page), page),
+            None => cera_core::calendar_zoom::resized_scroll(old, new, adjustment.value(), page),
+        };
+        // The range first, so the value is not clamped to the old one before the viewport's layout gives the new.
+        adjustment.configure(value, 0.0, new, adjustment.step_increment(), adjustment.page_increment(), page);
+    }
+    scrolled.set_opacity(1.0);
+}
+
+/// Where the zoom now being made keeps its hour: the wheel's or pinch's point in the viewport, none for the keys.
+pub fn zoom_anchor() -> Option<f64> {
+    ZOOM_ANCHOR.with(Cell::get)
+}
+
+/// Zooms the hours with `step` (`cera_core::calendar_zoom::zoom_in` or `zoom_out`), keeping the hour `anchor` pixels
+/// down the viewport where it is (the view's centre with none).
+fn zoom_around(window: &CalendarWindow, step: fn(i32) -> i32, anchor: Option<f64>) {
+    ZOOM_ANCHOR.with(|kept| kept.set(anchor));
+    window.zoom_hours(step);
+    ZOOM_ANCHOR.with(|kept| kept.set(None));
+}
+
+/// The wheel with Ctrl held and a touchpad pinch zoom the hours around the pointer; the wheel without Ctrl scrolls.
+fn attach_zoom(window: &CalendarWindow, scrolled: &gtk::ScrolledWindow) {
+    // Where the pointer last was in the viewport, for the wheel.
+    let pointer = std::rc::Rc::new(Cell::new(None::<f64>));
+    let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+    {
+        let moving = pointer.clone();
+        motion.connect_motion(move |_, _, y| moving.set(Some(y)));
+        let leaving = pointer.clone();
+        motion.connect_leave(move |_| leaving.set(None));
+    }
+    scrolled.add_controller(motion);
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    // A touchpad sends many small steps for one swipe: counted until they make a notch.
+    let travelled = std::rc::Rc::new(Cell::new(0.0_f64));
+    {
+        let window = window.clone();
+        wheel.connect_scroll(move |controller, _, dy| {
+            if !controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                travelled.set(0.0);
+                return glib::Propagation::Proceed;
+            }
+            travelled.set(travelled.get() + dy);
+            let notch = travelled.get();
+            if notch <= -1.0 {
+                travelled.set(0.0);
+                zoom_around(&window, cera_core::calendar_zoom::zoom_in, pointer.get());
+            } else if notch >= 1.0 {
+                travelled.set(0.0);
+                zoom_around(&window, cera_core::calendar_zoom::zoom_out, pointer.get());
+            }
+            glib::Propagation::Stop
+        });
+    }
+    scrolled.add_controller(wheel);
+    let pinch = gtk::GestureZoom::new();
+    pinch.set_propagation_phase(gtk::PropagationPhase::Capture);
+    // The scale counted from the last step, so one long pinch can take several.
+    let base = std::rc::Rc::new(Cell::new(1.0_f64));
+    {
+        let starting = base.clone();
+        pinch.connect_begin(move |_, _| starting.set(1.0));
+        let window = window.clone();
+        pinch.connect_scale_changed(move |gesture, scale| {
+            let relative = scale / base.get();
+            let now = hours_in_view();
+            let (next, _) = cera_core::calendar_zoom::pinched(now, relative);
+            if next != now {
+                base.set(scale);
+                let step: fn(i32) -> i32 =
+                    if next < now { cera_core::calendar_zoom::zoom_in } else { cera_core::calendar_zoom::zoom_out };
+                zoom_around(&window, step, gesture.bounding_box_center().map(|(_, y)| y));
+            }
+        });
+    }
+    scrolled.add_controller(pinch);
 }
 
 impl DaysParts {
@@ -562,7 +681,7 @@ impl DaysParts {
         let all_day = Canvas::default();
         all_day.update_property(&[gtk::accessible::Property::Label("All-day events")]);
         let grid = Canvas::default();
-        grid.set_height(24 * HOUR);
+        grid.set_height(cera_core::calendar_zoom::grid_height(VIEWPORT.with(Cell::get), hours_in_view()));
         keyed(window, &grid, AreaKind::Time);
         {
             let focus = gtk::EventControllerFocus::new();
@@ -577,6 +696,20 @@ impl DaysParts {
         // their place, and what takes the focus is brought into sight on its own (`reveal`).
         let viewport = gtk::Viewport::builder().scroll_to_focus(false).child(&grid).build();
         let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&viewport).build();
+        // Hidden until its viewport has a size to fit the hours to (`fit`).
+        scrolled.set_opacity(0.0);
+        {
+            let (weak_scrolled, weak_grid) = (scrolled.downgrade(), grid.downgrade());
+            scrolled.vadjustment().connect_page_size_notify(move |_| {
+                let (weak_scrolled, weak_grid) = (weak_scrolled.clone(), weak_grid.clone());
+                glib::idle_add_local_once(move || {
+                    if let (Some(scrolled), Some(grid)) = (weak_scrolled.upgrade(), weak_grid.upgrade()) {
+                        fit(&scrolled, &grid, hours_in_view(), None);
+                    }
+                });
+            });
+        }
+        attach_zoom(window, &scrolled);
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         page.append(&head);
         page.append(&all_day);
@@ -767,9 +900,13 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let grid = parts.grid.clone();
     let mut blocks: Vec<gtk::Widget> = Vec::new();
     let mut spots: Vec<(usize, i64, i64, usize, usize)> = Vec::new();
+    // How tall an hour is drawn now, which decides whether an event has room for its time under its title.
+    let hour_now = f64::from(parts.grid.requested_height()) / 24.0;
+    let mut lengths: Vec<i64> = Vec::new();
     for block in &laid.blocks {
         let item = &items[block.event];
-        let short = block.end - block.start < 45;
+        let short = cera_core::calendar_zoom::one_line(block.end - block.start, hour_now);
+        lengths.push(block.end - block.start);
         let button = makes.button(window, item, AreaKind::Time, short, false);
         buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
         blocks.push(button.upcast());
@@ -782,20 +919,33 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     }
     grid.set_children(
         blocks,
-        Box::new(move |width, _| {
+        Box::new(move |width, height| {
             let day = day_width(width - gutter + GUTTER, days);
+            let hour = f64::from(height) / 24.0;
             spots
                 .iter()
                 .map(|(at, start, end, column, columns)| {
                     let column_width = day / (*columns).max(1) as f64;
                     let x = gutter as f64 + *at as f64 * day + *column as f64 * column_width;
-                    let y = (*start as f64 / 60.0 * f64::from(HOUR)) as i32;
-                    let h = ((*end - *start) as f64 / 60.0 * f64::from(HOUR)) as i32;
-                    (x as i32 + 1, y + 1, column_width as i32 - 3, (h - 2).max(14))
+                    let y = (*start as f64 / 60.0 * hour) as i32;
+                    (x as i32 + 1, y + 1, column_width as i32 - 3, cera_core::calendar_zoom::event_height(*end - *start, hour))
                 })
                 .collect()
         }),
     );
+    // The events' lines follow the hour's height: drawn again where a window's resize puts an event's time under or over
+    // its title.
+    {
+        let (weak, drawn) = (window.downgrade(), std::rc::Rc::new(Cell::new(hour_now)));
+        parts.grid.on_resized(move |_, height| {
+            let now = f64::from(height) / 24.0;
+            let before = drawn.replace(now);
+            let changed = lengths.iter().any(|minutes| cera_core::calendar_zoom::one_line(*minutes, before) != cera_core::calendar_zoom::one_line(*minutes, now));
+            if changed && let Some(window) = CalendarWindow::upgrade(&weak) {
+                window.redraw();
+            }
+        });
+    }
     let zone = window.zone_of();
     let today_index = (0..days).find(|index| period.day(*index) == today);
     let slot = window.slot();
@@ -808,7 +958,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         let day = day_width(width - gutter + GUTTER, days);
         // The hours outside the day the person keeps are tinted.
         let outside = line_colour(widget, 0.05);
-        let (early, late) = ((day_starts * HOUR) as f32, (day_ends * HOUR) as f32);
+        let hour = height as f32 / 24.0;
+        let (early, late) = (day_starts as f32 * hour, day_ends as f32 * hour);
         snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, 0.0, (width - gutter) as f32, early));
         snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, late, (width - gutter) as f32, height as f32 - late));
         if let Some(index) = today_index {
@@ -816,11 +967,11 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             let tint = gdk::RGBA::new(tint.red(), tint.green(), tint.blue(), 0.05);
             snapshot.append_color(&tint, &graphene::Rect::new(gutter as f32 + (index as f64 * day) as f32, 0.0, day as f32, height as f32));
         }
-        for hour in 0..24 {
-            let y = (hour * HOUR) as f32;
+        for hour_number in 0..24 {
+            let y = hour_number as f32 * hour;
             snapshot.append_color(&line, &graphene::Rect::new(gutter as f32, y, (width - gutter) as f32, 1.0));
-            if hour > 0 {
-                let label = clock(Time::constant(hour as i8, 0, 0, 0));
+            if hour_number > 0 {
+                let label = clock(Time::constant(hour_number as i8, 0, 0, 0));
                 let layout = widget.create_pango_layout(Some(&label));
                 let font = gtk::pango::FontDescription::from_string("9");
                 layout.set_font_description(Some(&font));
@@ -831,7 +982,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
                 snapshot.restore();
                 // The same hour in the secondary zone, in the column before.
                 if let Some(other) = &secondary_zone
-                    && let Ok(here) = first_day.at(hour as i8, 0, 0, 0).to_zoned(zone.clone())
+                    && let Ok(here) = first_day.at(hour_number as i8, 0, 0, 0).to_zoned(zone.clone())
                 {
                     let label = clock(here.with_time_zone(other.clone()).time());
                     let layout = widget.create_pango_layout(Some(&label));
@@ -851,7 +1002,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         if let Some(index) = today_index {
             let now = jiff::Timestamp::now().to_zoned(zone.clone());
             let minutes = i32::from(now.hour()) * 60 + i32::from(now.minute());
-            let y = minutes as f32 / 60.0 * HOUR as f32;
+            let y = minutes as f32 / 60.0 * hour;
             let accent = adw::StyleManager::default().accent_color_rgba();
             let x = gutter as f32 + (index as f64 * day) as f32;
             snapshot.append_color(&accent, &graphene::Rect::new(x, y - 1.0, day as f32, 2.0));
@@ -864,8 +1015,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         if let Some((start, end)) = slot.get().filter(|_| widget.has_focus()) {
             let index = day_of(start) - day_of(first_minute);
             if (0..days).contains(&index) {
-                let top = (start - start_of(cera_calendar::editing::civil(start).date())) as f32 / 60.0 * HOUR as f32;
-                let length = (end - start).max(15) as f32 / 60.0 * HOUR as f32;
+                let top = (start - start_of(cera_calendar::editing::civil(start).date())) as f32 / 60.0 * hour;
+                let length = (end - start).max(15) as f32 / 60.0 * hour;
                 let x = gutter as f32 + (index as f64 * day) as f32;
                 outline(snapshot, graphene::Rect::new(x + 2.0, top + 1.0, day as f32 - 4.0, length - 2.0));
             }
@@ -880,10 +1031,10 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             _ => {
                 let now = jiff::Timestamp::now().to_zoned(window.zone_of());
                 let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(day_starts) } else { day_starts };
-                f64::from(hour * HOUR)
+                f64::from(hour) / 24.0 * f64::from(parts.grid.requested_height())
             }
         };
-        scroll_from_the_first_frame(&adjustment, start);
+        scroll_from_the_first_frame(&adjustment, start, parts.grid.requested_height());
     }
     let areas = vec![
         Area { kind: AreaKind::Time, canvas: grid.clone(), period: *period, left: gutter },
@@ -1208,6 +1359,32 @@ mod tests {
             },
             laid: cera_calendar::view::event_of(&when, &TimeZone::UTC),
         }
+    }
+
+    /// The hours' grid is as tall as the hours asked for need, keeps the hour at the anchor where it is, and with the
+    /// whole day shown ends exactly at the viewport's foot.
+    #[test]
+    fn the_grid_takes_the_height_the_hours_need_and_keeps_the_anchored_hour() {
+        crate::gtk_test::run("the_grid_takes_the_height_the_hours_need_and_keeps_the_anchored_hour", || {
+            let (scrolled, grid) = (gtk::ScrolledWindow::new(), Canvas::default());
+            grid.set_height(1000);
+            scrolled.set_opacity(0.0);
+            let adjustment = scrolled.vadjustment();
+            adjustment.configure(500.0, 0.0, 1000.0, 10.0, 100.0, 600.0);
+            let hour_at = |value: f64, anchor: f64, height: f64| (value + anchor) / height * 24.0;
+            let before = hour_at(adjustment.value(), 300.0, 1000.0);
+            fit(&scrolled, &grid, 6, Some(300.0));
+            assert_eq!(grid.requested_height(), 2400, "six hours in 600 pixels");
+            assert!((hour_at(adjustment.value(), 300.0, 2400.0) - before).abs() < 0.01, "the hour at the anchor stays");
+            assert_eq!(adjustment.upper(), 2400.0);
+            assert_eq!(scrolled.opacity(), 1.0, "shown once it is fitted");
+            fit(&scrolled, &grid, 24, None);
+            assert_eq!(grid.requested_height(), 600, "the whole day fills the view exactly");
+            assert_eq!(adjustment.value(), 0.0, "nothing to scroll, no blank band");
+            adjustment.configure(0.0, 0.0, 900.0, 10.0, 100.0, 900.0);
+            fit(&scrolled, &grid, 24, None);
+            assert_eq!(grid.requested_height(), 900, "a taller window stretches the day with it");
+        });
     }
 
     /// The grids are groups, which a screen reader names as the focus enters them, not generic widgets it passes over.

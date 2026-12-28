@@ -20,6 +20,7 @@ pub mod bodies;
 pub mod booking;
 pub mod calendar;
 pub mod calendar_commands;
+pub mod calendar_zoom;
 pub mod contacts_commands;
 pub mod content_search;
 pub mod composer_commands;

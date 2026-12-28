@@ -83,6 +83,7 @@ const DANISH: &[Mapped] = &[
     Mapped { table: Table::Composer, name: "quote-less", keys: &["<Control><Alt>apostrophe", "<Control>less"] },
     // `=` is Shift+0 here, which reads as nothing like Zoom In; `+` has a key of its own.
     Mapped { table: Table::Mail, name: "zoom-in", keys: &["<Control>plus"] },
+    Mapped { table: Table::Calendar, name: "zoom-in", keys: &["<Control>plus"] },
 ];
 
 fn map(layout: Layout) -> &'static [Mapped] {

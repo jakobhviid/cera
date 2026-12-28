@@ -261,6 +261,10 @@ pub const MIN_MESSAGE_ZOOM: i32 = 50;
 pub const MAX_MESSAGE_ZOOM: i32 = 300;
 pub const DEFAULT_MESSAGE_ZOOM: i32 = 100;
 
+const fn default_calendar_hours() -> i32 {
+    crate::calendar_zoom::DEFAULT_HOURS
+}
+
 const fn default_message_zoom() -> i32 {
     DEFAULT_MESSAGE_ZOOM
 }
@@ -333,6 +337,9 @@ pub struct Preferences {
     /// The message bodies' text size, as a percentage. The list, headers and window never zoom with it.
     #[serde(default = "default_message_zoom")]
     pub message_zoom: i32,
+    /// How many hours of the day Calendar's Day and Week show at once (`crate::calendar_zoom`), one of its steps.
+    #[serde(default = "default_calendar_hours")]
+    pub calendar_hours: i32,
     /// Closing the last window leaves Cera running, for its notifications and the tray (DESIGN.md, "The tray and the
     /// menu bar item"; Preferences, General). Off, closing the last window quits.
     #[serde(default = "on")]
@@ -412,6 +419,7 @@ impl Default for Preferences {
             hover_actions: true,
             hover_choice: HoverActions::default(),
             message_zoom: DEFAULT_MESSAGE_ZOOM,
+            calendar_hours: crate::calendar_zoom::DEFAULT_HOURS,
             run_in_background: true,
             show_in_top_bar: true,
             told_running: false,
@@ -458,6 +466,7 @@ impl Preferences {
             hover_choice: field(&kept, "hoverChoice", defaults.hover_choice),
             message_zoom: field(&kept, "messageZoom", defaults.message_zoom)
                 .clamp(MIN_MESSAGE_ZOOM, MAX_MESSAGE_ZOOM),
+            calendar_hours: crate::calendar_zoom::snap(field(&kept, "calendarHours", defaults.calendar_hours)),
             run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
             show_in_top_bar: field(&kept, "showInTopBar", defaults.show_in_top_bar),
             told_running: field(&kept, "toldRunning", defaults.told_running),
@@ -603,6 +612,7 @@ mod tests {
             hover_actions: false,
             hover_choice: HoverActions::default().with(HoverAction::Read, false).with(HoverAction::Snooze, true),
             message_zoom: 130,
+            calendar_hours: 6,
             run_in_background: false,
             show_in_top_bar: false,
             told_running: true,
@@ -797,6 +807,19 @@ mod tests {
     #[test]
     fn message_zoom_survives_a_round_trip() {
         let kept = Preferences { message_zoom: 150, ..Preferences::default() };
+        let json = serde_json::to_vec(&kept).expect("settings JSON");
+        assert_eq!(Preferences::from_json(&json), kept);
+    }
+
+    #[test]
+    fn calendar_hours_start_at_twelve_and_snap_to_a_step_when_read() {
+        assert_eq!(Preferences::default().calendar_hours, 12);
+        assert_eq!(Preferences::from_json(b"{}").calendar_hours, 12);
+        assert_eq!(Preferences::from_json(br#"{"calendarHours": 8}"#).calendar_hours, 8);
+        assert_eq!(Preferences::from_json(br#"{"calendarHours": 1}"#).calendar_hours, 4);
+        assert_eq!(Preferences::from_json(br#"{"calendarHours": 90}"#).calendar_hours, 24);
+        assert_eq!(Preferences::from_json(br#"{"calendarHours": "all"}"#).calendar_hours, 12);
+        let kept = Preferences { calendar_hours: 6, ..Preferences::default() };
         let json = serde_json::to_vec(&kept).expect("settings JSON");
         assert_eq!(Preferences::from_json(&json), kept);
     }

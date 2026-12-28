@@ -48,6 +48,11 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::tray::settings_changed(&before, &after);
     crate::notifications::settings_changed(&before, &after);
     crate::icons::settings_changed(&before, &after);
+    if before.calendar_hours != after.calendar_hours
+        && let Some(calendar) = crate::calendar::open_window()
+    {
+        calendar.hours_changed();
+    }
     if before.calendars_on_every_device != after.calendars_on_every_device
         && let Some(calendar) = crate::calendar::open_window()
     {

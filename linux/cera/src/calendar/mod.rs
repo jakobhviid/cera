@@ -452,6 +452,16 @@ impl CalendarWindow {
         &self.0
     }
 
+    /// A reference that does not keep the window alive, for what a widget of its own holds.
+    pub fn downgrade(&self) -> std::rc::Weak<Inner> {
+        Rc::downgrade(&self.0)
+    }
+
+    /// The window `weak` was made from, while it is open.
+    pub fn upgrade(weak: &std::rc::Weak<Inner>) -> Option<Self> {
+        weak.upgrade().map(Self)
+    }
+
     pub fn window(&self) -> &adw::ApplicationWindow {
         &self.0.window
     }
@@ -482,14 +492,35 @@ impl CalendarWindow {
         calendars.append(Some("Import…"), Some("win.import-events"));
         menu.append_section(None, &calendars);
         menu.append_section(None, &inner.accounts_menu);
+        // The hours' zoom row, in Day and Week only: the section is filled each time the menu opens.
+        let hours_section = gio::Menu::new();
+        menu.append_section(None, &hours_section);
         let about = gio::Menu::new();
         about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
         about.append(Some("Quit Cera"), Some("app.quit"));
         menu.append_section(None, &about);
-        let menu_button =
-            gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text("Main Menu").build();
+        let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").primary(true).tooltip_text("Main Menu").build();
+        {
+            // A popover menu keeps a custom child only until its model is next refilled, and the hours' row depends on
+            // the view: so the popover is made again each time the menu opens, as Mail's text size menu is.
+            let this = self.clone();
+            menu_button.set_create_popup_func(move |button| {
+                hours_section.remove_all();
+                let has = this.has_hours();
+                if has {
+                    let item = gio::MenuItem::new(None, None);
+                    item.set_attribute_value("custom", Some(&"hours-zoom".to_variant()));
+                    hours_section.append_item(&item);
+                }
+                let popover = gtk::PopoverMenu::from_model(Some(&menu));
+                if has {
+                    popover.add_child(&this.hours_row(), "hours-zoom");
+                }
+                button.set_popover(Some(&popover));
+            });
+        }
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_title_widget(Some(&crate::window_switcher::new(crate::window_switcher::Window::Calendar)));
         sidebar_header.pack_end(&menu_button);
@@ -767,6 +798,80 @@ impl CalendarWindow {
         self.render();
     }
 
+    /// Whether the view shown has hours to zoom (Day and Week).
+    fn has_hours(&self) -> bool {
+        matches!(self.view(), View::Day | View::Week)
+    }
+
+    /// Zooms the hours to the step `next` gives, kept on this computer and applied at once (`hours_changed`); no
+    /// request goes to Proton.
+    pub fn zoom_hours(&self, next: fn(i32) -> i32) {
+        if !self.has_hours() {
+            return;
+        }
+        let now = crate::settings::get().calendar_hours;
+        let to = next(now);
+        if to != now {
+            crate::settings::change(|kept| kept.calendar_hours = to);
+        }
+    }
+
+    /// The hours in view changed (here, or in another window of Cera's): the grid takes its new height, keeping the hour
+    /// at the pointer or at the view's centre where it is, and the events are drawn again for the room they now have.
+    pub fn hours_changed(&self) {
+        if let Some(view) = self.inner().shown_view.borrow().as_ref() {
+            view.zoom(views::zoom_anchor());
+        }
+        self.render();
+        self.zoom_actions_follow();
+    }
+
+    /// The zoom's actions apply where the view has hours, and a step the limit has reached does nothing.
+    fn zoom_actions_follow(&self) {
+        let now = crate::settings::get().calendar_hours;
+        let has = self.has_hours();
+        for (name, enabled) in [
+            ("zoom-in", cera_core::calendar_zoom::zoom_in(now) != now),
+            ("zoom-out", cera_core::calendar_zoom::zoom_out(now) != now),
+            ("zoom-reset", now != cera_core::calendar_zoom::DEFAULT_HOURS),
+        ] {
+            if let Some(action) = self.inner().window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(has && enabled);
+            }
+        }
+    }
+
+    /// The menu's "− 12 hours +" row, as Mail's text size row is: each button is its command's action, with its key in
+    /// the tooltip, so the row and the keyboard cannot drift apart.
+    fn hours_row(&self) -> gtk::Box {
+        let row = gtk::Box::builder()
+            .spacing(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .halign(gtk::Align::Center)
+            .build();
+        let hours = crate::settings::get().calendar_hours;
+        let words = if hours >= cera_core::calendar_zoom::MAX_HOURS { "24 hours".to_owned() } else { format!("{hours} hours") };
+        for (label, action, title, width) in [
+            ("−", "win.zoom-out", "Zoom Out (More Hours)", 0),
+            (words.as_str(), "win.zoom-reset", "Reset Zoom", 88),
+            ("+", "win.zoom-in", "Zoom In (Fewer Hours)", 0),
+        ] {
+            let name = action.trim_start_matches("win.");
+            let button = gtk::Button::builder()
+                .label(label)
+                .action_name(action)
+                .tooltip_text(crate::tooltips::calendar(name, title))
+                .width_request(width)
+                .css_classes(["flat"])
+                .build();
+            row.append(&button);
+        }
+        row
+    }
+
     /// The window's actions and their keys, from the core's table (`cera_core::calendar_commands`).
     fn add_actions(&self, app: &adw::Application) {
         let plain = |name: &str, run: fn(&CalendarWindow)| {
@@ -782,6 +887,9 @@ impl CalendarWindow {
         plain("view-week", |this| this.set_view(View::Week));
         plain("view-month", |this| this.set_view(View::Month));
         plain("view-year", |this| this.set_view(View::Year));
+        plain("zoom-in", |this| this.zoom_hours(cera_core::calendar_zoom::zoom_in));
+        plain("zoom-out", |this| this.zoom_hours(cera_core::calendar_zoom::zoom_out));
+        plain("zoom-reset", |this| this.zoom_hours(|_| cera_core::calendar_zoom::DEFAULT_HOURS));
         plain("next-view", |this| this.set_view(cera_core::calendar_commands::stepped_view(this.view(), true)));
         plain("previous-view", |this| this.set_view(cera_core::calendar_commands::stepped_view(this.view(), false)));
         plain("sidebar", |this| {
@@ -1632,6 +1740,7 @@ impl CalendarWindow {
         }
         built.describe_slot(inner.slot.get());
         inner.shown_view.replace(Some(built));
+        self.zoom_actions_follow();
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
         // Go To's Open, once the period it asked for is read: the occurrence's popover, or in Month, where it may be
@@ -1923,6 +2032,7 @@ impl CalendarWindow {
             invited: invited.as_ref().map(|(title, answer)| (title.as_str(), *answer)),
             joinable: joinable.as_deref(),
             may_make_booking_page: booking::may_make(),
+            hours: self.has_hours().then(|| crate::settings::get().calendar_hours),
         };
         let mut rows = cera_core::goto::calendar_rows(&places);
         rows.extend(goto::event_rows());
