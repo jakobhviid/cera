@@ -495,10 +495,12 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         }
                         crate::tray::refresh(&model);
                         crate::notifications::start(&model);
+                    crate::calendar::keep_current(&model);
                     });
                     held.model.replace(Some(Rc::clone(&model)));
                     crate::tray::start(&model);
                     crate::notifications::start(&model);
+                    crate::calendar::keep_current(&model);
                     let calendar = held.calendar.borrow().clone();
                     if let Some(calendar) = calendar {
                         calendar.show(Rc::clone(&model));
@@ -541,12 +543,14 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
     }
     let window = CalendarWindow::new(app);
     held.calendar.replace(Some(window.clone()));
+    crate::calendar::window_exists(true);
     let (closing, application) = (Rc::downgrade(held), app.clone());
     window.window().connect_close_request(move |_| {
         if let Some(held) = closing.upgrade() {
             held.calendar.replace(None);
         }
         forget(Opens::Calendar);
+        crate::calendar::window_exists(false);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed
     });

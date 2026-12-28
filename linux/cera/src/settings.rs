@@ -22,6 +22,11 @@ pub fn get() -> Preferences {
     KEPT.with(|kept| *kept.borrow_mut().get_or_insert_with(|| path().map(|path| Preferences::load(&path)).unwrap_or_default()))
 }
 
+/// The settings as kept on disk, for a task on another thread (the settings in use are the main thread's).
+pub fn on_disk() -> Preferences {
+    path().map(|path| Preferences::load(&path)).unwrap_or_default()
+}
+
 /// Changes the settings with `change`, keeps them, and tells the Mail window, if open, what changed.
 pub fn change(change: impl FnOnce(&mut Preferences)) {
     let before = get();

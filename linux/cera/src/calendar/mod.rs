@@ -37,7 +37,7 @@ use cera_calendar::layout;
 use cera_calendar::recurrence::When;
 use cera_calendar::view::{Period, View, event_of, mini_month};
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
-use cera_core::calendar::{CalendarInfo, CalendarSettings, EventOccurrence, Follower};
+use cera_core::calendar::{Background, CalendarInfo, CalendarSettings, EventOccurrence, Follower, HeldBack, Wants};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gio, glib};
 use jiff::civil::{Date, Weekday};
@@ -1887,6 +1887,43 @@ pub fn warm(model: &Model) {
             }
         }
     });
+}
+
+thread_local! {
+    /// Each open account's background poll, running while no Calendar window exists (`keep_current`).
+    static BACKGROUND: RefCell<HashMap<String, Background>> = RefCell::default();
+    /// Whether a Calendar window exists now, for a poll started after it.
+    static WINDOW_EXISTS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Keeps every open account's shown calendars current while Cera runs with no Calendar window (`Background`;
+/// ARCHITECTURE.md, "Kept current with no window"): each calendar's change log every five minutes, one at a time, held
+/// back offline, on a metered connection and while the request guard has stopped anything. Called once the core is open
+/// and again whenever its accounts change (a task per account, started once); an account gone stops.
+pub fn keep_current(model: &Model) {
+    let guard = model.core.guard().clone();
+    let held_back: HeldBack = Arc::new(move || !guard.stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered());
+    // The checks are the person's, read from where they are kept, so a choice made meanwhile counts at the next look.
+    let wants: Wants = Arc::new(|| {
+        let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
+        (shown, crate::settings::on_disk().calendars_on_every_device)
+    });
+    let open = model.open_accounts();
+    BACKGROUND.with(|background| {
+        let mut background = background.borrow_mut();
+        background.retain(|user_id, _| open.iter().any(|(account, _)| account.user_id == *user_id));
+        for (account, open) in open {
+            background.entry(account.user_id).or_insert_with(|| {
+                Background::start(open, Arc::clone(&wants), Arc::clone(&held_back), WINDOW_EXISTS.get(), tasks::runtime().handle())
+            });
+        }
+    });
+}
+
+/// A Calendar window was made or closed: while one exists its own follower asks, and the background poll waits.
+pub fn window_exists(exists: bool) {
+    WINDOW_EXISTS.set(exists);
+    BACKGROUND.with(|background| background.borrow().values().for_each(|poll| poll.window_open(exists)));
 }
 
 /// The person keeps the calendars' checks in step with Proton (Preferences, Calendar).

@@ -260,6 +260,28 @@ pub(crate) async fn events(
         .map_err(sdk)
 }
 
+/// The events of `calendar_id` the store holds only by their times (a change log brought them, not yet fetched whole)
+/// that are not over by `from` and start by `to`: each ID with its start, in the order they start.
+pub(crate) async fn by_times_only(tether: &mut Tether, calendar_id: &str, from: i64, to: i64) -> Result<Vec<(String, i64)>, MailError> {
+    tables(tether).await?;
+    tether
+        .do_query(
+            "SELECT event_id, start FROM cera_calendar_events WHERE calendar_id = ? AND raw IS NULL AND end >= ? AND start <= ? \
+             ORDER BY start, event_id",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(from), Box::new(to)]),
+            |mut rows| {
+                let mut found = Vec::new();
+                while let Ok(Some(row)) = rows.next() {
+                    let (Ok(id), Ok(start)) = (row.get::<_, String>(0), row.get::<_, i64>(1)) else { continue };
+                    found.push((id, start));
+                }
+                found
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
 /// Keeps Proton's whole event (its parts with it), as a fetch or Proton's answer to a change gives it.
 pub(crate) async fn keep_event(tether: &mut Tether, calendar_id: &str, event: &Value) -> Result<(), MailError> {
     tables(tether).await?;

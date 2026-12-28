@@ -241,21 +241,28 @@ async fn follow(
 }
 
 /// The reminders' fetching step: the kept calendars' alarms, asked only once a kept span runs out, and an alarm's event
-/// the store lacks (only once the calendars have been listed). Gives when it asked, if it did.
+/// the store lacks (only once the calendars have been listed). Gives when it asked, if what it asked failed (offline)
+/// or left something still to ask, so the next try waits `KEEP_EVERY`: one that left nothing due (an event made
+/// elsewhere, brought in by the calendar's background poll, now whole) is not waited out, so its reminder is kept at
+/// the store's ring and not five minutes later.
 async fn keep_reminders(open: &OpenAccount) -> Option<Instant> {
     let calendars: Vec<String> = open.kept_calendars().await.into_iter().map(|calendar| calendar.id).collect();
     if calendars.is_empty() {
         return None;
     }
-    let now = jiff::Timestamp::now();
-    let due = open.reminders_kept_until(&calendars, now).await.ok().flatten().is_some_and(|until| until <= now);
-    if !due {
+    let due = |now: jiff::Timestamp| {
+        let calendars = &calendars;
+        async move { open.reminders_kept_until(calendars, now).await.ok().flatten().is_some_and(|until| until <= now) }
+    };
+    if !due(jiff::Timestamp::now()).await {
         return None;
     }
-    if let Err(error) = open.keep_reminders(&calendars, now).await {
+    let asked = Instant::now();
+    if let Err(error) = open.keep_reminders(&calendars, jiff::Timestamp::now()).await {
         tracing::info!(%error, "the reminders could not be kept");
+        return Some(asked);
     }
-    Some(Instant::now())
+    due(jiff::Timestamp::now()).await.then_some(asked)
 }
 
 /// The account's label, said first in a notification when two or more accounts are open.

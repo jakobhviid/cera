@@ -1003,6 +1003,31 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   and the window reads its period again from the store. The account keeps when each change log was last asked (a
   poll, or its starting point as a range was first fetched), and every follower goes by it (`PollPlan::learn`), so a
   window opened just after a warm-up or another window's poll does not ask the same logs again.
+- **Kept current with no window** (`calendar::Background`, one task per account, `calendar/background.rs`): the
+  Calendar window's follower stops with the window, and an event or an invitation made elsewhere would reach the store,
+  and so the reminders and invitation notifications that only read it, at the next open of the window. So while Cera
+  runs (the tray, the Mail window, Run in Background) and no Calendar window exists, each shown calendar's change log is
+  asked every five minutes (`KEPT_INTERVAL`, the longest pace Proton lets its web app's event loops have), one calendar
+  at a time, by the same `PollPlan` and `poll_calendar` the follower uses, so a log asked a moment ago by the window or
+  the warm-up is not asked again (`PollPlan::learn`), and a calendar no view has read, which has no log to follow, is
+  never asked. The window's follower asks while a window exists and this task waits, so there is one asker. A poll that
+  brings a change also brings in the events it names that the store has only by their times, when they start inside
+  what the store holds of the calendar, up to the invitations' half year ahead, and are not over (`bring_in_changed`):
+  one `GET calendar/v1/{id}/events/{event}` each, the request the window's read would make when it opened, at most 20 a
+  poll and 2 seconds apart; without it an invitation (which has no alarm to fetch it by) would wait for the window, and
+  a reminder's event is kept already when `keep_reminders` looks. No other kind of request is made. It asks nothing,
+  and looks again half a minute later (a look is no request), while the account is known offline, on a metered
+  connection (GIO's) and while the request guard has stopped anything, and a try that fails marks the log asked, so a
+  failing Proton is asked once in five minutes; the list of calendars is the one last fetched (`kept_calendars`, no
+  request), so the poll starts once the start-up warm-up has listed them. Cost: at most 12 polls an hour for each
+  shown calendar read at least once, plus what changes bring (a request-budget test with the window closed,
+  `the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes`, 24 requests an hour for two calendars; none
+  offline, none held back, none while a window exists; a new event's reminder and an invitation post within one poll,
+  `a_background_round_brings_a_new_events_reminder_and_an_invitation_within_one_poll`). The notifications' keeping of
+  alarms (`keep_reminders`) runs at the store's ring unless the last try failed or left something to fetch, so a
+  reminder for an event the poll brought in is kept at once, not five minutes later. **Flatpak impact:** none (the
+  metered state is GIO's, read through the network portal in a sandbox; the background poll runs while the app does,
+  which in a sandbox is while the Background portal lets it).
 - **The window's read first, and at once:** the GNOME window's first read of its period goes before its other reads
   (the Invitations row and Go To's list follow once it is shown). `OpenAccount::period` reads the calendars shown at
   once, four at a time, each account apart, and a range's four kinds of event are asked of Proton at once, as the web
@@ -1246,10 +1271,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   when the store lacks it whole: an event made elsewhere comes from the change log with its alarms but only its times,
   so `reminders_kept_until` says the step is due at once rather than when the span runs out (tested:
   `reminders_come_from_protons_alarms`). Only calendars already listed are asked. What the calendar store holds is
-  current while the Calendar window follows it; with the window closed, an invitation or a change to an event's
-  alarms made elsewhere is seen at the next fetch of the alarms or the next look of the window, until a background
-  poll of the calendar is decided (ROADMAP.md): Cera then asks the calendars nothing, so a reminder for an event made
-  elsewhere meanwhile does not come (seen on the lab VM, 2026-12-28).
+  kept current by the Calendar window's follower while the window exists, and by the calendar's background poll while
+  it does not (every five minutes, "Calendar"), so a reminder for an event made elsewhere and an invitation sent to the
+  person notify within a poll of their being made (seen missing on the lab VM, 2026-12-28, before the poll).
 - **On GNOME** (`linux/cera/src/notifications.rs`): `gio::Notification` through the application, which reaches GNOME
   Shell's `org.gtk.Notifications` outside a sandbox and the Notification portal inside one; one task per open account
   on the runtime follows its two notifiers. A click opens the message in Mail or the event's popover in Calendar
@@ -1287,10 +1311,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   read (`loaded_occurrences`, over `kept_calendars`, the list as last fetched, however old, since `calendars` fetches
   again after five minutes). A change to the places' counts (`watch_places`) reads it again a moment later, and a
   minute's tick makes the countdown anew; neither fetches, and `the_trays_reading_asks_nothing` (`tests/core/guard.rs`)
-  holds a reading, before and after a window read a week, to no request at all. Nothing keeps the calendar's events
-  current once the Calendar window is closed (its own timer does, `calendar::Follower`), so the GNOME app uses them
-  only while the window is open and for 30 minutes after, until a background poll of the calendar is decided (a
-  poll is a request the person's own use would not make). "Offline" is the SDK's network monitor, which has been seen
+  holds a reading, before and after a window read a week, to no request at all. The calendar's events are kept current
+  with the window closed by the background poll ("Calendar"), but the GNOME app still uses them only while the window
+  is open and for 30 minutes after (`EVENTS_FRESH`; whether to lift that now is the maintainer's, ROADMAP.md). "Offline" is the SDK's network monitor, which has been seen
   to say so while reads worked ("Using the SDK", the open row on the network monitor). On Linux `cera_linux::tray` serves a
   StatusNotifierItem and `com.canonical.dbusmenu` from the app's process (zbus on the runtime, as Vox Nubis's:
   stable item ids, every property said each time, registered again whenever a tray starts, the activation token

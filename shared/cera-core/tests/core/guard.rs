@@ -1252,6 +1252,157 @@ async fn the_wider_calendar_fill_asks_only_what_the_range_lacks() {
     assert_eq!(later, 2 + 2, "a later start asked {later}: the list, the settings and each calendar's log");
 }
 
+/// The calendars kept current with no Calendar window open (ARCHITECTURE.md, "Kept current with no window"): over an
+/// hour of rounds, each shown calendar's change log is asked at most every five minutes, twelve times in the hour, one
+/// calendar at a time, and nothing else is asked of Proton while nothing changes. Held back (a metered connection, the
+/// request guard having stopped anything) it asks nothing, and goes on when it is lifted.
+const BACKGROUND_POLLS_AN_HOUR: usize = 12;
+
+/// Two calendars shown, each read once, the account's list kept; the plan of the background's rounds on them.
+async fn the_calendar_with_no_window(
+    fake: &FakeProton,
+    account: cera_core::core::OpenAccount,
+    held: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (cera_core::calendar::Rounds, std::sync::Arc<cera_core::core::OpenAccount>) {
+    use cera_core::calendar::{HeldBack, Rounds, Wants, shown::Shown};
+    use std::sync::{Arc, atomic::Ordering};
+    the_windows_first_look(&account, &jiff::tz::TimeZone::system()).await;
+    settled_count(fake).await;
+    let account = Arc::new(account);
+    let wants: Wants = Arc::new(|| (Shown::default(), false));
+    let held_back: HeldBack = {
+        let held = Arc::clone(held);
+        Arc::new(move || held.load(Ordering::SeqCst))
+    };
+    (Rounds::new(Arc::clone(&account), wants, held_back).with_gap(Duration::ZERO), account)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::time::Instant;
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut rounds, _account) = the_calendar_with_no_window(&fake, account, &held).await;
+    let logs = || async { fake.requests("GET", "/modelevents/m1").await.len() };
+    let (calendars, start) = (2, Instant::now());
+    let minute = |n: u64| start + Duration::from_secs(60 * n);
+
+    // An hour, a round every minute (more often than it needs): the logs asked every five minutes, nothing else.
+    let (before, logs_before) = (settled_count(&fake).await, logs().await);
+    for n in 0..=60 {
+        rounds.round(minute(n)).await;
+    }
+    let (asked, polls) = (settled_count(&fake).await - before, logs().await - logs_before);
+    eprintln!("The calendar with no window: {polls} polls and {asked} requests in an hour for {calendars} calendars");
+    assert!(polls <= BACKGROUND_POLLS_AN_HOUR * calendars, "{polls} polls of {calendars} calendars in an hour, over {BACKGROUND_POLLS_AN_HOUR} each");
+    assert!(polls >= (BACKGROUND_POLLS_AN_HOUR - 2) * calendars, "{polls} polls: the logs are not kept current");
+    assert_eq!(asked, polls, "something besides the change logs was asked");
+
+    // Held back: another hour asks nothing at all, and says to look again soon.
+    held.store(true, Ordering::SeqCst);
+    let before = settled_count(&fake).await;
+    for n in 61..=120 {
+        assert_eq!(rounds.round(minute(n)).await, cera_core::calendar::LOOK_AGAIN);
+    }
+    assert_eq!(settled_count(&fake).await, before, "asked Proton while held back");
+
+    // Lifted: both logs are due, and each is asked once.
+    held.store(false, Ordering::SeqCst);
+    rounds.round(minute(121)).await;
+    assert_eq!(settled_count(&fake).await - before, calendars, "each log asked once when it goes on");
+}
+
+/// With a Calendar window about, its follower asks and the background asks nothing, not even to look; it takes up when
+/// the window closes, asking the logs the window did not ask a moment ago and no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_background_leaves_the_calendars_to_the_window_and_takes_up_when_it_closes() {
+    use cera_core::calendar::{Background, HeldBack, Wants, shown::Shown};
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let held = Arc::new(AtomicBool::new(false));
+    let (_rounds, account) = the_calendar_with_no_window(&fake, account, &held).await;
+    let looks = Arc::new(AtomicUsize::new(0));
+    let wants: Wants = Arc::new(|| (Shown::default(), false));
+    let held_back: HeldBack = {
+        let looks = Arc::clone(&looks);
+        Arc::new(move || {
+            looks.fetch_add(1, Ordering::SeqCst);
+            false
+        })
+    };
+    let before = settled_count(&fake).await;
+    let background = Background::start(account, wants, held_back, true, &tokio::runtime::Handle::current());
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(looks.load(Ordering::SeqCst), 0, "looked while a window exists");
+    background.window_open(false);
+    tokio::time::timeout(WAIT, async {
+        while looks.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("never took up");
+    background.window_open(true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let looked = looks.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(looks.load(Ordering::SeqCst), looked, "looked again with a window about");
+    assert_eq!(settled_count(&fake).await, before, "the logs the window asked a moment ago were asked again");
+}
+
+/// Offline, the background asks nothing and marks no log as asked, so when the account is back both logs are asked
+/// at once, not a calendar late.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_with_no_window_asks_nothing_offline_and_goes_on_when_back() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    use std::time::Instant;
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let line = crate::common::Line::to(fake.server()).await;
+    let (_core, account) = fake.sign_in_through(&line).await;
+    let held = Arc::new(AtomicBool::new(false));
+    let (mut rounds, account) = the_calendar_with_no_window(&fake, account, &held).await;
+    let logs = || async { fake.requests("GET", "/modelevents/m1").await.len() };
+    let (start, logs_before) = (Instant::now(), logs().await);
+    let minute = |n: u64| start + Duration::from_secs(60 * n);
+
+    // The line is cut; asks it cannot make teach the SDK the account is offline.
+    line.cut();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while !account.offline() {
+            let _ = account.calendar_latest("cal1").await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was offline");
+
+    // An hour offline, past when both logs are due: it looks again soon and asks nothing.
+    for n in 6..=66 {
+        assert_eq!(rounds.round(minute(n)).await, cera_core::calendar::LOOK_AGAIN, "minute {n}");
+    }
+    assert_eq!(logs().await, logs_before, "a log reached Proton offline");
+
+    // Back: each log asked once at the first round, neither put off by a try made offline.
+    line.mend();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while account.offline() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the SDK never knew it was back");
+    rounds.round(minute(67)).await;
+    assert_eq!(logs().await - logs_before, 2, "both logs asked once when back");
+    rounds.round(minute(68)).await;
+    assert_eq!(logs().await - logs_before, 2, "and not again within the five minutes");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_years_first_and_second_look_keep_to_their_budget() {
     let fake = FakeProton::new().await;

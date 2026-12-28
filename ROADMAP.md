@@ -55,8 +55,8 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    line in quick settings, and Open at Login through the portal, none of which GNOME 50's portal gives a program
    outside a sandbox), the desktop file's actions (New Message, New Event, New
    Contact and the windows; they need `DBusActivatable` or a command line), the tray's events while no Calendar
-   window is open (a background poll of the calendar, which is a request the person's own use would not make:
-   the maintainer decides), the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
+   window is open (the background poll keeps the store current now, built 2026-12-28; whether the menu then shows
+   them beyond 30 minutes after the window closes, `EVENTS_FRESH`, is the maintainer's to decide), the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
    the symbolic ones), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    KDE Plasma's tray.
 4. **The Flatpak** (beside the tarball), then **the Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle).
@@ -258,15 +258,12 @@ attachments are cleared when the core opens and closes.
   `Notifier::mute`, in two Cera tables in the account's own store. The interval behind the same day: 60 s, never
   sooner than Proton's `EventLoopInterval` flag asks (`cera_core::pace`, `cera-dev pace`; none set for lab account A).
   Posting on GNOME built 2026-12-27 (`linux/cera/src/notifications.rs`; ARCHITECTURE.md, "Notifications and running
-  in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store) and
+  in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store; with the Calendar window closed the store is kept current by the calendar's background poll, built 2026-12-28, "Calendar", "Kept current with no window": to check on the lab VM) and
   invitations from the calendar store, with their buttons, withdrawn by IDs of the account and Proton's IDs; an
   account to sign in again once; Preferences' Notifications page (New Mail per account, Calendar Reminders, New
   Invitations), found by Go To. Left: a sender's picture as the icon; the Mail window's focus told to the notifier
   (today a notification for the conversation being read is left out by the window); "Anna accepted Design review";
-  a background poll of the calendar so invitations, new events' reminders and changed alarms show with the Calendar
-  window closed (to decide: a request the person's own use would make only with Proton's calendar open; without it a
-  reminder for an event made elsewhere while the window is closed does not come); invitations also from the
-  invitation's mail; the call to `Core::poll_interval_for` as windows come and go; the Mac. Checked on the lab VM
+  invitations also from the invitation's mail; the call to `Core::poll_interval_for` as windows come and go; the Mac. Checked on the lab VM
   (2026-12-28): new mail and its buttons, the click, withdrawing when read elsewhere and at quit, no backlog
   after a restart, an invitation and Accept, a reminder at its minute and Snooze, the page and Go To, about four
   to six requests a minute per account throughout. To check: the lock screen (the headless session cannot be

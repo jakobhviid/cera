@@ -1927,3 +1927,113 @@ async fn offline_a_period_shows_what_the_store_holds() {
     assert_eq!(listed.iter().map(|calendar| calendar.id.as_str()).collect::<Vec<_>>(), [CALENDAR]);
     line.mend();
 }
+
+/// With no Calendar window open, one background round (`cera_core::calendar::Rounds`) is enough for an event made
+/// elsewhere with a reminder soon, and an invitation sent to the person, to notify: the change log brings both, the
+/// two events are fetched whole (one request each, what the window's read would ask), and the notifications, which
+/// read the store alone, post the reminder and the invitation at their next look. Nothing else is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_round_brings_a_new_events_reminder_and_an_invitation_within_one_poll() {
+    use cera_core::calendar::{HeldBack, Invitee, Rounds, Wants, shown::Shown};
+    use cera_core::notify::calendar::{InvitationChange, ReminderChange};
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    use std::sync::Arc;
+    const OUTSIDE: &str = "someone@example.com";
+    let fake = calendar().await;
+    let packet = invitations(&fake).await;
+    // The calendar is the person's own, its address the one the invitation is for.
+    let member = json!({ "ID": "member1", "CalendarID": CALENDAR, "AddressID": "a1", "Email": TEST_OTHER_USER_EMAIL, "Name": "My calendar",
+        "Color": "#273EB2", "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [
+            { "ID": CALENDAR, "Type": 0, "CreateTime": 1, "Owner": { "Email": TEST_OTHER_USER_EMAIL }, "Members": [member] }] })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/alarms")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Alarms": [] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let here = |minutes: i64| {
+        jiff::Timestamp::now().in_tz("Europe/Copenhagen").expect("a zone").checked_add(jiff::Span::new().minutes(minutes)).expect("a time")
+    };
+
+    // The two events as Proton would keep them, made through Cera for their fixtures: a reminder's, 14 minutes ahead,
+    // and an invitation's, in three days.
+    let soon = EventFields { when: When::Timed { start: here(14), end: here(74) }, ..fields("Reminder event", 10, 11) };
+    account.create_event(CALENDAR, &soon).await.expect("made");
+    let mut reminder = kept(&sent(&fake, 0).await, &packet.lock().expect("the packet").clone());
+    reminder["ID"] = json!("evR");
+    let invited = EventFields {
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new(OUTSIDE)],
+        when: When::Timed { start: here(3 * 24 * 60), end: here(3 * 24 * 60 + 60) },
+        ..fields("Design review", 10, 11)
+    };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let mut invitation = kept_event(&sent(&fake, 2).await["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    invitation["ID"] = json!("evI");
+    // As the invited one's copy: they do not organize it, and have not answered; Proton made it after Cera began to watch.
+    invitation["IsOrganizer"] = json!(0);
+    invitation["CreateTime"] = json!(jiff::Timestamp::now().as_second() + 600);
+
+    // The calendar read for the week, as a window did once; then the events made here forgotten again, as if made
+    // elsewhere later.
+    let calendars = account.calendars().await.expect("the list");
+    let today = here(0).start_of_day().expect("today");
+    account.period(&calendars, &today, &today.checked_add(jiff::Span::new().days(7)).expect("a week")).await.expect("the week");
+    let log = |since: &str, answer: Value| {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/{since}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+    };
+    log("m1", json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0,
+        "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })).mount(fake.server()).await;
+    account.poll_calendar(CALENDAR).await.expect("polled");
+    let ids = [CALENDAR.to_owned()];
+    account.keep_reminders(&ids, jiff::Timestamp::now()).await.expect("the alarms' span kept, empty");
+    let account = Arc::new(account);
+    let mut notifier = account.calendar_notifier(true, true).await.expect("a notifier");
+    assert!(notifier.look().await.expect("a look").is_empty(), "nothing yet");
+
+    // Made elsewhere: the change log names both events and the reminder's alarm.
+    let metadata = |event: &Value| json!({ "ID": event["ID"], "CalendarID": CALENDAR, "StartTime": event["StartTime"], "EndTime": event["EndTime"],
+        "ModifyTime": event["ModifyTime"], "RRule": null, "UID": event["UID"], "RecurrenceID": null, "CreateTime": event["CreateTime"] });
+    let alarm = json!({ "ID": "a-r", "CalendarID": CALENDAR, "EventID": "evR", "MemberID": "member1", "Action": 1,
+        "Occurrence": jiff::Timestamp::now().as_second() - 20, "EventOccurrence": reminder["StartTime"], "Trigger": "-PT15M" });
+    log("m2", json!({ "Code": 1000, "CalendarModelEventID": "m3", "More": 0, "Refresh": 0,
+        "CalendarEvents": [{ "ID": "evR", "Action": 1, "Event": metadata(&reminder) }, { "ID": "evI", "Action": 1, "Event": metadata(&invitation) }],
+        "CalendarAlarms": [{ "ID": "a-r", "Action": 1, "Alarm": alarm }] }))
+        .mount(fake.server())
+        .await;
+    stored(&fake, &reminder).await;
+    stored(&fake, &invitation).await;
+
+    // One round of the background, a poll's time on: the log asked, the two events fetched, nothing else.
+    let wants: Wants = Arc::new(|| (Shown::default(), false));
+    let held_back: HeldBack = Arc::new(|| false);
+    let mut rounds = Rounds::new(Arc::clone(&account), wants, held_back).with_gap(std::time::Duration::ZERO);
+    let before = fake.settled_count().await;
+    rounds.round(std::time::Instant::now() + std::time::Duration::from_secs(6 * 60)).await;
+    assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/modelevents/m2")).await.len(), 1, "the log asked once");
+    for id in ["evR", "evI"] {
+        assert_eq!(fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events/{id}")).await.len(), 1, "{id} fetched once");
+    }
+    assert_eq!(fake.settled_count().await - before, 3, "the log and the two events, nothing else");
+
+    // The notifications read the store alone: the reminder kept (nothing to fetch, its event whole), and both post.
+    let kept_before = fake.settled_count().await;
+    account.keep_reminders(&ids, jiff::Timestamp::now()).await.expect("kept");
+    let changes = notifier.look().await.expect("a look");
+    assert_eq!(fake.settled_count().await, kept_before, "keeping and looking asked Proton");
+    let [ReminderChange::Post(due)] = changes.reminders.as_slice() else { panic!("a reminder to post: {:?}", changes.reminders) };
+    assert_eq!((due.title.as_str(), due.alarm_id.as_str()), ("Reminder event", "a-r"));
+    let [InvitationChange::Post(waiting)] = changes.invitations.as_slice() else { panic!("an invitation to post: {:?}", changes.invitations) };
+    assert_eq!((waiting.title.as_str(), waiting.event_id.as_str()), ("Design review", "evI"));
+}

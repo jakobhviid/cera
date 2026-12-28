@@ -22,6 +22,7 @@ use crate::core::OpenAccount;
 use crate::invitations::{Answer, Person};
 use crate::mail::{MailError, sdk};
 
+mod background;
 mod changes;
 mod day;
 mod draft;
@@ -39,6 +40,7 @@ mod warm;
 pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question};
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
+pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};
 pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};

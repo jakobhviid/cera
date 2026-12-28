@@ -1484,8 +1484,9 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   - **What the menu reads:** the store alone, never Proton (nor a fetch of its own: a change to the store reads
     again, a minute's tick makes the countdown anew). The Inbox's unread count over every open account, an item
     "Inbox: 12 Unread" (just "Inbox" with none); the events and the invitations come from the weeks the Calendar window
-    has read, and are shown while that window is open and for 30 minutes after it closed (nothing keeps them current
-    after, and a next event that is gone is worse than none); the next event is the first timed one of today not over,
+    has read, and are shown while that window is open and for 30 minutes after it closed (the store is kept current by
+    the background poll, but the menu keeps to this rule until the maintainer decides to lift it, and a next event
+    that is gone is worse than none); the next event is the first timed one of today not over,
     with its Join item from ten minutes before it starts until it ends; all-day events follow the timed ones and are
     never the next. "Offline" is the SDK's network monitor. A click on an event or on Tomorrow shows the Calendar
     window; Invitations shows its list; "Must Sign In Again…" shows that account's sign-in page.
