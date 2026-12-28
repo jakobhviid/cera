@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 95 | 0 |
-| Partly | 45 | 0 |
-| Designed | 65 | 179 |
+| Built | 99 | 0 |
+| Partly | 46 | 0 |
+| Designed | 60 | 179 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 218 rows, 130 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 42 of them differ **on purpose** too), 1 **not planned**, 52 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 28 are the same on both. No gaps.
+Of the 218 rows, 134 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 43 of them differ **on purpose** too), 1 **not planned**, 51 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 25 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -169,25 +169,25 @@ Of the 218 rows, 130 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Search: server search, filters as tokens, scope, results open at the message, the field always shown | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or the place shown; a result, from the list or the suggestions, opens its conversation at that message, opened and scrolled to, the triage keys acting on it); the Mac in M3 |
 | Message bodies searched with the local encrypted index (opt-in) | Designed | Designed | |
 | Reply inline with Pop Out; "Reply in a New Window" setting | Built | Designed | not yet: the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation (at the foot when it reads oldest first), the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows; Preferences, Mail, Composing, Reply in a New Window opens each in a window at once |
-| New message in a window of its own | Designed | Designed | |
-| From: every address and alias, grouped by account | Designed | Designed | |
+| New message in a window of its own | Built | Designed | not yet: the Mac (M3); built on GNOME (Ctrl+N, the list's header bar, the main menu, Go To, a person's New Message; checked on the VM 2026-12-28) |
+| From: every address and alias, grouped by account | Built | Designed | not yet: the Mac (M3); built on GNOME (a menu with a heading per account, the account's default first, the row shown with two accounts or one account's several addresses; checked on the VM with two accounts 2026-12-28; one account's several addresses seen only on the fake); Hide-My-Email below |
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | |
-| Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address, Move to the other fields and Remove, tokens dragged between fields (their row below); the person popover and the token menu's Show Contact later |
+| Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address, Move to the other fields and Remove, tokens dragged between fields (their row below); Show Contact in the menu of a token that is a contact (built 2026-12-28); the person popover on a token later |
 | Schedule Send: Tomorrow at 08:00, Monday at 08:00 (each with its date), Custom… on a paid plan; Edit… on a scheduled message | Built | Designed | not yet: the Mac (M3); on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac. Custom… seen only in code and tests (the lab accounts are free) |
-| Format bar behind "Aa", keys work without it | Designed | Designed | |
+| Format bar behind "Aa", keys work without it | Built | Designed | not yet: the Mac (M3); on GNOME a flat bar that wraps above the bottom bar, its state kept across composers and runs (checked on the VM 2026-12-28) |
 | Password protection for outside recipients | Built | Designed | not yet: the Mac (M3); on purpose: a footer button and popover on GNOME (Password, Repeat, Hint, the 28 days stated), the line above the body and "Password protected" on outside tokens; a toolbar item and sheet on the Mac |
 | Expiration | Built | Designed | not yet: the Mac (M3); on GNOME 1 hour, 1 day, 3 days, 1 week and Custom… each with its time, the choice in force marked, "Expires in 1 day" on the button, the line above the body naming recipients it cannot reach, Send asking first; on purpose: as Password |
 | Plain Text and Rich Text, one message and the account's default | Built | Designed | not yet: the Mac (M3); on GNOME a radio pair in the composer's "…" menu and Ctrl+Shift+T, asking first when formatting or pictures would be lost, saved with the draft; Format for New Messages (Proton's) in Preferences, Mail, Composing; on purpose: a radio pair in the menu on GNOME, Mail's Make Plain Text and Make Rich Text in the Format menu on the Mac |
 | Attach Public Key | Built | Designed | not yet: the Mac (M3); on GNOME a check item in the composer's "…" menu, from the account's Proton setting, the key a chip like any file, kept with the draft and sent, kept across a From change; the account's setting in Preferences, Mail, Composing |
 | Sign, Request Read Receipt | Not built | Not built | left out on both: Proton's SDK keeps no read-receipt flag on a draft (a patch, for the maintainer) and signs mail to outside recipients only as the account's setting says, which none of Proton's apps offers per message (DESIGN.md, "The composer") |
 | Insert Free Times, Insert Booking Link | Designed | Designed | |
-| Attachments by button, drop, paste; inline pictures; size refused at once | Built | Designed | not yet: the Mac (M3); on GNOME Attach (the file chooser, several at once), a drop anywhere, a paste, a picture dropped or pasted into the text going inline, chips with upload state, Retry and Remove, refused at once over Proton's 25 MB and 100 files, Send waiting for every upload, a forward's files kept, files over the limits refused while a drag hovers, saying why. Left: Alt to ask Inline or Attach |
-| Drafts saved as one types; close never asks; draft state shown | Designed | Designed | on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac |
+| Attachments by button, drop, paste; inline pictures; size refused at once | Built | Designed | not yet: the Mac (M3); on GNOME Attach (the file chooser, several at once), a drop anywhere, a paste, a picture dropped or pasted into the text going inline, chips with upload state, Retry and Remove, refused at once over Proton's 25 MB and 100 files, Send waiting for every upload, a forward's files kept, files over the limits refused while a drag hovers, saying why. Alt over the text asks Inline or Attach, and an uploaded file's chip drags out as the file (both built 2026-12-28, in code and in the build; not dragged live: the VM has no second app to drag from) |
+| Drafts saved as one types; close never asks; draft state shown | Built | Designed | not yet: the Mac (M3); on purpose: in the footer and a "Draft saved" toast on GNOME; in the window's subtitle on the Mac. Paced (`cera_core::save_pace`): after a 1.5 s pause, at the latest every 15 s of typing on, never within 5 s of the last save; checked on the VM (seventy characters typed made one request) and by a budget test |
 | Undo send | Built | Designed | not yet: the Mac (M3); on purpose: a toast with Undo and Ctrl+Z on GNOME (a notification with no Mail window open); the sidebar's foot and ⌘Z on the Mac; the delay (Off, 5, 10, 20 seconds) in Preferences, Mail, Composing on GNOME |
-| Not sent: Open Draft, Retry; offline sends wait and go | Built | Designed | not yet: the Mac (M3); Retry only where sending again may help; Outbox rows not built on either |
+| Not sent: Open Draft, Retry; offline sends wait and go | Built | Designed | not yet: the Mac (M3); Retry only where sending again may help; on GNOME Outbox is a place after Drafts, listed while it holds a message (not seen live: a send leaves it within a second on the lab's fast line); the Mac's in M3 |
 | Signatures per address from Proton | Built | Designed | not yet: the Mac (M3); on GNOME one row per address on the account's page, edited as plain lines and written to Proton as the web app writes it (`PUT core/v4/addresses/{id}`, ported: `third_party/upstream.toml`), the store following at once so the next draft carries it; a signature with a link, picture or styling is shown as it is and edited on Proton's page; the composer swaps it when From changes (the SDK's, already built). Checked on the VM with lab account A: written, a new message carried it, and put back as it was (empty) |
 | Writing Tools in the composer | N/A | Designed | on purpose: Apple Intelligence is the Mac's; GNOME has none |
-| Spelling in the composer | Built | Designed | on purpose: libspelling on GNOME, where the system has it (the tarball runs without it); the system's text services on the Mac. not yet (M3) |
+| Spelling in the composer | Built | Designed | on purpose: libspelling on GNOME, where the system has it (the tarball runs without it), the language chosen in its menu kept across composers and runs (checked on the VM); the system's text services on the Mac. not yet (M3) |
 | Filters, auto-reply, blocked senders edited in the app | Partly | Designed | on purpose: the account's page on GNOME; a Filters tab and the Accounts tab on the Mac (Mail's Rules); not yet: filters and auto-reply (3C); the blocked senders' list with Unblock built on GNOME (Preferences, Accounts) |
 | New-mail notification: Archive, Mark as Read, Reply | Built | Designed | not yet: the Mac (M3); a sender's picture as its icon on GNOME; on purpose: more than three at once from an account summarised on GNOME ("5 New Messages", HIG); grouped by conversation on the Mac. On GNOME the sender, the subject (the account first with two or more), Reply opening a reply in a window of its own, nothing for mail the person sent, read elsewhere or is reading |
 
@@ -265,7 +265,7 @@ Every drag is in `docs/design/drag-and-drop.md`, adopted 2026-12-26.
 | Feature | GNOME | Mac | Why they differ |
 |---|---|---|---|
 | Copy and move modifiers on drops | Designed | Designed | on purpose: Ctrl copies, Shift moves (Files, Mutter, KWin); ⌥ copies, ⌘ moves (Apple) |
-| A drop's other meaning asked in a menu | Designed | N/A | on purpose: Mutter's Alt or middle-button Ask; the Mac has none, so the context menu and Go To serve |
+| A drop's other meaning asked in a menu | Partly | N/A | on purpose: Mutter's Alt or middle-button Ask; built in the composer for a picture dropped on the text (Alt, Inline or Attach), the rest with 4A's shared drop helpers; the Mac has none, so the context menu and Go To serve |
 | Refusal reason shown while dragging | Designed | Designed | on purpose: in GNOME's drag icon (GTK draws no refusal cursor); the not-allowed badge and the passing line on the Mac |
 | Spring-loading of folders, the sidebar, Calendar's views and periods | Designed | Designed | on purpose: a fixed 1 second on GNOME (no system setting); the system's delay and force click on the Mac |
 | Drag images with a count | Designed | Designed | on purpose: a `GtkDragIcon` card; the system's stack and badge |

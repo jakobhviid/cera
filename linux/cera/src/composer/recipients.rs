@@ -57,9 +57,15 @@ struct Inner {
     /// An event's attendees rather than a message's recipients (`Recipients::attendees`): each token says the
     /// attendee's answer, by address in lower case, in place of how mail to it goes; one not listed is new.
     answers: RefCell<Option<std::collections::HashMap<String, String>>>,
+    /// Whether an address is a contact of an open account, as the Mail window holds them: a token of one has Show
+    /// Contact in its menu. None where the field is no composer's (an event's attendees).
+    contacts: RefCell<Option<Known>>,
 }
 
 type Family = Rc<RefCell<Vec<Weak<Inner>>>>;
+
+/// Tells whether an address is a contact.
+type Known = Rc<dyn Fn(&str) -> bool>;
 
 /// The token being dragged, while it is: its field and widget, and the text the drag carries, so a drop in another
 /// field (or another composer) knows it for a token and not for text from elsewhere.
@@ -145,6 +151,7 @@ impl Recipients {
             setting: Cell::new(false),
             family: RefCell::default(),
             answers: RefCell::default(),
+            contacts: RefCell::default(),
         });
         let this = Self { inner };
         this.follow();
@@ -279,6 +286,11 @@ impl Recipients {
             .collect();
         self.inner.candidates.replace(Rc::new(candidates));
         self.inner.suggestions.replace(suggestions);
+    }
+
+    /// Tells which addresses are contacts, so a token of one offers Show Contact.
+    pub fn know_contacts(&self, is_contact: impl Fn(&str) -> bool + 'static) {
+        self.inner.contacts.replace(Some(Rc::new(is_contact)));
     }
 
     /// Calls `changed` each time the tokens change (not as one types: text typed is no recipient yet).
@@ -644,7 +656,7 @@ impl Recipients {
             }
         });
         actions.add_action(&move_to);
-        for name in ["edit", "copy", "remove"] {
+        for name in ["edit", "copy", "show-contact", "remove"] {
             let action = gio::SimpleAction::new(name, None);
             let (weak, token) = (self.weak(), widget.downgrade());
             action.connect_activate(move |action, _| {
@@ -652,6 +664,7 @@ impl Recipients {
                 match action.name().as_str() {
                     "edit" => this.edit(&token),
                     "copy" => this.copy(&token),
+                    "show-contact" => this.show_contact(&token),
                     _ => {
                         this.remove(&token);
                         this.inner.entry.grab_focus();
@@ -714,14 +727,20 @@ impl Recipients {
         }
     }
 
-    /// The token's menu: Edit, Copy Address, Remove. Show Contact comes with the Contacts window.
+    /// The token's menu: Edit, Copy Address, Show Contact (for a person who is a contact), Move to, Remove.
     fn menu(&self, token: &gtk::Box, at: Option<(f64, f64)>) {
         let Some(index) = self.index_of(token) else { return };
-        let group = matches!(self.inner.tokens.borrow()[index].wanted, Wanted::Group { .. });
+        let (group, contact) = match &self.inner.tokens.borrow()[index].wanted {
+            Wanted::Group { .. } => (true, None),
+            Wanted::Person(address) => (false, self.is_contact(&address.email).then(|| address.email.clone())),
+        };
         let model = gio::Menu::new();
         let first = gio::Menu::new();
         first.append(Some("Edit"), Some("token.edit"));
         first.append(Some(if group { "Copy Addresses" } else { "Copy Address" }), Some("token.copy"));
+        if contact.is_some() {
+            first.append(Some("Show Contact"), Some("token.show-contact"));
+        }
         model.append_section(None, &first);
         // Move to the composer's other fields: the keys' way to what a drag does.
         let moves = gio::Menu::new();
@@ -895,6 +914,19 @@ impl Recipients {
 
     fn is_relative_ptr(&self, other: &Weak<Inner>) -> bool {
         other.upgrade().is_some_and(|other| self.is_relative(&other))
+    }
+
+    /// Whether `address` is a contact of an open account.
+    fn is_contact(&self, address: &str) -> bool {
+        self.inner.contacts.borrow().as_ref().is_some_and(|is_contact| is_contact(address))
+    }
+
+    /// Show Contact: the Contacts window, at the person's card.
+    fn show_contact(&self, token: &gtk::Box) {
+        let Some(at) = self.index_of(token) else { return };
+        if let Wanted::Person(address) = &self.inner.tokens.borrow()[at].wanted {
+            crate::contacts::show_address(&address.email);
+        }
     }
 
     fn copy(&self, token: &gtk::Box) {

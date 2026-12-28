@@ -2,7 +2,7 @@
 //! checker, over a GtkSourceView, the text view it needs; copied from Vox Nubis (`linux/vox-nubis/src/spelling.rs`),
 //! its settings left out until Cera's Settings window. Misspelt words are underlined, and the text view's menu has
 //! the corrections, Add to Dictionary, Ignore, the languages and Check Spelling, in libspelling's own words. The
-//! language is libspelling's choice, which follows the system's.
+//! language follows the system's until one is chosen in the menu, which is then kept (`keep_language`).
 //!
 //! Both libraries are looked up when the first composer is made (`dlopen`), not linked: the release tarball then runs
 //! where the system lacks them (KDE Plasma without GNOME's text editor, say), with GTK's own text view and no spell
@@ -31,6 +31,15 @@ struct Library {
     set_enabled: unsafe extern "C" fn(Object, glib::ffi::gboolean),
     menu_model: unsafe extern "C" fn(Object) -> *mut gio_ffi::GMenuModel,
     update_corrections: unsafe extern "C" fn(Object),
+    /// Whether the system has a dictionary for a language (`spelling_provider_supports_language` of the default
+    /// provider); none in a libspelling that lacks the calls, where a language kept is taken as it is.
+    supports: Option<Supports>,
+}
+
+/// The default provider's `supports_language`, with the provider.
+struct Supports {
+    provider: unsafe extern "C" fn() -> Object,
+    supports: unsafe extern "C" fn(Object, *const libc::c_char) -> glib::ffi::gboolean,
 }
 
 static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
@@ -58,6 +67,10 @@ fn load() -> Option<Library> {
             set_enabled: std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn(Object, glib::ffi::gboolean)>(symbol(c"spelling_text_buffer_adapter_set_enabled")?),
             menu_model: std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn(Object) -> *mut gio_ffi::GMenuModel>(symbol(c"spelling_text_buffer_adapter_get_menu_model")?),
             update_corrections: std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn(Object)>(symbol(c"spelling_text_buffer_adapter_update_corrections")?),
+            supports: symbol(c"spelling_provider_get_default").zip(symbol(c"spelling_provider_supports_language")).map(|(provider, supports)| Supports {
+                provider: std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn() -> Object>(provider),
+                supports: std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn(Object, *const libc::c_char) -> glib::ffi::gboolean>(supports),
+            }),
         };
         std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn()>(source_init)();
         if let Some(spelling_init) = spelling_init {
@@ -130,6 +143,7 @@ impl Spelling {
         };
         let spelling = Spelling { adapter };
         spelling.set_enabled(true);
+        spelling.keep_language();
         // SAFETY: the adapter's menu, owned by it, which lives as long as the view holds its actions.
         let menu: gio::MenuModel = unsafe { from_glib_none((library.menu_model)(spelling.pointer())) };
         view.set_extra_menu(Some(&menu));
@@ -156,6 +170,50 @@ impl Spelling {
         });
         view.add_controller(click);
         Some(spelling)
+    }
+
+    /// The language chosen in the menu is kept for every composer and every run (the choice, not the system's: a
+    /// language the person never changed follows the system's). A kept language the system has no dictionary for any
+    /// more is dropped, and the system's is used.
+    fn keep_language(&self) {
+        // The menu's Languages sets the checker's language, which every composer shares: kept once for the run.
+        thread_local! {
+            static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        if DONE.replace(true) {
+            return;
+        }
+        let Some(checker) = self.adapter.property::<Option<glib::Object>>("checker") else { return };
+        if checker.find_property("language").is_none() {
+            return;
+        }
+        let system: Option<String> = checker.property("language");
+        if let Some(kept) = super::remembered().spelling_language {
+            if self.has_dictionary(&kept) {
+                checker.set_property("language", &kept);
+            } else {
+                super::remember(|remembered| remembered.spelling_language = None);
+            }
+        }
+        // Changed in the menu from now on: kept unless it is the system's own.
+        checker.connect_notify_local(Some("language"), move |checker, _| {
+            let chosen: Option<String> = checker.property("language");
+            if chosen.is_some() {
+                super::remember(|remembered| remembered.spelling_language = if chosen == system { None } else { chosen.clone() });
+            }
+        });
+    }
+
+    /// Whether the system has a dictionary for `language`; yes where libspelling cannot say.
+    fn has_dictionary(&self, language: &str) -> bool {
+        let Some(supports) = library().and_then(|library| library.supports.as_ref()) else { return true };
+        let Ok(code) = std::ffi::CString::new(language) else { return false };
+        // SAFETY: the default provider is libspelling's, owned by it; the language is a NUL-ended string that lives
+        // through the call.
+        unsafe {
+            let provider = (supports.provider)();
+            provider.is_null() || (supports.supports)(provider, code.as_ptr()) != 0
+        }
     }
 
     fn pointer(&self) -> Object {

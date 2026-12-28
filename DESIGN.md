@@ -218,8 +218,9 @@ mail keys. Left out: a screened or split inbox (it would sort by rules Proton do
 ### The sidebar
 
 Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged places are Cera's point):
-- **Places**, merged across accounts: Inbox, Snoozed, Scheduled, Drafts, Sent, Starred, Archive, Spam, Trash, and All
-  Mail or Almost All Mail as the account's Proton setting names it. Named in Cera's words by kind: Proton's stored
+- **Places**, merged across accounts: Inbox, Snoozed, Scheduled, Drafts, Outbox, Sent, Starred, Archive, Spam, Trash,
+  and All Mail or Almost All Mail as the account's Proton setting names it. Snoozed, Scheduled and Outbox show while an
+  account holds mail in them, as in Proton's apps (Outbox: a message queued to send, or refused; built 2026-12-28). Named in Cera's words by kind: Proton's stored
   names follow its "show moved" setting ("All Drafts", "All Sent"), which in a merged sidebar read as every
   account's. With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
   disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
@@ -232,7 +233,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
   its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
   of its label (so "W" once named "Work"), in its tint when it has one.
-- **Counts** are unread counts in a dim numeric label; Drafts and Scheduled count all. **Drawn once, in place
+- **Counts** are unread counts in a dim numeric label; Drafts, Scheduled and Outbox count all. **Drawn once, in place
   (2026-12-27):** a count that changes (a message read, a new one, a move) changes its label and nothing else: the
   rows keep their hover, the keyboard's focus, the scroll, the sections closed and the row selected, and a context menu
   open on a row stays open. Only a place that came or went adds or removes its row, and a burst of changes (fifty
@@ -667,7 +668,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
   GNOME's accent outline, the token dragged stays faint where it was and a copy of it goes with the pointer; a Cc or Bcc folded away opens when a token
   is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
-  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has no Show Contact yet; the person popover is built on a message's names only. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
+  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has **Show Contact** for a person who is a contact of an open account (as the Mail window already holds them, no request), opening the Contacts window at the card; a group's token and an address that is no contact have none (built 2026-12-28). The person popover on a token waits for the popover on every name (the contacts package). Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
   "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
   first" until one is there, and Send and Schedule Send are offered only then. Not learned yet: picks in the list
   are not remembered, since what is learned must go with Forget in Privacy (for the maintainer).
@@ -681,7 +682,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   Receipt** and **Sign** are left out: Proton's SDK cannot do them for one message (below).
 - **Attachments:** a button, a drop anywhere, a paste; a picture dropped in the text goes inline; a file over
   Proton's limit is refused at once with why.
-- **Drafts save as one types.** Closing never asks: the draft is in Drafts, and one with nothing written is
+- **Drafts save as one types, paced (2026-12-28; `cera_core::save_pace`).** A keystroke never makes a request: the draft
+  is saved when typing pauses for 1.5 seconds, at the latest 15 seconds after the first change not yet saved (typing on
+  for a minute is kept in Proton on the way), and never sooner than 5 seconds after the last save began; closing and
+  sending save at once. The SDK's queue replaces a save waiting behind one in flight, and a save of what was saved last
+  asks nothing. Budget tests: `tests/core/guard.rs`, a paragraph typed. Closing never asks: the draft is in Drafts, and one with nothing written is
   discarded. The draft's state shows dim: "Saved", "Saving…"; a failure ("Not saved: offline") with a warning icon in
   the error colour, since not asking on close rests on the draft being safe. Delete Draft asks only if it was ever
   saved to Proton.
@@ -703,7 +708,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   a time that passed: those need the draft changed first). With no Mail window open, a notification stands for each
   toast ("Sending “…”" with Undo; "Message not sent" with the reason, Open Draft and Retry), and Cera stays running
   until the outcome is known; a message sent says nothing then, as the person asked for it. Outbox (queued and
-  failed sends as rows) is not built.
+  failed sends as rows) is a place of the sidebar after Drafts, listed while it holds a message.
 - **Schedule Send, built on GNOME (2026-12-27):** Send's arrow lists Proton's times with the day they mean
   ("Tomorrow, 28 December at 08:00", "Monday, 4 January at 08:00", in the desktop's clock format), Monday left out on
   a Sunday, when it is tomorrow's, as Proton's web app does; **Custom…** only where Proton allows a time of one's own,
@@ -736,7 +741,13 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   composer: in place of "Drop to Attach", the hint says why in the refusal's words while they hover, in the error
   colour and with no accent ("big.bin would make the message 26 MB: Proton sends at most 25 MB in one message"), and
   the drop is declined, nothing attached. The drag's icon is the file manager's, which Cera cannot word, so the reason
-  is on the composer (`docs/design/drag-and-drop.md`, rule 5). Left: Alt to ask Inline or Attach, a chip dragged out.
+  is on the composer (`docs/design/drag-and-drop.md`, rule 5). **Alt to ask (built 2026-12-28):** a picture dropped on the text of a rich draft with Alt held (Mutter's Ask; the
+  key is read at the drop) opens a small menu at the drop, **Inline** (in the text where it was dropped) and **Attach**
+  (as a file); a choice acts on a click or Enter, there is no modifier on Enter, and Escape or a click away does neither.
+  Without Alt the picture goes inline as before; files that are no picture are attached either way. **A chip dragged
+  out (built 2026-12-28):** an uploaded file's chip drags out as the file, written to the person's own staging folder
+  only when the receiving app asks, as a message's attachment card does (the file is read from the SDK, decrypted into
+  memory, one request at most); a chip still uploading, failed or waiting for the draft's first save does not drag. Flatpak impact of both: none (the staging folder is the sandbox's own runtime folder, as a card's; the language is kept in the data folder).
 - **Password, built on GNOME (2026-12-27):** the lock in the bottom bar (or Password… in the "…" menu when narrow)
   opens a popover, "Password Protection": what outside recipients get ("Recipients outside Proton get a link and open
   the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users get
@@ -830,7 +841,9 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   The draft's state ellipsizes rather than widen the window, its whole text in a tooltip. Undo Send in a toast;
   "Draft saved" on close with Open (closing was not destructive: there is nothing to undo, and the button reopens the
   draft). Escape closes an open popover, the spelling menu or a dialog first, then the format bar, and only then the
-  window; hiding the bar with Escape is not remembered. Folded to one pane, a pushed page. libspelling for spelling.
+  window; hiding the bar with Escape is not remembered. Folded to one pane, a pushed page. libspelling for spelling; the language chosen in its menu (Languages) is kept in `composer.json` with the
+  format bar's state, for every composer and run (checked on the VM, 2026-12-28), and the system's is used if its
+  dictionary is gone.
 - **The layout on GNOME follows the independent review** (`docs/design/review-composer.md`; "we follow the
   recommendations here", maintainer, 2026-12-26). Its open questions, **decided by the coordinator, 2026-12-26, for
   the maintainer to confirm:** (1) Send at the end of the bottom bar, GNOME's convention, as a split button with

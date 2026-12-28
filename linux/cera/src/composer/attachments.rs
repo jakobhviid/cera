@@ -15,6 +15,10 @@ use gtk::{gdk, gio, glib};
 /// What a chip asks of the composer: take a file off, or try its upload again.
 type Ask = Rc<dyn Fn(u64)>;
 
+/// What a chip dragged out gives: the file, found when the receiving app asks, or nothing for a file that cannot go
+/// (one not uploaded yet).
+type Provide = Rc<dyn Fn(u64) -> Option<gdk::ContentProvider>>;
+
 struct Chip {
     widget: gtk::Box,
     icon: gtk::Image,
@@ -29,6 +33,7 @@ struct Inner {
     thumbnails: RefCell<HashMap<u64, gdk::Texture>>,
     remove: RefCell<Option<Ask>>,
     retry: RefCell<Option<Ask>>,
+    provide: RefCell<Option<Provide>>,
 }
 
 /// The strip; cloning it shares it.
@@ -54,6 +59,7 @@ impl Files {
             thumbnails: RefCell::default(),
             remove: RefCell::default(),
             retry: RefCell::default(),
+            provide: RefCell::default(),
         }))
     }
 
@@ -67,6 +73,12 @@ impl Files {
 
     pub fn connect_retry(&self, retry: impl Fn(u64) + 'static) {
         self.0.retry.replace(Some(Rc::new(retry)));
+    }
+
+    /// Asks for what a chip dragged out gives (`docs/design/drag-and-drop.md`, section 3: an attachment card out of the
+    /// composer is the file, to Files or another composer).
+    pub fn connect_provide(&self, provide: impl Fn(u64) -> Option<gdk::ContentProvider> + 'static) {
+        self.0.provide.replace(Some(Rc::new(provide)));
     }
 
     /// A picture's thumbnail for the file `id`, read from the file attached.
@@ -158,6 +170,18 @@ impl Files {
             focused.grab_focus();
         });
         widget.add_controller(click);
+        // Dragged out, it gives the file, written when the receiving app asks.
+        let source = gtk::DragSource::builder().actions(gdk::DragAction::COPY).build();
+        let asks = Rc::clone(&self.0);
+        source.connect_prepare(move |_, _, _| {
+            let provide = asks.provide.borrow().clone()?;
+            provide(id)
+        });
+        let shown = widget.clone();
+        source.connect_drag_begin(move |source, _| {
+            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&shown))), 0, 0);
+        });
+        widget.add_controller(source);
         Chip { widget, icon, state, shown: RefCell::default() }
     }
 

@@ -36,7 +36,7 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… and Booking Link come
-   with Calendar, Outbox with the places.
+   with Calendar.
 3. **The rest of the Calendar window, then Contacts, then what is left of the tray** (M2), then KDE Plasma's checks. Calendar's first
    three parts, seeing the calendars, making and changing events, and invitations (answering them, the Invitations
    row, inviting and removing attendees, the card in Mail, New Event's one-line field), are built (below, M2); the
@@ -504,7 +504,7 @@ inbox and contact list from making the app slow. Overlap: 1A, 1B and 1D each tou
 | 2A | **The list and the sidebar, relaxed** | Hover actions; Row marks (expiring, snoozed or scheduled, label chips); Selection mode; "3 Messages Selected" with batch actions; Categories; Favorites in the sidebar, first nine on keys; Filter and sort (what is left); List header; the list and pane divider remembered | `message_list.rs`, `sidebar.rs`, `place_menus.rs`, core `places.rs`, `views/*`, `settings.rs` (Categories) | none (Categories read from Proton's settings, already mapped) | yes | Opus (an independent designer review of today's list comes first, as the composer's did; then build) |
 | 2B | **Calendar management** | Share a calendar (people and links); New calendar, subscribe by URL, holidays; Delete a calendar on Proton's page; Import and export `.ics`; Show one account's calendars; Calendar row's Share… and Export… | new `calendar/manage.rs`, `calendar/sidebar.rs`, `calendar/mod.rs` (menu lines), core `calendar.rs`, new `calendar/manage.rs` | yes, all four: the SDK's `calendar-api` has no share, subscribe, holidays or import; port from WebClients `packages/calendar` (`holidaysDirectory/`, `import/import.ts`, `import/encryptAndSubmit.ts`, `export/export.ts`) and `packages/shared/lib/api/calendars.ts`; record in `upstream.toml`; shape tests under `tests/contract/` | yes (a made calendar cannot be undone; use a throwaway name and delete it) | Opus (new APIs, encryption) |
 | 2C | **Contacts, pictures and files** | Photos (file chooser, crop); vCard import and export, drag out; Batch Export; Share a card (QR code); New contact from pasted text; the card's pictures from the web; the name's parts and each field's type | `contacts/form.rs`, `edit.rs`, `card.rs`, new `contacts/import.rs`, `contacts/photo.rs`, core `contacts.rs`, `shared/cera-contacts` | export of a card exists (the fill uses it); import is a create call the SDK's contacts-common has; photo is a vCard field (`vcard` crate), no new API | yes (a file chooser, crop) | Sonnet |
-| 2D | **Composer, the last parts** | The composer (what is left: Outbox among the places, the composer folding in a narrow window, spelling language kept, Alt to ask Inline or Attach, a chip dragged out); New message in its own window; From over every address; Format bar; Drafts saved as one types (the four stale rows checked and flipped); Show Contact on tokens | `composer/mod.rs`, `composer/recipients.rs`, `composer/attachments.rs`, `places.rs` (Outbox), `sidebar.rs` (Outbox row only) | none | yes | Sonnet |
+| 2D | **Composer, the last parts (what is left)** | Built (2026-12-28): Outbox among the places (after Drafts, while it holds a message), drafts saved on a pace with a budget test, the spelling language kept, Alt to ask Inline or Attach, a chip dragged out, Show Contact on tokens; the four stale rows (New message in a window, From over every address, Format bar, Drafts saved as one types) checked on the VM and flipped. Left: the composer's fold in a narrow Mail window and Outbox with a queued send seen live; Alt drop and the chip's drag dragged live from a second app (the VM has none) | the files it built are in the tree | none | yes | Sonnet |
 | 2E | **Desktop search and the local index** | Desktop search: contacts, events, messages by subject and sender, never bodies (GNOME Shell's search provider); Message bodies searched with the local encrypted index (opt-in); caching step 5 and its Preferences page | new `search_provider.rs` and its D-Bus and `.search-provider.ini` files in `linux/packaging/`, `application.rs` (register the service), new `preferences/index.rs`, core `finding.rs`, a new SDK patch in `third_party/patches` (`mail-search`'s `historic_indexing_provider`, bodies twenty to a request) | the SDK's `mail-search` needs the patch caching.md names; first check it reads the batch answer and measure the index at 10,000 messages | yes (search in the Shell's overview) | Opus (SDK patch, crypto, request pacing) |
 
 Why wave 2: the list is the first thing seen and the maintainer wants it less crowded; calendar and contact
@@ -736,7 +736,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 - Left of the inline reply: a reply's draft sent by Undo back into a window, not inline; Alt+4 to the reply (the areas'
   keys); the conversation's view does not follow the store, so a reply sent shows in it only when it is opened again;
   the Mac.
-- Left of sending: Outbox in the places (queued and failed sends as rows); a send still queued when Cera quits goes
+- Left of sending: a send still queued when Cera quits goes
   at the next start without a word (its outcome is heard only by the window that sent it); the notifications seen
   only in code (the VM's session shows them, not checked); Custom… seen only in tests (the lab accounts are free);
   Not Sent seen only in tests (Proton refused nothing the checks sent); the Mac.
@@ -796,8 +796,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   website-icon and lookalike paths seen only in tests (the lab has no outside senders); avatars drawn again when
   the system turns dark or light (new rows already ask for the right look); a contact's photo changed while Cera
   runs shows after five minutes; the Mac.
-- Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; folder colours; an invitation's calendar mark in place of the paperclip; Outbox in the merged
-  places (queued and failed sends have no row yet); rows drawn again when the clock format changes; the sections'
+- Left of the review: naming an account ("Work", Settings, Accounts) and its optional tint; folder colours; an invitation's calendar mark in place of the paperclip; rows drawn again when the clock format changes; the sections'
   open state remembered across runs (with Favorites, above).
 - Step 3 built the same day (`linux/cera/src/triage.rs`): Archive (Ctrl+E), Move to Trash (Delete, BackSpace), Move
   to Spam or Not Spam in Spam (Ctrl+J), Mark as Read or Unread (Ctrl+U), Star or Unstar (Ctrl+D), Delete Forever…

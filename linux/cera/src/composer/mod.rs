@@ -38,6 +38,7 @@ use cera_core::drafts::{DraftFields, DraftFile, FileState, OpenDraft, SenderAddr
 use cera_core::extras::{EXPIRY_LEAST, EXPIRY_MOST, Expiry, ExpiryReach};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
+use cera_core::save_pace::SavePace;
 use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
@@ -48,8 +49,6 @@ use crate::mail_window::MailWindow;
 use crate::model::label;
 use crate::tasks;
 
-/// How long after the last change a draft is saved.
-const SAVE_AFTER: Duration = Duration::from_millis(1500);
 /// How long a save is waited for before asking whether the account is offline.
 const PATIENCE: Duration = Duration::from_secs(3);
 /// Work on the draft that must happen in the order asked: recipients put on it, then a save of them.
@@ -204,6 +203,9 @@ pub struct Composer {
     actions: gio::SimpleActionGroup,
     pictures: RefCell<HashMap<String, gdk::Texture>>,
     timer: RefCell<Option<glib::SourceId>>,
+    /// When the draft is next saved while the person types: after a pause, at the latest every so often, never
+    /// sooner than a gap after the last save (`cera_core::save_pace`).
+    pace: RefCell<SavePace>,
     /// Counts the saves, so only the last one's state shows.
     generation: Cell<u64>,
     /// The fields are being filled from the draft, not by the person.
@@ -461,6 +463,10 @@ impl Composer {
         cc_row.set_visible(false);
         let bcc = Recipients::new(Field::Bcc, "Bcc");
         Recipients::join(&[&to, &cc, &bcc]);
+        for field in [&to, &cc, &bcc] {
+            let mail = mail.clone();
+            field.know_contacts(move |address| mail.is_contact(address));
+        }
         let bcc_row = row("Bcc", bcc.widget());
         bcc_row.set_visible(false);
         // A field shown needs no button.
@@ -610,6 +616,7 @@ impl Composer {
             actions: gio::SimpleActionGroup::new(),
             pictures: RefCell::default(),
             timer: RefCell::default(),
+            pace: RefCell::default(),
             generation: Cell::new(0),
             loading: Cell::new(true),
             closing: Cell::new(false),
@@ -1074,7 +1081,8 @@ impl Composer {
             timer.remove();
         }
         let weak = Rc::downgrade(self);
-        let timer = glib::timeout_add_local_once(SAVE_AFTER, move || {
+        let wait = self.pace.borrow_mut().changed(now());
+        let timer = glib::timeout_add_local_once(wait, move || {
             if let Some(this) = weak.upgrade() {
                 this.timer.replace(None);
                 this.save();
@@ -1099,6 +1107,7 @@ impl Composer {
         if began_here && !draft.at_proton() && self.nothing_written(&fields) {
             return;
         }
+        self.pace.borrow_mut().saved(now());
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         self.set_state("Saving…", false);
@@ -1231,6 +1240,8 @@ impl Composer {
                 this.retry(id);
             }
         });
+        let weak = Rc::downgrade(self);
+        self.files.connect_provide(move |id| weak.upgrade()?.file_dragged(id));
         // Before the text view's own drop of text, which would put a file's address in the text.
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         target.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1282,6 +1293,11 @@ impl Composer {
             }
             // Over the text, a picture goes in where it is dropped.
             let at = this.text_mark_at(x, y);
+            // With Alt held (Mutter's Ask), a picture over the text asks where it goes, Inline or as a file.
+            if at.is_some() && alt_held(&this.root) && paths.iter().any(|path| is_picture(path)) {
+                this.ask_inline_or_attach(paths, at, x, y);
+                return true;
+            }
             this.attach(paths, at);
             true
         });
@@ -1311,6 +1327,44 @@ impl Composer {
                 });
             }
         });
+    }
+
+    /// A picture dropped with Alt on the text asks what to do with it (`docs/design/drag-and-drop.md`, section 3: "GNOME
+    /// Alt: asks Inline or Attach"): a small menu at the drop with the two, Inline taking the drop's place in the text
+    /// and Attach making it a file. Escape, or a click away, does neither: the drop is let go.
+    fn ask_inline_or_attach(self: &Rc<Self>, paths: Vec<PathBuf>, at: Option<gtk::TextMark>, x: f64, y: f64) {
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let popover = gtk::Popover::builder().child(&column).has_arrow(false).build();
+        popover.add_css_class("menu");
+        popover.set_parent(&self.root);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        let many = paths.len() > 1;
+        for (label, inline) in [("Inline", true), ("Attach", false)] {
+            let button = gtk::Button::builder().label(label).halign(gtk::Align::Fill).build();
+            button.add_css_class("flat");
+            if let Some(child) = button.child().and_downcast::<gtk::Label>() {
+                child.set_xalign(0.0);
+            }
+            button.set_tooltip_text(Some(match (inline, many) {
+                (true, false) => "Put the picture in the text where it was dropped",
+                (true, true) => "Put the pictures in the text where they were dropped; other files are attached",
+                (false, false) => "Attach the file",
+                (false, true) => "Attach the files",
+            }));
+            let (weak, popover, paths, at) = (Rc::downgrade(self), popover.clone(), paths.clone(), at.clone());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(this) = weak.upgrade() {
+                    this.attach(paths.clone(), if inline { at.clone() } else { None });
+                }
+            });
+            column.append(&button);
+        }
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
     }
 
     /// The hint over the composer while files hover: "Drop to Attach", or why they would be refused, in the error
@@ -1468,6 +1522,27 @@ impl Composer {
             this.refresh_files();
             this.changed();
         });
+    }
+
+    /// What a chip dragged out gives: its file, decrypted and written to the person's own staging folder when the
+    /// receiving app asks, as an attachment card of a message gives its file (`crate::attachments::Staged`). A file
+    /// that has not reached Proton yet, or failed, is not dragged out: it is still on the person's disk.
+    fn file_dragged(&self, id: u64) -> Option<gdk::ContentProvider> {
+        let file = self.attached.borrow().iter().find(|file| file.id == id)?.clone();
+        if file.state != FileState::Uploaded || file.until_saved {
+            return None;
+        }
+        let account = Arc::clone(&self.held.borrow().as_ref()?.open);
+        let name = file.name;
+        Some(
+            crate::attachments::Staged::new(Box::new(move || {
+                let (account, name) = (Arc::clone(&account), name.clone());
+                Box::pin(async move {
+                    account.stage_message_file(id, &name, &crate::attachments::staging()).await.map_err(|error| crate::attachments::words(&error))
+                })
+            }))
+            .upcast::<gdk::ContentProvider>(),
+        )
     }
 
     fn retry(self: &Rc<Self>, id: u64) {
@@ -3002,33 +3077,60 @@ fn explained(widget: &impl IsA<gtk::Widget>, tip: &str) -> gtk::Box {
     held
 }
 
-/// Where the composer keeps what it remembers across composers and runs: whether the format bar shows, a view of
-/// Cera's own ("What Cera may keep itself"), in the data folder.
+/// Where the composer keeps what it remembers across composers and runs: whether the format bar shows and the
+/// spelling language chosen, views of Cera's own ("What Cera may keep itself"), in the data folder.
 fn remembered_path() -> Option<std::path::PathBuf> {
     cera_linux::paths::paths().map(|paths| paths.data.join("composer.json"))
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
-struct Remembered {
-    format_bar: bool,
+pub(crate) struct Remembered {
+    #[serde(default)]
+    pub format_bar: bool,
+    /// The spelling language the person chose in the composer's menu (`spelling.rs`), none while the system's is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spelling_language: Option<String>,
 }
 
-/// Whether the format bar shows in a new composer: as "Aa" was last left, hidden at first.
-fn format_bar_shown() -> bool {
-    remembered_path()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice::<Remembered>(&bytes).ok())
-        .is_some_and(|remembered| remembered.format_bar)
+/// What the composer remembered, or nothing yet.
+pub(crate) fn remembered() -> Remembered {
+    remembered_path().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
-fn remember_format_bar(shown: bool) {
+/// Remembers what `change` changes of it.
+pub(crate) fn remember(change: impl FnOnce(&mut Remembered)) {
     let Some(path) = remembered_path() else { return };
-    if let Ok(bytes) = serde_json::to_vec_pretty(&Remembered { format_bar: shown }) {
+    let mut kept = remembered();
+    change(&mut kept);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&kept) {
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
         let _ = std::fs::write(path, bytes);
     }
+}
+
+/// Whether the format bar shows in a new composer: as "Aa" was last left, hidden at first.
+fn format_bar_shown() -> bool {
+    remembered().format_bar
+}
+
+fn remember_format_bar(shown: bool) {
+    remember(|kept| kept.format_bar = shown);
+}
+
+/// Whether Alt is held on the keyboard now: at a drop, GNOME's Ask (Mutter gives the drop no modifier of its own).
+fn alt_held(widget: &impl IsA<gtk::Widget>) -> bool {
+    widget
+        .display()
+        .default_seat()
+        .and_then(|seat| seat.keyboard())
+        .is_some_and(|keyboard| keyboard.modifier_state().contains(gdk::ModifierType::ALT_MASK))
+}
+
+/// The monotonic clock the save pace counts on.
+fn now() -> Duration {
+    Duration::from_micros(glib::monotonic_time().max(0) as u64)
 }
 
 /// Takes `widget` out of whatever holds it: an inline reply leaving its conversation, or popping out.
