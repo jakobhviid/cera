@@ -114,6 +114,11 @@ mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon" }
 # Dependencies (most of all Proton's SDK) keep line tables alone in a debug build: backtraces still name the file and
 # line, and test binaries shrink by more than half (about 700 MB each before, 90% of it debug information). Cera's own
 # crates keep full debug information.
+# Debug info is kept once, in split files beside the objects, instead of copied into every test binary and every
+# build of the app: the same backtraces and debugging, a fraction of the disk and a faster link.
+[profile.dev]
+split-debuginfo = "unpacked"
+
 [profile.dev.package."*"]
 debug = "line-tables-only"
 
