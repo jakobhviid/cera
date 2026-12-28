@@ -863,6 +863,11 @@ async fn a_first_run_takes_up_from_now_and_a_mute_is_kept() {
 async fn a_draft_keeps_its_copies_apart() {
     let fake = FakeProton::new().await;
     mock_draft(&fake, OUTSIDE, no_keys()).await;
+    // Proton answers for the copies too: the SDK leaves out of a saved draft a recipient it has found not to exist, so
+    // an address with no answer is saved or not by whether its check ended before the save.
+    for copy in ["seen@example.com", "unseen@example.com"] {
+        fake.proton.core_test_context().mock_get_keys_all(copy, no_keys()).await;
+    }
     let (_core, account) = fake.sign_in().await;
 
     let copies = cera_core::drafts::DraftFields {
