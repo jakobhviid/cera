@@ -1007,7 +1007,7 @@ async fn calendars(which: &str) -> Result<(), String> {
     for calendar in account.calendars().await.map_err(|error| error.to_string())? {
         let shown = if calendar.shown_at_proton { "shown" } else { "hidden" };
         let writable = if calendar.writable { "writable" } else { "read-only" };
-        println!("{}  {}  {}  ({shown} at Proton, {writable})", calendar.id, calendar.color, calendar.name);
+        println!("{}  {}  {}  ({shown} at Proton, {writable}, {:?})", calendar.id, calendar.color, calendar.name, calendar.kind);
     }
     Ok(())
 }
