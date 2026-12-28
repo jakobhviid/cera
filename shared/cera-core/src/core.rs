@@ -292,6 +292,7 @@ fn clear_attachments(cache: &Path) {
 impl Core {
     /// Opens the core on the folders given, with the platform's keyring, on the tokio runtime it runs on.
     pub async fn open(paths: &Paths, keyring: Arc<dyn Keyring>, server: Server) -> Result<Self, CoreError> {
+        crate::stores::ready();
         let key_chain: Arc<dyn KeyChain> = Arc::new(ForSdk(keyring));
         let folders = [
             paths.data.join("sessions"),

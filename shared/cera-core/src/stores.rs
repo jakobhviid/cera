@@ -34,8 +34,22 @@ pub enum Prepared {
     Removed,
 }
 
+/// Starts SQLite (SQLCipher) once, before any thread but the one starting it can use it. SQLite marks itself started
+/// before its extra start-up step has run, and SQLCipher's is that step: it registers `sqlcipher_export` and sets up
+/// the crypto provider. A second thread that opens a connection in between finds SQLite started and goes on without
+/// them: "no such function: sqlcipher_export", and, rarely, a crash. Every use of SQLite in `cera-core` comes after
+/// this (`Core::open` and the store checks), so no thread meets SQLite half started (ARCHITECTURE.md, "Using the SDK").
+pub(crate) fn ready() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        // Opening a connection starts SQLite whole; the others wait here until it has.
+        drop(Connection::open_in_memory());
+    });
+}
+
 /// Makes every store (`*.db`) in `folder` one the SDK opens with `key`.
 pub fn prepare(folder: &Path, key: &StashKey) -> Result<Vec<(PathBuf, Prepared)>, StoreError> {
+    ready();
     let entries = fs::read_dir(folder).map_err(|error| StoreError::File(folder.to_owned(), error))?;
     let mut done = Vec::new();
     for entry in entries {
@@ -126,6 +140,7 @@ mod tests {
     }
 
     fn plain_store(path: &Path) {
+        ready();
         let connection = Connection::open(path).unwrap();
         connection
             .execute_batch(
@@ -138,6 +153,7 @@ mod tests {
     }
 
     fn subjects(path: &Path, key: &StashKey) -> Vec<String> {
+        ready();
         let connection = Connection::open(path).unwrap();
         connection.execute_batch(&key.pragmas()).unwrap();
         let mut statement = connection.prepare("SELECT subject FROM messages").unwrap();
