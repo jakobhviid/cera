@@ -137,11 +137,8 @@ fn results(terms: Vec<String>, invocation: gio::DBusMethodInvocation) {
 /// Each row's name, second line and icon, for the IDs given; an ID no longer gathered is left out.
 fn metas(ids: Vec<String>, invocation: gio::DBusMethodInvocation) {
     with_items(move |items| {
-        let several = PROVIDER.with(|provider| provider.model()).is_some_and(|model| model.open_accounts().len() > 1);
-        let labels: Vec<(String, String)> = PROVIDER
-            .with(|provider| provider.model())
-            .map(|model| model.open_accounts().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect())
-            .unwrap_or_default();
+        let labels = account_labels();
+        let several = labels.len() > 1;
         let metas: Vec<glib::VariantDict> = ids
             .iter()
             .filter_map(|id| items.iter().find(|item| item.opens.id() == *id))
@@ -162,6 +159,14 @@ fn metas(ids: Vec<String>, invocation: gio::DBusMethodInvocation) {
     });
 }
 
+/// Each open account's user ID and label, for the second line of a row with two or more accounts.
+pub(crate) fn account_labels() -> Vec<(String, String)> {
+    PROVIDER
+        .with(|provider| provider.model())
+        .map(|model| model.open_accounts().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect())
+        .unwrap_or_default()
+}
+
 impl Provider {
     fn model(&self) -> Option<Rc<Model>> {
         self.model.borrow().as_ref().and_then(std::rc::Weak::upgrade)
@@ -169,7 +174,7 @@ impl Provider {
 }
 
 /// Runs `then` with every open account's rows: those kept while fresh, else read again from the stores (no request).
-fn with_items(then: impl FnOnce(Rc<Vec<Item>>) + 'static) {
+pub(crate) fn with_items(then: impl FnOnce(Rc<Vec<Item>>) + 'static) {
     let (kept, model) = PROVIDER.with(|provider| {
         let kept = provider.gathered.borrow().as_ref().filter(|(at, _)| at.elapsed() < KEPT_FOR).map(|(_, items)| Rc::clone(items));
         (kept, provider.model())
@@ -202,7 +207,7 @@ fn with_items(then: impl FnOnce(Rc<Vec<Item>>) + 'static) {
 
 /// A row's second line: a contact's address, an event's day and time, a message's sender and day; with two or more
 /// accounts, the account's label after it.
-fn description(item: &Item, account: Option<&str>) -> String {
+pub(crate) fn description(item: &Item, account: Option<&str>) -> String {
     let when = item.at.and_then(|at| glib::DateTime::from_unix_local(at).ok());
     let mut parts: Vec<String> = Vec::new();
     match item.kind {
@@ -235,7 +240,7 @@ fn icon(kind: Kind) -> &'static str {
 
 /// Opens what a row stands for in its window: the notifications' own actions for a message and an event, Show
 /// Contact for a contact.
-fn activate(opens: &Opens) {
+pub(crate) fn activate(opens: &Opens) {
     let Some(app) = gio::Application::default() else { return };
     match opens {
         Opens::Message { user_id, id } => app.activate_action("notification-open", Some(&(user_id.as_str(), *id).to_variant())),

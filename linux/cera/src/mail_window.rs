@@ -2359,7 +2359,7 @@ impl MailWindow {
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
         // menu, as are Move to… and Label As…; Reply before them. Snooze comes with Snooze.
         for (icon, command, title, action) in [
-            ("package-x-generic-symbolic", "archive", "Archive", "win.archive"),
+            ("cera-archive-symbolic", "archive", "Archive", "win.archive"),
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
             ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
             ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as"),

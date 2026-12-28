@@ -175,9 +175,13 @@ beside the inbox, and each can be its platform's own app.
 - **On the Mac:** Mail viewers are a `WindowGroup` that tabs as Mail's ("Prefer tabs", Merge All Windows);
   Calendar and Contacts are single windows that do not tab. Window titles are the content ("Inbox", "December
   2026"), never "Cera". Minimum sizes for tiling: Mail 640 by 420, Calendar 640 by 480, Contacts 560 by 400.
-- **On KDE Plasma:** the same libadwaita windows. Adwaita's icons that Breeze (Plasma's theme, which GTK takes there)
-  lacks or keeps only in Adwaita's `legacy` folder come with Cera from GNOME's Icon Development Kit under
-  `cera-*-symbolic` names, embedded in the program as Vox Nubis's are, so every desktop draws the same icons.
+- **On KDE Plasma:** the same libadwaita windows (Mail, Calendar and Contacts, with the light and the dark style
+  following Plasma's colour scheme at once, checked on Plasma 6.8 with Breeze and Breeze Dark, 2026-12-28). Adwaita's icons that Breeze (Plasma's theme,
+  which GTK takes there) lacks or keeps only in Adwaita's `legacy` folder come with Cera from GNOME's adwaita-icon-theme
+  under `cera-*-symbolic` names, embedded in the program as Vox Nubis's are, so every desktop draws the same icons: the
+  composer's quote level, link, Remove Formatting, expiration and the two lists, the picture glyph, the sidebar's
+  Archive and the Preferences pages' (Appearance, Notifications, Privacy). The window's buttons are libadwaita's, as
+  on GNOME, with no Plasma title bar of their own.
 
 ### The tray and the menu bar item
 
@@ -1680,7 +1684,9 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     line (both wait for the Flatpak, above). Colour Icon's four icons are exported to hicolor with the others.
 - **On KDE Plasma:** the same StatusNotifierItem in Plasma's system tray. Its icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
-  Dark at once (Vox Nubis, verified in Plasma 6.8); an icon with a fixed fill would stay dark on a dark panel.
+  Dark at once (Vox Nubis, verified in Plasma 6.8; checked for Cera's on 2026-12-28: dark on the light panel, light on
+  the dark one); an icon with a fixed fill would stay dark on a dark panel. The menu opens on a click, with Mail,
+  Calendar, Contacts, Preferences and Quit; Colour Icon keeps its colours there.
 - **On the Mac:** `MenuBarExtra` with the menu style; the sign-in badge a key. The Dock icon stays by default with
   the unread badge (Inbox Only, All Unread, None), as Mail's; "Stay in the Dock without a Window" can turn it off
   (against ARCHITECTURE.md's current text; proposed there). The Dock menu mirrors the tray menu's commands. An
@@ -1721,6 +1727,10 @@ buttons. A click opens the right window at the message, event or account.
 - **On KDE Plasma:** outside a sandbox GLib sends them to Plasma's own server (`org.freedesktop.Notifications`),
   buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
   takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.
+  Checked for Cera's on 2026-12-28: a new message arrives as one `Notify` with the default action and the buttons
+  Archive, Mark as Read and Reply, which Plasma shows as View, Archive, Mark as Read and Reply under the sender and
+  keeps in its history; a button runs its action (Mark as Read marked the message). The server's own grouping is by
+  application, so Cera's notifications sit under one heading, named "Cera" (the name GLib sends is set to it).
 - **On the Mac:** `UNUserNotificationCenter`; grouped by conversation; reminders time-sensitive, and the next 24
   hours' handed to the system ahead so they fire after a quit; mail as communication notifications so a Focus can let
   chosen people through (**unverified** that Mail does so on macOS 27). Lock-screen previews are the system's setting.
@@ -1731,7 +1741,7 @@ buttons. A click opens the right window at the message, event or account.
   five rows at most, answered from the running app only; a click opens the item in its window; the app's icon beside
   the rows opens Go To with the words. **On GNOME:** GNOME Shell's search provider, switched in GNOME Settings,
   Search. **On KDE Plasma:** a KRunner runner (`org.kde.krunner1`) beside it on the same connection, with the same
-  rows. **On the Mac:** Spotlight through Core Spotlight, opt-in per kind, since its index lives outside Cera's
+  rows (`krunner.rs`; below). **On the Mac:** Spotlight through Core Spotlight, opt-in per kind, since its index lives outside Cera's
   encrypted store (maintainer, 2026-12-26).
   **Built on GNOME (2026-12-28):** typing in the overview lists Cera's rows under its icon: contacts first, then
   events, then messages, those whose title holds every word first in each; every word typed must begin a word of the
@@ -1744,6 +1754,15 @@ buttons. A click opens the right window at the message, event or account.
   Nothing typed there asks Proton anything: every row comes from the accounts' stores, read once and kept for 30
   seconds while one types. With Cera not running the overview shows none of its rows (there is no D-Bus activation
   of its own, so a search never starts Cera). Checked on the GNOME VM with both lab accounts (2026-12-28).
+  **Built on KDE Plasma (2026-12-28):** KRunner lists the same rows under the heading "Cera", five at most, each with
+  Breeze's icon for its kind (a person, a calendar, an envelope) and, selected, its second line (the contact's address,
+  the event's day and time in Plasma's clock format, the message's sender and day, the account's label with two or
+  more accounts), from the same gathering and matching as the Shell's (`cera_core::desktop_search`): the stores alone,
+  nothing asked of Proton however it is typed (a budget test, `krunners_search_asks_proton_nothing`). It starts from
+  two letters. Enter opens the row as the Shell's click does, and KRunner's activation token goes to the window it
+  shows, so a Mail window that was minimised or behind others comes forward with the message open. There are no
+  actions beside a row's own, and no row for Cera's icon (KRunner has no such entry). With Cera not running KRunner
+  shows nothing of it. Checked on the Plasma VM with both lab accounts (2026-12-28).
 - **Default apps:** Cera can be the handler for `mailto:` (a composer), `webcal:` (Subscribe to Calendar…), `.ics`
   (import or the invitation) and `.vcf` (import). **On GNOME and KDE Plasma** through the desktop file, chosen in
   the desktop's Default Apps; **on the Mac** Settings, General, Default Email App, as Mail's. Cera does not offer to

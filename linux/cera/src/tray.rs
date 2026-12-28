@@ -284,12 +284,13 @@ fn run(command: Command) {
 }
 
 /// Lets the next window shown or raised take the focus with `token`, an activation token from the click that asked for
-/// it (the top bar icon's menu, through StatusNotifierItem's `ProvideXdgActivationToken`): on Wayland a window takes
+/// it (the top bar icon's menu, through StatusNotifierItem's `ProvideXdgActivationToken`; KRunner's `SetActivationToken`, in
+/// `krunner.rs`): on Wayland a window takes
 /// the focus only with one, and GNOME otherwise shows "'…' is ready" instead. The token goes where GTK keeps a D-Bus
 /// activation's (`gdk_wayland_display_set_startup_notification_id`, as GtkApplication does), so the next `present`
 /// uses it, whether its window is shown already or not. Looked up at run time: it is GDK Wayland's, deprecated since
 /// 4.10 though still there. Elsewhere (X11) nothing happens.
-fn focus_next_with(token: &str) {
+pub(crate) fn focus_next_with(token: &str) {
     use glib::translate::ToGlibPtr;
     type SetId = unsafe extern "C" fn(*mut gtk::gdk::ffi::GdkDisplay, *const libc::c_char);
     let Some(display) = gtk::gdk::Display::default() else { return };

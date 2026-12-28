@@ -7,6 +7,7 @@
 #   share/applications/      the desktop entry, `Exec=cera %U` (the links and files the desktop opens with it) and its actions' `Exec=cera --calendar`, which the cask writes its own path into
 #   share/metainfo/          the AppStream metadata, its <releases> as OUT_DIR's caller wrote them
 #   share/gnome-shell/       the search provider's file, for GNOME Shell's overview
+#   share/krunner/           KDE Plasma's KRunner runner (the same answers), for its search
 #   share/icons/hicolor/     the app icon and the symbolic one, for the icon theme
 #   share/doc/cera/          the license, and every crate the window links with its license
 #
@@ -50,6 +51,8 @@ install -D -m 0644 linux/packaging/dev.hviid.Cera.metainfo.xml "$stage/share/met
 # folders only, so it answers where the prefix's share/ is among them (XDG_DATA_DIRS).
 install -D -m 0644 linux/packaging/dev.hviid.Cera.search-provider.ini \
     "$stage/share/gnome-shell/search-providers/dev.hviid.Cera.search-provider.ini"
+# KDE Plasma's KRunner runner (`krunner.rs`), the same answers; KRunner reads a data folder's krunner/dbusplugins.
+install -D -m 0644 linux/packaging/dev.hviid.Cera.krunner.desktop "$stage/share/krunner/dbusplugins/dev.hviid.Cera.desktop"
 install -D -m 0644 linux/packaging/icons/dev.hviid.Cera.svg "$stage/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg"
 # The symbolic icon and the tray's three states (a dot, an exclamation mark, faded).
 for state in "" -unread -sign-in -offline; do

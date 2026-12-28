@@ -18,6 +18,7 @@ mod goto;
 mod gtk_test;
 mod icons;
 mod invitation_card;
+mod krunner;
 mod mail_window;
 mod list_row;
 mod login;

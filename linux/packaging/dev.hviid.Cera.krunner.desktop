@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Cera
+Comment=Messages, events and contacts in Cera (unofficial)
+Icon=dev.hviid.Cera
+Type=Service
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Name=dev.hviid.Cera
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-API-Minimum-Version=2.0
+X-Plasma-DBusRunner-Service=dev.hviid.Cera
+X-Plasma-DBusRunner-Path=/dev/hviid/Cera/KRunner
+X-Plasma-Request-Actions-Once=true
+X-Plasma-Runner-Min-Letter-Count=2

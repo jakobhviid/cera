@@ -2841,8 +2841,8 @@ fn format_bar() -> adw::WrapBox {
         (Face::Letter("<s>S</s>"), "Strikethrough (Ctrl+Shift+X)", "composer.strikethrough", true),
     ]));
     bar.append(&group(&[
-        (Face::Icon("view-list-bullet-symbolic"), "Bulleted List (Ctrl+Shift+8)", "composer.bulleted-list", true),
-        (Face::Icon("view-list-ordered-symbolic"), "Numbered List (Ctrl+Shift+7)", "composer.numbered-list", true),
+        (Face::Icon("cera-list-bullet-symbolic"), "Bulleted List (Ctrl+Shift+8)", "composer.bulleted-list", true),
+        (Face::Icon("cera-list-ordered-symbolic"), "Numbered List (Ctrl+Shift+7)", "composer.numbered-list", true),
         (Face::Icon("format-indent-more-symbolic"), "Indent (Tab)", "composer.indent", false),
         (Face::Icon("format-indent-less-symbolic"), "Outdent (Shift+Tab)", "composer.outdent", false),
     ]));

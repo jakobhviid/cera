@@ -663,7 +663,7 @@ fn icon(kind: Kind) -> &'static str {
         Kind::Drafts => "document-edit-symbolic",
         Kind::Sent | Kind::Outbox => "mail-send-symbolic",
         Kind::Starred => "starred-symbolic",
-        Kind::Archive => "package-x-generic-symbolic",
+        Kind::Archive => "cera-archive-symbolic",
         Kind::Spam => "mail-mark-junk-symbolic",
         Kind::Trash => "user-trash-symbolic",
         Kind::AllMail => "mail-read-symbolic",

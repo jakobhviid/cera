@@ -262,6 +262,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | GNOME and Plasma: Super with anything (Super+1 to 9 launch apps, Super+Ctrl+1 to 9 new windows) | Cera binds no Super key |
 | GNOME: Alt+Tab, Alt+`, Alt+Escape, Alt+Space, Alt+F2 to F10; Plasma: Alt+Space and Alt+F2 (KRunner), Alt+F3, Alt+F4 | Cera uses Alt only with digits, arrows, Return and in Ctrl+Alt combinations; GTK's mnemonics keep Alt+letter |
 | Plasma: Ctrl+F1 to F4 (desktops), Ctrl+F7, F9, F10 (Present Windows), Ctrl+F12 (Peek at Desktop) | Cera's F-keys are bare (F5, F6, F9, F10, F11) |
+| **Plasma 6.8.4, read from a running session (2026-12-28):** every global shortcut in `kglobalshortcutsrc` (127 keys: Alt+F1, Alt+F3, Alt+F4, Alt+Tab, Alt+\`, Alt+~, Ctrl+Alt+Delete, Ctrl+F1 to F4, Ctrl+F7, F9, F10, F12, Meta with anything, the media and volume keys; KRunner's Alt+Space and Alt+F2 come from its desktop file) against the 70 accelerators Cera's windows register (Alt and Alt+Shift with the arrows, Ctrl+0 to 4, Ctrl+Alt+1 to 3, Ctrl+Alt+B, C, F, J, L, S, U, ', Ctrl+Alt+Shift+C, Ctrl+Shift+F, H, K, M, N, R, S, T, X, Y, Ctrl+Shift+Delete, Shift+Delete, and the Ctrl letters) | **No clash found.** Ctrl+Alt+L (Lock Session on some desktops) is free in 6.8.4, where it is Meta+L; Ctrl+Alt+2 and Ctrl+Alt+3 opened Calendar and Contacts on the Plasma VM. Distributions' extras and users' own bindings are not checked (open point 8) |
 | macOS: ⌃1 to ⌃9 are Mission Control's "Switch to Desktop n" when switched on | Kept for the areas, as Vox Nubis ships them; to check on macOS 27 (open point 1) |
 | macOS: ⌃ with arrows moves between Spaces and opens Mission Control | Not used alone; Calendar.app's ⌃⌥ arrows are Apple's own |
 | macOS: ⇧⌘Space (Siri, macOS 27), ⌃⌘Space, ⌃⌘Q, ⌃⌘D (Dictionary), ⌥⌘D (Dock), ⌥⌘Esc, ⇧⌘Q, ⇧⌘3 to 5, ⌃F1 to ⌃F7 | None used. ⌃⌘H, ⌃⌘L and ⌃⌘M are not in Apple's lists |
@@ -384,7 +385,8 @@ Plasma's sources, and Apple's pages; links at the end.
    both platforms in the first build and keep a letter key beside each punctuation key that fails.
 7. **Ctrl+Shift+F leaves Vox Nubis's quiet alias behind** in Cera. Recommend: accept; Vox lists it nowhere.
 8. **The Ctrl+Alt letters** were checked against GNOME's and Plasma's defaults, not against distributions' extras
-   (Ubuntu adds Ctrl+Alt+T). Recommend: check on the Fedora GNOME and Plasma lab VMs.
+   (Ubuntu adds Ctrl+Alt+T). Plasma's are checked on the Plasma lab VM (6.8.4, 2026-12-28: no clash); the Fedora
+   GNOME VM's check stays.
 9. **GNOME Calendar's Ctrl+S** for Save in its editor is in DESIGN.md but not in its shortcuts dialog. Recommend:
    keep Ctrl+S and Ctrl+Return in both of Cera's forms regardless.
 10. **Accept, Maybe, Decline** have no keys; invitations are answered through Go To (the event's "›" list, and the

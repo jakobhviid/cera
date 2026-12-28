@@ -189,6 +189,9 @@ fn quit_on_signals() {
 }
 
 pub fn run() -> glib::ExitCode {
+    // The name a notification is headed by where the desktop does not look up the desktop file (GLib sends this, else the
+    // program's name, "cera"): KDE Plasma's server shows it as it is.
+    glib::set_application_name("Cera");
     let app = adw::Application::builder().application_id(cera_linux::APP_ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
     for (name, help) in OPTIONS {
         app.add_main_option(name, glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, help, None);
@@ -281,6 +284,8 @@ pub fn run() -> glib::ExitCode {
         crate::clock::follow_clock_format(|| {});
         // GNOME Shell's search, on the application's own connection; it finds nothing until the core is open.
         crate::search_provider::register(app);
+        // KDE Plasma's KRunner, the same rows, beside it.
+        crate::krunner::register(app);
     });
     let mail = gio::ActionEntry::builder("mail")
         .activate({

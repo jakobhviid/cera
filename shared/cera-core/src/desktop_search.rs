@@ -152,6 +152,17 @@ pub fn matches(items: &[Item], terms: &[String], now: Timestamp) -> Vec<Item> {
     found.into_iter().take(SHOWN).map(|(_, item)| item.clone()).collect()
 }
 
+/// The words a runner that is given one string for the whole query (KRunner's `Match`) is searched by: the query split
+/// at whitespace.
+pub fn terms_of(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_owned).collect()
+}
+
+/// The rows for a query as one string, as [`matches`] gives them for its words.
+pub fn matches_query(items: &[Item], query: &str, now: Timestamp) -> Vec<Item> {
+    matches(items, &terms_of(query), now)
+}
+
 /// How many of the newest messages of each account the desktop searches: those the store keeps, as the search
 /// field's suggestions do ([`crate::finding::GATHERED`]).
 pub const MESSAGES_SEARCHED: usize = crate::finding::GATHERED;

@@ -1510,12 +1510,26 @@ own, so it never opens an installed Cera's stores or `cera-dev`'s.
   desktop search yet (ROADMAP.md). **Flatpak impact:** the provider is exported with the app (Flatpak exports
   `share/gnome-shell/search-providers` files named for the app's ID), and the Shell calls the app's own bus name,
   which the sandbox owns already; no new permission.
+- **KRunner's runner** (`krunner.rs`) is `org.kde.krunner1` on the same connection at `/dev/hviid/Cera/KRunner`, beside
+  the provider, over the same gathering (`search_provider::with_items`) and the same core matching
+  (`desktop_search::matches_query`, the query split at whitespace): `Match` answers `a(sssida{sv})` (the row's ID, title,
+  a Breeze icon name, type 70, relevance falling with the position, `subtext`), `Run` does what the provider's
+  `ActivateResult` does (`search_provider::activate`), `Actions` is empty, and `SetActivationToken`, which KRunner calls
+  just before `Run`, hands its token to GDK as the tray's click does (`tray::focus_next_with`), so Plasma lets the
+  window come forward. `linux/packaging/dev.hviid.Cera.krunner.desktop` names the service and path to KRunner
+  (`X-Plasma-DBusRunner-*`, two letters at least); KRunner finds it in a data folder's `krunner/dbusplugins`, user's or
+  system's, where the tarball carries it (`share/krunner`). A non-wildcard service name is called without activation
+  here, so with Cera not running KRunner's call fails and the runner shows nothing, and a search never starts Cera.
+  **Flatpak impact:** the file is exported with the app (`share/krunner/dbusplugins`), KRunner calls the app's own bus
+  name, which the sandbox owns already; no new permission.
 - **On KDE Plasma** the same GTK app runs, as Vox Nubis's does (its ARCHITECTURE.md, "On KDE Plasma"): no Plasma
   interface of its own, and what differs is handled and checked on a Plasma VM. The tray's symbolic icons carry KDE's
   `current-color-scheme` stylesheet, so Plasma draws them in its panel's colours; the Adwaita icons Breeze lacks are
   carried by the app under names of its own; notifications go to Plasma's server (the portal in the Flatpak), checked
   for their buttons there; the search provider has a KRunner runner beside it (`org.kde.krunner1`) answering from the
-  same code; the clock format follows Plasma's setting. The system calendar's mirror reaches Plasma's clock through
+  same code; the clock format follows Plasma's setting (the 12 or 24-hour choice of the panel's digital clock in
+  `plasma-org.kde.plasma.desktop-appletsrc`, watched, else the region's). The libraries are the system's: Kinoite and
+  Fedora 45 have OpenSSL 4 where the tarball's SQLCipher needs `libcrypto.so.3` (`openssl3-libs`; the launcher says so). The system calendar's mirror reaches Plasma's clock through
   Akonadi ("The system's calendars and contacts").
 - Packaging as Vox Nubis's: a release tarball with a launcher that checks the system's floor, the Homebrew casks in
   the maintainer's tap installing it, and a Flatpak; no rpm or deb (Vox Nubis's ARCHITECTURE.md, "Not chosen: rpm and

@@ -74,7 +74,7 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `mac-test-vm`, `release` |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `release` |
 
 After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches.
 
@@ -142,6 +142,8 @@ code that leans on one (`ApiConfig::default`) passes the first and breaks the re
 ## Picking up the work
 
 Start with ROADMAP.md, "Where things stand, and what is next": what is built, and the next steps in order. Then:
+- **Run the app on KDE Plasma** on `ind-cera-kde-1` with the `lab-kde-vm` skill (`lab/kde-vm/`, the same lock as the
+  GNOME VMs, taken by name: `lab/gnome-vm/lock.sh take NAME ind-cera-kde-1`).
 - **Run the app** on Erebus's GNOME VM with the `lab-desktop-vm` skill (`lab/gnome-vm/`: `deploy.sh`, then
   `run-in-session.sh -d /opt/cera/cera`, `shot.sh`, `input.sh`). Build first (`cargo build -p cera`): the gate's
   clippy and tests leave no binary. There are several VMs, one agent on each: take a lock first (`lock.sh take NAME`),

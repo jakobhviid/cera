@@ -1154,7 +1154,7 @@ fn indent_of(shape: &Shape, kept: &[Kept]) -> i32 {
 /// What a picture shows until it is loaded, or when it cannot be.
 fn placeholder(view: &gtk::TextView) -> gtk::IconPaintable {
     let theme = gtk::IconTheme::for_display(&view.display());
-    theme.lookup_icon("image-x-generic-symbolic", &[], 48, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())
+    theme.lookup_icon("cera-image-symbolic", &[], 48, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty())
 }
 
 /// The markers' and bars' layer over the text's margin.

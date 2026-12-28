@@ -195,8 +195,8 @@ const MEETING_RENAMED: Budget = Budget { first: 1, again: 0 };
 /// are kept.
 const REMINDERS_KEPT: Budget = Budget { first: 1, again: 0 };
 
-/// The desktop's search (GNOME Shell's overview) gathering and matching an account's contacts, events and messages:
-/// the store alone, nothing asked of Proton, however often it is asked.
+/// The desktop's search (GNOME Shell's overview, KDE Plasma's KRunner) gathering and matching an account's contacts,
+/// events and messages: the store alone, nothing asked of Proton, however often it is asked, whichever asks.
 const DESKTOP_SEARCHED: Budget = Budget { first: 0, again: 0 };
 
 /// Content search's fill (docs/design/caching.md, step 5), 95 messages: per twenty messages a page of All Mail and one
@@ -4146,6 +4146,35 @@ async fn the_desktops_search_asks_proton_nothing() {
     }
     let again = settled_count(&fake).await - before - first;
     within("the desktop's search", &DESKTOP_SEARCHED, first, again);
+}
+
+/// KRunner asks with one string, each letter typed, and again after a pause: the same gathering and matching, from the
+/// store alone (`linux/cera/src/krunner.rs` answers with exactly this).
+#[tokio::test(flavor = "multi_thread")]
+async fn krunners_search_asks_proton_nothing() {
+    use cera_core::calendar::shown::Shown;
+    use cera_core::desktop_search::{Kind as Found, matches_query};
+    let messages = [("k-1", "Quarterly budget", 1_700_000_300), ("k-2", "Lunch on Friday", 1_700_000_200)].map(|(id, subject, time)| {
+        let mut message = inbox_message(id, subject, time, false);
+        message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+        message
+    });
+    let fake = inbox_with(messages.to_vec()).await;
+    let (_core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 2).await;
+    let zone = jiff::tz::TimeZone::UTC;
+    let before = settled_count(&fake).await;
+    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+    let found = matches_query(&items, "  quarterly   bud ", jiff::Timestamp::now());
+    assert_eq!(found.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(), [(Found::Message, "Quarterly budget")]);
+    let first = settled_count(&fake).await - before;
+    for typed in ["lu", "lun", "lunch f", "quarterly b", "zzz"] {
+        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+        let _ = matches_query(&items, typed, jiff::Timestamp::now());
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("the desktop's search, KRunner's", &DESKTOP_SEARCHED, first, again);
 }
 
 /// New Calendar…: the person's calendar settings and list (each kept, so asked once), the calendar, its key, its

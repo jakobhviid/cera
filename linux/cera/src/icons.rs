@@ -1,7 +1,11 @@
 //! The interface's own icons, for what Adwaita draws no glyph for (the composer's quote level, link, Remove
-//! Formatting and Expiration): carried in the program and written to Cera's cache folder, which the icon theme
-//! searches, as Vox Nubis carries its own. Symbolic, so they take the theme's colours like Adwaita's. In a Flatpak the
-//! cache folder is the app's own.
+//! Formatting and Expiration) and what Breeze, the icon theme KDE Plasma gives GTK, lacks or keeps only in Adwaita's
+//! `legacy` folder (the lists, the Archive and picture glyphs, the Preferences pages): carried in the program and
+//! written to Cera's cache folder, which the icon theme searches, as Vox Nubis carries its own. Symbolic, so they take
+//! the theme's colours like Adwaita's. In a Flatpak the cache folder is the app's own.
+//!
+//! The copies of Adwaita's (`cera-image`, `-archive`, `-list-bullet`, `-list-ordered`, `-preferences-*`) are GNOME's
+//! adwaita-icon-theme 51.0, LGPL-3.0-only OR CC-BY-SA-3.0, drawn under their own names for Cera's.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +16,13 @@ const ICONS: &[(&str, &str)] = &[
     ("cera-insert-link-symbolic", include_str!("../icons/cera-insert-link-symbolic.svg")),
     ("cera-format-clear-symbolic", include_str!("../icons/cera-format-clear-symbolic.svg")),
     ("cera-expiration-symbolic", include_str!("../icons/cera-expiration-symbolic.svg")),
+    ("cera-image-symbolic", include_str!("../icons/cera-image-symbolic.svg")),
+    ("cera-archive-symbolic", include_str!("../icons/cera-archive-symbolic.svg")),
+    ("cera-list-bullet-symbolic", include_str!("../icons/cera-list-bullet-symbolic.svg")),
+    ("cera-list-ordered-symbolic", include_str!("../icons/cera-list-ordered-symbolic.svg")),
+    ("cera-preferences-appearance-symbolic", include_str!("../icons/cera-preferences-appearance-symbolic.svg")),
+    ("cera-preferences-notifications-symbolic", include_str!("../icons/cera-preferences-notifications-symbolic.svg")),
+    ("cera-preferences-privacy-symbolic", include_str!("../icons/cera-preferences-privacy-symbolic.svg")),
     // The tray's icon and its three states (`cera_core::tray::Badge`), under the app's icon name in every build: the
     // desktop's top bar looks them up by name, in the theme or in `tray_folder`.
     ("dev.hviid.Cera-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-symbolic.svg")),

@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 118 | 0 |
+| Built | 123 | 0 |
 | Partly | 48 | 0 |
-| Designed | 43 | 183 |
+| Designed | 38 | 183 |
 | Not built | 4 | 24 |
 | N/A | 9 | 15 |
 
-Of the 222 rows, 152 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 48 of them differ **on purpose** too), 1 **not planned**, 45 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 17 are the same on both. No gaps.
+Of the 222 rows, 153 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 49 of them differ **on purpose** too), 1 **not planned**, 44 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 17 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -88,7 +88,7 @@ Of the 222 rows, 152 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Default app for `mailto:`, `.ics` and `.vcf`; `webcal:` subscribes | Built | Designed | on purpose: chosen in the desktop's Default Apps on GNOME and Plasma (Cera never sets itself or asks); Mail's Default Email App setting on the Mac. On GNOME (checked on the VM 2026-12-28): a `mailto:` link opens a composer with its To, Cc, Bcc, subject and text, a `webcal:` or `webcals:` link Subscribe to Calendar… with the `https:` address filled in, an `.ics` Import…, `.vcf` files Contacts' import, each also from a file dropped on the icon; nothing is added, subscribed or sent before the person says so; one of each kind per launch. Not yet: the Mac (M3) |
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Designed | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar), Akonadi on KDE Plasma (its clock; unverified), EventKit on the Mac |
 | Syncing contacts and calendars with the system's own (per account and address book or calendar, off, one way from Proton first) | Not built | Not built | not yet: later, after the basics; where its settings live is in DESIGN.md |
-| Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice, else the region's; the system's on the Mac |
+| Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice (checked on the Plasma VM, 2026-12-28), else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
 | Settings or Preferences, one set of settings (DESIGN.md's table) | Partly | Designed | not yet: on GNOME the window (Preferences…, Go To, Ctrl+comma) with Accounts (the accounts, each with its own page, Add Account…), General, Mail (Reading, Composing), Calendar, Notifications and Privacy and Security; the pages and rows still waiting for their features later (DESIGN.md, "Settings and Preferences"); the Mac's in M3; on purpose: a window with a sidebar of pages on GNOME (the family's); Mail's tabbed Settings on the Mac |
 | Cera's own settings kept on this computer (`settings.json`), each applied as it changes | Built | Designed | not yet (M3); the model and its defaults are the core's (`cera_core::preferences`) |
@@ -109,11 +109,11 @@ Of the 222 rows, 152 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | AI Agents page for the MCP server | Designed | Designed | |
 | App icon choice: any of the thirty-two looks (eight designs, day or night, red or violet seal) for the light style and for the dark | Designed | Designed | on purpose: Preferences, Appearance on GNOME, through the launcher entry's icon, hidden in the Flatpak; Settings, General on the Mac, the Dock's icon while Cera runs; defaults Tablet on GNOME, Square Tablet on the Mac (DESIGN.md, "The icon") |
 | Top bar icon choice (Colour Icon: the envelope in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system |
-| KDE Plasma: the same GTK window, no Plasma interface of its own | Designed | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later |
-| KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Designed | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar |
-| KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Designed | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols |
-| KDE Plasma: notifications through Plasma's own server, buttons included | Designed | N/A | on purpose: outside a sandbox GLib talks to Plasma's server; the portal in the Flatpak |
-| KDE Plasma: a KRunner runner beside the search provider | Designed | N/A | on purpose: KRunner is Plasma's search; Spotlight on the Mac |
+| KDE Plasma: the same GTK window, no Plasma interface of its own | Built | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later; Mail, Calendar and Contacts checked on the Plasma VM (2026-12-28) |
+| KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Built | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar; checked on the Plasma VM (2026-12-28) |
+| KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Built | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols; checked on the Plasma VM (2026-12-28) |
+| KDE Plasma: notifications through Plasma's own server, buttons included | Built | N/A | on purpose: outside a sandbox GLib talks to Plasma's server; the portal in the Flatpak (not yet checked); checked on the Plasma VM outside a sandbox (2026-12-28) |
+| KDE Plasma: a KRunner runner beside the search provider | Built | N/A | on purpose: KRunner is Plasma's search; Spotlight on the Mac; checked on the Plasma VM (2026-12-28) |
 
 ## Mail
 

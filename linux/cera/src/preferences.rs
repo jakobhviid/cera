@@ -78,9 +78,9 @@ fn icon(page: Page) -> &'static str {
         Page::General => "preferences-system-symbolic",
         Page::Mail => "mail-unread-symbolic",
         Page::Calendar => "x-office-calendar-symbolic",
-        Page::Notifications => "preferences-system-notifications-symbolic",
-        Page::Privacy => "preferences-system-privacy-symbolic",
-        Page::Appearance => "preferences-desktop-appearance-symbolic",
+        Page::Notifications => "cera-preferences-notifications-symbolic",
+        Page::Privacy => "cera-preferences-privacy-symbolic",
+        Page::Appearance => "cera-preferences-appearance-symbolic",
         Page::Agents => "applications-science-symbolic",
     }
 }
