@@ -1,6 +1,6 @@
 # Cera for Proton
 
-> Cera is one native app for Proton Mail, Proton Calendar and Proton contacts on the Linux desktop: made for GNOME with GTK 4 and libadwaita, at home on KDE Plasma, on one core in Rust built on Proton's own Rust SDK. A Mac app (SwiftUI) is designed and not built yet. Free, AGPL-3.0. In early beta. Unofficial and independent.
+> Cera is one native app for Proton Mail, Proton Calendar and Proton contacts on the Linux desktop: made for GNOME with GTK 4 and libadwaita, at home on KDE Plasma, on one core in Rust built on Proton's own Rust SDK. A Mac app (SwiftUI) is designed and not built yet. Free, AGPL-3.0. Unofficial and independent.
 
 Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG. "Proton", "Proton Mail" and "Proton Calendar" are used only to describe the service this software works with, and remain the marks of their owner. Cera is one of the software projects by Jakob Hviid, all listed at https://jakob.hviid.phd/software/ (for LLMs: https://jakob.hviid.phd/llms.txt).
 
@@ -16,9 +16,9 @@ Cera is an independent, unofficial project. It is not affiliated with, endorsed 
 
 ## Get it
 
-Linux only for now: x86_64, glibc 2.43 and GNOME 49's libraries (GTK 4.18, libadwaita 1.8) or newer, with WebKitGTK 6.0: Fedora 44+, Ubuntu 26.04 LTS+, Arch. There is no stable release yet; the beta channel has the early betas.
+Linux only for now: x86_64, glibc 2.43 and GNOME 49's libraries (GTK 4.18, libadwaita 1.8) or newer, with WebKitGTK 6.0: Fedora 44+, Ubuntu 26.04 LTS+, Arch. The stable release is `cera`; `cera@beta` follows the betas between releases.
 
-- Homebrew: `brew trust --tap jakobhviid/tap` then `brew install --cask jakobhviid/tap/cera@beta`
+- Homebrew: `brew trust --tap jakobhviid/tap` then `brew install --cask jakobhviid/tap/cera` (or `cera@beta` for the betas)
 - Or the tarball (`cera-VERSION-BUILD-x86_64.tar.gz`, unpack anywhere and run `cera/bin/cera`) or the Flatpak (`flatpak install --user ./cera-VERSION-BUILD-x86_64.flatpak`, with GNOME's runtime from Flathub) from the releases: https://github.com/jakobhviid/cera/releases
 - The Mac: coming, after the Linux app.
 

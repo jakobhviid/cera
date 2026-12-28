@@ -13,8 +13,8 @@ Its page: [jakob.hviid.phd/cera](https://jakob.hviid.phd/cera/).
 
 ## Status
 
-In development: an early GNOME beta (below), not yet for daily use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars
-and contacts with several accounts. The GNOME app now has Mail, Calendar and Contacts windows, all in early form. The Mac app follows.
+Released for Linux: Cera 1.0 for GNOME (at home on KDE Plasma too), with Mail, Calendar and Contacts windows on one
+core built on Proton's own Rust SDK, for several accounts. Betas between releases bring what is next. The Mac app follows.
 [ARCHITECTURE.md](ARCHITECTURE.md) holds what is decided, and [ROADMAP.md](ROADMAP.md) what is left.
 
 ## What works
@@ -56,13 +56,14 @@ Not yet: the Mac app, and the parts docs/parity.md marks as designed.
 
 ## Install
 
-Betas for Linux (x86_64), early and for trying out: the GNOME app now has Mail, Calendar and Contacts windows, all in early form.
-With [Homebrew](https://brew.sh):
+For Linux (x86_64). With [Homebrew](https://brew.sh):
 
 ```sh
 brew trust --tap jakobhviid/tap
-brew install --cask jakobhviid/tap/cera@beta
+brew install --cask jakobhviid/tap/cera
 ```
+
+`cera@beta` instead follows the betas, which come between releases.
 
 Or download `cera-VERSION-BUILD-x86_64.tar.gz` from the [releases](https://github.com/jakobhviid/cera/releases),
 unpack it anywhere and run `cera/bin/cera`.
