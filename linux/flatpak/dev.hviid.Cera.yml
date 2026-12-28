@@ -73,6 +73,8 @@ modules:
       # GNOME Shell's search provider, exported with the app (Flatpak exports files named for its ID). It answers
       # from the running app alone, so there is no D-Bus service file to start it.
       - install -Dm644 linux/packaging/dev.hviid.Cera.search-provider.ini /app/share/gnome-shell/search-providers/dev.hviid.Cera.search-provider.ini
+      # KDE Plasma's KRunner runner (`krunner.rs`), the same answers, exported as Flatpak exports KRunner's dbusplugins.
+      - install -Dm644 linux/packaging/dev.hviid.Cera.krunner.desktop /app/share/krunner/dbusplugins/dev.hviid.Cera.desktop
       - desktop-file-validate /app/share/applications/dev.hviid.Cera.desktop
       - appstreamcli validate --no-net /app/share/metainfo/dev.hviid.Cera.metainfo.xml
       # The app icon (Tablet, by day), exported: a sandboxed app cannot change the entry its Flatpak exports, so
