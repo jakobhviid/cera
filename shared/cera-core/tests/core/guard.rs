@@ -4158,3 +4158,26 @@ async fn an_export_keeps_to_its_budget() {
     let again = settled_count(&fake).await;
     within("an export", &EXPORTED, first - before, again - first);
 }
+
+/// An import of 25 events, the window having the list and the person's calendar settings: the calendar's keys (its
+/// bootstrap, kept after), and a request for each ten events; a second import of the same file the requests alone
+/// (each event overwritten, as the web calendar's is).
+const IMPORTED: Budget = Budget { first: 4, again: 3 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_keeps_to_its_budget() {
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    crate::importing::taking(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    account.calendars().await.expect("listed");
+    let _ = account.calendar_settings().await;
+    let bytes = crate::importing::file("", &crate::importing::days(25));
+    let before = settled_count(&fake).await;
+    let file = account.read_import("lab.ics", &bytes).await.expect("read").expect("a file");
+    account.import_events(crate::calendar::CALENDAR, file, std::sync::Arc::default()).await.expect("imported");
+    let first = settled_count(&fake).await;
+    let file = account.read_import("lab.ics", &bytes).await.expect("read").expect("a file");
+    account.import_events(crate::calendar::CALENDAR, file, std::sync::Arc::default()).await.expect("imported");
+    let again = settled_count(&fake).await;
+    within("an import", &IMPORTED, first - before, again - first);
+}

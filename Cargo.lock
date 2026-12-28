@@ -645,6 +645,7 @@ version = "0.0.0"
 dependencies = [
  "jiff",
  "mail-ical",
+ "sha1",
  "thiserror 2.0.18",
 ]
 

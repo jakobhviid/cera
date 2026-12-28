@@ -136,7 +136,8 @@ pub(crate) fn kept_event(event: &Value, key_packet: &Value) -> Value {
         "ID": "ev1", "CalendarID": CALENDAR, "AddressID": null, "UID": uid, "SharedEventID": "shared-ev1", "RecurrenceID": null,
         "StartTime": start, "EndTime": end, "RRule": rule, "ModifyTime": modified,
         "SharedEvents": authored(&event["SharedEventContent"]),
-        "CalendarEvents": authored(&event["CalendarEventContent"]),
+        // An import sends the calendar's part only when the event has exceptions.
+        "CalendarEvents": event.get("CalendarEventContent").map_or(json!([]), authored),
         "SharedKeyPacket": key_packet, "AddressKeyPacket": null,
         "AttendeesEvents": event.get("AttendeesEventContent").map_or(json!([]), authored),
         "Attendees": attendees_kept(event),

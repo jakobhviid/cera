@@ -30,6 +30,7 @@ mod draft;
 mod edit;
 mod exporting;
 mod follow;
+mod importing;
 mod meet;
 mod messages;
 mod own_settings;
@@ -49,6 +50,7 @@ pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_
 pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
 pub use exporting::{EXPORT_CANCELLED, ExportProgress, Exported};
+pub use importing::{IMPORT_ABOUT, ImportFile, ImportFileError, ImportProgress, Imported};
 pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, SharedLink, SharedWith, Sharing, Standing, UPGRADE_TO_SHARE};
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan};

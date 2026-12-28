@@ -658,6 +658,27 @@ fn create_item<P: PGPProviderSync>(
     Ok(json!({ "Overwrite": 0, "Event": body }))
 }
 
+/// The change that imports `event`, as the web calendar's import sends it (`encryptAndSubmit.ts`): made anew with a
+/// new session key, over any event of the same UID (`Overwrite`), its reminders given (none is none, never the
+/// calendar's), and the calendar's part only when it has exceptions.
+pub(super) fn import_item<P: PGPProviderSync>(pgp: &P, keys: &Keys<P>, event: &ical::VEvent, notifications: Value) -> Result<Value, MailError> {
+    let session_key = pgp.session_key_generate(SessionKeyAlgorithm::default()).map_err(sdk)?;
+    let key_packet =
+        pgp.new_encryptor().with_encryption_key(&keys.calendar.public_key).encrypt_session_key(&session_key).map_err(sdk)?;
+    let mut body = Sealer::new(pgp, keys, session_key)?.parts(event, None)?;
+    if event.exdates.is_empty()
+        && let Some(parts) = body.as_object_mut()
+    {
+        parts.remove("CalendarEventContent");
+    }
+    body["Permissions"] = json!(PERMISSIONS);
+    body["Notifications"] = notifications;
+    body["Color"] = Value::Null;
+    body["VideoConferencingData"] = Value::Null;
+    body["SharedKeyPacket"] = json!(BASE64_STANDARD.encode(key_packet));
+    Ok(json!({ "Overwrite": 1, "Event": body }))
+}
+
 /// `DELETION_REASON.NORMAL`.
 fn delete_item(event_id: &str) -> Value {
     json!({ "ID": event_id, "DeletionReason": 0 })

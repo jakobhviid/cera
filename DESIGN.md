@@ -893,10 +893,10 @@ dragging mail in.
   Calendars, Shared with Me, Subscribed, Holidays; each row a check in the calendar's colour and its name, a person
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
-  Calendar Settings…, Share…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar in the
-  browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on GNOME: Show
-  Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Export… (for one of the
-  person's own or shared with them) and Delete Calendar….
+  Calendar Settings…, Share…, Import…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar
+  in the browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on
+  GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Import… (for one the
+  person may write to), Export… (for one of the person's own or shared with them) and Delete Calendar….
 - **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
   2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
   header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
@@ -1231,7 +1231,20 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   count ("40/40 events exported") and the web calendar's summary ("Calendar successfully exported. You can now save
   the ICS file.", or that some or none could be, with the first ten left out named), and Save ICS File… opens the
   file chooser on the web calendar's name for it ("Work-2026-12-28.ics"); "Calendar exported" when written. Cancel
-  stops it, asking Proton nothing more. The selected events go out as a drag (an event's `.ics`).
+  stops it, asking Proton nothing more. The selected events go out as a drag (an event's `.ics`). **Import… built on
+  GNOME (2026-12-28):** from a calendar row's menu, for one the person may write to (one's own, or shared with them
+  to edit), and from the main menu under Add Calendar; "Import events" says the web calendar's limits (10 MB, 15,000
+  events), Choose File… opens the file chooser, and the file is read at once, saying how many events it holds
+  ("“Work.ics” holds 12 events to import.") or why it cannot be imported in the web calendar's words ("Your file
+  “Work.ics” has no events to be imported."); Import to: offers the calendars it can go to when there are several.
+  Then, as the web calendar asks: a file of invitations, "Import as simple events?"; a file with parts that cannot be
+  imported, "Continue with partial import?" (or "Import failed"), each part named behind an expander ("Event Lunch:
+  Recurring rule not supported"); then "Encrypting and adding events to your calendar: 7/12" with a bar, and the
+  summary ("Events successfully imported. The imported events will now appear in your calendar.", or what failed,
+  each named). Cancel stops it, sending nothing more; what Proton took stays, as in the web calendar. An event keeps
+  only what Proton keeps (no attendees or organizer, its reminders when the file publishes, the calendar's own for
+  invitations), and a calendar hidden at Proton is shown there once anything was added. Not yet: an `.ics` dropped
+  on the grid or a calendar row, or opened from Files.
 - **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
   (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
   account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's

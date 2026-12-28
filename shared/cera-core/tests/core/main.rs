@@ -12,6 +12,7 @@ mod contacts;
 mod content_search;
 mod drafts;
 mod exporting;
+mod importing;
 mod extras;
 mod files;
 mod finding;

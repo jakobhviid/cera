@@ -10,4 +10,5 @@ publish.workspace = true
 [dependencies]
 jiff.workspace = true
 mail-ical.workspace = true
+sha1.workspace = true
 thiserror.workspace = true

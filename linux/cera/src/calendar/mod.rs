@@ -12,6 +12,7 @@ mod drag;
 mod drag_out;
 mod edit;
 mod export;
+mod import;
 mod form;
 pub mod goto;
 mod invitations;
@@ -466,6 +467,9 @@ impl CalendarWindow {
         adding.append(Some("Subscribe to Calendar…"), Some("win.subscribe-calendar"));
         adding.append(Some("Add Holidays…"), Some("win.add-holidays"));
         calendars.append_submenu(Some("Add Calendar"), &adding);
+        let import = gio::MenuItem::new(Some("Import…"), None);
+        import.set_action_and_target_value(Some("win.import-calendar"), Some(&"".to_variant()));
+        calendars.append_item(&import);
         menu.append_section(None, &calendars);
         menu.append_section(None, &inner.accounts_menu);
         let about = gio::Menu::new();
@@ -874,6 +878,20 @@ impl CalendarWindow {
             });
         }
         self.inner().window.add_action(&export);
+        // Import…, from a calendar row's menu (the account's and the calendar's ID as one text) or the main menu (an
+        // empty text: the first calendar the person may write to) (`import`).
+        let import = gio::SimpleAction::new("import-calendar", Some(glib::VariantTy::STRING));
+        {
+            let this = self.clone();
+            import.connect_activate(move |_, key| {
+                let key = key.and_then(|key| key.get::<String>()).unwrap_or_default();
+                match key.split_once('/') {
+                    Some((user, calendar)) => import::show(&this, user, Some(calendar)),
+                    None => import::show(&this, "", None),
+                }
+            });
+        }
+        self.inner().window.add_action(&import);
         // Share…, from a calendar row's menu: the account's and the calendar's ID as one text (`share`).
         let share = gio::SimpleAction::new("share-calendar", Some(glib::VariantTy::STRING));
         {

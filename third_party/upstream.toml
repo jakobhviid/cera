@@ -233,7 +233,8 @@ paths = [
 cera = "shared/cera-calendar/src/zones.rs"
 source = "webclients"
 how = "ported"
-# The zones Proton refuses, sent as the ones it keeps.
+# The zones Proton refuses, sent as the ones it keeps, and the Windows and Outlook names files write
+# (`MANUAL_TIMEZONE_LINKS`, generated from the table as it stands).
 paths = ["packages/shared/lib/date/timezoneDatabase.ts", "packages/shared/lib/date/timezone.ts"]
 
 [[uses]]
@@ -413,6 +414,61 @@ paths = [
     "packages/calendar-settings/exportModal/ExportModal.tsx",
     "packages/calendar-settings/exportModal/ExportingModalContent.tsx",
     "packages/calendar-settings/exportModal/ExportSummaryModalContent.tsx",
+    "packages/shared/lib/api/calendars.ts",
+]
+
+[[uses]]
+cera = "shared/cera-calendar/src/import.rs"
+source = "webclients"
+how = "ported"
+# An .ics file read as the web calendar's import reads it: the file's checks and their words, the repairs Proton's
+# reader needs, each event cut down to what Proton keeps (UID, stamp, sequence, words cut to Proton's limits, times
+# in a zone Proton keeps, exceptions, a rule within Proton's limits, reminders when the file publishes), the zone a
+# TZID names (`getSupportedTimezone`), the hash UID of an invitation, and every error's words; the questions and the
+# summary. Proton's reader (mail_ical) reads the file, not ical.js: its hash UIDs cannot be the web calendar's, an
+# AUDIO alarm is dropped, and an event's COLOR is not read.
+paths = [
+    "packages/calendar/import/import.ts",
+    "packages/calendar/import/ImportFileError.ts",
+    "packages/calendar/icsSurgery/vevent.ts",
+    "packages/calendar/icsSurgery/valarm.ts",
+    "packages/calendar/icsSurgery/ics.ts",
+    "packages/calendar/icsSurgery/vcal.ts",
+    "packages/calendar/icsSurgery/errors/icsSurgeryErrorTypes.ts",
+    "packages/calendar/icsSurgery/errors/icsErrorMessageHelpers.ts",
+    "packages/calendar/icsSurgery/errors/icsImportErrorMessage.ts",
+    "packages/calendar/vcalRecovery.ts",
+    "packages/calendar/alarms/trigger.ts",
+    "packages/calendar/alarms.ts",
+    "packages/calendar/recurrence/rrule.ts",
+    "packages/calendar/helper.ts",
+    "packages/shared/lib/date/timezone.ts",
+    "packages/shared/lib/calendar/constants.ts",
+    "packages/shared/lib/helpers/string.ts",
+    "packages/utils/src/truncate.ts",
+    "packages/calendar-settings/importModal/AttachingModalContent.tsx",
+    "packages/calendar-settings/importModal/ImportInvitationModalContent.tsx",
+    "packages/calendar-settings/importModal/PartialImportModalContent.tsx",
+    "packages/calendar-settings/importModal/ImportSummaryModalContent.tsx",
+    "packages/calendar-settings/importModal/ErrorDetails.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/importing.rs"
+source = "webclients"
+how = "ported"
+# A file's events sent as the web calendar's import sends them: each sealed with a new session key, ten to a request
+# (IsImport, Overwrite, explicit notifications, the calendar's part only with exceptions), the calendar's default
+# reminders for a file of invitations, a 429 waited out and the pace slowed by half, the changed occurrences after
+# their series (found among those sent, or by UID), a hidden calendar shown after; its words in
+# linux/cera/src/calendar/import.rs. Unlike the web calendar, each answer is waited for before the pause, the series
+# are asked for one at a time, and five 429s in a row fail the request.
+paths = [
+    "packages/calendar/import/encryptAndSubmit.ts",
+    "packages/calendar/import/import.ts",
+    "packages/calendar/mailIntegration/invite.ts",
+    "packages/calendar-settings/importModal/ImportModal.tsx",
+    "packages/calendar-settings/importModal/ImportingModalContent.tsx",
     "packages/shared/lib/api/calendars.ts",
 ]
 

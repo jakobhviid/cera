@@ -90,6 +90,8 @@ usage:
                                 removes a holiday calendar (Proton asks no password for it)
   cera-dev export <account> <calendar> <file>
                                 writes the calendar as an .ics file, as Export… makes it
+  cera-dev import <account> <calendar> <file> [--send]
+                                reads an .ics file as Import… reads it, and with --send adds its events
   cera-dev sharing <account> <calendar>
                                 who and what one's own calendar is shared with, as Share… reads it
                                 (on a free plan, the web calendar's upgrade notice, asking nothing)
@@ -311,6 +313,8 @@ fn command(args: &[&str]) -> ExitCode {
         ["remove-holidays", account, calendar] => run(remove_holidays(account, calendar)),
         ["sharing", account, calendar] => run(sharing(account, calendar)),
         ["export", account, calendar, file] => run(export(account, calendar, file)),
+        ["import", account, calendar, file] => run(import(account, calendar, file, false)),
+        ["import", account, calendar, file, "--send"] => run(import(account, calendar, file, true)),
         ["week", account] => run(week(account, None)),
         ["week", account, from, days] => run(week(account, Some((from, days)))),
         ["create-event", account, calendar, title, start, end] => {
@@ -1301,6 +1305,34 @@ async fn export(which: &str, calendar: &str, file: &str) -> Result<(), String> {
     std::fs::write(file, &exported.ics).map_err(|error| error.to_string())?;
     println!("{} ({}); {}", exported.counted(), exported.file_name, exported.summary());
     for failure in &exported.failed {
+        println!("  {failure}");
+    }
+    Ok(())
+}
+
+async fn import(which: &str, calendar: &str, file: &str, send: bool) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    let name = std::path::Path::new(file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let read = account.read_import(&name, &bytes).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+    println!("{} to import, {} not imported", read.to_import(), read.discarded());
+    if let Some((title, words)) = read.invitation_question() {
+        println!("{title} {words}");
+    }
+    if let Some((title, line)) = read.partial_question() {
+        println!("{title} {line}");
+    }
+    for problem in &read.problems {
+        println!("  {}", problem.text());
+    }
+    if !send || read.to_import() == 0 {
+        return Ok(());
+    }
+    let imported = account.import_events(calendar, read, std::sync::Arc::default()).await.map_err(|error| error.to_string())?;
+    let (message, _, counted) = imported.summary();
+    println!("{message}{}", counted.map(|counted| format!(" ({counted})")).unwrap_or_default());
+    for failure in &imported.failed {
         println!("  {failure}");
     }
     Ok(())
