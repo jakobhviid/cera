@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- The card a shared link to Cera's page shows (og:image), and GitHub's social preview for the repository: render at
+     1200 by 630 (a headless browser's screenshot of this page, opened from site/) as social-preview.png, kept beside
+     it. Not part of the page. Its look is the page's: ivory paper on the desk, the Calendar window in a tablet's
+     honey-wood frame, the three launchers, the seal. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Adwaita Sans", Cantarell, "Noto Sans", Ubuntu, sans-serif;
+      background: radial-gradient(ellipse 80% 110% at 78% 40%, #f8f2e7 0%, #f3ecdf 55%, #e9dcc6 100%);
+      color: #2b1f17;
+      position: relative;
+    }
+    .serif { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "URW Palladio L", P052, "Source Serif 4", "Noto Serif", Georgia, serif; }
+    /* The Calendar window in a tablet's frame, its boards' edge below it, turned a little. */
+    .frame {
+      position: absolute; left: 640px; top: 70px; width: 600px; padding: 14px; border-radius: 16px;
+      transform: rotate(2.5deg);
+      background: repeating-linear-gradient(176deg, rgb(138 90 43 / 0.16) 0 1px, transparent 1px 8px),
+                  linear-gradient(180deg, #e8c58f, #c8935a);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 6px 0 #ad7640, 0 11px 0 #93602f,
+                  0 30px 50px -10px rgb(59 36 18 / 0.35);
+    }
+    .frame img { display: block; width: 100%; border-radius: 6px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25); }
+    .seal { position: absolute; left: 610px; top: 430px; width: 128px; height: 128px;
+      filter: drop-shadow(0 8px 10px rgb(59 36 18 / 0.3)); }
+    .text { position: absolute; left: 64px; top: 64px; width: 540px; }
+    .icons { display: flex; align-items: flex-end; gap: 10px; margin: 0 0 22px -8px; }
+    .icons img { display: block; filter: drop-shadow(0 6px 8px rgb(59 36 18 / 0.25)); }
+    h1 { margin: 0; font-size: 92px; line-height: 0.95; font-weight: 600; letter-spacing: -0.01em; }
+    .for { margin: 8px 0 30px 4px; font-size: 21px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+      color: #85522a; }
+    p { margin: 0; font-size: 33px; line-height: 1.22; font-weight: 600; }
+    .platforms { margin-top: 22px; font-size: 21px; font-weight: 600; color: #4f3d30; }
+    footer { position: absolute; left: 64px; bottom: 44px; width: 520px; font-size: 16px; color: #6b5644; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="frame"><img src="screenshots/linux-calendar.webp" alt=""></div>
+  <img class="seal" src="seal.svg" alt="">
+  <div class="text">
+    <div class="icons">
+      <img src="../linux/packaging/icons/dev.hviid.Cera.svg" alt="" width="112" height="112">
+      <img src="../linux/packaging/icons/dev.hviid.Cera.Calendar.svg" alt="" width="72" height="72">
+      <img src="../linux/packaging/icons/dev.hviid.Cera.Contacts.svg" alt="" width="72" height="72">
+    </div>
+    <h1 class="serif">Cera</h1>
+    <div class="for">For Proton</div>
+    <p class="serif">Mail, Calendar and Contacts in one native app for your desktop.</p>
+    <div class="platforms">Free, for GNOME and KDE Plasma · the Mac coming</div>
+  </div>
+  <footer>Unofficial and independent. Not affiliated with Proton AG.</footer>
+</body>
+</html>

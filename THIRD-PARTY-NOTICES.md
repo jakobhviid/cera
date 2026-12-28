@@ -7,8 +7,9 @@ itself is AGPL-3.0-only ([LICENSE](LICENSE)), which may include MIT code.
 
 Go To's engine (`shared/quickpick`, copied whole; `shared/quickpick/NOTICE.md` names the revision), the desktop's
 clock format (`linux/cera/src/clock.rs`), the versioning and release scripts (`ci/version.sh`, `ci/release.sh`,
-`ci/cask.py`) and the `release` skill, and the release tarball's scripts (`linux/packaging/cera-tarball.sh`,
-`cera-launcher.sh`, `third-party-licenses.py`) are adapted from [Vox Nubis](https://github.com/jakobhviid/vox-nubis),
+`ci/cask.py`) and the `release` skill, the release tarball's scripts (`linux/packaging/cera-tarball.sh`,
+`cera-launcher.sh`, `third-party-licenses.py`), and the website's build and page script (`site/build.py`, its copy
+button and appearance switch) are adapted from [Vox Nubis](https://github.com/jakobhviid/vox-nubis),
 by the same author, which adapted some of them from [Verso](https://github.com/jakobhviid/verso), by the same author,
 both under the MIT license:
 

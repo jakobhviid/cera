@@ -9,6 +9,8 @@ Mac with SwiftUI, on one core in Rust.**
 
 *Cera* is Latin for wax: the wax tablet the Romans wrote their letters and days on, and the wax that seals a letter.
 
+Its page: [jakob.hviid.phd/cera](https://jakob.hviid.phd/cera/).
+
 ## Status
 
 In development: an early GNOME beta (below), not yet for daily use. The core, on Proton's own Rust SDK, works against Proton for mail, calendars

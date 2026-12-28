@@ -2582,6 +2582,45 @@ Show what is there, say what is awaited, never block.
 - **On the Mac:** notices as rows in the list's first section and lines at the sidebar's foot, no banners or toasts
   (the family's macOS 27 look); empty panes as `ContentUnavailableView`; failures in the item's row or popover.
 
+## The website
+
+Cera's page, at `jakob.hviid.phd/cera` and in `jakob.hviid.phd/software` below Vox Nubis, is built from `site/` on
+Vox Nubis's and Verso's pattern (their DESIGN.md, "The website"), with an identity of its own from Cera's icon
+(2026-12-28):
+- **A letter sealed with wax, on a writing desk.** The ground is the envelope's ivory (`#f3ecdf`); every card is a wax
+  tablet, ivory paper with its two boards' honey-wood edge (`#c8935a`, `#93602f`) below it; every picture sits in a
+  tablet's honey-wood frame, where the wax would be; the one band across the page, the keyboard, is the tablet's black
+  wax (`#2b211b`), written in. Sealing-wax red (`#b8322a`) is the accent: the buttons, the ticks, and the seal (drawn
+  by `draw.py`'s `seal()`, `site/seal.svg`) marking each section and as the tab's icon. Headings in the system's
+  serif, as a letter's; the text in the system's sans. By night the wood is walnut and the paper slate, as the
+  icon's night drawings. Never Proton's purple or shapes.
+- **The app icon is the brand:** Tablet by day in the light, by night in the dark, in the bar and the hero, with
+  Calendar's and Contacts' own launchers' icons beside it and on their windows' cards.
+- **What it says:** the three windows and what each does, keyboard first with Go To (typeset from the window's own
+  rows, not drawn up), search on this computer, the desktop (the top bar's menu, notifications, the system calendar
+  and address books, the default mail app, KDE Plasma), privacy (Proton's own sign-in page, never the password;
+  decrypted only here; sandboxed messages; gentle with Proton), and getting it. The non-affiliation notice under the
+  hero and in the footer, with the AI disclosure, the credits and the AGPL with the grant to Proton.
+- **Honest about each platform:** only what docs/parity.md has Built on GNOME, and the Mac shown as coming. No link to
+  Proton's website stands in for a feature.
+- **Light or dark** as the system says, until the switch in the bar chooses; the choice is kept for the next visit,
+  and the pictures with a dark version follow it.
+- **Measured:** text keeps 4.5:1 on every ground it stands on, in both appearances (the least is Go To's dimmed text
+  on its lit row in the dark, 4.5:1; the buttons' white on the wax, 5.1:1).
+- **Responsive** from 390 pixels wide: one column below 920 pixels, the launchers first; below 520 pixels the cards
+  closer to the edge and each command its full width under its Copy button.
+- **Accessible:** a skip link, landmarks, every section labelled by its heading, alt text on every picture that says
+  what it shows, focus rings in the seal's red, and smooth scrolling only without reduced motion.
+- **Fast and private:** one HTML file and one stylesheet, the system's fonts, no framework, nothing loaded from
+  elsewhere, no cookies and no counting; the pictures WebP, loaded as they come near.
+- **Built for the releases there are** by `site/build.py`: Linux's card has the stable channel (a green dot) and
+  beneath it, past a dashed rule, the beta (an amber dot), each with the Homebrew cask, the Flatpak and the tarball;
+  before the first stable release the beta comes first and stable says it is yet to come. Published by
+  `ci/release.sh page` and at the end of every publish, to the `gh-pages` branch.
+- **The pictures** (`site/screenshots/`, `{{shot NAME|ALT}}` in the page) are of the app on the lab accounts, with
+  no address showing; one not taken yet leaves its place out, and `--placeholders` marks it for looking at the
+  layout. ROADMAP.md, "Releases", lists those to take.
+
 ## Facts this design rests on
 
 Checked on 2026-12-26:
