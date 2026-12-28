@@ -31,7 +31,9 @@ lab).
   name, password, TOTP secret, 2FA backup codes, recovery phrase); their recovery kits are in the gitignored
   `.lab-accounts/`. Neither file is ever committed, quoted in a commit, issue or log, or copied elsewhere. Reuse a kept session rather than signing in
   again each run, since repeated sign-ins bring CAPTCHAs and rate limits. Be gentle with Proton's API (PRINCIPLES.md,
-  13). Automated tests run against a fake server, never Proton.
+  13). Automated tests run against a fake server, never Proton. An agent cleans up what it made on a lab account
+  (a test message, draft, event, calendar, subscription or contact, named so it is plainly a test's), and may delete
+  those for good, never anything it did not make (maintainer, 2026-12-28).
 - **The macOS test VMs are shared** with Vox Nubis and Verso, one agent per VM across all three: take the VM's lock
   on the workstation before touching it, never break another's, and follow the Mac rules (the `mac-test-vm` skill).
   Building on the build Mac needs no lock.
