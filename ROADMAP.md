@@ -102,6 +102,13 @@ maintainer says; each with where it is and how it shows):
   every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
   in the same fix which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
   shared calendar, a subscription and a holiday calendar change, and match it.
+- **Mail's sidebar cannot be hidden by a button.** Calendar and Contacts keep the sidebar's toggle in the header at all
+  times, so a click hides the sidebar and another brings it back. Mail shows its toggle only while the places are
+  hidden or overlay a narrow window (`linux/cera/src/mail_window.rs`, the `show_places` toggle and its `sync`, which
+  sets it visible only when `is_collapsed() || !shows_sidebar()`), so with the folders and labels in view the only
+  ways to hide them are F9 and Go To (maintainer's report, 2026-12-29: asked for, built in Calendar and Contacts, not
+  in Mail). To fix: Mail's toggle always in the header as Calendar's and Contacts' are, with its place in the header
+  as DESIGN.md's Mail header gives it, and its tooltip saying Hide or Show.
 
 ## For the maintainer to check live, with the beta
 
