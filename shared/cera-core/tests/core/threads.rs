@@ -28,6 +28,13 @@ const WAIT: Duration = Duration::from_secs(10);
 /// The conversation `c-1` in the inbox with three messages, `m-0` the newest, and a fake that serves it and each of its
 /// messages.
 pub(crate) async fn conversation_of_three() -> (FakeProton, Conversation, Vec<ApiMessage>) {
+    conversation_of_three_labelled(Vec::new()).await
+}
+
+/// [`conversation_of_three`] on an account that has the labels `labels`.
+pub(crate) async fn conversation_of_three_labelled(
+    labels: Vec<mail_core_api::services::proton::Label>,
+) -> (FakeProton, Conversation, Vec<ApiMessage>) {
     let conversation = api_conversation("c-1", 3, 1_700_000_300);
     let messages: Vec<ApiMessage> = (0..3)
         .map(|n| {
@@ -40,9 +47,15 @@ pub(crate) async fn conversation_of_three() -> (FakeProton, Conversation, Vec<Ap
             )
         })
         .collect();
+    let base = message_body_test_params();
+    let mut by_kind = base.labels.clone();
+    if !labels.is_empty() {
+        by_kind.insert(mail_core_api::services::proton::LabelType::Label, labels);
+    }
     let params = Params {
+        labels: by_kind,
         conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: 0 }],
-        ..message_body_test_params()
+        ..base
     };
     let fake = FakeProton::with(params).await;
     Mock::given(method("GET"))
@@ -166,6 +179,7 @@ fn messages_of(stored: Stored) -> Vec<MessageRow> {
 
 fn row(id: u64, time: u64) -> MessageRow {
     MessageRow {
+        trashed: false,
         id,
         conversation: false,
         from: "anna@example.com".into(),

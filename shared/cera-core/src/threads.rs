@@ -77,7 +77,38 @@ pub fn update(shown: &[MessageRow], stored: &[MessageRow], writing: &[u64]) -> U
     }
 }
 
-/// How many unread messages open with the newest when a conversation opens; the others stay folded, one click away.
+/// Where a conversation's pane is shown, for which of its messages it shows ([`in_place`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// From Trash: its messages in Trash.
+    InTrash,
+    /// From any other place: its messages not in Trash.
+    Elsewhere,
+    /// From All Mail, a search's result, or alone: every message.
+    Whole,
+}
+
+/// The messages of a conversation `rows` that its pane shows where it is `seen` (DESIGN.md, "The conversation"), as
+/// Proton's web app shows them (`ConversationView.tsx`: in Trash those in Trash, elsewhere the others, All Mail and a
+/// search's results all), with how many are left out; `all` shows them all (the line's Show Messages), still saying
+/// how many would be. A conversation with none to show where it is seen shows them all, none left out.
+pub fn in_place(rows: Vec<MessageRow>, seen: Seen, all: bool) -> (Vec<MessageRow>, usize) {
+    let in_trash = match seen {
+        Seen::InTrash => true,
+        Seen::Elsewhere => false,
+        Seen::Whole => return (rows, 0),
+    };
+    let left_out = rows.iter().filter(|row| row.trashed != in_trash).count();
+    if left_out == 0 || left_out == rows.len() {
+        return (rows, 0);
+    }
+    if all {
+        return (rows, left_out);
+    }
+    (rows.into_iter().filter(|row| row.trashed == in_trash).collect(), left_out)
+}
+
+/// How many unread messages open with the newest when a conversation opens;/// How many unread messages open with the newest when a conversation opens; the others stay folded, one click away.
 pub const UNREAD_OPENED: usize = 4;
 
 /// Which messages of a conversation open when it does (DESIGN.md, "The conversation"): the newest, and the newest
@@ -300,6 +331,7 @@ mod tests {
 
     fn message(id: u64, unread: bool) -> MessageRow {
         MessageRow {
+            trashed: false,
             id,
             conversation: false,
             from: "anna@example.com".into(),
@@ -320,7 +352,22 @@ mod tests {
         }
     }
 
-    /// A short thread opens as it always did: the newest, and each unread one.
+    /// Outside Trash a pane leaves out the messages in Trash, in Trash the others, and shows all on asking; All Mail,
+    /// and a conversation with nothing left to show, show every one.
+    #[test]
+    fn a_pane_shows_the_messages_of_its_place() {
+        let mut thread = vec![message(1, false), message(2, false), message(3, false)];
+        thread[1].trashed = true;
+        let ids = |(rows, out): (Vec<MessageRow>, usize)| (rows.iter().map(|row| row.id).collect::<Vec<_>>(), out);
+        assert_eq!(ids(in_place(thread.clone(), Seen::Elsewhere, false)), (vec![1, 3], 1));
+        assert_eq!(ids(in_place(thread.clone(), Seen::InTrash, false)), (vec![2], 2));
+        assert_eq!(ids(in_place(thread.clone(), Seen::Elsewhere, true)), (vec![1, 2, 3], 1), "shown, still counted");
+        assert_eq!(ids(in_place(thread.clone(), Seen::Whole, false)), (vec![1, 2, 3], 0));
+        let none: Vec<MessageRow> = thread.iter().cloned().map(|row| MessageRow { trashed: true, ..row }).collect();
+        assert_eq!(ids(in_place(none, Seen::Elsewhere, false)), (vec![1, 2, 3], 0), "never an empty pane");
+    }
+
+    /// A short thread opens as it always did: the newest, and each unread one.    /// A short thread opens as it always did: the newest, and each unread one.
     #[test]
     fn a_short_thread_opens_its_newest_and_its_unread_ones() {
         let thread = [message(1, false), message(2, true), message(3, false), message(4, true), message(5, false)];

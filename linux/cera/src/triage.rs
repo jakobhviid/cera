@@ -105,6 +105,17 @@ pub struct Selection {
     /// For each account touched, by its place among the window's open accounts: how many rows selected have each
     /// label, read from the store as Go To and Label As… open ([`read_labels`]); none until read.
     pub labels: Option<Vec<AccountCounts>>,
+    /// The one row is a message of the conversation shown ([`on_message`]): what is picked for it later acts as there.
+    pub in_pane: bool,
+}
+
+impl Selection {
+    /// Runs `command`, which acts on this selection, as where it was taken ([`on_message`]'s, or the list's).
+    pub fn acting(&self, command: impl FnOnce()) {
+        let before = IN_PANE.replace(self.in_pane);
+        command();
+        IN_PANE.set(before);
+    }
 }
 
 /// The rows selected in the window's list; none when no row is.
@@ -124,7 +135,7 @@ pub fn selection(window: &MailWindow) -> Option<Selection> {
         .collect();
     let keys = rows.iter().map(key_of).collect();
     let threads = rows.iter().all(|row| row.row.conversation);
-    Some(Selection { groups, keys, threads, touched, labels: None })
+    Some(Selection { groups, keys, threads, touched, labels: None, in_pane: IN_PANE.get() })
 }
 
 /// Reads how many rows of `selection` have each label from the store (one read per group, no request to Proton), and
@@ -232,15 +243,22 @@ thread_local! {
     /// the selection, so a hover action is the key's act on that row alone, never on the selection and never
     /// selecting, and a drag of a row not selected moves that row alone.
     static ON_ROW: std::cell::RefCell<Option<Vec<FeedRow>>> = const { std::cell::RefCell::new(None) };
+    /// The row acted on is one message of the conversation shown (its own "…" menu), not a row of the list: the list's
+    /// selection is not moved, and Undo selects nothing.
+    static IN_PANE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The rows acted on, with the accounts and places they belong to.
 type Acted = (Vec<FeedRow>, std::rc::Rc<Vec<(Arc<OpenAccount>, u64)>>);
 
-/// The rows the commands act on: the one a hover button was pressed on, else the window's (the list's selection).
+/// The rows the commands act on: the one a hover button was pressed on (or a message's own menu, `message_tools`),
+/// else the window's (the list's selection). Their places are the list's, or in a viewer, which has none, its own.
 fn acting(window: &MailWindow) -> Option<Acted> {
     match ON_ROW.with_borrow(Clone::clone) {
-        Some(rows) => Some((rows, window.with_list(|list| list.places())?)),
+        Some(rows) => {
+            let places = window.with_list(|list| list.places()).or_else(|| window.acting().map(|(_, places)| places))?;
+            Some((rows, places))
+        }
         None => window.acting(),
     }
 }
@@ -248,6 +266,26 @@ fn acting(window: &MailWindow) -> Option<Acted> {
 /// Runs `command` over the one `row`: a hover button's act, which the selection never joins.
 pub fn on_row(row: FeedRow, command: impl FnOnce()) {
     on_rows(vec![row], command);
+}
+
+/// Runs `command` over the one message `row` of the conversation shown, not the selection (its own "…" menu): the
+/// conversation stays selected, and stays while other messages remain.
+pub fn on_message(row: FeedRow, command: impl FnOnce()) {
+    let before = IN_PANE.replace(true);
+    on_row(row, command);
+    IN_PANE.set(before);
+}
+
+/// Rows leave the list, unless the one acted on is a message of the conversation shown ([`on_message`]).
+fn leave(window: &MailWindow, keys: &[RowKey]) {
+    if !IN_PANE.get() {
+        leaving(window, keys);
+    }
+}
+
+/// The row Undo selects again once it is back: the first of `keys`, none for a message of the conversation shown.
+fn first_of(keys: &[RowKey]) -> Option<RowKey> {
+    if IN_PANE.get() { None } else { keys.first().copied() }
 }
 
 /// Runs `command` over `rows`, not the selection (the rows a drag carries), and gives what it gave.
@@ -339,7 +377,7 @@ pub fn takes_rows_out(act: Act, place: Option<Kind>, shape: &Shape, searching: b
 fn marking(window: &MailWindow, act: Act, changed: &[FeedRow]) {
     if window.mark_takes_rows_out(act) {
         let keys: Vec<RowKey> = changed.iter().map(key_of).collect();
-        leaving(window, &keys);
+        leave(window, &keys);
     }
 }
 
@@ -442,8 +480,9 @@ async fn place_named(
 
 /// Moves the rows `to` a place, the next row selected once they leave the list.
 pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: To, threads: bool) {
-    leaving(window, &keys);
-    let (window, count, first) = (window.clone(), keys.len(), keys.first().copied());
+    let first = first_of(&keys);
+    leave(window, &keys);
+    let (window, count) = (window.clone(), keys.len());
     let words = match &to {
         To::System(kind) => moved_words(*kind, count, threads),
         To::Each { name, .. } | To::New(name) => format!("{} moved to {}", counted(count, threads, false), name.trim()),
@@ -519,11 +558,11 @@ pub fn move_to(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, to: T
 /// and the next row is selected.
 pub fn label(window: &MailWindow, groups: Vec<(Group, LabelChange)>, new: Option<String>, keys: Vec<RowKey>, words: String) {
     let leaves = groups.iter().any(|(group, change)| change.remove.contains(&group.place));
-    if leaves {
-        leaving(window, &keys);
-    }
     // Undo selects the first row again when it comes back, as after a move.
-    let first = if leaves { keys.first().copied() } else { None };
+    let first = if leaves { first_of(&keys) } else { None };
+    if leaves {
+        leave(window, &keys);
+    }
     let (count, threads) = (keys.len(), groups.iter().all(|(group, _)| group.threads));
     let window = window.clone();
     tasks::run(
@@ -586,12 +625,14 @@ fn delete(window: &MailWindow, groups: Vec<Group>, keys: Vec<RowKey>, threads: b
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    let target = window.clone();
+    let (target, in_pane) = (window.clone(), IN_PANE.get());
     dialog.connect_response(None, move |_, response| {
         if response != "delete" {
             return;
         }
-        leaving(&target, &keys);
+        if !in_pane {
+            leaving(&target, &keys);
+        }
         let (window, groups) = (target.clone(), groups.clone());
         tasks::run(
             async move {
@@ -793,6 +834,7 @@ mod tests {
             account: 0,
             found: None,
             row: MessageRow {
+                trashed: false,
                 id: 1,
                 conversation: true,
                 from: String::new(),

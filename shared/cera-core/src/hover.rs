@@ -161,6 +161,7 @@ mod tests {
 
     fn row(unread: bool, starred: bool, conversation: bool) -> MessageRow {
         MessageRow {
+            trashed: false,
             id: 1,
             conversation,
             from: "a@example.org".into(),

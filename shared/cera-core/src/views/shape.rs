@@ -330,6 +330,7 @@ mod tests {
 
     fn row(id: u64, from_name: &str, subject: &str, time: u64, size: u64, unread: bool) -> MessageRow {
         MessageRow {
+            trashed: false,
             id,
             conversation: true,
             from: format!("{}@example.org", from_name.to_lowercase()),

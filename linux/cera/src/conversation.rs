@@ -15,6 +15,7 @@ use adw::prelude::*;
 use cera_core::bodies::{Notice, Opened, Showing};
 use cera_core::core::OpenAccount;
 use cera_core::mail::{MailError, MessageRow};
+use cera_core::places::Kind;
 use cera_core::threads::{self, Stored, Update};
 use gtk::glib;
 
@@ -234,6 +235,12 @@ struct Pane {
     newest_first: bool,
     /// A conversation, or one message in single-message mode.
     conversation: bool,
+    /// Which of its messages the pane shows, by the place it is read in.
+    seen: threads::Seen,
+    /// The person asked for every message (Show Messages).
+    all_shown: Rc<Cell<bool>>,
+    /// The line saying messages are left out, with Show Messages or Hide Messages.
+    trash_line: adw::Banner,
     /// The messages' cards in the column's order, each with the row it shows.
     cards: Vec<Card>,
     /// The first reading is done: what follows the store may change the cards.
@@ -339,8 +346,12 @@ impl ConversationView {
             let window = window.clone();
             banner.connect_button_clicked(move |_| window.back_to_list());
         }
+        // A conversation with messages in Trash and outside it shows those of its place, and says so with the way to
+        // show the rest (Proton's web app's line, `TrashWarning`); hidden until it has something to say.
+        let trash_line = adw::Banner::builder().revealed(false).build();
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         page.append(&banner);
+        page.append(&trash_line);
         page.append(&scrolled);
         widget.add_named(&page, Some("messages"));
         // The empty column at once; the spinner only if the messages have not come after a moment, so a conversation
@@ -364,6 +375,13 @@ impl ConversationView {
         }
 
         let Opening { account, row, account_name, at, .. } = opening;
+        // Which of its messages the pane shows: those of the place it is read in (`threads::in_place`).
+        let seen = match window.kind() {
+            _ if !row.conversation || at.is_some() || window.searching() => threads::Seen::Whole,
+            Some(Kind::Trash) => threads::Seen::InTrash,
+            Some(Kind::AllMail) | None => threads::Seen::Whole,
+            Some(_) => threads::Seen::Elsewhere,
+        };
         let tools = Tools::new(window, &account);
         let preferences = crate::settings::get();
         let newest_first = preferences.newest_first;
@@ -400,6 +418,9 @@ impl ConversationView {
             showing,
             newest_first,
             conversation,
+            seen,
+            all_shown: Rc::default(),
+            trash_line: trash_line.clone(),
             cards: Vec::new(),
             ready: false,
             reads,
@@ -424,6 +445,14 @@ impl ConversationView {
                 .abort_handle()
         };
         follow(&pane, rings, id, &closed);
+        {
+            // Show Messages and Hide Messages: the store read again, the rest put in or taken out where they are.
+            let (shown_all, ring) = (Rc::clone(&pane.borrow().all_shown), ring.clone());
+            trash_line.connect_button_clicked(move |_| {
+                shown_all.set(!shown_all.get());
+                let _ = ring.try_send(());
+            });
+        }
 
         let (shown, window) = (widget.clone(), window.clone());
         let loading = Arc::clone(&account);
@@ -434,8 +463,9 @@ impl ConversationView {
             move |messages| match messages {
                 // The conversation was left before it was read: nothing is shown, and nothing marked read.
                 _ if closed_after.get() => {}
-                Ok(mut messages) if !messages.is_empty() => {
+                Ok(messages) if !messages.is_empty() => {
                     answered.set(true);
+                    let mut messages = in_place(&first.borrow(), messages);
                     // Proton gives them oldest first. The newest and the newest unread ones open; the rest stay folded.
                     let first_open = at.map_or_else(|| threads::first_open(&messages), |at| threads::first_open_at(&messages, at));
                     if newest_first {
@@ -830,6 +860,7 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
         Stored::Messages(rows) if rows.is_empty() => return,
         Stored::Messages(rows) => rows,
     };
+    let rows = in_place(&pane.borrow(), rows);
     let (window, shown) = {
         let pane = pane.borrow();
         if !pane.ready || pane.cards.is_empty() {
@@ -848,6 +879,9 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
     let mut pane = pane.borrow_mut();
     let (reading, name, bodies, showing) = (pane.reading(), pane.account_name.clone(), Rc::clone(&pane.bodies), pane.showing);
     let removed = update.removed.clone();
+    for row in &update.changed {
+        reading.tools.changed(row);
+    }
     let Pane { column, viewport, cards, newest_first, messages, .. } = &mut *pane;
     // A message that arrived is folded, unless it is one the person just sent from here: that opens with its body,
     // read from the store, as the send's own answer left it (DESIGN.md, "The composer", Sending).
@@ -867,6 +901,22 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
         ids.reverse();
     }
     messages.replace(ids);
+}
+
+/// The messages of `rows` the pane shows where it is read (`threads::in_place`), its line saying what is left out.
+fn in_place(pane: &Pane, rows: Vec<MessageRow>) -> Vec<MessageRow> {
+    let all = pane.all_shown.get();
+    let (rows, left_out) = threads::in_place(rows, pane.seen, all);
+    if left_out > 0 {
+        let title = match pane.seen {
+            threads::Seen::InTrash => "This conversation has messages outside Trash",
+            _ => "This conversation has messages in Trash",
+        };
+        pane.trash_line.set_title(title);
+        pane.trash_line.set_button_label(Some(if all { "Hide Messages" } else { "Show Messages" }));
+    }
+    pane.trash_line.set_revealed(left_out > 0);
+    rows
 }
 
 /// Changes the cards in `column` as `update` says, and nothing else in it: a card gone is taken out, a card whose row
@@ -893,7 +943,23 @@ fn change(
         }
     }
     for row in update.added {
+        let newest = cards.iter().map(|card| card.row.time).max();
+        let time = row.time;
         let made = make(row);
+        // An older message come back (a move undone, the messages in Trash shown) goes in its place by time, unlit.
+        if newest.is_some_and(|newest| time < newest) {
+            let at = cards
+                .iter()
+                .position(|card| if newest_first { card.row.time < time } else { card.row.time > time })
+                .unwrap_or(cards.len());
+            let after = match cards.get(at) {
+                Some(next) => next.widget.prev_sibling(),
+                None => cards.last().map(|last| last.widget.clone()),
+            };
+            column.insert_child_after(&made.widget, after.as_ref());
+            cards.insert(at, made);
+            continue;
+        }
         arrive(column, viewport, cards, newest_first, &made.widget);
         let at = if newest_first { 0 } else { cards.len() };
         cards.insert(at, made);
@@ -1841,6 +1907,7 @@ mod tests {
 
     fn row(id: u64) -> MessageRow {
         MessageRow {
+            trashed: false,
             id,
             conversation: false,
             from: "anna@example.com".into(),
@@ -1955,6 +2022,29 @@ mod tests {
                 assert!(kept.marks.starred.is_visible() && kept.marks.unread.is_visible(), "its marks changed in place");
                 assert!(oldest.parent().is_none(), "the card of the message that went left the column");
                 assert!(cards.iter().find(|card| card.row.id == 3).is_some_and(|card| !card.marks.unread.is_visible()), "another card's marks did not");
+            }
+        });
+    }
+
+    /// A message that comes back (a move to Trash undone, the messages in Trash shown) goes in its place by time, not
+    /// at the newest end, and is not lit as one that arrived.
+    #[test]
+    fn a_message_that_comes_back_goes_in_its_place() {
+        crate::gtk_test::run("a_message_that_comes_back_goes_in_its_place", || {
+            for newest_first in [true, false] {
+                let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let viewport = gtk::Viewport::builder().child(&column).build();
+                let mut cards: Vec<Card> = if newest_first { vec![plain(3), plain(1)] } else { vec![plain(1), plain(3)] };
+                for card in &cards {
+                    column.append(&card.widget);
+                }
+                let update = Update { removed: vec![], added: vec![row(2)], changed: vec![] };
+                change(&column, &viewport, &mut cards, newest_first, update, plain_from);
+                let order: Vec<u64> = cards.iter().map(|card| card.row.id).collect();
+                assert_eq!(order, if newest_first { [3, 2, 1] } else { [1, 2, 3] });
+                let shown = children(&column);
+                assert_eq!(shown[1], cards[1].widget, "in the column's order too");
+                assert!(!cards[1].widget.has_css_class("cera-arrived"), "not lit as new");
             }
         });
     }

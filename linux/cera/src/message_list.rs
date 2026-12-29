@@ -1274,6 +1274,7 @@ mod tests {
             account: 0,
             found: None,
             row: MessageRow {
+                trashed: false,
                 id,
                 conversation: false,
                 from: "a@example.org".into(),

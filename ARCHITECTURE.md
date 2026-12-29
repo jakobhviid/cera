@@ -861,7 +861,13 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   conversation the store says is deleted is `Stored::Gone`: the pane keeps what it shows under a banner, or with
   nothing shown says so on a page, and its row leaving the list does not clear it (the window asks the store whether
   the selection emptied because of the person's own move, which clears as before, or because of a deletion elsewhere).
-  A conversation moved elsewhere still exists in All Mail, so its pane stays as it is. Flatpak impact: none.
+  A conversation moved elsewhere still exists in All Mail, so its pane stays as it is. The thread is read from All
+  Mail (every message), and `threads::in_place` keeps those of the place it is read in, by each row's `trashed` (the
+  message's Trash label in the store): outside Trash those not in Trash, in Trash those in it, as Proton's web app's
+  conversation view does; so one message moved to Trash leaves the pane as a removed row, and an older one come back
+  is put in its place by time. A message's own actions (its "…" menu) are the window's triage commands on that one
+  message (`triage::on_message`: the core's `act` and `label_as` on message IDs), the list's selection untouched.
+  Flatpak impact: none.
 - **Read as it is read, per message** (DESIGN.md, "The conversation"): a card whose body shows asks to be marked read
   after Mark Messages as Read's delay, if it still shows then (the pane not left, the card open and mapped; the Linux
   pane's `Reads`), as Proton's web app marks each message read as its body loads (`MessageView.tsx`,

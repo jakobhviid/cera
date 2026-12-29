@@ -21,6 +21,7 @@ fn row(id: u64) -> FeedRow {
         account: 0,
         found: None,
         row: MessageRow {
+            trashed: false,
             id,
             conversation: true,
             from: "a@example.org".into(),

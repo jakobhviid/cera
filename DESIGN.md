@@ -731,6 +731,13 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   and an inline reply being typed stay. A draft the person is writing inline, or saved from another window, never
   appears as a message. None of this asks Proton anything: the pane reads the store, which Proton's events keep
   current.
+- **A conversation shows the messages of its place** (2026-12-29, as Proton's web app's conversation view): read
+  outside Trash it leaves out its messages in Trash, read in Trash it shows only those, and All Mail, a search's result
+  and a message opened alone show them all. Where it leaves some out a line above it says "This conversation has
+  messages in Trash" (in Trash, "This conversation has messages outside Trash") with **Show Messages**, which puts
+  them in their places by time, and then Hide Messages. A conversation with none to show where it is read shows them
+  all. A message come back (a move to Trash undone) goes in its place by time too, not lit as one that arrived. Read
+  from the store, asking Proton nothing.
 - **A message is read as it is read** (2026-12-29): each message whose body shows is marked read at Proton once it has
   shown for Mark Messages as Read's delay (After 3 Seconds, the default; When Opened at once; Manually never), if it
   still shows then. One passed over within the delay (the arrow keys in the list, Go To's Next Message), folded, or out
@@ -978,6 +985,18 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   network), from the body the store holds, opened light as paper is (never the window's colours), whether or not its
   card has been scrolled to; the page is let go when the print is done or cancelled. Dragging a message's head out gives its `.eml`, written when the receiving app asks, as a card's file is,
   and not for a message that expires. Not yet: the plain-text form of that drag.
+- **A message's own actions** (maintainer's report, 2026-12-29; Proton's web app offers them on each message of a
+  conversation, as Gmail's "Delete this message"): each message's "…" menu holds, in the one order of a message's
+  actions (`cera_core::one_list::MESSAGE_ACTIONS`, "One list, everywhere"), Reply, Reply All and Forward; **Mark as
+  Unread** (Mark as Read while it is unread); **Move to…** and **Label As…** (their lists, as for a conversation);
+  Show Headers, Show Original, Save as File…, Print…; the Background's three in the dark style; **Archive** and **Move
+  to Trash**; and **Delete Forever…** last, alone, on a message in Trash read in Trash. Each acts on that message
+  alone, one request as Proton's web app makes it, with the toast and Undo a conversation's has ("Message moved to
+  Trash", Undo); the list's selection stays, and the conversation stays while other messages remain: the message
+  leaves the pane as a message in Trash does ("A conversation shows the messages of its place"). Where the pane shows
+  that one message only, the actions are the conversation's own, as the header bar's, and it leaves the list as a
+  conversation does. A draft has Move to Trash alone. Archive is not offered in Archive, nor Move to Trash on a
+  message in Trash.
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
   Out to a window; Composing's "Reply in a New Window", for Mail's habit, opens it in a window at once. A new message
   always opens in a window. Composing's "Default Reply" (Reply or Reply All) is what the Reply button does, the other

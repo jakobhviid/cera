@@ -709,6 +709,7 @@ mod tests {
     #[test]
     fn a_search_finds_every_word_at_a_words_start() {
         let row = MessageRow {
+            trashed: false,
             id: 1,
             conversation: false,
             from: "anna.berg@example.com".into(),

@@ -562,6 +562,7 @@ impl OpenAccount {
     /// suspect by that alone (many small domains have none); a failed check is Proton's notice.
     pub(crate) async fn sender_suspect(&self, id: u64) -> bool {
         let row = MessageRow {
+            trashed: false,
             id,
             conversation: false,
             from: String::new(),

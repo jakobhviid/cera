@@ -273,6 +273,7 @@ mod tests {
 
     fn found(id: u64, remote: &str, time: u64) -> Found {
         let row = MessageRow {
+            trashed: false,
             id,
             conversation: false,
             from: String::new(),

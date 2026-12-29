@@ -23,6 +23,7 @@ use gtk::{gio, glib};
 use crate::mail_window::MailWindow;
 use crate::message_answers::Answers;
 use crate::tasks;
+use crate::triage::{self, Verb};
 
 /// What the message tools do, by the name of the window action that runs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,10 @@ impl Tool {
         ("light-or-dark", Tool::LightOrDark),
     ];
 }
+
+/// A message's own actions in its "…" menu (DESIGN.md, "A message's own actions"), by the commands' names in
+/// `cera_core::commands`, whose titles they have: each acts on that message alone.
+const OWN: [&str; 7] = ["mark-read", "mark-unread", "move-to", "label-as", "archive", "trash", "delete-forever"];
 
 /// One message of the pane: its row, and once its body is shown, how, and what changes it.
 struct Entry {
@@ -168,6 +173,60 @@ impl Tools {
     /// The background chosen on message `id`: None before its body is shown.
     fn background(&self, id: u64) -> Option<Background> {
         self.entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.background)
+    }
+
+    /// Message `row`'s row changed in the store (read, starred, moved): its menu says what it now does.
+    pub fn changed(&self, row: &MessageRow) {
+        if let Some(entry) = self.entries.borrow_mut().get_mut(&row.id) {
+            entry.row = row.clone();
+        }
+    }
+
+    /// Does the message's own action `name` ([`OWN`]) to message `id` alone, as the window's command does to the rows
+    /// selected (`triage`): Move to Trash and Archive with Undo, Move to… and Label As… in their lists, Delete Forever…
+    /// after asking. The conversation stays while other messages remain; where the pane shows this message alone, the
+    /// command is the conversation's own, as the header bar's, so it leaves the list as a conversation does.
+    fn act(&self, id: u64, name: &'static str) {
+        let (row, alone) = {
+            let entries = self.entries.borrow();
+            let Some(entry) = entries.get(&id) else { return };
+            (entry.row.clone(), entries.len() == 1)
+        };
+        let window = self.window.clone();
+        let run = move || match name {
+            "mark-read" => triage::set_mark(&window, cera_core::actions::Act::Read),
+            "mark-unread" => triage::set_mark(&window, cera_core::actions::Act::Unread),
+            "move-to" => crate::pickers::move_to(&window),
+            "label-as" => crate::pickers::label_as(&window),
+            "archive" => triage::run(&window, Verb::Archive),
+            "trash" => triage::run(&window, Verb::Trash),
+            "delete-forever" => triage::run(&window, Verb::DeleteForever),
+            _ => {}
+        };
+        if alone {
+            return run();
+        }
+        let Some(account) = self.window.account_index(&self.account) else { return };
+        triage::on_message(cera_core::views::feed::FeedRow { account, row, found: None }, run);
+    }
+
+    /// Which of the message's own actions ([`OWN`]) its menu offers, as it stands and where it is read: Mark as Read
+    /// or Unread as it is, none of them on a draft but Move to Trash; Archive and Move to Trash where the message is
+    /// not there already; Delete Forever… on a message in Trash, read in Trash.
+    fn offered(&self, id: u64) -> Vec<&'static str> {
+        let Some(row) = self.entries.borrow().get(&id).map(|entry| entry.row.clone()) else { return Vec::new() };
+        let here = self.window.kind();
+        OWN.into_iter()
+            .filter(|name| match *name {
+                "mark-read" => !row.draft && row.unread,
+                "mark-unread" => !row.draft && !row.unread,
+                "move-to" | "label-as" => !row.draft,
+                "archive" => !row.draft && here != Some(cera_core::places::Kind::Archive),
+                "trash" => !row.trashed,
+                "delete-forever" => row.trashed && here == Some(cera_core::places::Kind::Trash),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Lets every message's entry go, for a conversation left: their ways to show a body again hold the bodies, and the
@@ -301,6 +360,12 @@ impl Tools {
             action.connect_activate(move |_, _| tools.run(tool, id));
             group.add_action(&action);
         }
+        for name in OWN {
+            let action = gio::SimpleAction::new(name, None);
+            let tools = self.clone();
+            action.connect_activate(move |_, _| tools.act(id, name));
+            group.add_action(&action);
+        }
         {
             let tools = self.clone();
             chosen.connect_activate(move |_, target| {
@@ -325,10 +390,28 @@ impl Tools {
         switch.insert_action_group("message", Some(&group));
         {
             let (tools, draft) = (self.clone(), row.draft);
+            // In the one order of a message's actions (`cera_core::one_list::MESSAGE_ACTIONS`): the answers; the mark;
+            // Move to… and Label As…; the message's tools and its background; Archive and Move to Trash together;
+            // Delete Forever… last, alone.
             menu.set_create_popup_func(move |button| {
                 let model = gio::Menu::new();
                 if !draft {
                     model.append_section(None, &Answers::menu_section());
+                }
+                let offered = tools.offered(id);
+                let section = |names: &[&str]| {
+                    let section = gio::Menu::new();
+                    for name in names.iter().filter(|name| offered.contains(name)) {
+                        let title = cera_core::commands::definition(name).map_or(*name, |definition| definition.title);
+                        section.append(Some(title), Some(&format!("message.{name}")));
+                    }
+                    section
+                };
+                for names in [&["mark-read", "mark-unread"][..], &["move-to", "label-as"]] {
+                    let made = section(names);
+                    if made.n_items() > 0 {
+                        model.append_section(None, &made);
+                    }
                 }
                 let words = gio::Menu::new();
                 words.append(Some("Show Headers"), Some("message.show-headers"));
@@ -338,6 +421,12 @@ impl Tools {
                 model.append_section(None, &words);
                 if adw::StyleManager::default().is_dark() && tools.background(id).is_some() {
                     model.append_section(Some("Background"), &backgrounds_section());
+                }
+                for names in [&["archive", "trash"][..], &["delete-forever"]] {
+                    let made = section(names);
+                    if made.n_items() > 0 {
+                        model.append_section(None, &made);
+                    }
                 }
                 button.set_menu_model(Some(&model));
             });

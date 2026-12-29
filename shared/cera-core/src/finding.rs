@@ -1037,6 +1037,7 @@ fn metadata_row(metadata: &MessageMetadata) -> MessageRow {
         metadata.to_list.iter().chain(&metadata.cc_list).map(|recipient| crate::mail::canonical(recipient.address.as_clear_text_str())).collect();
     recipients.dedup();
     MessageRow {
+        trashed: false,
         recipients,
         id: 0,
         conversation: false,
@@ -1097,6 +1098,7 @@ mod tests {
     fn found(id: u64, subject: &str, name: &str, from: &str, time: u64, attachments: bool) -> Found {
         Found {
             row: MessageRow {
+                trashed: false,
                 id,
                 conversation: false,
                 from: from.into(),

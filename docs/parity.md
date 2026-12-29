@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 182 | 0 |
+| Built | 183 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 204 |
+| Designed | 18 | 205 |
 | Not built | 4 | 35 |
 | N/A | 9 | 15 |
 
-Of the 254 rows, 197 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 255 rows, 198 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -191,6 +191,7 @@ Of the 254 rows, 197 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Message backgrounds: a switcher of three on every open message (Standard, Light, Dark), remembered per sender, in its head and its menu; Light or Dark Message in the menu and Go To; Preferences' Message Backgrounds (Automatic, Every Message Light, Every Message Dark) says what Standard is | Built | Designed | not yet: the Mac (M3: Mail's Show with Light Background is the model); on GNOME the switcher shows only in the dark style; Automatic draws a body with no background of its own on the window's background in both styles (`cera_core::backgrounds`), the white backgrounds on its elements left out and its links in the window's accent, and Light shows any body on white as it was made, plain text too |
 | Message text zoom | Built | Designed | not yet: the Mac (M3); on GNOME the body's box measured again on every change of the page's size, so it grows and shrinks with the zoom, and the conversation's column widens with it up to the pane |
 | Show Headers, Show Original, Save as File, Print | Built | Designed | not yet: the Mac (M3); on GNOME each message's "…" menu (at the far end of the head's recipients' line, under the date), the conversation's menu, the keys and Go To; Show Headers and Show Original read the store (Show Original is the headers and the body as sent, no file), Save as File writes an `.eml` and asks first for a message that expires, Print goes through the print dialog with the subject, From, To and date above the body, from the stored body opened light, a message not yet scrolled to as well |
+| A message's own actions in its "…" menu (Mark as Unread, Move to…, Label As…, Archive, Move to Trash with Undo, Delete Forever… in Trash), on that message alone; a conversation shows the messages of its place, with Show Messages for those in Trash | Built | Designed | not yet: the Mac (M3: Mail's message actions are the model); on GNOME in the message's menu in the one order, as Proton's web app offers them on each message, one request each (`guard.rs`, ONE_MESSAGE_ACTED); the trashed messages left out as Proton's web app's conversation view leaves them out |
 | Spam, Report Phishing, Block Sender, Unsubscribe | Built | Designed | not yet: the Mac (M3); on GNOME Block Sender… and Report Phishing… ask first, Block Sender has Undo, Unsubscribe only for a web link; Block Sender and Not Spam checked on the VM, Report Phishing and Unsubscribe only against the fake Proton (the lab has no outside mail, and a report goes to Proton for good) |
 | Person pane beside the conversation | Designed | Designed | on purpose: an end-side split view on wide windows on GNOME; Mail's inspector on the Mac |
 | Search: server search, filters as tokens, scope, results open at the message, the field shown by the top-left button | Partly | Designed | not yet: built on GNOME (Proton's search with From, attachments and dates as its own fields, every mailbox or a place, the scope shown by the sidebar's highlight and set by a click on a place; a result, from the list or the suggestions, opens its conversation at that message, opened and scrolled to, the triage keys acting on it); the Mac in M3 |

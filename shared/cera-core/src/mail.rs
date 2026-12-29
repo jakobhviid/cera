@@ -51,6 +51,9 @@ pub struct MessageRow {
     pub size: u64,
     /// A message that is a draft (in a conversation, one being written as a reply); never a conversation.
     pub draft: bool,
+    /// A message in Trash; never a conversation. A conversation's pane shows its messages in Trash only in Trash, and its
+    /// others only outside it, as Proton's web app does (DESIGN.md, "The conversation").
+    pub trashed: bool,
     /// The addresses it went to in To and Cc, as Proton compares them ([`canonical`]); a conversation's, every
     /// recipient of its messages (the list's To Me, `views::shape`).
     pub recipients: Vec<String>,
@@ -546,7 +549,9 @@ impl OpenAccount {
 
 pub(crate) fn row(message: Message) -> MessageRow {
     let draft = message.is_draft();
+    let trashed = message.label_ids.iter().any(|label| *label == LabelId::trash());
     MessageRow {
+        trashed,
         draft,
         recipients: addresses([&message.to_list, &message.cc_list]),
         to: recipients([&message.to_list, &message.cc_list, &message.bcc_list]),
@@ -575,6 +580,7 @@ pub(crate) fn row(message: Message) -> MessageRow {
 pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualConversation) -> MessageRow {
     let senders = &conversation.senders.value;
     MessageRow {
+        trashed: false,
         id: conversation.local_id.as_u64(),
         conversation: true,
         from: senders.first().map(|sender| sender.address.as_clear_text_str().to_owned()).unwrap_or_default(),

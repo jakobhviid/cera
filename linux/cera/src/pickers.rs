@@ -116,12 +116,14 @@ pub fn move_level(window: &MailWindow) -> Option<Level> {
         learned: window.pickers(),
         act: Rc::new(move |row, typed| {
             let selection = selection.borrow_mut().take()?;
-            if row.id == "new:" {
-                let to = To::New(typed.trim().to_owned());
-                triage::move_to(&target_window, selection.groups, selection.keys, to, selection.threads);
-            } else if let Some(target) = row.id.strip_prefix("move:").and_then(|key| targets.iter().find(|target| target.key == key)) {
-                move_into(&target_window, selection, target);
-            }
+            selection.clone().acting(|| {
+                if row.id == "new:" {
+                    let to = To::New(typed.trim().to_owned());
+                    triage::move_to(&target_window, selection.groups, selection.keys, to, selection.threads);
+                } else if let Some(target) = row.id.strip_prefix("move:").and_then(|key| targets.iter().find(|target| target.key == key)) {
+                    move_into(&target_window, selection, target);
+                }
+            });
             None
         }),
     })
@@ -153,13 +155,15 @@ pub fn label_level(window: &MailWindow, selection: Selection) -> Option<Level> {
         learned: window.pickers(),
         act: Rc::new(move |row, typed| {
             let selection = selection.borrow_mut().take()?;
-            if row.id == "new:" {
-                new_label(&target_window, selection, typed.trim());
-            } else if let Some((way, key)) = label_pick(&row.id)
-                && let Some(target) = targets.iter().find(|target| target.key == key)
-            {
-                apply_label(&target_window, selection, target, way);
-            }
+            selection.clone().acting(|| {
+                if row.id == "new:" {
+                    new_label(&target_window, selection, typed.trim());
+                } else if let Some((way, key)) = label_pick(&row.id)
+                    && let Some(target) = targets.iter().find(|target| target.key == key)
+                {
+                    apply_label(&target_window, selection, target, way);
+                }
+            });
             None
         }),
     })

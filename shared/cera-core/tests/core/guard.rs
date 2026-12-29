@@ -834,6 +834,87 @@ async fn a_messages_background_switched_asks_nothing() {
     within("a message's background switched", &BACKGROUND_SWITCHED, opened - before, again);
 }
 
+/// One message of a conversation acted on alone, from its own "…" menu (DESIGN.md, "A message's own actions"): Mark as
+/// Unread, Label As, Archive, Move to Trash and Delete Forever, each one request of that message's own, as Proton's web
+/// app makes it for one message of a conversation (`useMarkAs`, `useApplyLabels`, `useMoveToFolder`,
+/// `usePermanentDelete`: `messages/unread`, `messages/label`, `messages/delete`). The conversation's other messages are
+/// left as they are, and the stored thread, read again for the pane, asks nothing and says which is in Trash.
+const ONE_MESSAGE_ACTED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_message_of_a_conversation_acted_on_alone_keeps_to_its_budget() {
+    let labels = vec![crate::pickers::label("l-bills", "Bills", mail_core_api::services::proton::LabelType::Label)];
+    let (fake, _conversation, messages) = crate::threads::conversation_of_three_labelled(labels).await;
+    for at in ["read", "unread", "label", "unlabel", "delete"] {
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/mail/v4/messages/{at}")))
+            .respond_with(|request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+                let responses: Vec<Value> = body["IDs"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|id| json!({ "ID": id, "Response": { "Code": 1000 } }))
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses, "UndoToken": null }))
+            })
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let id = account.threads(10, WAIT).await.expect("the threads")[0].id;
+    let shown = account.thread(id).await.expect("the conversation");
+    assert_eq!(shown.len(), 3);
+    let (one, other) = (shown[1].id, shown[2].id);
+    let places = account.places().await.expect("the places");
+    let bills = cera_core::pickers::named(&places, Kind::Label, "Bills").expect("Bills");
+    let (inbox, archive, trash) = (
+        crate::sender::place_id(&account, Kind::Inbox).await,
+        crate::sender::place_id(&account, Kind::Archive).await,
+        crate::sender::place_id(&account, Kind::Trash).await,
+    );
+    let mut steps: Vec<(&str, usize)> = Vec::new();
+    let mut before = settled_count(&fake).await;
+    account.act(Act::Unread, &[one]).await.expect("unread").done(WAIT).await.expect("Proton has it");
+    let now = settled_count(&fake).await;
+    steps.push(("Mark as Unread", now - before));
+    before = now;
+    account.label_as(false, inbox, &[one], &[bills], &[]).await.expect("labelled").done(WAIT).await.expect("Proton has it");
+    let now = settled_count(&fake).await;
+    steps.push(("Label As", now - before));
+    before = now;
+    account.act(Act::MoveTo(archive), &[other]).await.expect("archived").done(WAIT).await.expect("Proton has it");
+    let now = settled_count(&fake).await;
+    steps.push(("Archive", now - before));
+    before = now;
+    let mut moved = account.act(Act::MoveTo(trash), &[one]).await.expect("trashed");
+    assert!(moved.take_back().is_some(), "Move to Trash on one message has Undo");
+    moved.done(WAIT).await.expect("Proton has it");
+    let now = settled_count(&fake).await;
+    steps.push(("Move to Trash", now - before));
+    before = now;
+    let stored = match account.stored_thread(id, true).await.expect("the store's read") {
+        cera_core::threads::Stored::Messages(rows) => rows,
+        cera_core::threads::Stored::Gone => panic!("the conversation stays"),
+    };
+    assert_eq!(stored.len(), 3, "the conversation keeps its three");
+    let trashed: Vec<u64> = stored.iter().filter(|row| row.trashed).map(|row| row.id).collect();
+    assert_eq!(trashed, [one], "only the message moved is in Trash");
+    assert!(!stored.iter().find(|row| row.id == shown[0].id).expect("the oldest").unread, "the others as they were");
+    let read_again = settled_count(&fake).await - before;
+    account.act(Act::Delete { from: trash }, &[one]).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    let now = settled_count(&fake).await;
+    steps.push(("Delete Forever", now - before - read_again));
+    for (name, first) in steps {
+        within(&format!("one message's {name}"), &ONE_MESSAGE_ACTED, first, read_again);
+    }
+    let deleted = fake.requests("PUT", "/mail/v4/messages/delete").await;
+    assert_eq!(deleted.len(), 1);
+    let body: Value = serde_json::from_slice(&deleted[0].body).expect("a body");
+    assert_eq!(body["IDs"], json!([messages[1].metadata.id.to_string()]), "that message alone");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "budget exceeded: 3 vs 2, see review R8"]
 async fn the_inbox_listed_in_conversation_mode_keeps_to_its_budget() {
@@ -4235,6 +4316,7 @@ async fn one_archive_and_one_snooze_from_hover_ask_proton_once_each() {
     let chosen = HoverActions::default().with(HoverAction::Trash, false).with(HoverAction::Snooze, true);
     // The row a list shows for a thread, as the buttons see it.
     let row_of = |thread: &cera_core::threads::ThreadRow| cera_core::mail::MessageRow {
+        trashed: false,
         id: thread.id,
         conversation: true,
         from: String::new(),
