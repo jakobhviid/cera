@@ -67,6 +67,13 @@ async-trait = { workspace = true }
 non-empty-string = { workspace = true }
 # Sealing a Proton Meet meeting's name (`calendar::meet`), as Proton's apps do; the lock already has it.
 proton-crypto-subtle = { workspace = true }
+# The local CalDAV and CardDAV server (`dav`).
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = { workspace = true }
+quick-xml = { workspace = true }
+subtle = { workspace = true }
+percent-encoding = { workspace = true }
 
 # Linux: SQLCipher on an OpenSSL built from source (openssl-src) and linked into the binary, so it needs no libcrypto
 # of the system's: Fedora 45 has OpenSSL 4 and no libcrypto.so.3 (ARCHITECTURE.md, "Linux"). The Mac keeps CommonCrypto.

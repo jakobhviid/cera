@@ -159,10 +159,16 @@ const PERMISSIONS: u8 = 1;
 impl OpenAccount {
     /// Creates an event in the calendar `calendar_id`, with the calendar's default notifications, and gives its ID.
     pub async fn create_event(&self, calendar_id: &str, fields: &EventFields) -> Result<String, MailError> {
+        self.create_event_as(calendar_id, fields, None).await
+    }
+
+    /// [`Self::create_event`] with the UID `uid` rather than a new one: an event another app made keeps the UID it
+    /// gave it (the local DAV server, `calendar::dav`).
+    pub(super) async fn create_event_as(&self, calendar_id: &str, fields: &EventFields, uid: Option<&str>) -> Result<String, MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let mut event = ical::VEvent::new(new_uid(), now_stamp()?);
+        let mut event = ical::VEvent::new(uid.map_or_else(new_uid, str::to_owned), now_stamp()?);
         event.status = Some(ical::Status::Confirmed);
         event.sequence = Some(ical::Sequence::from(0));
         written(&mut event, fields)?;
@@ -242,7 +248,7 @@ impl OpenAccount {
 
 /// What a stored event says, for a window, `texts` being its parts' iCalendar text: its conference read as the web
 /// calendar reads it (`propertiesToModel`), and the notes without the conference's block.
-fn fields_of(vevent: &ical::VEvent, raw: &Value, texts: &[String]) -> Result<EventFields, MailError> {
+pub(super) fn fields_of(vevent: &ical::VEvent, raw: &Value, texts: &[String]) -> Result<EventFields, MailError> {
     let text = |text: Option<&ical::Text>| text.map(|text| text.as_str().to_owned()).unwrap_or_default();
     let reminders = raw.get("Notifications").and_then(Value::as_array).map(|all| all.iter().filter_map(Reminder::from_json).collect());
     let description = text(vevent.description.as_ref().map(|description| &description.value));
@@ -799,7 +805,7 @@ fn rule(value: &str) -> Result<ical::RRule, MailError> {
 }
 
 /// An RRULE's value, as Proton's iCal crate writes it.
-fn rule_text(rrule: ical::RRule) -> String {
+pub(super) fn rule_text(rrule: ical::RRule) -> String {
     ics(ical::VEvent { rrule: Some(rrule), ..ical::VEvent::default() })
         .lines()
         .find_map(|line| line.trim_end_matches('\r').strip_prefix("RRULE:").map(str::to_owned))
@@ -807,7 +813,7 @@ fn rule_text(rrule: ical::RRule) -> String {
 }
 
 /// When `event` is, from its DTSTART and DTEND (or its length, or none).
-fn when(event: &ical::VEvent) -> Result<When, MailError> {
+pub(super) fn when(event: &ical::VEvent) -> Result<When, MailError> {
     let start = event.dtstart.as_ref().map(|start| start.value.clone()).ok_or_else(|| MailError::Sdk("the event has no start".to_owned()))?;
     let end = event.dtend.as_ref().map(|end| end.value.clone());
     match start {

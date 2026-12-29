@@ -32,12 +32,12 @@ const MOST_BYTES_TEXT: &str = "10 MB";
 /// The most components a file may hold (`MAX_IMPORT_EVENTS`).
 pub const MOST_EVENTS: usize = 15000;
 /// The most reminders an event keeps (`MAX_NOTIFICATIONS`).
-const MOST_REMINDERS: usize = 10;
+pub const MOST_REMINDERS: usize = 10;
 /// Proton's limits on an event's words, counted as the web calendar counts (UTF-16 units) (`MAX_CHARS_API`).
-const MOST_UID: usize = 191;
-const MOST_TITLE: usize = 255;
-const MOST_NOTES: usize = 3000;
-const MOST_PLACE: usize = 255;
+pub const MOST_UID: usize = 191;
+pub const MOST_TITLE: usize = 255;
+pub const MOST_NOTES: usize = 3000;
+pub const MOST_PLACE: usize = 255;
 
 /// The web calendar's text before a file is chosen (`AttachingModalContent`).
 pub const ABOUT: &str = "You can import events in iCal format (ICS file). The file should have a maximum size of 10 MB and have up to 15,000 events. If your file is bigger, please split it into smaller files.";
@@ -582,6 +582,8 @@ fn scan(text: &str) -> Scan {
 /// The file with the repairs the web calendar makes when ical.js cannot read it (`parseWithRecovery`), where Proton's
 /// reader needs them too: the calendar's own lines added when missing (`reformatEnclosing`, and the PRODID and
 /// VERSION ical.js does without), and dates written with dashes or colons made iCalendar's (`reformatDateTimes`).
+/// And one of Cera's: a reminder's `TRIGGER;VALUE=DURATION` (the default, which Thunderbird always writes) loses its
+/// parameter, as Proton's reader drops a trigger that has it ([`duration_unmarked`]).
 fn repaired(text: &str) -> String {
     let lines = unfolded(text);
     let first = lines.iter().position(|line| !line.trim().is_empty());
@@ -607,7 +609,7 @@ fn repaired(text: &str) -> String {
             _ => {}
         }
         let begins_calendar = name == "BEGIN" && depth == 1 && value.trim().eq_ignore_ascii_case("VCALENDAR");
-        out.push(reformatted_date(&line, &name));
+        out.push(duration_unmarked(reformatted_date(&line, &name), &name));
         if begins_calendar {
             out.extend(ours.iter().cloned());
         }
@@ -627,6 +629,29 @@ fn repaired(text: &str) -> String {
 
 /// `reformatDateTimes` for one line: a start, end, stamp or changed occurrence written `2026-12-28T10:00:00` is made
 /// `20261228T100000`, and a date alone marked as one.
+/// A `TRIGGER` line less its `VALUE=DURATION`, which says what a trigger is when it says nothing: Proton's reader
+/// (`ical`'s `Trigger`) takes a parameter on a trigger to mean a date and drops the reminder, so a Thunderbird event's
+/// reminders would be lost (ARCHITECTURE.md, "Using the SDK").
+fn duration_unmarked(line: String, name: &str) -> String {
+    if name != "TRIGGER" {
+        return line;
+    }
+    let value = value_of(&line);
+    let head = &line[..line.len() - value.len()];
+    let head = head.strip_suffix(':').unwrap_or(head);
+    let mut parts = head.split(';');
+    let property = parts.next().unwrap_or_default();
+    let kept: Vec<&str> = parts.filter(|part| !part.trim().eq_ignore_ascii_case("VALUE=DURATION")).collect();
+    let mut out = property.to_owned();
+    for part in kept {
+        out.push(';');
+        out.push_str(part);
+    }
+    out.push(':');
+    out.push_str(value);
+    out
+}
+
 fn reformatted_date(line: &str, name: &str) -> String {
     if !matches!(name, "DTSTART" | "DTEND" | "DTSTAMP" | "LAST-MODIFIED" | "CREATED" | "RECURRENCE-ID") {
         return line.to_owned();
@@ -1264,6 +1289,18 @@ mod tests {
         assert!(matches!(prepare("work.ics", &big, "UTC", now()), Err(FileError::TooBig(_))));
         assert!(matches!(prepare("a.ics", file("METHOD:FOO\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\n").as_bytes(), "UTC", now()), Err(FileError::InvalidMethod(_))));
         assert!(matches!(prepare("a.ics", file("").as_bytes(), "UTC", now()), Err(FileError::NoEvents(_))));
+    }
+
+    #[test]
+    fn a_trigger_marked_as_a_duration_keeps_its_reminder() {
+        // As Thunderbird writes every reminder; Proton's reader alone would drop it.
+        let prepared = read(
+            "BEGIN:VEVENT\r\nUID:tb@x\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261229T100000Z\r\nDTEND:20261229T110000Z\r\n\
+             SUMMARY:Planning\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER;VALUE=DURATION:-PT15M\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER;RELATED=START;value=duration:-P1D\r\nEND:VALARM\r\nEND:VEVENT\r\n",
+        );
+        assert_eq!(prepared.events[0].reminders, Some(vec![(false, "-PT15M".to_owned()), (false, "-P1D".to_owned())]));
+        assert_eq!(duration_unmarked("TRIGGER;VALUE=DATE-TIME:20261229T090000Z".to_owned(), "TRIGGER"), "TRIGGER;VALUE=DATE-TIME:20261229T090000Z");
     }
 
     #[test]

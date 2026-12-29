@@ -12,6 +12,7 @@ mod calendar;
 mod calendars_from_system;
 mod contacts;
 mod content_search;
+mod dav;
 mod drafts;
 mod exporting;
 mod importing;

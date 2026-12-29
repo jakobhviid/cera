@@ -25,6 +25,7 @@ use crate::mail::{MailError, sdk};
 mod background;
 mod adding;
 mod changes;
+pub(crate) mod dav;
 mod day;
 mod draft;
 mod edit;

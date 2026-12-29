@@ -222,7 +222,7 @@ fn book_mark(book: &str) -> String {
 }
 
 /// What only Proton has for a contact: its groups, an address's pinned key and its sending preferences.
-fn protons_own(property: &Property) -> bool {
+pub(super) fn protons_own(property: &Property) -> bool {
     property.name == "CATEGORIES" || property.name == "KEY" || property.name.starts_with("X-PM-")
 }
 
@@ -275,7 +275,7 @@ fn system_card(text: &str) -> Result<(String, Vec<Property>), String> {
 
 /// What the sync writes for a contact: its UID, the system's card, and what Proton's copy `old` has of its own, kept
 /// with the addresses the system's card still has.
-fn to_write(uid: &str, system: &[Property], old: Option<&[Property]>) -> Vec<Property> {
+pub(super) fn to_write(uid: &str, system: &[Property], old: Option<&[Property]>) -> Vec<Property> {
     let mut first = vec![Property::text(None, "UID", uid)];
     first.extend(system.iter().cloned());
     let Some(old) = old else { return first };

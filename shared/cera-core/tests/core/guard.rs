@@ -5897,3 +5897,122 @@ async fn calendars_from_the_system_keep_to_their_budget() {
     assert_eq!(sync(&account, &texts).await.unchanged, 1997);
     within("events deleted from the system", &SYSTEM_EVENTS_DELETED, deleted - before, asked().await - deleted);
 }
+
+/// A DAV client that polls and syncs (`cera_core::dav`) reads Cera's store only: discovery, the calendars and the
+/// address book listed, the weeks around today with each event's text, syncs, and each item read, three times over,
+/// ask Proton nothing at all (ARCHITECTURE.md, "The local CalDAV and CardDAV server").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dav_client_polling_and_syncing_asks_proton_nothing() {
+    use crate::dav::{COLLECTIONS, FIND, HOMES, WEEKS, calendar_at, serving};
+    let fake = calendar().await;
+    let (_core, account, _) = crate::system_calendar::with_an_event(&fake).await;
+    let (_server, _registry, client, principal) = serving(&account).await;
+    let at = calendar_at(&principal);
+    let book = format!("{principal}contacts/default/");
+
+    let before = settled_count(&fake).await;
+    let mut tokens = (String::new(), String::new());
+    for _ in 0..3 {
+        assert_eq!(client.send("PROPFIND", "/.well-known/caldav", &[("Depth", "0")], FIND).await.status, 301);
+        assert_eq!(client.propfind("/dav/", "0", FIND).await.status, 207);
+        assert_eq!(client.propfind(&principal, "0", HOMES).await.status, 207);
+        assert_eq!(client.propfind(&format!("{principal}calendars/"), "1", COLLECTIONS).await.status, 207);
+        assert_eq!(client.propfind(&format!("{principal}contacts/"), "1", "").await.status, 207);
+        assert_eq!(client.propfind(&at, "1", "").await.status, 207);
+        let weeks = client.report(&at, "1", WEEKS).await;
+        assert_eq!(weeks.responses().len(), 1, "{}", weeks.body);
+        for href in weeks.responses().keys() {
+            assert_eq!(client.send("GET", href, &[], "").await.status, 200);
+        }
+        let synced = client.sync(&at, &tokens.0).await;
+        tokens.0 = synced.sync_token();
+        let synced = client.sync(&book, &tokens.1).await;
+        tokens.1 = synced.sync_token();
+    }
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "a DAV client's polling asked Proton {all} times");
+}
+
+/// What a DAV client writes costs what the same change made in the window costs, and no more: an event made,
+/// changed and deleted, and a contact made, changed and deleted, each through the window's own path.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dav_write_costs_what_the_windows_own_edit_costs() {
+    use crate::dav::{calendar_at, contacts_kept, davx5_card, events_kept, serving, thunderbird_event};
+    let fake = calendar().await;
+    let (_core, account, first) = crate::system_calendar::with_an_event(&fake).await;
+    let events = events_kept(&fake, &first).await;
+    let kept = contacts_kept(&fake).await;
+    let (_server, _registry, client, principal) = serving(&account).await;
+    let at = calendar_at(&principal);
+    let book = format!("{principal}contacts/default/");
+    let counted = |from: usize| {
+        let fake = &fake;
+        async move { settled_count(fake).await - from }
+    };
+
+    // The window's own.
+    let start = settled_count(&fake).await;
+    let id = account.create_event(CALENDAR, &fields("The window's", 12, 13)).await.expect("made");
+    let window_made = counted(start).await;
+    let start = settled_count(&fake).await;
+    account.update_event(CALENDAR, &id, &fields("The window's, later", 13, 14)).await.expect("changed");
+    let window_changed = counted(start).await;
+    let start = settled_count(&fake).await;
+    account.delete_event(CALENDAR, &id).await.expect("deleted");
+    let window_deleted = counted(start).await;
+
+    // The client's.
+    let item = format!("{at}budget-1.ics");
+    let start = settled_count(&fake).await;
+    let made = client.send("PUT", &item, &[("Content-Type", "text/calendar"), ("If-None-Match", "*")], &thunderbird_event("budget-1", "The client's", 12)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let client_made = counted(start).await;
+    let etag = client.send("GET", &item, &[], "").await.header("ETag").expect("an ETag").to_owned();
+    let start = settled_count(&fake).await;
+    let changed = client.send("PUT", &item, &[("Content-Type", "text/calendar"), ("If-Match", &etag)], &thunderbird_event("budget-1", "The client's, later", 13)).await;
+    assert_eq!(changed.status, 204, "{}", changed.body);
+    let client_changed = counted(start).await;
+    let start = settled_count(&fake).await;
+    assert_eq!(client.send("DELETE", &item, &[], "").await.status, 204);
+    let client_deleted = counted(start).await;
+    assert!(events.kept.lock().expect("kept").values().all(|event| event["UID"] != "budget-1"), "deleted at Proton");
+
+    for (what, window, dav) in [("made", window_made, client_made), ("changed", window_changed, client_changed), ("deleted", window_deleted, client_deleted)] {
+        eprintln!("an event {what}: the window {window}, a DAV client {dav}");
+        assert!(dav <= window, "an event {what} by a DAV client asked Proton {dav} times, the window {window}");
+    }
+
+    // Contacts, the same.
+    use cera_core::contacts::ContactFields;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let renamed = ContactFields { name: "Ada Lovelace".to_owned(), ..ada.clone() };
+    let start = settled_count(&fake).await;
+    let id = account.create_contact(&ada).await.expect("made");
+    let window_made = counted(start).await;
+    let start = settled_count(&fake).await;
+    account.update_contact(id, &ada, &renamed).await.expect("changed");
+    let window_changed = counted(start).await;
+    let start = settled_count(&fake).await;
+    account.delete_contacts(&[id]).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    let window_deleted = counted(start).await;
+
+    let card = format!("{book}budget-card.vcf");
+    let start = settled_count(&fake).await;
+    let made = client.send("PUT", &card, &[("Content-Type", "text/vcard"), ("If-None-Match", "*")], &davx5_card("budget-card", "Bo", "bo@example.com")).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let client_made = counted(start).await;
+    let etag = client.send("GET", &card, &[], "").await.header("ETag").expect("an ETag").to_owned();
+    let start = settled_count(&fake).await;
+    let changed = client.send("PUT", &card, &[("Content-Type", "text/vcard"), ("If-Match", &etag)], &davx5_card("budget-card", "Bo Holm", "bo@example.com")).await;
+    assert_eq!(changed.status, 204, "{}", changed.body);
+    let client_changed = counted(start).await;
+    let start = settled_count(&fake).await;
+    assert_eq!(client.send("DELETE", &card, &[], "").await.status, 204);
+    let client_deleted = counted(start).await;
+    assert!(kept.is_empty(), "deleted at Proton");
+
+    for (what, window, dav) in [("made", window_made, client_made), ("changed", window_changed, client_changed), ("deleted", window_deleted, client_deleted)] {
+        eprintln!("a contact {what}: the window {window}, a DAV client {dav}");
+        assert!(dav <= window, "a contact {what} by a DAV client asked Proton {dav} times, the window {window}");
+    }
+}

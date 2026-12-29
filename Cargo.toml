@@ -53,6 +53,15 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 futures-util = { version = "0.3", default-features = false }
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 serde = { version = "1", features = ["derive"] }
+# The local CalDAV and CardDAV server (cera-core, "dav"; ARCHITECTURE.md, "The local CalDAV and CardDAV server"): an
+# HTTP/1.1 server on loopback, the XML of its requests read with no DTD and no entity but XML's five, and passwords
+# compared in constant time. Each is MIT or BSD-3-Clause, compatible with AGPL-3.0; the lock already has them.
+hyper = { version = "1.9", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.20", default-features = false, features = ["tokio"] }
+http-body-util = "0.1.3"
+quick-xml = { version = "0.38.4", default-features = false }
+subtle = "2.6"
+percent-encoding = "2.3"
 # Proton's SDK, vendored (third_party/README.md).
 mail-common = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-common" }
 mail-api = { path = "third_party/proton-sdk/project/mail/rust/mail/mail-api" }

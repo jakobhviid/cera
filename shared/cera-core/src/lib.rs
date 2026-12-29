@@ -30,6 +30,7 @@ pub mod contract;
 pub mod desktop_search;
 pub mod contacts;
 pub mod drafts;
+pub mod dav;
 pub mod drag;
 pub mod extras;
 pub mod files;
