@@ -2176,14 +2176,16 @@ buttons. A click opens the right window at the message, event or account.
   choice of Off or "Into Personal" (with several accounts "Into Work · Personal") among the calendars the person may
   write to; one way, the system's calendar the truth for what it holds: an event added, changed or deleted there is
   added, changed or deleted in Proton, and an event that is only in Proton is never touched. Choosing a calendar says
-  first what it does: "Sync “Birthdays” into Proton?", "Its events are copied into your Proton calendar Personal and
-  kept in step: an event changed or deleted in this calendar is changed or deleted in Proton, and Cera asks first when
+  first what it does: "Sync “Birthdays” into Proton?", "Its events are copied into your Proton calendar “Personal”
+  (with several accounts "“Personal” of Work") and kept in step: an event changed or deleted in this calendar is changed or deleted in Proton, and Cera asks first when
   more than a few would be deleted at once. A change made in Proton is kept until you choose. Events that are only in
   Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Events and Cancel (Cancel
-  puts the choice back). The row's second line says where the calendar lives and its last sync ("On This Computer · 26
-  events added", "In step: 2,000 events", "Syncing: 12 of 211 steps"), the progress moving as each request is answered,
-  so a first run over a large calendar is a few minutes of steady progress with the windows free; opened, it holds
-  what waits for the person:
+  puts the choice back). The choice shows on its button cut short with an ellipsis, so the calendar's name keeps its
+  room, and whole in its list. The row's second line says where the calendar lives and its last sync ("On This
+  Computer · 26 events added", "In step: 2,000 events", "6 deletions wait for you", "1 to choose", "Waiting for the
+  next sync" after a start), and while a run goes its progress ("Syncing: 12 of 211 steps"), moving as each request is
+  answered, so a first run over a large calendar is a few minutes of steady progress with the windows free; opened, it
+  holds what waits for the person:
   - **More than five deletions at once** (an event, or an occurrence of a repeating one, each counts) wait, the events
     still in Proton: "8 events or occurrences were deleted from this calendar", their names, and Delete…, which asks
     "Delete 8 Events from Proton?" ("They were deleted from “Work”. Cera first saves them in an iCalendar file, in its
@@ -2191,8 +2193,8 @@ buttons. A click opens the right window at the message, event or account.
     or deleted in Proton, a few or many, is saved first, and a line names the file.
   - **A conflict**, for a whole repeating event: changed in Proton since it was copied (any of its occurrences), deleted
     in Proton while still in this calendar, or deleted from this calendar after a change in Proton; its name, what
-    happened and which parts ("Changed in Proton since it was copied: the occurrence of 18 January 2027"), and Use This
-    Computer's or Keep Proton's. Until the person chooses it stays as Proton has it; Keep Proton's holds until the
+    happened and, for a repeating event, which parts ("Changed in Proton since it was copied: the occurrence of 18
+    January 2027"), and Use This Computer's or Keep Proton's. Until the person chooses it stays as Proton has it; Keep Proton's holds until the
     system's event changes again.
   - **Events not copied in full**: "2 events not copied in full", each name with why (a rule Proton cannot keep, extra
     dates, a reminder Proton cannot keep, an unreadable part; Proton refused it, and why), tried again once the event
@@ -2205,7 +2207,10 @@ buttons. A click opens the right window at the message, event or account.
   ("Cera is still syncing calendars from this computer into Proton. The rest is synced at the next start.", Quit and
   Cancel; with contacts syncing too, the contacts' words). **On GNOME:** Evolution Data Server's calendars (GNOME
   Calendar, Evolution, the online accounts' Google and CalDAV calendars), read only. **On KDE Plasma:** Akonadi, not
-  built. **On the Mac:** EventKit, not built. **Built on GNOME (2026-12-29).**
+  built. **On the Mac:** EventKit, not built. **Built on GNOME (2026-12-29), checked on the GNOME VM the same day** (a
+  test calendar synced into a lab account: made with its reminder and moved occurrence, changed, an occurrence and an
+  event deleted with their backup, six deletions held until Delete…, a change in Proton held as a conflict and Use This
+  Computer's).
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book, and
   calendars out from Proton into the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be

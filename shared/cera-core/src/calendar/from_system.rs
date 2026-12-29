@@ -110,12 +110,14 @@ pub struct Conflict {
     system_key: String,
     /// Proton's parts now.
     proton: Vec<PartKept>,
+    /// Whether it repeats: an event that does not is never named "the series".
+    repeats: bool,
 }
 
 impl Conflict {
     /// What happened and to which parts: "Changed in Proton since it was copied: the occurrence of 5 January 2027".
     pub fn words(&self) -> String {
-        if self.parts.is_empty() {
+        if self.parts.is_empty() || (!self.repeats && self.parts.iter().all(|part| part == "the series")) {
             return self.kind.words().to_owned();
         }
         format!("{}: {}", self.kind.words(), self.parts.join(", "))
@@ -197,6 +199,14 @@ impl Synced {
         }
         if self.deleted > 0 {
             parts.push(if self.deleted == 1 { "1 deletion".to_owned() } else { format!("{} deletions", self.deleted) });
+        }
+        // Not "in step" while something waits for the person.
+        let waiting = self.held_deletions();
+        if waiting > 0 {
+            parts.push(if waiting == 1 { "1 deletion waits for you".to_owned() } else { format!("{waiting} deletions wait for you") });
+        }
+        if !self.conflicts.is_empty() {
+            parts.push(if self.conflicts.len() == 1 { "1 to choose".to_owned() } else { format!("{} to choose", self.conflicts.len()) });
         }
         if parts.is_empty() { format!("In step: {}", count(self.unchanged)) } else { parts.join(", ") }
     }
@@ -1126,8 +1136,9 @@ impl OpenAccount {
             let mut tether = self.context().user_stash().connection();
             for (at, (series, part)) in chunk.iter().enumerate() {
                 let response = answer["Responses"].as_array().and_then(|all| all.iter().find(|each| each["Index"].as_u64() == Some(at as u64))).map(|each| &each["Response"]);
-                let code = response.and_then(|response| response["Code"].as_u64()).unwrap_or_default();
-                // Gone already (with the series it belonged to, or elsewhere) is gone.
+                // Proton names none it took in its answer (`tests/contract/calendar-sync-delete.json`), only those it did
+                // not; gone already (with the series it belonged to, or elsewhere) is gone.
+                let code = response.map_or(1000, |response| response["Code"].as_u64().unwrap_or_default());
                 if code == 1000 || code == 2501 || code == 2061 {
                     store::forget_event(&mut tether, &calendar_id, &part.id).await?;
                     if let Some(plan) = state.get_mut(series) {
@@ -1312,6 +1323,7 @@ impl OpenAccount {
                             parts,
                             system_key: series.key.clone(),
                             proton,
+                            repeats: series.components.iter().any(|component| component.has("RRULE")),
                         });
                     }
                 }
@@ -1332,6 +1344,7 @@ impl OpenAccount {
                             parts: now.changed.iter().map(|part| part_words(part, floating)).collect(),
                             system_key: series.key.clone(),
                             proton: now.parts,
+                            repeats: series.components.iter().any(|component| component.has("RRULE")),
                         });
                         continue;
                     }
@@ -1373,6 +1386,7 @@ impl OpenAccount {
                     kind: ConflictKind::DeletedInSystem,
                     parts: now.changed.iter().map(|part| part_words(part, floating)).collect(),
                     system_key: String::new(),
+                    repeats: now.parts.len() > 1,
                     proton: now.parts,
                 });
                 continue;
@@ -1800,6 +1814,16 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_in_step_only_when_nothing_waits() {
+        let quiet = Synced { unchanged: 4, ..Default::default() };
+        assert_eq!(quiet.line(), "In step: 4 events");
+        let waiting = Synced { unchanged: 1, held: vec![("a".to_owned(), "A".to_owned(), 6)], ..Default::default() };
+        assert_eq!(waiting.line(), "6 deletions wait for you");
+        let done = Synced { made: 1, deleted: 2, ..Default::default() };
+        assert_eq!(done.line(), "1 event added, 2 deletions");
+    }
+
+    #[test]
     fn a_split_suffix_is_a_date_or_a_date_and_time() {
         assert_eq!(split_suffix("a_R20270118"), Some(("a", "R20270118")));
         assert_eq!(split_suffix("a_R20270118T090000"), Some(("a", "R20270118T090000")));
@@ -1865,3 +1889,4 @@ mod tests {
         }
     }
 }
+

@@ -58,10 +58,11 @@ impl wiremock::Respond for Events {
         for (index, item) in body["Events"].as_array().into_iter().flatten().enumerate() {
             let modified = self.modified.fetch_add(1, Ordering::Relaxed) + 100;
             match (item.get("ID").and_then(Value::as_str), item.get("Event")) {
-                // A deletion.
+                // A deletion: Proton names none it took in its answer (`tests/contract/calendar-sync-delete.json`).
                 (Some(id), None) => {
-                    let code = if kept.remove(id).is_some() { 1000 } else { 2501 };
-                    responses.push(json!({ "Index": index, "Response": { "Code": code } }));
+                    if kept.remove(id).is_none() {
+                        responses.push(json!({ "Index": index, "Response": { "Code": 2501, "Error": "The event does not exist" } }));
+                    }
                 }
                 // A change of an event by its ID.
                 (Some(id), Some(event)) => {
@@ -296,6 +297,21 @@ async fn occurrences_deleted_on_the_system_are_exceptions_and_ask_first_past_fiv
     let fewer = weekly(0, &(exdates.clone() + "EXDATE;TZID=Europe/Copenhagen:20270215T090000\r\nEXDATE;TZID=Europe/Copenhagen:20270222T090000\r\n"));
     let two = sync(&account, &[fewer]).await;
     assert_eq!((two.deleted, two.held.len()), (2, 0), "{two:?}");
+}
+
+/// An event that does not repeat, changed in Proton, is a conflict that names no part: it has no series.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_in_proton_to_an_event_that_does_not_repeat_names_no_part() {
+    let (_fake, _core, account, events) = synced_account().await;
+    let texts = vec![single(0, 5)];
+    sync(&account, &texts).await;
+    let id = events.with_uid(&proton_uid(SOURCE, "test-single-0@lab"))[0]["ID"].as_str().expect("an ID").to_owned();
+    let mut fields = account.event(CALENDAR, &id).await.expect("the event");
+    fields.title = "Test changed in Proton".to_owned();
+    account.update_event(CALENDAR, &id, &fields).await.expect("changed in Proton");
+    let held = sync(&account, &texts).await;
+    assert_eq!(held.conflicts.len(), 1, "{held:?}");
+    assert_eq!(held.conflicts[0].words(), "Changed in Proton since it was copied");
 }
 
 /// A change made in Proton to a series is a conflict, whatever the system did (rule 2): held as Proton has it until the

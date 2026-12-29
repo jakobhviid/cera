@@ -66,7 +66,7 @@ pub fn group(accounts: &Accounts) -> adw::PreferencesGroup {
         .iter()
         .enumerate()
         .map(|(at, (label, _))| {
-            let row = adw::ExpanderRow::builder().show_enable_switch(true).enable_expansion(false).sensitive(false).build();
+            let row = adw::ExpanderRow::builder().use_markup(false).show_enable_switch(true).enable_expansion(false).sensitive(false).build();
             if at == 0 {
                 searchable(row.clone(), SettingId::SystemCalendar);
             } else {
@@ -141,7 +141,7 @@ fn fill(group: &adw::PreferencesGroup, row: &adw::ExpanderRow, open: &Arc<OpenAc
         calendars
             .iter()
             .map(|calendar| {
-                let switch = adw::SwitchRow::builder().title(&calendar.name).active(chosen.contains(&calendar.id)).build();
+                let switch = adw::SwitchRow::builder().use_markup(false).title(&calendar.name).active(chosen.contains(&calendar.id)).build();
                 row.add_row(&switch);
                 (calendar.id.clone(), switch)
             })
@@ -239,7 +239,7 @@ fn questions_shown(group: &adw::PreferencesGroup, asked: &gtk::ListBox, held: &R
     for (label, open) in held.iter() {
         for asking in system_calendar::asking(&open.user_id) {
             any = true;
-            let row = adw::ActionRow::builder()
+            let row = adw::ActionRow::builder().use_markup(false)
                 .title(asking.words())
                 .subtitle(if several { format!("{label}: kept in the system calendar until you choose") } else { "Kept in the system calendar until you choose".to_owned() })
                 .build();
@@ -321,7 +321,7 @@ fn fill_books(group: &adw::PreferencesGroup, held: Rc<Vec<(String, Arc<OpenAccou
             .into_iter()
             .enumerate()
             .map(|(at, book)| {
-                let row = adw::ExpanderRow::builder().title(&book.name).enable_expansion(false).build();
+                let row = adw::ExpanderRow::builder().use_markup(false).title(&book.name).enable_expansion(false).build();
                 if at == 0 {
                     // Go To lands on the first book.
                     row.set_widget_name(SettingId::SystemContacts.key());
@@ -350,7 +350,7 @@ fn fill_books(group: &adw::PreferencesGroup, held: Rc<Vec<(String, Arc<OpenAccou
 
 /// A line in place of the books, named for Go To.
 fn note(group: &adw::PreferencesGroup, words: &str) {
-    let row = adw::ActionRow::builder().title("Sync Contacts from the System").subtitle(words).build();
+    let row = adw::ActionRow::builder().use_markup(false).title("Sync Contacts from the System").subtitle(words).build();
     row.set_widget_name(SettingId::SystemContacts.key());
     group.add(&row);
 }
@@ -470,7 +470,7 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
         added.push(deletions_row(rows, open, &state).upcast());
     }
     for conflict in &state.conflicts {
-        let row = adw::ActionRow::builder().title(&conflict.name).subtitle(conflict.kind.words()).build();
+        let row = adw::ActionRow::builder().use_markup(false).title(&conflict.name).subtitle(conflict.kind.words()).build();
         for (label, take) in [("Use This Computer’s", Take::System), ("Keep Proton’s", Take::Proton)] {
             let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             let (open, book, conflict) = (Arc::clone(open), rows.book.id.clone(), conflict.clone());
@@ -489,11 +489,11 @@ fn shown(rows: &Rc<BookRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>) {
         let more = state.skipped.len().saturating_sub(3);
         let subtitle = if more > 0 { format!("{}; and {more} more", names.join("; ")) } else { names.join("; ") };
         let title = if state.skipped.len() == 1 { "1 contact not copied".to_owned() } else { format!("{} contacts not copied", state.skipped.len()) };
-        added.push(adw::ActionRow::builder().title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
+        added.push(adw::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
     }
     if let Some(backup) = &state.backup {
         added.push(
-            adw::ActionRow::builder()
+            adw::ActionRow::builder().use_markup(false)
                 .title("The deleted contacts were saved first")
                 .subtitle(backup.display().to_string())
                 .subtitle_selectable(true)
@@ -523,7 +523,7 @@ fn line_of(state: &State) -> String {
 fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) -> adw::ActionRow {
     let count = state.held.len();
     let names: Vec<&str> = state.held.iter().take(3).map(|(_, name)| name.as_str()).collect();
-    let row = adw::ActionRow::builder()
+    let row = adw::ActionRow::builder().use_markup(false)
         .title(format!("{count} contacts were deleted from this address book"))
         .subtitle(format!("{}{}: still in Proton until you choose", names.join(", "), if count > 3 { ", …" } else { "" }))
         .build();
@@ -563,6 +563,8 @@ struct Into {
     account: usize,
     calendar_id: String,
     label: String,
+    /// The calendar as the question names it: “Personal”, or “Personal” of Work with several accounts.
+    named: String,
 }
 
 /// The group of Calendars from the System, for the Accounts page: filled once the system's calendars, each account's
@@ -595,7 +597,8 @@ pub fn calendars_group(accounts: &Accounts) -> adw::PreferencesGroup {
             for (at, (writable, picked)) in each.into_iter().enumerate() {
                 for calendar in writable {
                     let label = if several { format!("Into {} · {}", held[at].0, calendar.name) } else { format!("Into {}", calendar.name) };
-                    into.push(Into { account: at, calendar_id: calendar.id, label });
+                    let named = if several { format!("“{}” of {}", calendar.name, held[at].0) } else { format!("“{}”", calendar.name) };
+                    into.push(Into { account: at, calendar_id: calendar.id, label, named });
                 }
                 chosen.push(picked);
             }
@@ -612,6 +615,8 @@ struct CalendarRows {
     added: RefCell<Vec<gtk::Widget>>,
     /// Where it syncs into, by its place among the choices, if anywhere.
     into: RefCell<Option<usize>>,
+    /// Whether it has synced into the account it syncs into now, at an earlier start.
+    synced_before: Cell<bool>,
 }
 
 fn fill_calendars(
@@ -635,17 +640,24 @@ fn fill_calendars(
             .into_iter()
             .enumerate()
             .map(|(at, calendar)| {
-                let row = adw::ExpanderRow::builder().title(&calendar.name).enable_expansion(false).build();
+                let row = adw::ExpanderRow::builder().use_markup(false).title(&calendar.name).enable_expansion(false).build();
                 if at == 0 {
                     // Go To lands on the first calendar.
                     row.set_widget_name(SettingId::SystemCalendars.key());
                 }
                 group.add(&row);
-                let picked = chosen.iter().enumerate().find_map(|(account, list)| {
+                let found = chosen.iter().enumerate().find_map(|(account, list)| {
                     let one = list.iter().find(|chosen| chosen.id == calendar.id)?;
-                    into.iter().position(|each| each.account == account && each.calendar_id == one.calendar_id)
+                    let at = into.iter().position(|each| each.account == account && each.calendar_id == one.calendar_id)?;
+                    Some((at, one.synced_at.is_some()))
                 });
-                Rc::new(CalendarRows { calendar, row, added: RefCell::new(Vec::new()), into: RefCell::new(picked) })
+                Rc::new(CalendarRows {
+                    calendar,
+                    row,
+                    added: RefCell::new(Vec::new()),
+                    into: RefCell::new(found.map(|(at, _)| at)),
+                    synced_before: Cell::new(found.is_some_and(|(_, synced)| synced)),
+                })
             })
             .collect(),
     );
@@ -667,7 +679,7 @@ fn fill_calendars(
 
 /// A line in place of the calendars, named for Go To.
 fn calendars_note(group: &adw::PreferencesGroup, words: &str) {
-    let row = adw::ActionRow::builder().title("Sync Calendars from the System").subtitle(words).build();
+    let row = adw::ActionRow::builder().use_markup(false).title("Sync Calendars from the System").subtitle(words).build();
     row.set_widget_name(SettingId::SystemCalendars.key());
     group.add(&row);
 }
@@ -677,7 +689,9 @@ fn calendar_chooser(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAcco
     let mut names = vec!["Off".to_owned()];
     names.extend(into.iter().map(|each| each.label.clone()));
     let list = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
-    let choice = gtk::DropDown::builder().model(&list).valign(gtk::Align::Center).build();
+    let choice = gtk::DropDown::builder().model(&list).valign(gtk::Align::Center).factory(&shortened()).build();
+    // The list shows each choice whole; the button only as much as leaves the calendar's name room.
+    choice.set_list_factory(Some(&whole()));
     let shown = |at: Option<usize>| at.map_or(0, |at| u32::try_from(at + 1).unwrap_or(0));
     choice.set_selected(shown(*rows.into.borrow()));
     choice.update_property(&[gtk::accessible::Property::Label(&format!("Sync {} into", rows.calendar.name))]);
@@ -699,7 +713,7 @@ fn calendar_chooser(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAcco
                          this calendar is changed or deleted in Proton, and Cera asks first when more than a few would be \
                          deleted at once. A change made in Proton is kept until you choose. Events that are only in Proton \
                          are never touched. Turn it off to stop; the copies then stay in Proton.",
-                        into[at].label.trim_start_matches("Into ")
+                        into[at].named
                     )),
                 );
                 dialog.add_responses(&[("cancel", "_Cancel"), ("sync", "_Sync Events")]);
@@ -719,9 +733,50 @@ fn calendar_chooser(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAcco
     });
 }
 
+/// A choice in the list, whole, with a check mark on the chosen one as GTK's own list shows it.
+fn whole() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&gtk::Label::builder().xalign(0.0).hexpand(true).build());
+        let mark = gtk::Image::from_icon_name("object-select-symbolic");
+        item.bind_property("selected", &mark, "visible").sync_create().build();
+        line.append(&mark);
+        item.set_child(Some(&line));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = item.child().and_then(|line| line.first_child()).and_downcast::<gtk::Label>();
+        if let (Some(label), Some(text)) = (label, item.item().and_downcast::<gtk::StringObject>()) {
+            label.set_text(&text.string());
+        }
+    });
+    factory
+}
+
+/// The choice on the button, cut short with an ellipsis past about 24 characters.
+fn shortened() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(24).build();
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let (Some(label), Some(text)) = (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>()) else { return };
+        label.set_text(&text.string());
+        label.set_tooltip_text(Some(&text.string()));
+    });
+    factory
+}
+
 /// Syncs the calendar into the choice `at`, or into none: one account at a time, the one before let go first.
 fn calendar_to(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, into: &Rc<Vec<Into>>, at: Option<usize>) {
     let before = rows.into.replace(at);
+    // A new choice has not synced yet.
+    rows.synced_before.set(false);
     let (id, name) = (rows.calendar.id.clone(), rows.calendar.name.clone());
     if let Some(before) = before
         && at.is_none_or(|at| into[at].account != into[before].account)
@@ -748,13 +803,13 @@ fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccoun
     };
     let open = &held[into[at].account].1;
     let state = system_calendars::state(&open.user_id, &rows.calendar.id);
-    rows.row.set_subtitle(&with_place(&calendar_line(&state)));
+    rows.row.set_subtitle(&with_place(&calendar_line(&state, rows.synced_before.get())));
     let mut added: Vec<gtk::Widget> = Vec::new();
     if !state.held.is_empty() {
         added.push(calendar_deletions_row(rows, open, &state).upcast());
     }
     for conflict in &state.conflicts {
-        let row = adw::ActionRow::builder().title(&conflict.name).subtitle(conflict.words()).subtitle_lines(3).build();
+        let row = adw::ActionRow::builder().use_markup(false).title(&conflict.name).subtitle(conflict.words()).subtitle_lines(3).build();
         for (label, take) in [("Use This Computer’s", cera_core::calendar::from_system::Take::System), ("Keep Proton’s", cera_core::calendar::from_system::Take::Proton)] {
             let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             let (open, source, conflict) = (Arc::clone(open), rows.calendar.id.clone(), conflict.clone());
@@ -773,11 +828,11 @@ fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccoun
         let more = state.skipped.len().saturating_sub(3);
         let subtitle = if more > 0 { format!("{}; and {more} more", names.join("; ")) } else { names.join("; ") };
         let title = if state.skipped.len() == 1 { "1 event not copied in full".to_owned() } else { format!("{} events not copied in full", state.skipped.len()) };
-        added.push(adw::ActionRow::builder().title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
+        added.push(adw::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
     }
     if let Some(backup) = &state.backup {
         added.push(
-            adw::ActionRow::builder()
+            adw::ActionRow::builder().use_markup(false)
                 .title("What was replaced or deleted was saved first")
                 .subtitle(backup.display().to_string())
                 .subtitle_selectable(true)
@@ -794,12 +849,12 @@ fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccoun
 }
 
 /// The calendar's line: its run's progress, or what its last run said.
-fn calendar_line(state: &system_calendars::State) -> String {
+fn calendar_line(state: &system_calendars::State, synced_before: bool) -> String {
     match (state.running, &state.line) {
         (Some((_, 0)), _) => "Syncing…".to_owned(),
         (Some((done, total)), _) => format!("Syncing: {done} of {total} steps"),
         (None, Some(line)) => line.clone(),
-        (None, None) => "Waiting for the first sync".to_owned(),
+        (None, None) => if synced_before { "Waiting for the next sync" } else { "Waiting for the first sync" }.to_owned(),
     }
 }
 
@@ -807,7 +862,7 @@ fn calendar_line(state: &system_calendars::State) -> String {
 fn calendar_deletions_row(rows: &Rc<CalendarRows>, open: &Arc<OpenAccount>, state: &system_calendars::State) -> adw::ActionRow {
     let count: usize = state.held.iter().map(|(_, _, count)| count).sum();
     let names: Vec<&str> = state.held.iter().take(3).map(|(_, name, _)| name.as_str()).collect();
-    let row = adw::ActionRow::builder()
+    let row = adw::ActionRow::builder().use_markup(false)
         .title(format!("{count} events or occurrences were deleted from this calendar"))
         .subtitle(format!("{}{}: still in Proton until you choose", names.join(", "), if state.held.len() > 3 { ", …" } else { "" }))
         .build();
@@ -841,8 +896,9 @@ mod tests {
 
     #[test]
     fn a_calendars_line_says_its_progress_or_its_last_run() {
-        assert_eq!(calendar_line(&system_calendars::State::default()), "Waiting for the first sync");
-        assert_eq!(calendar_line(&system_calendars::State { running: Some((12, 211)), ..Default::default() }), "Syncing: 12 of 211 steps");
+        assert_eq!(calendar_line(&system_calendars::State::default(), false), "Waiting for the first sync");
+        assert_eq!(calendar_line(&system_calendars::State::default(), true), "Waiting for the next sync");
+        assert_eq!(calendar_line(&system_calendars::State { running: Some((12, 211)), ..Default::default() }, true), "Syncing: 12 of 211 steps");
     }
 
     #[test]

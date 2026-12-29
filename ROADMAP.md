@@ -1018,11 +1018,12 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
    the Mac's Contacts framework, iCloud's contacts among them (the core's `contacts::sync` is shared; the Mac reads the
    cards and hands them over), KDE Plasma's Akonadi, and what 5E's row names. **Calendars synced one way into Proton**
    are built on GNOME beside them (6H, 2026-12-29; EDS's calendars, ARCHITECTURE.md, "Calendars in from the system",
-   the rules of `docs/design/system-calendars.md`, the orchestrator's choice pending the maintainer's word). Left: a
-   check on the GNOME VM with a lab account (the calendar factory's name, `Calendar8`, and how EDS's backends write
-   "this and following" are not yet seen on a desktop; whether Proton's `Overwrite` of a series keeps its ID and its
-   changed occurrences, which the code takes either way); following the calendar's changes as they happen (EDS's
-   view signals) instead of every 15 minutes; Akonadi; the Mac's EventKit through `cera-bridge` with the same core.
+   the rules of `docs/design/system-calendars.md`, the orchestrator's choice pending the maintainer's word; checked on
+   the GNOME VM with lab account A the same day). Left: how EDS's backends write "this and following" (a CalDAV or
+   Google calendar on the VM; Cera's split is tested on the fake only); following the calendar's changes as they
+   happen (EDS's view signals) instead of every 15 minutes; Contacts from the System's row says "Waiting for the
+   first sync" after every start, as the calendars' did; Akonadi; the Mac's EventKit through `cera-bridge` with the
+   same core.
 3. **The system's calendar, opt-in:** built into EDS (GNOME's top bar, package 5D); Akonadi (Plasma's clock) and
    EventKit are left, off by default, per calendar (ARCHITECTURE.md, "The system's calendars and contacts").
 4. **The rest of syncing with the system's own:** contacts and calendars out from Proton, two-way designed before it
