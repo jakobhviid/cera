@@ -65,7 +65,7 @@ usage:
   cera-dev undo <account> <id>  take back a message sent moments ago, while Proton holds it
   cera-dev save-draft <account> <to> <subject> <body>
                                 save a draft, and wait until Proton has it: plain, or HTML
-                                as Proton keeps it when the body starts with <<
+                                as Proton keeps it when the body starts with <
   cera-dev save-plain-draft <account> <to> <subject> <body>
                                 save a draft written as plain text, and wait until Proton has it
   cera-dev draft <account> <id> a draft's recipients, subject and body
