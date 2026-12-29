@@ -120,6 +120,18 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/files.rs"
+source = "sdk"
+how = "follows"
+# A file's name as it is written to the disk: Cera's `safe_name` and the SDK's `sanitize_filename` (patch 0024) keep
+# the same rule, no folder, nothing hidden, at most 250 bytes cut on a character's boundary with the extension kept;
+# the SDK writes a file opened by that name in the account's attachments folder.
+paths = [
+    "project/mail/rust/core/core-common/src/os.rs",
+    "project/mail/rust/mail/mail-common/src/models/attachment_cache.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/forwarding.rs"
 source = "sdk"
 how = "follows"

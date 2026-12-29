@@ -955,7 +955,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   (`gtk::FileLauncher`); **Save…** asks where with the file chooser (the portal in a Flatpak), the name proposed, and
   writes the file there from memory, so no other decrypted copy is made; **Save All…** asks for a folder and writes each
   card under its own name, a taken name getting " 2" before its extension (nothing is written over), and says how many
-  went where and the first that failed and why. **A file that runs when opened asks first** (2026-12-29): a program
+  went where and the first that failed and why. A file's name is written as the disk takes it, for Open, Save and a
+  drag alike: no folder in it, no leading dot, at most 250 bytes cut between characters with its extension kept, so a
+  long name in Chinese or Japanese opens and saves. **A file that runs when opened asks first** (2026-12-29): a program
   (Windows', Linux's, the Mac's, an installer), a script, a launcher (a desktop entry, a shortcut), a Java archive or
   a web page, told from its name's last extension and its first bytes as the desktop tells it, never from the type the
   sender declared (`report.pdf.exe` is a program; a program named `invoice.pdf` is one too). Open, the preview's Open

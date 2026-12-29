@@ -40,15 +40,38 @@ pub struct Saved {
     pub failed: Vec<(String, FileError)>,
 }
 
-/// A file's name as it may be written to the disk: no folders, nothing that hides it, nothing a file system refuses.
+/// The most bytes a file's name may have: what Linux's file systems and the Mac's take (255), less room for the " 99"
+/// [`free_name`] may add.
+pub const NAME_BYTES: usize = 250;
+
+/// A file's name as it may be written to the disk: no folders, nothing that hides it, nothing a file system refuses,
+/// and at most [`NAME_BYTES`] bytes, cut on a character's boundary with its extension kept (`.pdf`), as Proton's
+/// SDK writes it too (`third_party/patches/0024`). A name of 86 Chinese characters is 258 bytes.
 pub fn safe_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|character| if matches!(character, '/' | '\\' | '\0') || character.is_control() { '_' } else { character })
         .collect();
     let cleaned = cleaned.trim().trim_start_matches('.').trim();
-    let cleaned: String = cleaned.chars().take(200).collect();
+    let cleaned = within_bytes(cleaned, NAME_BYTES);
     if cleaned.is_empty() { "Attachment".to_owned() } else { cleaned }
+}
+
+/// `name` cut to `most` bytes on a character's boundary, its extension kept where it is short (up to 16 bytes).
+fn within_bytes(name: &str, most: usize) -> String {
+    if name.len() <= most {
+        return name.to_owned();
+    }
+    let (stem, extension) = match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= 16 => (&name[..at], &name[at..]),
+        _ => (name, ""),
+    };
+    let room = most.saturating_sub(extension.len());
+    let mut end = room.min(stem.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{extension}", stem[..end].trim_end())
 }
 
 /// `name` in `folder`, or with " 2", " 3" and so on before its extension when that is taken: Save All never writes over
@@ -548,6 +571,15 @@ mod tests {
         assert_eq!(safe_name("a\\b\0c"), "a_b_c");
         assert_eq!(safe_name("  "), "Attachment");
         assert_eq!(safe_name("Budget 2027.pdf"), "Budget 2027.pdf");
+        // Cut by bytes, never inside a character, the extension kept: 86 Chinese characters are 258 bytes.
+        let long = format!("{}.pdf", "报".repeat(86));
+        let cut = safe_name(&long);
+        assert!(cut.len() <= super::NAME_BYTES && cut.ends_with(".pdf"), "{} bytes: {cut}", cut.len());
+        assert_eq!(cut, format!("{}.pdf", "报".repeat(82)));
+        let ascii = format!("{}.tar.gz", "a".repeat(300));
+        assert_eq!(safe_name(&ascii).len(), super::NAME_BYTES);
+        assert!(safe_name(&ascii).ends_with("a.gz"));
+        assert_eq!(safe_name(".."), "Attachment");
     }
 
     #[test]
@@ -561,10 +593,10 @@ mod tests {
         assert_eq!(safe_name("a\nb\tc"), "a_b_c");
         assert_eq!(safe_name("æøå 💡.pdf"), "æøå 💡.pdf");
 
-        let long = safe_name(&"x".repeat(250));
-        assert_eq!(long, "x".repeat(200));
+        let long = safe_name(&"x".repeat(300));
+        assert_eq!(long, "x".repeat(super::NAME_BYTES), "cut to the bytes a file system takes");
         let unicode = safe_name(&"💡".repeat(201));
-        assert_eq!(unicode.chars().count(), 200);
+        assert_eq!(unicode.chars().count(), super::NAME_BYTES / 4, "four bytes each, never cut inside one");
         assert!(unicode.chars().all(|character| character == '💡'));
     }
 
