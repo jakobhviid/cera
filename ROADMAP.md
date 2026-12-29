@@ -1241,11 +1241,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   that took a new session and a restart). Whether a real Meta+K reaches Cera on Plasma (a first try, before the fix,
   opened KRunner), and whether a key survives Cera's restart once a person has changed it in System Settings.
 - Go To from anywhere and its shortcuts in a built Flatpak (the portal knows the app's ID there; not yet tried).
-- **A cold start of Cera stopped after its log's first line** (2026-12-29: once in five starts on the GNOME VM, then
-  twice more the same day, on `ind-cera-gnome-2` and `ind-cera-kde-1`, each the first start of a newly deployed
-  build): the core waited before its keyring step and the window stayed at "Opening…"; `--go-to` and the key reached
-  the app. The keyring or wallet was unlocked; on Plasma every thread sat idle (futex or poll), nothing spinning. A
-  second start worked each time. Take a stack when it comes back (the VMs have no gdb).
 - Proton's rate limits for the event loop with several accounts.
 - **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
   Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and

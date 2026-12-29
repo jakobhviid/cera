@@ -90,3 +90,26 @@ impl Keyring for SecretService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    /// The start's keyring call, as it ran when a cold start stopped at the keyring: a blocking thread just idle (the
+    /// portal's bus connection had one), then `wait` from a task of the runtime, its work awaiting a `spawn_blocking`
+    /// (zbus connects the socket so). tokio 1.52.0's blocking pool left that task queued with no thread to run it, in
+    /// about one run in five; every run must finish.
+    #[test]
+    fn the_keyrings_wait_finishes_beside_an_idle_blocking_thread() {
+        for run in 0..100 {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+            let finished = runtime.block_on(async {
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+                let keyring = tokio::spawn(async { super::wait(async { tokio::task::spawn_blocking(|| 1).await.unwrap() }) });
+                tokio::time::timeout(Duration::from_secs(5), keyring).await
+            });
+            assert!(matches!(finished, Ok(Ok(1))), "run {run}: the keyring's wait never finished");
+            runtime.shutdown_timeout(Duration::from_millis(100));
+        }
+    }
+}

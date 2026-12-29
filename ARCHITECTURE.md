@@ -2160,6 +2160,16 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name, unlocked with the Secret Service's prompt before each use ("Signing in"). Where there is no
   Secret Service, Cera keeps nothing and says so; the lab's file keyring stays in `cera-dev`, out of every app's reach.
+  The core asks for its key synchronously while it opens, on a worker of the runtime, so the keyring's call waits
+  there (`block_in_place`, then the runtime's `block_on`), and `oo7`'s bus connection connects its socket with a
+  `spawn_blocking`. tokio 1.52.0's blocking pool could leave that task queued with no thread to run it: a thread just
+  woken to take `block_in_place`'s replacement worker (which never ends) still counted as idle, so the pool notified
+  it rather than starting a thread. Nothing else asked the pool after, and the start stopped at "Opening…" with every
+  thread idle, about one cold start in ten on the lab's GNOME 50 and Plasma 6.8 (2026-12-29: the backtrace parked in
+  `SecretService::load`, no bus connection from `oo7`). Hence tokio 1.55.1 at least, whose pool is again one locked queue by default
+  (the sharded one only with `TOKIO_UNSTABLE_SHARDED_BLOCKING_QUEUE`, which Cera never sets), the spawner taking an
+  idle thread off the count under the lock as it notifies it; and
+  `the_keyrings_wait_finishes_beside_an_idle_blocking_thread` in `cera-linux`, which fails on 1.52.0.
 - The window follows the core's accounts: an account Proton signs out while Cera runs closes at once
   (`Model::listen` over `Core::signed_out`), and the Mail window shows it again with a banner naming it, or the
   sign-in page when it was the last. Accounts are named by Proton's display name, the address when there is none.
