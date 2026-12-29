@@ -928,8 +928,18 @@ or list.
 - **Return shows all the results in the list,** with the scope "All Mailboxes" or the current place, so they can be
   triaged as any list is (select all, archive, label). Escape or the field's clear button gives the place back. The
   scope shows in the subtitle ("“budget” · From: Anna Berg in Inbox") and in a switch over the results, Mail's scope
-  bar: All Mailboxes or the place the results replaced. The place searched is the place in each account it is of (a
+  bar: All Mailboxes or the place searched. The place searched is the place in each account it is of (a
   merged Inbox searches every account's Inbox); the choice holds for the window's life, All Mailboxes at first.
+  **The sidebar shows and sets the scope** (maintainer, 2026-12-29, Apple Mail's way): while results show, the
+  sidebar's highlight is the scope, no place for All Mailboxes and the place searched otherwise; a click on any
+  place in the sidebar narrows the search to it (one new search, the query and its tokens kept, as the switch's does),
+  and the switch's All Mailboxes widens it again. The switch's second button names the place exactly as the subtitle
+  does (`cera_core::finding::scope_name`): "Inbox" for the merged Inbox, the top row, which the highlight explains, and
+  for one account's place among several open accounts the account after it ("Receipts · Work"). Before any place is
+  chosen it is the place the results replaced; after, the last chosen. Escape or the clear button ends the search and
+  leaves the person in the last place chosen. A search whose Folder or Label token names the place has no scope, so a
+  place clicked leaves it, and Go To's "Go to Inbox" is a way there, not a scope: it ends the search. No request more
+  than the search in that scope already makes. Flatpak impact: none.
 - **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K shows Mail's field and focuses it when Mail is in front, and opens Go To's
   message mode from Calendar and Contacts, as Vox Nubis's does (built on GNOME, 2026-12-28: Go To's window holding the
   search field, its suggestions as Mail's; Return lists every result in the Mail window, with the query in its field, and

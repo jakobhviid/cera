@@ -366,6 +366,19 @@ pub enum Scope {
     Place { key: String, title: String },
 }
 
+/// What a merged place's subtitle says when it is every open account's ("All Accounts").
+pub const ALL_ACCOUNTS: &str = "All Accounts";
+
+/// A place's name as the search scope says it, in the switch over the results and in the subtitle: the place's own
+/// title ("Inbox", the merged Inbox of the top sidebar row), and for one account's place among several open accounts
+/// the account after it ("Receipts · Work"). `whose` is the sidebar row's subtitle.
+pub fn scope_name(title: &str, whose: Option<&str>) -> String {
+    match whose.filter(|whose| !whose.is_empty() && *whose != ALL_ACCOUNTS) {
+        Some(account) => format!("{title} · {account}"),
+        None => title.to_owned(),
+    }
+}
+
 impl Scope {
     /// Where, in words: "All Mailboxes", "Inbox".
     pub fn words(&self) -> &str {
@@ -1024,6 +1037,14 @@ fn metadata_row(metadata: &MessageMetadata) -> MessageRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The scope's name: the merged Inbox is "Inbox", one account's place among several carries the account.
+    #[test]
+    fn a_scope_names_the_place_and_whose_it_is() {
+        assert_eq!(scope_name("Inbox", Some(ALL_ACCOUNTS)), "Inbox");
+        assert_eq!(scope_name("Inbox", None), "Inbox");
+        assert_eq!(scope_name("Receipts", Some("Work")), "Receipts · Work");
+    }
 
     fn now() -> Zoned {
         // Sunday 27 December 2026, 12:00 in Copenhagen.

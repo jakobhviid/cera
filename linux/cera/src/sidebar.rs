@@ -41,6 +41,13 @@ pub struct Selected {
 }
 
 impl Selected {
+    /// The place as a search scope names it (`cera_core::finding::scope_name`): "Inbox", or "Receipts · Work".
+    pub fn scope_name(&self) -> String {
+        cera_core::finding::scope_name(&self.title, self.subtitle.as_deref())
+    }
+}
+
+impl Selected {
     /// The account whose section heading this is; none for a place.
     pub fn heading(&self) -> Option<usize> {
         self.key.strip_prefix("account/").and_then(|account| account.parse().ok())
@@ -279,6 +286,9 @@ pub struct Sidebar {
     known: Rc<RefCell<HashSet<String>>>,
     /// Building anew: selection changes are the sidebar's own, not the person's.
     building: Rc<Cell<bool>>,
+    /// Search results show: the highlight is the scope ([`Sidebar::scope`]), and a click on the place `current` names
+    /// still chooses it, since it is not what is highlighted.
+    scoped: Rc<Cell<bool>>,
     /// The row `current` names was kept at the last quit ([`Sidebar::prefer`]): the first reading selects it, opening
     /// the rows above it, and gives it for its list to open, as if the person had chosen it.
     restoring: Rc<Cell<bool>>,
@@ -323,6 +333,7 @@ impl Sidebar {
             current: Rc::default(),
             known: Rc::default(),
             building: Rc::default(),
+            scoped: Rc::default(),
             restoring: Rc::default(),
             menus,
             problems: Rc::default(),
@@ -349,7 +360,7 @@ impl Sidebar {
                 return;
             }
             let Some(entry) = entry_at(selection, selection.selected()) else { return };
-            if entry.places.is_empty() || shared.current.borrow().as_deref() == Some(entry.key.as_str()) {
+            if entry.places.is_empty() || (!shared.scoped.get() && shared.current.borrow().as_deref() == Some(entry.key.as_str())) {
                 return;
             }
             shared.current.replace(Some(entry.key.clone()));
@@ -445,6 +456,41 @@ impl Sidebar {
             let Some(account) = object.key().strip_prefix("account/").and_then(|account| account.parse::<usize>().ok()) else { continue };
             object.set_problem(problems.get(account).cloned().flatten());
         }
+    }
+
+    /// Search results show, in the place with `key` or in every mailbox (none): the highlight is the scope, so no row is
+    /// highlighted for All Mailboxes. The sidebar's own, not the person's choice: nothing is chosen by it.
+    pub fn scope(&self, key: Option<&str>) {
+        self.scoped.set(true);
+        self.highlight(key);
+    }
+
+    /// The results are gone: the place chosen last is highlighted again.
+    pub fn end_scope(&self) {
+        if self.scoped.replace(false) {
+            let key = self.current.borrow().clone();
+            self.highlight(key.as_deref());
+        }
+    }
+
+    /// The key of the row highlighted, none when no row is (every mailbox searched).
+    #[cfg(test)]
+    pub fn highlighted(&self) -> Option<String> {
+        entry_at(&self.selection, self.selection.selected()).map(|entry| entry.key)
+    }
+
+    fn highlight(&self, key: Option<&str>) {
+        let was = self.building.replace(true);
+        match key.and_then(|key| self.find(key)) {
+            Some(at) => self.selection.set_selected(at),
+            None => {
+                // A single selection lets none go only while it is told it may.
+                self.selection.set_can_unselect(true);
+                self.selection.set_selected(gtk::INVALID_LIST_POSITION);
+                self.selection.set_can_unselect(false);
+            }
+        }
+        self.building.set(was);
     }
 
     /// The row selected, as it lists now; none while none is.
@@ -1624,6 +1670,51 @@ mod tests {
             let sidebar = Sidebar::new(|_| {}, |_, _| {});
             assert_eq!(sidebar.show(&accounts).map(|first| first.key).as_deref(), Some("all/Inbox"));
             assert!(sidebar.show(&accounts).is_none(), "the row chosen stays chosen, and no list is opened again");
+        });
+    }
+
+    /// While results show, the highlight is the search's scope (DESIGN.md, "Search"): no row for All Mailboxes, the
+    /// place for a place; a click on any place chooses it, the one last chosen too, and the place chosen last is
+    /// highlighted again once the results go.
+    #[test]
+    fn the_highlight_is_the_scope_while_results_show() {
+        crate::gtk_test::run("the_highlight_is_the_scope_while_results_show", || {
+            let chosen: Rc<RefCell<Vec<String>>> = Rc::default();
+            let kept = Rc::clone(&chosen);
+            let sidebar = Sidebar::new(move |selected| kept.borrow_mut().push(selected.key.clone()), |_, _| {});
+            sidebar.show(&[("Jane".to_owned(), places(1))]);
+            sidebar.choose("place/0/3");
+            let highlighted = |sidebar: &Sidebar| sidebar.highlighted();
+            assert_eq!(highlighted(&sidebar).as_deref(), Some("place/0/3"));
+            chosen.borrow_mut().clear();
+
+            // Every mailbox: no place is highlighted, though the last chosen is still the sidebar's own.
+            sidebar.scope(None);
+            assert_eq!(highlighted(&sidebar), None, "All Mailboxes highlights nothing");
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"));
+            assert!(chosen.borrow().is_empty(), "the window setting the highlight chooses nothing");
+
+            // A click on the place last chosen narrows the search to it, though it is `current`.
+            let (_, row) = row_of(&sidebar, "place/0/3");
+            sidebar.selection.set_selected(row.position());
+            assert_eq!(*chosen.borrow(), ["place/0/3"], "a click on the place last chosen is chosen again");
+            assert_eq!(highlighted(&sidebar).as_deref(), Some("place/0/3"));
+
+            // A place: highlighted; another click chooses that one.
+            sidebar.scope(Some("all/Inbox"));
+            assert_eq!(highlighted(&sidebar).as_deref(), Some("all/Inbox"), "a place highlights itself");
+            let (_, receipts) = row_of(&sidebar, "place/0/3");
+            sidebar.selection.set_selected(receipts.position());
+            assert_eq!(*chosen.borrow(), ["place/0/3", "place/0/3"]);
+            assert_eq!(sidebar.current().map(|current| current.key).as_deref(), Some("place/0/3"));
+
+            // The results go: the place chosen last is highlighted, and a click on it is the sidebar's own again.
+            sidebar.scope(None);
+            sidebar.end_scope();
+            assert_eq!(highlighted(&sidebar).as_deref(), Some("place/0/3"));
+            let before = chosen.borrow().len();
+            sidebar.selection.set_selected(receipts.position());
+            assert_eq!(chosen.borrow().len(), before, "outside results, a row chosen again says nothing");
         });
     }
 

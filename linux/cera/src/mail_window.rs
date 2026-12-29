@@ -146,6 +146,8 @@ pub struct MailWindow {
     placing: Rc<Cell<bool>>,
     /// The scope's switch is being set by the window, not the person.
     scope_quiet: Rc<Cell<bool>>,
+    /// Go To is taking the window to a place: a place chosen then is where the window goes, not the search's scope.
+    going: Rc<Cell<bool>>,
     /// Each mailbox's filter and order.
     shapes: Rc<RefCell<Shapes>>,
     /// Go To and the pickers: one list, and what each family of lists has learned.
@@ -302,6 +304,7 @@ impl MailWindow {
             narrow: Rc::default(),
             placing: Rc::default(),
             scope_quiet: Rc::default(),
+            going: Rc::default(),
             selecting: Rc::default(),
             selecting_was: Rc::default(),
             shapes: Rc::new(RefCell::new(Shapes::load())),
@@ -899,12 +902,14 @@ impl MailWindow {
     pub fn go_to_place(&self, key: &str) {
         let Some(sidebar) = self.sidebar.borrow().clone() else { return };
         let current = self.selected.borrow().clone();
+        self.going.set(true);
         match current {
             // The sidebar says nothing of a row chosen again: its list opens anew from here (search results give
             // their place back).
             Some(selected) if selected.key == key => self.open_list(&selected, true),
             _ => sidebar.choose(key),
         }
+        self.going.set(false);
         self.with_list(MessageList::focus);
     }
 
@@ -1012,7 +1017,7 @@ impl MailWindow {
         match self.selected.borrow().as_ref() {
             Some(selected) if self.narrow.get() => Targets {
                 accounts: selected.places.iter().filter_map(|&(at, place)| target(at, Some(place))).collect(),
-                scope: Scope::Place { key: selected.key.clone(), title: selected.title.clone() },
+                scope: Scope::Place { key: selected.key.clone(), title: selected.scope_name() },
             },
             _ => Targets { accounts: (0..opened.len()).filter_map(|at| target(at, None)).collect(), scope: Scope::All },
         }
@@ -1052,6 +1057,11 @@ impl MailWindow {
         // A place named by a token is the token's, with no switch to every mailbox over it.
         content.scope_bar.set_visible(!named);
         let narrow = matches!(targets.scope, Scope::Place { .. }) && !named;
+        // The sidebar's highlight is the scope while results show: the place searched, or none for every mailbox.
+        let scoped = self.selected.borrow().as_ref().filter(|_| narrow).map(|selected| selected.key.clone());
+        if let Some(sidebar) = &*self.sidebar.borrow() {
+            sidebar.scope(scoped.as_deref());
+        }
         let source = Source::Search { query, places: searched.iter().map(|(_, place)| *place).collect(), narrow };
         let window = self.clone();
         let list = MessageList::new(self, places, names, false, source, move |rows| window.chosen(rows, &accounts));
@@ -1064,7 +1074,7 @@ impl MailWindow {
 
     /// The scope's switch over search results: All Mailboxes, or the place they replaced, as the scope is.
     fn show_scope(&self, content: &Content) {
-        let title = self.selected.borrow().as_ref().map(|selected| selected.title.clone()).unwrap_or_default();
+        let title = self.selected.borrow().as_ref().map(Selected::scope_name).unwrap_or_default();
         if let Some(place) = content.scope.toggle_by_name("place") {
             place.set_label(Some(&title));
             place.set_tooltip(&format!("Search {title} alone"));
@@ -1073,6 +1083,20 @@ impl MailWindow {
         content.scope.set_active_name(Some(if self.narrow.get() { "place" } else { "all" }));
         self.scope_quiet.set(false);
         content.scope_bar.set_visible(true);
+    }
+
+    /// A place was chosen in the sidebar. While results show, that is the search's scope (DESIGN.md, "Search"): the
+    /// search shown is made again in that place, its query and tokens kept, and Escape later leaves the person in it;
+    /// otherwise the place's list opens. Go To's "Go to Inbox" is a way there, not a scope: it ends the search.
+    fn chosen_place(&self, selected: &Selected) {
+        // A search whose Folder or Label token names the place has no scope to change: a place chosen leaves it.
+        let scoped = self.searching.borrow().as_ref().is_some_and(|query| !query.tokens.iter().any(Token::is_place));
+        if !scoped || self.going.get() {
+            self.open_list(selected, true);
+            return;
+        }
+        self.selected.replace(Some(selected.clone()));
+        self.set_narrow(true);
     }
 
     /// Searches look in the place the list showed (`narrow`) or every mailbox; the search shown is made again there.
@@ -1879,7 +1903,7 @@ impl MailWindow {
         self.list.replace(None);
         let window = self.clone();
         let menus = window.clone();
-        let sidebar = Sidebar::new(move |selected| window.open_list(selected, true), move |action, row| place_menus::run(&menus, action, row));
+        let sidebar = Sidebar::new(move |selected| window.chosen_place(selected), move |action, row| place_menus::run(&menus, action, row));
         // Messages dropped on a place, folders and labels nested and reordered (`crate::drag`), as the sidebar's
         // other callbacks hold the window.
         {
@@ -2129,6 +2153,9 @@ impl MailWindow {
     fn open_list(&self, selected: &Selected, chosen: bool) {
         let Some(content) = self.content.borrow().clone() else { return };
         let before = self.selected.replace(Some(selected.clone()));
+        if let Some(sidebar) = &*self.sidebar.borrow() {
+            sidebar.end_scope();
+        }
         // Taken before the field is cleared: clearing it is heard at once, and comes back here.
         let was_searching = self.searching.borrow_mut().take();
         if was_searching.is_some() {
@@ -2836,6 +2863,67 @@ mod tests {
             anew.set_collapsed(false);
             assert!(anew.shows_sidebar(), "a fold does not lose what the person chose");
             assert!(crate::window_state::get().layout(Kind::Contacts).sidebar, "Contacts' layout is its own");
+        });
+    }
+
+    /// While results show, the sidebar's highlight is the scope and a click on a place narrows the search to it
+    /// (DESIGN.md, "Search"): none highlighted for All Mailboxes; the switch's second button names the place last
+    /// chosen; Escape or the field's clear button leaves the person in that place.
+    #[test]
+    fn the_sidebar_shows_and_sets_the_searchs_scope() {
+        crate::gtk_test::run("the_sidebar_shows_and_sets_the_searchs_scope", || {
+            use cera_core::places::{Place, Places};
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.mail.scope").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = MailWindow::new(&app);
+            let place = |id: u64, kind: Kind, name: &str| Place { id, name: name.into(), kind, color: None, count: 0, children: Vec::new() };
+            let places = Places {
+                system: vec![place(1, Kind::Inbox, "Inbox"), place(2, Kind::Sent, "Sent")],
+                folders: vec![place(3, Kind::Folder, "Receipts")],
+                ..Places::default()
+            };
+            let routed = window.clone();
+            let sidebar = Sidebar::new(move |selected| routed.chosen_place(selected), |_, _| {});
+            window.set_split(&sidebar, None);
+            window.sidebar.replace(Some(sidebar.clone()));
+            let first = sidebar.show(&[("Jane".to_owned(), places)]).expect("the Inbox");
+            window.selected.replace(Some(first));
+            let content = window.content.borrow().clone().expect("the list");
+            let highlighted = || sidebar.highlighted();
+            let second = || content.scope.toggle_by_name("place").and_then(|toggle| toggle.label()).map(|label| label.to_string());
+
+            // Results for every mailbox: nothing is highlighted, and the switch's second button names the place.
+            window.search(Query::new("budget"));
+            assert!(window.searching.borrow().is_some());
+            assert_eq!(highlighted(), None, "All Mailboxes: no place is highlighted");
+            assert_eq!(second().as_deref(), Some("Inbox"), "the merged Inbox is named plainly");
+            assert_eq!(content.scope.active_name().as_deref(), Some("all"));
+
+            // A click on a place narrows the search to it, the query kept.
+            sidebar.choose("place/0/3");
+            assert_eq!(highlighted().as_deref(), Some("place/0/3"), "the place searched is highlighted");
+            assert_eq!(second().as_deref(), Some("Receipts"));
+            assert_eq!(content.scope.active_name().as_deref(), Some("place"));
+            assert!(content.title.subtitle().contains("in Receipts"), "the subtitle follows the scope: {}", content.title.subtitle());
+            assert_eq!(window.searching.borrow().as_ref().map(|query| query.describe()), Some(Query::new("budget").describe()), "the query is kept");
+
+            // All Mailboxes again: nothing highlighted, the second button still names the last place.
+            content.scope.set_active_name(Some("all"));
+            assert_eq!(highlighted(), None);
+            assert_eq!(second().as_deref(), Some("Receipts"));
+            assert!(content.title.subtitle().contains("in All Mailboxes"));
+
+            // The Inbox clicked while every mailbox is searched narrows to it at once, though it was shown before.
+            sidebar.choose("all/Inbox");
+            assert_eq!(highlighted().as_deref(), Some("all/Inbox"));
+            assert_eq!(second().as_deref(), Some("Inbox"));
+
+            // The field's clear button (Escape): the person is in the place chosen last, highlighted.
+            sidebar.choose("place/0/3");
+            window.search(Query::new(""));
+            assert!(window.searching.borrow().is_none(), "the search ended");
+            assert_eq!(window.selected.borrow().as_ref().map(|selected| selected.key.clone()).as_deref(), Some("place/0/3"));
+            assert_eq!(highlighted().as_deref(), Some("place/0/3"), "the last place chosen is highlighted again");
         });
     }
 
