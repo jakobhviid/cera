@@ -494,6 +494,34 @@ DESIGN.md the page. Left:
   against the running app with both lab accounts seen read every account's inbox subjects, a message from the store,
   left unread, the state and a picture of the Mail window; Proton was asked nothing beyond the event loop's polls.)
 
+## Go To across the family's apps (decided 2026-12-29, not planned into a wave)
+
+Decided with the maintainer on 2026-12-29: with Vox Nubis installed, Go To has a tab for it (Tab and Shift+Tab), and
+Vox Nubis's Go To one for Cera; the app that owns a list delivers it and the other draws it. DESIGN.md, "The family's
+apps in Go To", and docs/design/goto-apps.md have the design. Direct integration, no standard. Nothing is built, and
+no package is cut: the orchestrator plans it with Vox Nubis's side (its ROADMAP.md, "Go To across the family's apps").
+
+- **To build, in order:**
+  1. The messages crate and its file of example messages, in Vox Nubis beside `quickpick` (MIT), copied into Cera
+     with its revision and recorded as `quickpick` is.
+  2. Cera answering for its list: Go To's one list as seen from outside (no selection commands, no keys), from the
+     store only, with a request-budget test (`tests/core/guard.rs`) and a fake of the other app for the tests.
+  3. Cera showing another app's list on GNOME: the strip, Tab and Shift+Tab, the waiting Enter, "Open Vox Nubis",
+     the sentences for an app that does not answer or is too old, the D-Bus interface beside the search provider, and
+     Preferences' switch.
+  4. The same two sides in Vox Nubis.
+  5. On the same channel: Add Talk Meeting in New Event, and Join Meeting opening a Talk link in Vox Nubis.
+  6. The Mac, with its Go To (9D).
+- **With it, when built:** docs/shortcuts.md (Tab and Shift+Tab in Go To), docs/parity.md, ARCHITECTURE.md (the
+  channel, its Flatpak impact), the Flatpak manifest's `--talk-name`.
+- **To verify before building on it:**
+  - What Tab does in Go To today, and that a screen reader still reaches the rows once Tab switches apps.
+  - In a Flatpak: starting the other app from the sandbox, and reading its symbolic icon from the icon theme.
+  - Whether Cera gets a D-Bus service file so that "Open Cera" works from Vox Nubis's Flatpak (it has none today).
+  - On the Mac: that two of the family's sandboxed apps reach each other through a shared App Group.
+- **To check on the VM:** both apps on one GNOME VM and on Plasma, each with a lab account (Vox Nubis's lab has its
+  own); the text carried over, Enter typed ahead of the answer, the other app closed, stopped and too old.
+
 ## GNOME: the work in packages (planned 2026-12-27, maintainer asked for related work built together)
 
 For the coordinator to put into ROADMAP.md. Rows are `docs/parity.md` names (shortened). Order: wave 1 blocks daily

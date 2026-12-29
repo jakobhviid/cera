@@ -143,7 +143,7 @@ Contacts' and Rounded Tablet 2026-12-28); a change to the drawings needs the mai
   by `draw.py`. On the Mac the Dev build's icon is an Icon
   Composer document with the same blue seal (`AppIconDev.icon`), with the Mac app.
 - **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
-  notifications and empty states: the envelope's outline and flap, wider than tall, the seal solid at the flap's
+  notifications, empty states and Cera's tab in another app's Go To ("The family's apps in Go To"): the envelope's outline and flap, wider than tall, the seal solid at the flap's
   point and hanging over its bottom edge, cut clear of the lines. The same whichever look is chosen. Not the seal
   alone (its letter is a speck at 16 pixels and a sign in one colour, a plain one a dot), and not the tablet (drawn so,
   a board with the cord and the seal across its middle reads as a banknote). A squarer, heavier frame with the seal
@@ -2726,7 +2726,8 @@ what Enter will do, without remembering anything done earlier in the list?**
    Backspace in an empty field goes back a level too. No modifier changes what Enter does, and no other key acts on a
    row: no Shift+Return, no ⌘Return or Ctrl+Return, no Tab or → for actions, no key that forgets a row, nothing that
    is not on the screen. The keys that open Go To, switch it to another of its lists or close it (⌘K or Ctrl+K, ⇧⌘K or
-   Ctrl+Shift+K) do not act on a row and stay.
+   Ctrl+Shift+K, and Tab and Shift+Tab between the apps' lists, "The family's apps in Go To") do not act on a row and
+   stay.
 2. **A row shows what Enter does.** No mark: Enter does it now ("Archive", "Go to Inbox", "Move to Receipts"). A title
    ending in "…": Enter opens a window that asks for more ("Snooze Until Custom…", "New Folder…"). A "›" at the row's
    end: Enter opens a list in the same place ("Move to…  ›" opens the folders; a person's row opens their actions).
@@ -2868,6 +2869,32 @@ Ctrl+Z and the toast's Undo as any triage:
   row may be in a place not shown. An account closed takes its entries with it, as above. A send's Undo is its own
   (while its toast shows).
 - The keyboard areas (sidebar, list, message, composer) as Vox Nubis's: one key each, the focus always visible.
+
+### The family's apps in Go To (maintainer, 2026-12-29)
+
+Not built. docs/design/goto-apps.md has the reasons, the channel and what was not chosen; Vox Nubis's
+`docs/palette.md` has the same.
+
+With Vox Nubis installed, Go To has a tab for it, and Vox Nubis's Go To one for Cera, so a task that crosses the two
+is done from either. Each list stays its own: nothing of one app is ranked among the other's rows.
+
+- **A strip at Go To's edge** shows each app by its symbolic icon and name (Cera's top bar icon,
+  `dev.hviid.Cera-symbolic`, as "The icon" has it; Vox Nubis's cloud, `dev.hviid.VoxNubis-symbolic`), the current
+  one marked. The plain icon, never a state of it (unread's dot). No drawing is made for the strip, and an app's
+  coloured icon is never used there.
+- **Tab and Shift+Tab go round the apps,** the text typed carried over; a click on the strip is the same. Go To
+  always opens on its own app's tab. The order is fixed: the app's own first, then the others by name.
+- **The app that owns a list delivers it,** ranked as in its own Go To, and acts on Enter; the app showing it only
+  draws the rows. Where Enter opens something, the owning app comes to the front.
+- **Another app's tab shows what makes sense from outside:** places, people and their actions, events, the app's
+  commands and settings. No commands on its selection, which is not on the screen, and no shortcut keys, which do
+  nothing here.
+- **An app that is not running keeps its tab,** with one row, "Open Vox Nubis". One that does not answer says so in
+  its tab. Enter pressed before the answer for the text typed waits for it, and never acts on an older list.
+- **The strip shows at Go To's top level only:** not in a level, a picker or the search field's suggestions.
+- **Preferences has a switch per app,** "Show Vox Nubis in Go To", on by default while it is installed. With no other
+  app of the family installed, or the switch off, Go To is as it is without this.
+- **Later, on the same channel:** Add Talk Meeting in New Event, and Join Meeting opening a Talk link in Vox Nubis.
 
 ## Keyboard shortcuts
 
