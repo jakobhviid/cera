@@ -34,6 +34,10 @@ pub struct Selected {
     pub unread: u64,
     /// A folder's or label's colour (`#rrggbb`), for the menu's Colour.
     pub colour: Option<String>,
+    /// The colour is one the sidebar shows (a label's always; a folder's while folder colours are on, and for a
+    /// subfolder not while it inherits its parent's): the menu offers Colour only then, as the web app's editor does,
+    /// so a choice is never made that changes nothing in sight.
+    pub colour_shows: bool,
 }
 
 impl Selected {
@@ -84,8 +88,8 @@ enum Mark {
     Folder(Option<String>),
     /// A dot in a label's colour (`#rrggbb`).
     Dot(String),
-    /// An account's avatar before its section's title: the initials of its label.
-    Avatar(String),
+    /// No mark: an account's section heading is text alone (DESIGN.md, "The sidebar").
+    None,
 }
 
 /// One row of the tree.
@@ -108,6 +112,8 @@ pub struct Entry {
     kind: Option<Kind>,
     /// A folder's or label's colour.
     colour: Option<String>,
+    /// Whether the row shows its own colour ([`Selected::colour_shows`]).
+    colour_shows: bool,
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
@@ -562,6 +568,7 @@ impl Entry {
             && self.recipients == other.recipients
             && self.kind == other.kind
             && self.colour == other.colour
+            && self.colour_shows == other.colour_shows
             && self.problem == other.problem
     }
 
@@ -575,6 +582,7 @@ impl Entry {
             kind: self.kind,
             unread: self.count,
             colour: self.colour,
+            colour_shows: self.colour_shows,
         }
     }
 }
@@ -625,6 +633,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         recipients,
                         kind: Some(place.kind),
                         colour: None,
+                        colour_shows: false,
                         children: Vec::new(),
                         open_at_first: false,
                         problem: None,
@@ -643,6 +652,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 recipients,
                 kind: Some(place.kind),
                 colour: None,
+                colour_shows: false,
                 children,
                 open_at_first: false,
                 problem: None,
@@ -660,12 +670,13 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             name: name.clone(),
             title: name.clone(),
             subtitle: None,
-            mark: Mark::Avatar(name.clone()),
+            mark: Mark::None,
             count: places.folders.iter().map(unread_within).sum(),
             places: Vec::new(),
             recipients: false,
             kind: None,
             colour: None,
+            colour_shows: false,
             children,
             open_at_first: true,
             problem: None,
@@ -691,6 +702,7 @@ fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, who
         recipients: false,
         kind: Some(place.kind),
         colour: place.color.clone(),
+        colour_shows: place.kind == Kind::Label || (places.folder_colours.shown && !(places.folder_colours.inherited && !std::ptr::eq(place, root))),
         children: place.children.iter().map(|child| place_entry(account, places, child, root, whose)).collect(),
         open_at_first: true,
         problem: None,
@@ -766,8 +778,10 @@ fn sections(target: &Selected) -> Vec<Vec<Item>> {
                 Item::Act("New Subfolder…", "new-subfolder"),
                 Item::Act("Rename…", "rename"),
                 Item::Act("Move to Folder…", "move-folder"),
-                Item::Colour,
             ]);
+            if target.colour_shows {
+                sections[1].push(Item::Colour);
+            }
             sections.push(vec![Item::Act("Delete…", "delete")]);
         }
         Some(Kind::Label) => {
@@ -925,6 +939,10 @@ fn open_selected(menus: &Rc<Menus>, list: &gtk::ListView, selection: &gtk::Singl
     false
 }
 
+/// The space above and below an account's heading, in pixels: about a row's gap more above than below.
+const HEADING_ABOVE: i32 = 22;
+const HEADING_BELOW: i32 = 0;
+
 /// A row: the expander, the mark, the name and the count. An account's heading is a section's title (no mark, no
 /// leading arrow, not selectable), with a button at its end to close and open the section, shown on hover and focus
 /// and while closed; a closed section shows its folders' unread count.
@@ -935,7 +953,6 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let icon = gtk::Image::new();
         let dot = gtk::Label::builder().width_request(16).build();
-        let avatar = adw::Avatar::builder().size(20).show_initials(true).visible(false).build();
         let name = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         let count = gtk::Label::new(None);
         count.add_css_class("dimmed");
@@ -953,7 +970,6 @@ fn factory(menus: &Rc<Menus>) -> gtk::SignalListItemFactory {
         let line = gtk::Box::builder().spacing(12).margin_top(3).margin_bottom(3).build();
         line.append(&icon);
         line.append(&dot);
-        line.append(&avatar);
         line.append(&name);
         line.append(&count);
         line.append(&add);
@@ -1153,10 +1169,9 @@ fn fill(item: &gtk::ListItem) {
     let Some(entry) = entry_of(&row) else { return };
     expander.set_list_row(Some(&row));
     let Some(line) = expander.child() else { return };
-    let (Some(icon), Some(dot), Some(avatar), Some(name), _, _, _) = parts(&line) else { return };
+    let (Some(icon), Some(dot), Some(name), _, _, _) = parts(&line) else { return };
     icon.set_visible(matches!(entry.mark, Mark::Icon(_) | Mark::Folder(_)));
     dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
-    avatar.set_visible(matches!(entry.mark, Mark::Avatar(_)));
     for class in icon.css_classes() {
         if class.starts_with("cera-folder-") {
             icon.remove_css_class(&class);
@@ -1173,24 +1188,26 @@ fn fill(item: &gtk::ListItem) {
         Mark::Dot(color) => {
             dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
         }
-        Mark::Avatar(label) => avatar.set_text(Some(&cera_core::initials::avatar_name(label))),
+        Mark::None => {}
     }
     name.set_label(&entry.name);
     let heading = entry.places.is_empty();
     if heading {
         // Drawn as `AdwSidebarSection` draws its titles: a caption heading, dim, so a heading is never the boldest text
         // in the column (DESIGN.md, "The sidebar").
+        // Text alone, never the account's tint (an account's tint never colours text), at the tree's left edge, the
+        // column of the chevrons, with a row's gap more above than below, so it binds to the group it names.
         name.add_css_class("caption-heading");
         name.add_css_class("dimmed");
-        line.set_margin_top(12);
-        // A section is an account's: its tint, where the person gave it one.
-        crate::account_names::tinted(&name, crate::account_names::tint_of_label(&entry.name));
+        line.set_margin_top(HEADING_ABOVE);
+        line.set_margin_bottom(HEADING_BELOW);
     } else {
         name.remove_css_class("caption-heading");
         name.remove_css_class("dimmed");
         line.set_margin_top(3);
-        crate::account_names::tinted(&name, None);
+        line.set_margin_bottom(3);
     }
+    expander.set_indent_for_icon(!heading);
     expander.set_hide_expander(heading);
     // A section's rows line up with the places above it: the heading is no level of its own.
     let under_heading = heading_above(&row);
@@ -1205,7 +1222,7 @@ fn fill(item: &gtk::ListItem) {
 fn show_state(expander: &gtk::TreeExpander, row: &gtk::TreeListRow) {
     let Some(entry) = entry_of(row) else { return };
     let Some(line) = expander.child() else { return };
-    let (_, _, _, _, Some(count), Some(add), Some(toggle)) = parts(&line) else { return };
+    let (_, _, _, Some(count), Some(add), Some(toggle)) = parts(&line) else { return };
     let heading = entry.places.is_empty();
     add.set_visible(heading);
     let open = row.is_expanded();
@@ -1257,27 +1274,24 @@ fn heading_above(row: &gtk::TreeListRow) -> bool {
 type Parts = (
     Option<gtk::Image>,
     Option<gtk::Label>,
-    Option<adw::Avatar>,
     Option<gtk::Label>,
     Option<gtk::Label>,
     Option<gtk::Button>,
     Option<gtk::Button>,
 );
 
-/// A row's widgets, found again by their place in its line: the mark, dot, avatar, name, count, the heading's add
+/// A row's widgets, found again by their place in its line: the mark, dot, name, count, the heading's add
 /// button and its toggle.
 fn parts(line: &gtk::Widget) -> Parts {
     let icon = line.first_child();
     let dot = icon.as_ref().and_then(gtk::Widget::next_sibling);
-    let avatar = dot.as_ref().and_then(gtk::Widget::next_sibling);
-    let name = avatar.as_ref().and_then(gtk::Widget::next_sibling);
+    let name = dot.as_ref().and_then(gtk::Widget::next_sibling);
     let count = name.as_ref().and_then(gtk::Widget::next_sibling);
     let add = count.as_ref().and_then(gtk::Widget::next_sibling);
     let toggle = add.as_ref().and_then(gtk::Widget::next_sibling);
     (
         icon.and_downcast(),
         dot.and_downcast(),
-        avatar.and_downcast(),
         name.and_downcast(),
         count.and_downcast(),
         add.and_downcast(),
@@ -1402,7 +1416,8 @@ mod tests {
         let receipts = tree[2].children[0].clone().selected();
         assert_eq!(
             labelled(&receipts),
-            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Move to Folder…", "Colour"], vec!["Delete…"]]
+            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Move to Folder…"], vec!["Delete…"]],
+            "folder colours are off: a folder's colour shows nowhere, so Colour is not offered"
         );
         assert_eq!(receipts.unread, 1);
         let travel = tree[2].children[1].clone().selected();
@@ -1418,6 +1433,42 @@ mod tests {
         assert_eq!(labelled(&named("Spam")), [vec!["Mark All as Read"], vec!["Empty Spam…"]]);
         assert_eq!(labelled(&named("Trash")), [vec!["Mark All as Read"], vec!["Empty Trash…"]]);
         assert_eq!(labelled(&named("Sent")), [["Mark All as Read"]]);
+    }
+
+    /// A recolour reaches the row in place, and the menu offers Colour only where the colour shows (the web app's editor
+    /// hides the picker otherwise): folders with colours on, a subfolder not while it inherits its parent's, a label
+    /// always.
+    #[test]
+    fn a_recolour_reaches_the_row_and_colour_is_offered_only_where_it_shows() {
+        crate::gtk_test::run("a_recolour_reaches_the_row_and_colour_is_offered_only_where_it_shows", || {
+            let with = |colour: &str, inherited: bool| {
+                let mut jane = places(1);
+                jane.folder_colours = cera_core::places::FolderColours { shown: true, inherited };
+                jane.folders[0].color = Some(colour.into());
+                jane.folders[0].children[0].color = Some("#DB60D6".into());
+                jane
+            };
+            let offered = |jane: Places| {
+                let tree = entries(&[("Jane".into(), jane)]);
+                let folder = tree[2].children[0].clone();
+                (labelled(&folder.clone().selected())[1].contains(&"Colour"), labelled(&folder.children[0].clone().selected())[1].contains(&"Colour"))
+            };
+            assert_eq!(offered(with("#8080FF", false)), (true, true), "colours on, each its own");
+            assert_eq!(offered(with("#8080FF", true)), (true, false), "a subfolder that inherits has no colour of its own to choose");
+
+            let sidebar = Sidebar::new(|_| {}, |_, _| {});
+            sidebar.show(&[("Jane".to_owned(), with("#8080FF", false))]);
+            let (receipts, _) = row_of(&sidebar, "place/0/3");
+            let heard = Rc::new(Cell::new(0));
+            let counted = Rc::clone(&heard);
+            receipts.connect_local("changed", false, move |_| {
+                counted.set(counted.get() + 1);
+                None
+            });
+            sidebar.show(&[("Jane".to_owned(), with("#EC3E7C", false))]);
+            assert_eq!(heard.get(), 1, "the row hears its colour change once");
+            assert!(matches!(receipts.entry().mark, Mark::Folder(Some(ref colour)) if colour == "#EC3E7C"), "and draws the new colour");
+        });
     }
 
     /// Proton's "All Sent" (its "show moved" setting) is Sent in Cera's sidebar; a closed section counts its folders'

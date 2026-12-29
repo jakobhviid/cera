@@ -162,8 +162,15 @@ contact list) are views over each account's state, never copies.
   accounts often share it (maintainer, 2026-12-26). The name is kept on this computer, never at Proton. An optional tint per account, off by
   default, so it never competes with label colours. **Built on GNOME (2026-12-28):** the name and the tint (blue,
   teal, green, orange, red, purple) are set on the account's page in Preferences, Accounts; a name is trimmed, at most
-  24 characters, and no two accounts share one (compared without case); the tint colours the label's text, in the
-  sidebar's section titles and at a list row's end. Kept in `account-names.json` in the data folder, one entry per
+  24 characters, and no two accounts share one (compared without case); the tint is **never text's colour**
+  (maintainer, 2026-12-29: it read as one more coloured folder or label, and was low in contrast on the dark
+  sidebar, and "also happens on the emails themselves"): where messages of several accounts mix, an account with a
+  tint has **a bar 3 pixels wide at the leading edge of its list rows**, rounded, inset 8 pixels from the row's top and
+  bottom so it is not the row's selection or focus ring, and the account's name beside the time stays in the normal
+  dim text. A bar and not a dot (labels are dots, and folders carry colour), and only where accounts mix: with one
+  account, or with no tint chosen, no mark. The six tints are chosen to be at least 3:1 against every background of
+  the light and dark styles (tested in `cera_core::account_names`), the bar being a graphic and not text. Go To's
+  "new in Work" says the account in plain words, never coloured. Kept in `account-names.json` in the data folder, one entry per
   Proton user ID, and gone with the account when it is signed out.
 - **Making something new in a merged view** (a message, event, contact, folder) uses the account of the selected
   place, else the default account, and shows it before saving (the From row, the event's calendar, the card's
@@ -323,8 +330,15 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   title, not a place (drawn as `AdwSidebarSection` draws its titles: a caption heading, dim, so a heading is never
   the boldest text in the column; 2026-12-28): never selected, no leading arrow, its rows lined up with the places above; a click or Return
   closes and opens it, and a button at its end shows on hover and focus and while closed. A closed section shows
-  its folders' unread count (maintainer, 2026-12-26). The title has the account's avatar before it: the initials
-  of its label (so "W" once named "Work"), in its tint when it has one.
+  its folders' unread count (maintainer, 2026-12-26). **The title is text alone, drawn as Calendar's section headings
+  are ("My Calendars", "Shared with Me"): small, dim and bold, with no avatar and no tint (maintainer, 2026-12-29).**
+  It stands at the tree's left edge, in the column of the folders' chevrons and outside the folders' indentation, so
+  it reads as one level above what it names, with about a row's gap more above it than below it, so it binds to its
+  group; and it is kept with one account. Why: the avatar sat in the folder icons' column and read as one more row;
+  a round picture with a label has a folder's shape; Proton accounts have no picture, so it could only show initials;
+  and the tint coloured the heading's text, low in contrast on the dark sidebar, and read as one more coloured folder
+  or label (an account named "Private" above a folder named "Private"). Contacts' sidebar headings ("Work: Groups")
+  are drawn the same way.
 - **Counts** are unread counts in a dim numeric label; Drafts, Scheduled and Outbox count all. **Drawn once, in place
   (2026-12-27):** a count that changes (a message read, a new one, a move) changes its label and nothing else: the
   rows keep their hover, the keyboard's focus, the scroll, the sections closed and the row selected, and a context menu
@@ -340,7 +354,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   and Ctrl+Z, as triage's marks are. Rename… and New Subfolder… ask for a name in a small dialog that refuses an empty
   name or one a folder (or label) already has; Colour opens a grid of Proton's twenty colours (a colour off Proton's
   palette becomes the nearest one when edited); the current colour is marked when the store has it (not for a folder
-  while folder colours are off). Delete…, Empty Spam… and Empty Trash… ask first, with no default button, and say how
+  while folder colours are off). **Colour is offered only where it shows** (maintainer, 2026-12-29: a folder's colour
+  "does not update"; found on the VM that a recolour reaches the row at once, folders, subfolders and labels, but
+  that choosing a colour for a folder while folder colours are off, or for a subfolder that inherits its parent's,
+  changes nothing in sight): the web app's editor hides the picker there, and so does the menu. Delete…, Empty Spam… and Empty Trash… ask first, with no default button, and say how
   many messages: a label is taken off its messages, which stay where they are; a folder is deleted with its subfolders
   and its messages stay in All Mail; Empty is for good. An empty place says so in a toast instead of asking.
   **New Folder… and New Label…** are a "+" button at their section's header (shown on hover and focus, as the
@@ -426,8 +443,8 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   it, which AGENTS.md's request rule forbids. The verified mark grows with the picture (14 at 48, 12 at 40, 10 at 32). Unread is bold on **the sender and the time alone**; the subject is never
   bold, at full colour when unread and at 75 % when read, so the eye has a step between the two lines. On the first
   line **the sender has priority for the width**: the time keeps what it needs, the sender takes what it wants of the
-  rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in its account's
-  tint, and left out when too little is left to read. The attachment mark is for files a person would look for
+  rest, and the account's label gets what is left, at most 14 characters, ellipsized at its end, in the dim text (the
+  account's tint is a bar at the row's leading edge, "Accounts"), and left out when too little is left to read. The attachment mark is for files a person would look for
   (Proton's `is_listable`: pictures, documents, sheets, slides, PDFs, audio and video), never for an invitation's
   `.ics` or a public key. The row as before: an avatar ("Sender pictures" below), sender
   (recipients in Sent and Drafts) with the conversation's count beside it as a pill (a bare number would read as
